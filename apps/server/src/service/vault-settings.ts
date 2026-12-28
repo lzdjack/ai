@@ -5,6 +5,7 @@ import type {
   PreviewTriggerRequest,
   SetCodeSourceRequest,
   UpdateConnectorRequest,
+  VerifyConnectorRequest,
 } from '@cloudcraft/core-protocol';
 import type { Db } from '../db/client.ts';
 import { inWorkspace } from './iam-service.ts';
@@ -16,6 +17,7 @@ import { askFields } from './source-field-service.ts';
 import { checkCodeSource, codePlace } from './code-source-service.ts';
 import {
   askRepos,
+  newConnector,
   readSetup,
   testStored,
   triedChange,
@@ -48,6 +50,9 @@ export const SETTING_JOBS = {
     who: SettingWho,
     { id, ...req }: { id: string } & Pick<UpdateConnectorRequest, 'config' | 'credential'>,
   ) => triedChange(db, sources, who, id, req).then((x) => x.change),
+  /** 接一个新平台：先连一次，连得上才给回要存的 */
+  connect: ({ db, sources }: At, who: SettingWho, req: VerifyConnectorRequest) =>
+    newConnector(db, sources, who, req),
   /** 平台现在有哪些字段 */
   fields: ({ db, sources }: At, { userId, ws }: SettingWho, id: string) =>
     askFields(db, sources, userId, ws, id),

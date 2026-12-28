@@ -3,6 +3,8 @@
 import {
   AiAccess,
   AiAccessGroup,
+  CreateConnectorRequest,
+  KERNEL_LOCAL,
   UpdateConnectorRequest,
   type VerifyResult,
 } from '@cloudcraft/core-protocol';
@@ -17,15 +19,19 @@ import { ApiFailure } from '../../service/errors.ts';
 import { tr } from '../../service/i18n.ts';
 import { collectable, collectNow, deleteTrigger } from '../../service/intake-service.ts';
 import { listsRepos } from '../../service/plugins.ts';
+import { namedIn } from '../../service/named.ts';
 import {
   assertCanDisable,
   deleteConnector,
+  insertConnector,
   removableConnector,
   saveConnector,
   settingsOf,
   type ConnectorChange,
+  type NewConnector,
 } from '../../service/source-service.ts';
-import { typesIn } from '../../service/workspace-connectors.ts';
+import { inWorkspace } from '../../service/iam-service.ts';
+import { assertConnectable, typesIn } from '../../service/workspace-connectors.ts';
 import { defineAction, refusalFrom, type ActionHost } from '../define.ts';
 import {
   beforeAfter,
@@ -36,6 +42,7 @@ import {
   Rev,
   row,
   said,
+  SPACE,
   TICKET_SOURCE,
   TRIGGER,
   type Change,
@@ -207,15 +214,26 @@ const shown = (v: unknown) =>
       ? v
       : JSON.stringify(v);
 
-/** 改了哪几项；这种连接器没有的设置不收 */
-async function editsOf(tx: Tx, host: ActionHost, c: Connector, a: Edit): Promise<Change[]> {
+/** 这种连接器有哪几项设置，叫什么；没有的不收 */
+async function knownSettings(
+  tx: Tx,
+  host: ActionHost,
+  c: Parameters<typeof settingsOf>[1],
+  config: Record<string, unknown> = {},
+) {
   const known = settingsOf(await typesIn(tx, host.connectors), c);
-  const odd = Object.keys(a.config ?? {}).filter((k) => known && !known.has(k));
+  const odd = Object.keys(config).filter((k) => known && !known.has(k));
   if (known && odd.length)
     throw new ApiFailure(400, 'connector.setting_unknown', {
       said: list(odd),
       names: list([...known].map(([k, name]) => (k === name ? k : `${k}（${name}）`))),
     });
+  return known;
+}
+
+/** 改了哪几项 */
+async function editsOf(tx: Tx, host: ActionHost, c: Connector, a: Edit): Promise<Change[]> {
+  const known = await knownSettings(tx, host, c, a.config);
   const now = c.config as Record<string, unknown>;
   const state = (s: string) => tr(`ai.card.connector.${s === 'disabled' ? 'disabled' : 'enabled'}`);
   const all: Change[] = [
@@ -305,6 +323,103 @@ export const editConnector = defineAction({
         ...(a.config && (c.aiAccess as AiAccess).mode === 'groups'
           ? [row('ai_code', tr('ai.card.edit_connector.ai_code'))]
           : []),
+      ],
+    };
+  },
+});
+
+// ---------- 接一个新平台 ----------
+
+interface Connect {
+  platform: string;
+  name?: string;
+  config?: Record<string, unknown>;
+}
+/** 说的是哪种平台、填了哪几项；本机的代码目录要在那台电脑上选，这里不列 */
+async function platformOf(tx: Tx, host: ActionHost, a: Connect) {
+  const all = [...(await typesIn(tx, host.connectors)).values()].map((x) => x.manifest);
+  const said =
+    all.find((m) => m.id === a.platform) ??
+    namedIn(
+      all.filter((m) => m.id !== KERNEL_LOCAL),
+      a.platform,
+      'connector.platform',
+    );
+  await assertConnectable(tx, said.id);
+  const known = await knownSettings(tx, host, { pluginId: said.id, config: {} }, a.config);
+  return { id: said.id, name: said.name, known };
+}
+
+const Create = CreateConnectorRequest.properties;
+export const connectPlatform = defineAction({
+  id: 'settings.connect',
+  page: 'connectors',
+  description:
+    '接一个新平台进来：代码平台、工单平台或者发布平台。你把哪种平台、地址填好，令牌或密码由人在打开的表单里自己填；连得上才会存。',
+  use_when: '人要接 GitLab 这类代码平台、收单的平台、发布平台，或者说还没连上某个平台。',
+  not_for: '改已经接上的连接器；换令牌；从已经接上的平台里加仓库；装插件。',
+  examples: [
+    {
+      say: '接一个 Demo tickets，地址是 http://new.tickets.test',
+      args: { platform: 'Demo tickets', config: { base_url: 'http://new.tickets.test' } },
+    },
+    {
+      say: '再连一个 Demo code，名字叫二组代码库',
+      args: { platform: 'Demo code', name: '二组代码库' },
+    },
+    { say: '我想把 Demo tickets 连进来收单', args: { platform: 'Demo tickets' } },
+  ],
+  input: Type.Object(
+    {
+      platform: said('哪种平台，用人说的名字；写错了会告诉你有哪几种'),
+      name: Type.Optional({ ...Create.name, description: '给它起的名字；人没说就不写' }),
+      config: Type.Optional(
+        Type.Record(Type.String(), Type.Unknown(), {
+          description:
+            '人说了的几项设置，键用这种平台的设置名（地址多半是 base_url 或 url）；写错了会告诉你有哪几项。不写令牌、密码',
+        }),
+      ),
+      credential: Type.Optional(Create.credential),
+    },
+    closed,
+  ),
+  by_person: ['credential'],
+  level: 'person',
+  permission: 'core:connectors:manage',
+  on: SPACE,
+  ref: null,
+  check: async () => null,
+  async prepare(host, who, _w, a): Promise<NewConnector> {
+    const { id } = await inWorkspace(host.db, who.userId, who.ws, (tx) => platformOf(tx, host, a));
+    return host.vault.setting(who, 'connect', {
+      plugin_id: id,
+      config: a.config ?? {},
+      credential: a.credential ?? {},
+    });
+  },
+  async run(tx, ctx, _userId, _w, a, { host, prepared }) {
+    const at = await platformOf(tx, host, a);
+    const made = prepared as NewConnector;
+    const name = a.name?.trim() || at.name;
+    const c = await insertConnector(tx, ctx, { plugin_id: at.id, name }, made);
+    return { name, connector_id: c.id, verify: made.verify };
+  },
+  async form(tx, _userId, _w, a, host) {
+    const { id } = await platformOf(tx, host, a);
+    if (id === KERNEL_LOCAL) throw new ApiFailure(409, 'local_folder.pick_there');
+    return { platform: id, name: a.name, config: a.config ?? {} };
+  },
+  async card(tx, _userId, _w, a, host) {
+    const at = await platformOf(tx, host, a);
+    return {
+      text: tr('ai.card.connect', { platform: at.name }),
+      fields: [
+        row('platform', at.name),
+        ...(a.name ? [row('name', a.name)] : []),
+        ...Object.entries(a.config ?? {}).map(([k, v]) => ({
+          label: at.known?.get(k) ?? k,
+          value: shown(v),
+        })),
       ],
     };
   },

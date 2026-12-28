@@ -44,8 +44,18 @@ const result = (r: { text: string }) => JSON.parse(r.text.slice(r.text.indexOf('
 /** 找不到的：页面给的是编号，人说的是名字，话不一样，是同一个意思 */
 const sameNo = (code: string | null) => code?.replace('.named_', '.');
 
-export const checkActions = (actions: readonly Action[]) =>
-  describe.each(actions.map((a) => [a.id, a] as const))('%s', (_id, a) => {
+const named = (actions: readonly Action[]) => actions.map((a) => [a.id, a] as const);
+
+export function checkActions(actions: readonly Action[]) {
+  const [forms, others] = [true, false].map((x) =>
+    actions.filter((a) => (a.level === 'person') === x),
+  );
+  if (others!.length) checkDone(others!);
+  if (forms!.length) checkForms(forms!);
+}
+
+const checkDone = (actions: readonly Action[]) =>
+  describe.each(named(actions))('%s', (_id, a) => {
     it('这些要人自己填的内容，下面查得到', () => {
       // 要人自己填的：例子里没有，AI 也看不到有这一项（填了以后记不记原文，看登记它的那个测试）
       const mine = a.by_person ?? [];
@@ -306,5 +316,111 @@ export const checkActions = (actions: readonly Action[]) =>
         });
         expect(again.changes, as).toEqual({});
       }
+    }, 60_000);
+  });
+
+/** 差一步要人填的：AI 只准备好表单，什么都不改；人在页面上填完，照常存、照常留记录 */
+const checkForms = (actions: readonly Action[]) =>
+  describe.each(named(actions))('%s', (_id, a) => {
+    const e = a.examples[0]!;
+
+    it('要人自己填的内容，例子里没有，AI 也看不到有这一项', () => {
+      const mine: readonly string[] = [...(a.by_person ?? []), ...(a.page_only ?? [])];
+      const shown = Object.keys(parametersOf(a).properties);
+      expect(shown.filter((k) => mine.includes(k))).toEqual([]);
+      expect(a.examples.filter((x) => mine.some((k) => k in args(x)))).toEqual([]);
+      expect(a.examples.length).toBeGreaterThan(1);
+    });
+
+    it.each(a.examples.map((x) => [x.say, x] as const))(
+      '说话、SDK 只出表单，什么都没改；人填完用这张卡存，卡就算做完：%s',
+      async (_say, x) => {
+        const s = await b.demoSpace(a);
+        const told = b.argsOf(s, a, x);
+        for (const as of b.waysToTalk(a)) {
+          const talked = await b.watching(s, () => b.talk(s, s.userId, a, told, { as }));
+          expect(talked, as).toEqual({ refused: null, changes: {} });
+        }
+        const { key } = await b.newKey(s, s.userId);
+        const bySdk = await b.watching(s, async () => (await b.sdk(key, a, told)).refused);
+        expect(bySdk).toEqual({ refused: null, changes: {} });
+        expect(await b.runs(s)).toEqual([]);
+        const [card, ...rest] = await b.forms(s);
+        expect(rest).toHaveLength(b.waysToTalk(a).length - 1);
+        expect(card).toMatchObject({ action: a.id, left: tr(`action.${a.id}.left`), done: false });
+        // 卡上只有准备好的，没有要人填的那几项
+        expect(Object.keys(card!.values).filter((k) => a.by_person?.includes(k as never))).toEqual(
+          [],
+        );
+        expect(card!.fields.filter((f) => !f.label || !f.value)).toEqual([]);
+
+        const { press } = b.waysToPress(a)[0]!;
+        const saved = await b.watching(s, async () =>
+          b.refusal(await press(s, s.userId, a, told, { key: card!.id })),
+        );
+        expect(saved.refused).toBeNull();
+        expect(Object.keys(saved.changes)).toEqual(
+          expect.arrayContaining(['action_runs', 'events']),
+        );
+        expect(JSON.stringify(saved.changes)).not.toContain(SECRET);
+        expect(await b.runs(s)).toMatchObject([
+          { action: a.id, client_source: 'pc_ui', confirmed: false, logged: ['pc_ui'] },
+        ]);
+        expect((await b.forms(s)).map((f) => f.done)).toEqual([true, ...rest.map(() => false)]);
+      },
+      60_000,
+    );
+
+    it('AI 自己送来的不收；参数不对的先说清楚，不出表单', async () => {
+      const s = await b.demoSpace(a);
+      const tried = await b.watching(s, () => b.asAi(s, a, b.argsOf(s, a, e)));
+      expect(tried).toEqual({ refused: 'action.by_person', changes: {} });
+      const nothing = await b.watching(s, () =>
+        b.talk(s, s.userId, a, { nope: 1 }, { as: 'found' }),
+      );
+      expect(nothing).toEqual({ refused: 'action.bad_args', changes: {} });
+      expect(await b.forms(s)).toEqual([]);
+    }, 60_000);
+
+    it('管理员打开「AI 只能看、不能改」：表单照样能准备，人照样能存', async () => {
+      const s = await b.demoSpace(a);
+      await b.lookOnly(s, true);
+      expect(await b.talk(s, s.userId, a, b.argsOf(s, a, e))).toBeNull();
+      const { press } = b.waysToPress(a)[0]!;
+      expect(b.refusal(await press(s, s.userId, a, b.argsOf(s, a, e)))).toBeNull();
+    }, 60_000);
+
+    it('没权限的、看不见的，按钮、说话、SDK 都做不了，原因一样，数据没变', async () => {
+      const s = await b.demoSpace(a);
+      const { press } = b.waysToPress(a)[0]!;
+      for (const who of [s.viewer, s.outsider]) {
+        const { key } = await b.newKey(s, who);
+        const nothing = await b.watching(s, async () => {
+          const no = await b.talk(s, who, a, b.argsOf(s, a, e));
+          expect(no).not.toBeNull();
+          expect((await b.sdk(key, a, b.argsOf(s, a, e))).refused).toBe(no);
+          const pressed = b.refusal(await press(s, who, a, b.argsOf(s, a, e)));
+          expect(sameNo(pressed)).toBe(sameNo(no));
+          return null;
+        });
+        expect(nothing.changes).toEqual({});
+        expect(await b.forms(s, who)).toEqual([]);
+      }
+      expect(await b.runs(s)).toEqual([]);
+    }, 60_000);
+
+    it('同一个编号送几次都只做一次；内容换了的不认', async () => {
+      const s = await b.demoSpace(a);
+      const { press } = b.waysToPress(a)[0]!;
+      const key = crypto.randomUUID();
+      const save = async (x: Action['examples'][number]) =>
+        b.refusal(await press(s, s.userId, a, b.argsOf(s, a, x), { key }));
+      // 只给一次的东西（安装命令）没有第二份，说清楚已经做过
+      const again = b.once(a) ?? null;
+      const both = await Promise.all([save(e), save(e)]);
+      expect(both.sort()).toEqual([null, again].sort());
+      expect(await b.watching(s, () => save(e))).toEqual({ refused: again, changes: {} });
+      expect(await b.runs(s)).toHaveLength(1);
+      expect(await save(a.examples[1]!)).toBe('action.key_reused');
     }, 60_000);
   });

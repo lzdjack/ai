@@ -21,7 +21,7 @@ import pg from 'pg';
 import type { Action, ActionCard } from '../../src/actions/define.ts';
 import { ACTIONS } from '../../src/actions/index.ts';
 import { toTest } from '../../src/actions/release/to-test.ts';
-import { cardOf, undoAction } from '../../src/actions/run.ts';
+import { cardOf, runAction, undoAction } from '../../src/actions/run.ts';
 import type { DriveDeps } from '../../src/ai/drive.ts';
 import type { AiReviewer } from '../../src/ai/guard.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
@@ -798,7 +798,8 @@ export async function actionBench(o: BenchOptions = {}) {
     // 出卡前就拒绝的，外面多一层「没执行」
     const no = /^toolResult: (?:<harness>\n.*blocked: )?Not done: ([a-z0-9_.]+)\./.exec(told)?.[1];
     if (told.includes('set the AI to look only')) return 'ai.read_only';
-    if (!no && !told.includes(`Done: ${a.id} `)) throw new Error(`${a.id}: ${told}`);
+    const did = `${a.level === 'person' ? 'Form ready' : 'Done'}: ${a.id} `;
+    if (!no && !told.includes(did)) throw new Error(`${a.id}: ${told}`);
     if (!no && asks && !carded) throw new Error('did not ask first');
     return no ?? null;
   }
@@ -861,6 +862,23 @@ export async function actionBench(o: BenchOptions = {}) {
         signal: new AbortController().signal,
         source,
       });
+
+  /** 对话里「差一步，你来填」的卡，按先后排 */
+  async function forms(s: DemoSpace, userId = s.userId) {
+    const who = { userId, workspaceId: s.workspaceId };
+    const main = (await listAiSessions(db, who)).items.find((x) => x.kind === 'main')!;
+    return (await readAiSession(db, who, main.id, {})).items.flatMap((x) => x.form ?? []);
+  }
+
+  /** 不管 AI 那边的工具，直接以 AI 的身份去做 */
+  const asAi = (s: DemoSpace, a: Action, args: Args) =>
+    runAction(deps, { userId: s.userId, ws: s.workspaceId }, a, args, {
+      key: crypto.randomUUID(),
+      clientSource: 'ai',
+    }).then(
+      () => null,
+      (e: { code?: string }) => e.code ?? String(e),
+    );
 
   /** 确认卡上写的 */
   const cardFor = (s: Space, a: Action, args: Args) =>
@@ -971,6 +989,8 @@ export async function actionBench(o: BenchOptions = {}) {
     talk,
     rerun,
     cardFor,
+    forms,
+    asAi,
     lookOnly,
     undo,
     nowOf,
@@ -991,6 +1011,7 @@ export async function actionBench(o: BenchOptions = {}) {
     unlogged: (a: Action) => !!STAGES[a.id]!.unlogged || !!STAGES[a.id]!.asks,
     asks: (a: Action) => !!STAGES[a.id]!.asks,
     held: (a: Action) => !!STAGES[a.id]!.held,
+    once: (a: Action) => STAGES[a.id]!.once,
     /** 这个操作在页面上有哪几种按钮 */
     waysToPress: (a: Action) =>
       [

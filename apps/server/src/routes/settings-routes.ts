@@ -49,6 +49,8 @@ import {
   addAiRoute,
   changeAiGuard,
   changeAiSettings,
+  modelService,
+  serverModel,
   deleteAiRoute,
   editAiRoute,
   revokeAiRule,
@@ -63,6 +65,7 @@ import {
 import {
   checkRunnerAddress,
   drainRunner,
+  addRunner,
   renameRunnerAction,
   revokeRunnerAction,
   runnerAddress,
@@ -150,30 +153,41 @@ export function settingsRoutes(
     async (req) =>
       (await act(req, checkRunnerAddress, req.body as CheckRunnerConnectRequest)).found,
   );
+  /** 安装命令里的令牌只在这一次的回答里；同一个编号再来，没有第二份可给 */
+  const enrolled = async (req: FastifyRequest, args: object): Promise<RunnerEnrollment> => {
+    const who = { userId: user(req), ws: p(req).ws };
+    const done = await runAction(host, who, addRunner, { ...args }, pressed(req));
+    if (done.again) throw new ApiFailure(409, 'runner.already_added');
+    const runner = await admin.getRunner(db, who.userId, who.ws, done.result.runner_id as string);
+    return { runner, token: done.prepared as string, expires_at: runner.enroll_expires_at! };
+  };
   app.post(
     R,
-    { schema: { params: Ws, body: CreateRunnerRequest, response: { 201: RunnerEnrollment } } },
+    {
+      schema: {
+        params: Ws,
+        headers: ActionHeaders,
+        body: CreateRunnerRequest,
+        response: { 201: RunnerEnrollment },
+      },
+    },
     async (req, reply) =>
-      reply
-        .code(201)
-        .send(await admin.createRunner(db, user(req), p(req).ws, req.body as CreateRunnerRequest)),
+      reply.code(201).send(await enrolled(req, req.body as CreateRunnerRequest)),
   );
   app.post(
     `${R}/this-computer`,
     {
-      schema: { params: Ws, body: CreateThisComputerRequest, response: { 201: RunnerEnrollment } },
+      schema: {
+        params: Ws,
+        headers: ActionHeaders,
+        body: CreateThisComputerRequest,
+        response: { 201: RunnerEnrollment },
+      },
     },
-    async (req, reply) =>
-      reply
-        .code(201)
-        .send(
-          await admin.createThisComputer(
-            db,
-            user(req),
-            p(req).ws,
-            req.body as CreateThisComputerRequest,
-          ),
-        ),
+    async (req, reply) => {
+      const body = req.body as CreateThisComputerRequest;
+      return reply.code(201).send(await enrolled(req, { ...body, this_computer: true }));
+    },
   );
   const Changed = { 200: RunnerSummary };
   const runnerAfter = async (req: FastifyRequest, action: Action, args: object) => {
@@ -267,8 +281,14 @@ export function settingsRoutes(
       return ai.getAiSettings(db, proxy, user(req), p(req).ws);
     },
   );
-  app.put(`${AI}/gateway`, { schema: { params: Ws, body: SetAiGatewayRequest } }, async (req) =>
-    ai.setAiGateway(db, proxy, user(req), p(req).ws, req.body as SetAiGatewayRequest),
+  app.put(
+    `${AI}/gateway`,
+    { schema: { params: Ws, headers: ActionHeaders, body: SetAiGatewayRequest, response: Ai } },
+    async (req) => {
+      const { gateway, rev } = req.body as SetAiGatewayRequest;
+      await act(req, gateway ? modelService : serverModel, { ...gateway, rev });
+      return ai.getAiSettings(db, proxy, user(req), p(req).ws);
+    },
   );
   app.post(
     `${AI}/try`,

@@ -6,6 +6,7 @@ import { toTest } from './release/to-test.ts';
 import {
   aiCode,
   collectNowAction,
+  connectPlatform,
   deleteConnectorAction,
   deleteTriggerAction,
   editConnector,
@@ -18,10 +19,13 @@ import {
   changeAiSettings,
   deleteAiRoute,
   editAiRoute,
+  modelService,
   revokeAiRule,
+  serverModel,
 } from './settings/ai.ts';
 import { aiSites, aiVision, releaseAiAction, tryAi } from './settings/ai-reach.ts';
 import { releaseSetup } from './settings/release.ts';
+import { accountPassword, addAccount, editAccount } from './settings/accounts.ts';
 import { checkAccounts, recheck, tryBuild } from './settings/checks.ts';
 import { addEnvironment, addProduction, deleteAccount } from './settings/environments.ts';
 import {
@@ -41,6 +45,7 @@ import {
   toggleSkill,
 } from './settings/project.ts';
 import {
+  addRunner,
   checkRunnerAddress,
   drainRunner,
   renameRunnerAction,
@@ -68,6 +73,9 @@ export const ACTIONS = checkActions([
   tryBuild,
   addEnvironment,
   addProduction,
+  addAccount,
+  accountPassword,
+  editAccount,
   deleteAccount,
   logSettings,
   openLogs,
@@ -93,6 +101,7 @@ export const ACTIONS = checkActions([
   publishFlow,
   activateFlow,
   // 设置 · 执行器
+  addRunner,
   renameRunnerAction,
   drainRunner,
   runnerComputers,
@@ -105,11 +114,14 @@ export const ACTIONS = checkActions([
   saveRule,
   ticketFields,
   deleteTriggerAction,
+  connectPlatform,
   testConnector,
   editConnector,
   aiCode,
   deleteConnectorAction,
   // 设置 · 全局 AI
+  modelService,
+  serverModel,
   changeAiSettings,
   changeAiGuard,
   revokeAiRule,

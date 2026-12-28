@@ -1,5 +1,5 @@
 // 全局 AI：AI 说明和开关、安全规则、放行规则、不同的单用什么模型。都会影响以后每一张单，每次都先确认；卡上写清楚
-// 改之前和改之后。换模型服务要填密钥，由人在页面上做。
+// 改之前和改之后。换模型服务要填密钥，AI 准备好表单，密钥由人自己填。
 import {
   AI_CAPABILITIES,
   AI_TIER_MODES,
@@ -7,7 +7,9 @@ import {
   AiLimits,
   ENGINE_ROUTE_CAUSES,
   ENGINE_THINKING,
+  type MODEL_APIS,
   SaveEngineRouteRequest,
+  SetAiGatewayRequest,
   UpdateAiSettingsRequest,
   type AiActionTier,
   type AiTierMode,
@@ -22,7 +24,16 @@ import {
   revokeAiAllowRule,
   updateAiGuard,
 } from '../../service/ai-guard-service.ts';
-import { aiSettingsNow, updateAiSettings } from '../../service/ai-settings-service.ts';
+import {
+  aiSettingsNow,
+  gatewayNow,
+  infoOf,
+  setAiGateway,
+  updateAiSettings,
+  useServerModel,
+} from '../../service/ai-settings-service.ts';
+import { ApiFailure } from '../../service/errors.ts';
+import type { ModelProxyInfo } from '../../service/model-proxy.ts';
 import {
   createEngineRoute,
   deleteEngineRoute,
@@ -498,5 +509,112 @@ export const deleteAiRoute = defineAction({
       `${routeName(route)}: ${uses(route.r.model, route.r.thinking)}`,
       tr('ai.card.ai.next_route'),
     ),
+  }),
+});
+
+// ---------- 用哪家的模型 ----------
+
+const Gateway = SetAiGatewayRequest.properties.gateway.anyOf[1].properties;
+type Model = Awaited<ReturnType<typeof gatewayNow>>;
+const modelText = (m: Partial<NonNullable<Model>> | null) =>
+  m
+    ? [m.model, m.base_url, m.api && tr(`ai.api.${m.api}`)].filter(Boolean).join(' · ')
+    : tr('ai.card.model.server');
+
+export const modelService = defineAction({
+  page: 'ai',
+  permission: 'core:workspace:manage',
+  id: 'settings.model_service',
+  description:
+    '换成你们自己的模型服务，或者在现在这家换一个主模型。你把接口格式、地址、模型名填好，密钥由人在打开的表单里自己填；存好以后所有单子都用它。',
+  use_when: '人要换模型服务、换一家的模型、换主模型，或者要重新填模型的密钥。',
+  not_for: '不同的单用不同的模型；换看截图的模型；换回服务器自带的模型；只是试一下通不通。',
+  examples: [
+    {
+      say: '模型换成我们自己的网关，地址 https://llm.example.com/v1，模型用 model-c',
+      args: {
+        api: 'openai-completions',
+        base_url: 'https://llm.example.com/v1',
+        model: 'model-c',
+      },
+    },
+    { say: '主模型换成 model-b', args: { model: 'model-b' } },
+    { say: '模型的密钥要换了，我来填', args: {} },
+  ],
+  input: Type.Object(
+    {
+      api: Type.Optional({
+        ...Gateway.api,
+        description: '接口格式；人没说就不写，兼容 OpenAI 的多半是 openai-completions',
+      }),
+      base_url: Type.Optional({
+        ...Gateway.base_url,
+        description: '接口地址；人没说就不写，不要编',
+      }),
+      model: Type.Optional({ ...Gateway.model, description: '模型的名字，用人说的原样' }),
+      api_key: Gateway.api_key,
+      rev: Rev,
+    },
+    closed,
+  ),
+  page_only: ['rev'],
+  by_person: ['api_key'],
+  level: 'person',
+  on: SPACE,
+  ref: null,
+  check: async () => null,
+  prepare: (host) => infoOf(host.proxy),
+  async run(tx, ctx, _userId, _w, { rev, ...a }, { prepared }) {
+    const now = await gatewayNow(tx);
+    const { api = now?.api, base_url = now?.base_url, model = now?.model } = a;
+    if (!api || !base_url || !model) throw new ApiFailure(400, 'ai.service_incomplete');
+    const next = { ...a, base_url, model, api: api as (typeof MODEL_APIS)[number] };
+    await setAiGateway(tx, ctx, prepared as ModelProxyInfo | null, next, rev);
+    return { model: model.trim() };
+  },
+  form: async (_tx, _userId, _w, { api, base_url, model }) => ({ api, base_url, model }),
+  card: async (tx, _userId, _w, a) => ({
+    text: tr('ai.card.model_service'),
+    fields: [
+      row('now', modelText(await gatewayNow(tx))),
+      ...(a.model ? [row('model', a.model)] : []),
+      ...(a.base_url ? [row('address', a.base_url)] : []),
+      ...(a.api ? [row('api', tr(`ai.api.${a.api}`))] : []),
+    ],
+  }),
+});
+
+export const serverModel = defineAction({
+  ...same,
+  id: 'settings.server_model',
+  description:
+    '不用你们自己的模型服务了，换回服务器自带的模型。原来填的密钥会销毁，以后要再用得重新填。',
+  use_when: '人说换回默认的模型、用服务器自带的模型。',
+  not_for: '换成另一家的模型；不同的单用不同的模型；删掉一条模型分配。',
+  examples: [
+    { say: '模型换回服务器自带的', args: {} },
+    { say: '别用我们自己的网关了，用默认的模型', args: {} },
+    { say: '把模型服务恢复成默认', args: {} },
+  ],
+  input: Type.Object({ rev: Rev }, closed),
+  page_only: ['rev'],
+  on: SPACE,
+  ref: null,
+  check: (tx) =>
+    refusalFrom(async () => {
+      if (!(await gatewayNow(tx))) throw new ApiFailure(409, 'ai.server_model_already');
+    }),
+  prepare: (host) => infoOf(host.proxy),
+  async run(tx, ctx, _userId, _w, a, { prepared }) {
+    const info = prepared as ModelProxyInfo | null;
+    await useServerModel(tx, ctx, info, a.rev);
+    return { model: info!.model };
+  },
+  card: async (tx) => ({
+    text: tr('ai.card.server_model'),
+    fields: [
+      ...beforeAfter(modelText(await gatewayNow(tx)), modelText(null)),
+      row('secret', tr('ai.card.server_model.secret')),
+    ],
   }),
 });

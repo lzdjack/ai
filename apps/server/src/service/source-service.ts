@@ -219,22 +219,18 @@ export async function insertConnector(
   });
 }
 
-export async function createConnector(
-  db: Db,
-  s: SourceSettings,
-  userId: string,
-  ws: string,
-  req: CreateConnectorRequest,
-) {
-  const made = await newConnector(db, s, { userId, ws }, req);
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+/** One shared connector as its page shows it. */
+export function getConnector(db: Db, userId: string, ws: string, id: string) {
+  return inWorkspace(db, userId, ws, async (tx) => {
     await need(tx, userId, 'core:connectors:manage');
-    const { normalized_url } = made.verify;
-    return {
-      ...connectorRow(await insertConnector(tx, ctx, req, made), made.sealed.hint),
-      verify: made.verify,
-      ...(normalized_url ? { normalized_url } : {}),
-    };
+    const c = await sharedConnector(tx, id);
+    const [secret] = c.secretId
+      ? await tx
+          .select({ hint: secretItems.hint })
+          .from(secretItems)
+          .where(eq(secretItems.id, c.secretId))
+      : [];
+    return connectorRow(c, secret?.hint ?? '');
   });
 }
 

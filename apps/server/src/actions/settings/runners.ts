@@ -1,6 +1,8 @@
-// 执行器：改名字、暂停接活做完能撤回；改连接地址、改能不能开电脑、停用先确认。登记新的要人到那台机器上做。
+// 执行器：改名字、暂停接活做完能撤回；改连接地址、改能不能开电脑、停用先确认。登记新的由 AI 填好表单，命令由人
+// 到那台机器上运行。
 import {
   CheckRunnerConnectRequest,
+  CreateRunnerRequest,
   RenameRunnerRequest,
   RunnerComputerSlots,
   SaveRunnerConnectRequest,
@@ -12,6 +14,7 @@ import { ApiFailure } from '../../service/errors.ts';
 import { inWorkspace } from '../../service/iam-service.ts';
 import { tr } from '../../service/i18n.ts';
 import {
+  addRunner as enroll,
   computersSettable,
   credentialsGiven,
   live,
@@ -28,6 +31,7 @@ import {
   savedRunnerUrl,
   saveRunnerConnect,
 } from '../../service/runner-connect-service.ts';
+import { newEnrollToken } from '../../service/runner-service.ts';
 import { defineAction, refusalFrom } from '../define.ts';
 import { beforeAfter, list, Rev, row, RUNNER, said, SPACE, undoOf } from './targets.ts';
 
@@ -39,6 +43,59 @@ const same = {
   on: RUNNER,
   ref: 'runner',
 } as const;
+
+const New = CreateRunnerRequest.properties;
+export const addRunner = defineAction({
+  id: 'settings.add_runner',
+  page: 'runners',
+  description:
+    '登记一台新的执行器。你把名字和用途填好；人在打开的表单里生成安装命令，到那台机器上运行。命令只给人看一次，你看不到。',
+  use_when: '人要加一台机器来修单或者发布，或者说没有执行器、没有发布执行器。',
+  not_for: '给已有的执行器改名、暂停或停用；改执行器连接的地址；加 AI 同事的电脑。',
+  examples: [
+    { say: '加一台修单执行器，叫三号机', args: { name: '三号机', role: 'bot' } },
+    { say: '登记一台发布执行器', args: { role: 'release' } },
+    { say: '我想把机房那台新机器接进来干活', args: {} },
+  ],
+  input: Type.Object(
+    {
+      name: Type.Optional({ ...New.name, description: '叫什么名字；人没说就不写' }),
+      role: Type.Optional({
+        ...New.role,
+        description: 'bot 修单用，release 发布用；人没说就不写，表单里能选',
+      }),
+      computer: New.computer,
+      this_computer: Type.Optional(Type.Boolean()),
+    },
+    closed,
+  ),
+  page_only: ['computer', 'this_computer'],
+  level: 'person',
+  permission: 'core:workspace:manage',
+  on: SPACE,
+  ref: null,
+  check: async () => null,
+  // 安装命令里的令牌只还给点按钮的人，不进操作记录
+  prepare: async () => newEnrollToken(),
+  async run(tx, ctx, userId, _w, a, { prepared }) {
+    const { runner } = await enroll(
+      tx,
+      ctx,
+      userId,
+      { ...a, name: a.name ?? '', role: a.role ?? 'bot' },
+      prepared as string,
+    );
+    return { name: runner.name, runner_id: runner.id };
+  },
+  form: async (_tx, _userId, _w, { name, role }) => ({ name, role }),
+  card: async (_tx, _userId, _w, a) => ({
+    text: tr('ai.card.add_runner'),
+    fields: [
+      ...(a.name ? [row('name', a.name)] : []),
+      ...(a.role ? [row('kind', tr(`ex.kind.${a.role}`))] : []),
+    ],
+  }),
+});
 
 export const renameRunnerAction = defineAction({
   ...same,

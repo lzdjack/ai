@@ -35,7 +35,7 @@ import { accountAdded } from './account-added.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
 import { activeUseOf, deleteEventOf, purgeSecret } from './oplog-service.ts';
-import { secretColumns } from './secrets.ts';
+import { secretColumns, type SecretColumns } from './secrets.ts';
 import { need, projectRepoSpecs, repoRows, type SourceSettings } from './source-service.ts';
 
 const MANAGE = 'core:projects:manage';
@@ -165,108 +165,104 @@ export function listEnvAccounts(db: Db, userId: string, ws: string, projectId: s
   }));
 }
 
-/** Saves the account and lets the Bot try it right away (「保存并识别账号」). */
-export function createEnvAccount(
-  db: Db,
-  s: SourceSettings,
-  userId: string,
-  ws: string,
-  projectId: string,
-  envId: string,
-  req: CreateEnvAccountRequest,
-) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, MANAGE);
-    await environmentOf(tx, projectId, envId);
-    given(req, true);
-    checkInput(req.credential_type, req.account_name, req.secret);
-    const secret = await insertRow(tx, ctx, secretItems, {
-      credentialClass: 'workspace_secret',
-      ...(await seal(tx, s, req)),
-    });
-    const [{ n }] = (await tx
-      .select({ n: sql<number>`count(*)::int` })
-      .from(envAccounts)
-      .where(eq(envAccounts.environmentId, envId))) as [{ n: number }];
-    const a = await insertRow(tx, ctx, envAccounts, {
-      projectId,
-      environmentId: envId,
-      roleName: req.role_name.trim(),
-      accountName: req.credential_type === 'password' ? req.account_name!.trim() : null,
-      credentialType: req.credential_type,
-      secretId: secret.id,
-      dataPermission: req.data_permission,
-      expiresAt: req.secret === undefined ? null : expiryOf(req.credential_type, req.secret),
-      sortOrder: n,
-    } as never);
-    const flowId = await startLogin(tx, ctx, projectId, await targetsOf(tx, [a.id]));
-    await accountAdded(tx, ctx, envId);
-    return { account: rowOf(a, ''), flow_id: flowId };
+/** One account as the page shows it. */
+export function getEnvAccount(db: Db, userId: string, ws: string, id: string) {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const [a] = await accountRows(tx, eq(envAccounts.id, id));
+    if (!a) throw new ApiFailure(404, 'env_account.not_found');
+    return a;
   });
 }
 
-/**
- * Changes an account; a new secret replaces the old ciphertext in place (the old one is gone, 06
- * §2.11) and the Bot tries the account again.
- */
-export function updateEnvAccount(
-  db: Db,
-  s: SourceSettings,
-  userId: string,
-  ws: string,
+type AccountInput = Partial<CreateEnvAccountRequest> | UpdateEnvAccountRequest;
+
+/** What was typed fits the account; gives what is to be sealed, null when no new secret came. */
+export function accountSecret(req: AccountInput, old?: EnvAccount) {
+  const type = req.credential_type ?? old?.credentialType;
+  if (!type) throw new ApiFailure(400, 'env_account.method_required');
+  const fresh = given(req, type !== old?.credentialType);
+  checkInput(type, req.account_name ?? old?.accountName, req.secret);
+  if (!fresh) return null;
+  return req.sealed_secret ? { [SEALED]: req.sealed_secret } : { secret: req.secret! };
+}
+
+/** Saves the account and lets the Bot try it right away (「保存并识别账号」). */
+export async function createEnvAccount(
+  tx: Tx,
+  ctx: ActorCtx,
   projectId: string,
-  id: string,
-  req: UpdateEnvAccountRequest,
+  envId: string,
+  req: Omit<CreateEnvAccountRequest, 'sealed_secret'>,
+  sealed: SecretColumns,
 ) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, MANAGE);
-    const [old] = await tx
-      .select()
-      .from(envAccounts)
-      .where(
-        and(
-          eq(envAccounts.id, id),
-          eq(envAccounts.projectId, projectId),
-          isNull(envAccounts.deletedAt),
-        ),
-      );
-    if (!old) throw new ApiFailure(404, 'env_account.not_found');
-    const type = req.credential_type ?? old.credentialType;
-    const fresh = given(req, type !== old.credentialType);
-    const name = type === 'password' ? (req.account_name ?? old.accountName) : null;
-    checkInput(type, name, req.secret);
-    if (fresh) {
-      const sealed = await seal(tx, s, req);
-      const [sec] = await tx.select().from(secretItems).where(eq(secretItems.id, old.secretId));
-      await updateRow(tx, ctx, secretItems, old.secretId, {
-        ...sealed,
-        keyEpoch: (sec?.keyEpoch ?? 0) + 1,
-      } as never);
-    }
-    const a = await updateRow(tx, ctx, envAccounts, id, {
-      ...(req.role_name ? { roleName: req.role_name.trim() } : {}),
-      ...(req.data_permission ? { dataPermission: req.data_permission } : {}),
-      credentialType: type,
-      accountName: name?.trim() ?? null,
-      ...(fresh
-        ? {
-            expiresAt: req.secret === undefined ? null : expiryOf(type, req.secret),
-            loginState: 'unchecked',
-            loginAt: null,
-            loginError: null,
-            identity: null,
-          }
-        : {}),
-    } as never);
-    const retry = fresh || (req.account_name !== undefined && type === 'password');
-    const flowId = retry ? await startLogin(tx, ctx, projectId, await targetsOf(tx, [id])) : null;
-    const [{ hint }] = (await tx
-      .select({ hint: secretItems.hint })
-      .from(secretItems)
-      .where(eq(secretItems.id, a.secretId))) as [{ hint: string }];
-    await accountAdded(tx, ctx, a.environmentId);
-    return { account: rowOf(a, hint), flow_id: flowId };
+  await environmentOf(tx, projectId, envId);
+  const secret = await insertRow(tx, ctx, secretItems, {
+    credentialClass: 'workspace_secret',
+    ...sealed,
+    hint: '',
   });
+  const [{ n }] = (await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(envAccounts)
+    .where(eq(envAccounts.environmentId, envId))) as [{ n: number }];
+  const a = await insertRow(tx, ctx, envAccounts, {
+    projectId,
+    environmentId: envId,
+    roleName: req.role_name.trim(),
+    accountName: req.credential_type === 'password' ? req.account_name!.trim() : null,
+    credentialType: req.credential_type,
+    secretId: secret.id,
+    dataPermission: req.data_permission,
+    expiresAt: req.secret === undefined ? null : expiryOf(req.credential_type, req.secret),
+    sortOrder: n,
+  } as never);
+  const flowId = await startLogin(tx, ctx, projectId, await targetsOf(tx, [a.id]));
+  await accountAdded(tx, ctx, envId);
+  return { id: a.id, flow_id: flowId };
+}
+
+/**
+ * Changes an account; a new secret (`sealed`) replaces the old ciphertext in place (the old one is gone,
+ * 06 §2.11) and the Bot tries the account again.
+ */
+export async function updateEnvAccount(
+  tx: Tx,
+  ctx: ActorCtx,
+  old: EnvAccount,
+  req: Omit<UpdateEnvAccountRequest, 'sealed_secret'>,
+  sealed: SecretColumns | null,
+) {
+  const type = req.credential_type ?? old.credentialType;
+  const name = type === 'password' ? (req.account_name ?? old.accountName) : null;
+  if (sealed) {
+    const [sec] = await tx.select().from(secretItems).where(eq(secretItems.id, old.secretId));
+    await updateRow(tx, ctx, secretItems, old.secretId, {
+      ...sealed,
+      hint: '',
+      keyEpoch: (sec?.keyEpoch ?? 0) + 1,
+    } as never);
+  }
+  const a = await updateRow(tx, ctx, envAccounts, old.id, {
+    ...(req.role_name ? { roleName: req.role_name.trim() } : {}),
+    ...(req.data_permission ? { dataPermission: req.data_permission } : {}),
+    credentialType: type,
+    accountName: name?.trim() ?? null,
+    ...(sealed
+      ? {
+          expiresAt: req.secret === undefined ? null : expiryOf(type, req.secret),
+          loginState: 'unchecked',
+          loginAt: null,
+          loginError: null,
+          identity: null,
+        }
+      : {}),
+  } as never);
+  const retry = !!sealed || (req.account_name !== undefined && type === 'password');
+  const flowId = retry
+    ? await startLogin(tx, ctx, old.projectId, await targetsOf(tx, [old.id]))
+    : null;
+  await accountAdded(tx, ctx, a.environmentId);
+  return { flow_id: flowId };
 }
 
 /** The project's live accounts, each with the environment it signs in to. */

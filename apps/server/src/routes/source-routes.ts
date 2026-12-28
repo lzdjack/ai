@@ -63,14 +63,16 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
 import { sendBack } from '../actions/item/send-back.ts';
 import type { Action } from '../actions/define.ts';
-import { actionsOn, runAction } from '../actions/run.ts';
+import { actionsOn, runAction, runOneOf } from '../actions/run.ts';
 import {
   aiCode,
   deleteConnectorAction,
   editConnector,
+  connectPlatform,
   testConnector,
 } from '../actions/settings/connectors.ts';
 import { checkAccounts, recheck, tryBuild } from '../actions/settings/checks.ts';
+import { accountPassword, addAccount, editAccount } from '../actions/settings/accounts.ts';
 import { addEnvironment, addProduction, deleteAccount } from '../actions/settings/environments.ts';
 import { removeProject, removeRepo } from '../actions/settings/project.ts';
 import {
@@ -230,19 +232,19 @@ export function sourceRoutes(
   );
   app.post(
     '/v1/workspaces/:ws/connectors',
-    { schema: { params: Ws, body: CreateConnectorRequest } },
-    async (req, reply) =>
-      reply
-        .code(201)
-        .send(
-          await src.createConnector(
-            db,
-            s,
-            user(req),
-            p<Static<typeof Ws>>(req).ws,
-            req.body as Static<typeof CreateConnectorRequest>,
-          ),
-        ),
+    { schema: { params: Ws, headers: ActionHeaders, body: CreateConnectorRequest } },
+    async (req, reply) => {
+      const { ws } = p<Static<typeof Ws>>(req);
+      const { plugin_id, ...rest } = req.body as Static<typeof CreateConnectorRequest>;
+      const made = await press(req, ws, connectPlatform, { platform: plugin_id, ...rest });
+      const verify = made.verify as VerifyResult;
+      const { normalized_url } = verify;
+      return reply.code(201).send({
+        ...(await src.getConnector(db, user(req), ws, made.connector_id as string)),
+        verify,
+        ...(normalized_url ? { normalized_url } : {}),
+      });
+    },
   );
   app.get(
     '/v1/workspaces/:ws/connectors',
@@ -514,6 +516,7 @@ export function sourceRoutes(
     {
       schema: {
         params: EnvItem,
+        headers: ActionHeaders,
         body: CreateEnvAccountRequest,
         response: { 201: EnvAccountSaved },
       },
@@ -521,7 +524,9 @@ export function sourceRoutes(
     async (req, reply) => {
       const { ws, id, env } = p<Static<typeof EnvItem>>(req);
       const body = req.body as Static<typeof CreateEnvAccountRequest>;
-      return reply.code(201).send(await acc.createEnvAccount(db, s, user(req), ws, id, env, body));
+      const made = await press(req, ws, addAccount, { project: id, environment: env, ...body });
+      const account = await acc.getEnvAccount(db, user(req), ws, made.account_id as string);
+      return reply.code(201).send({ account, flow_id: made.flow_id });
     },
   );
   app.post(
@@ -544,14 +549,27 @@ export function sourceRoutes(
     {
       schema: {
         params: AccountItem,
+        headers: ActionHeaders,
         body: UpdateEnvAccountRequest,
         response: { 200: EnvAccountSaved },
       },
     },
     async (req) => {
-      const { ws, id, account } = p<Static<typeof AccountItem>>(req);
+      const { ws, account } = p<Static<typeof AccountItem>>(req);
       const body = req.body as Static<typeof UpdateEnvAccountRequest>;
-      return acc.updateEnvAccount(db, s, user(req), ws, id, account, body);
+      // 换密码、换登录方式要人自己填，是另一个操作
+      const fills = body.secret ?? body.sealed_secret ?? body.credential_type;
+      const { result } = await runOneOf(
+        host,
+        { userId: user(req), ws },
+        async () => (fills ? accountPassword : editAccount),
+        { account, ...body },
+        pressed(req),
+      );
+      return {
+        account: await acc.getEnvAccount(db, user(req), ws, account),
+        flow_id: result.flow_id,
+      };
     },
   );
   app.delete(

@@ -24,7 +24,7 @@ import {
   type WorkflowGraph,
   type WorkflowTemplateView,
 } from '@cloudcraft/core-protocol';
-import { randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import { withWorkspaceTx, type Db } from '../../src/db/client.ts';
 import {
@@ -41,6 +41,7 @@ import {
 import { insertRow, updateRow } from '../../src/db/write.ts';
 import type { ModelProxy } from '../../src/service/model-proxy.ts';
 import { createEnvAccount } from '../../src/service/env-account-service.ts';
+import { inWorkspace } from '../../src/service/iam-service.ts';
 import { secretColumns } from '../../src/service/secrets.ts';
 import { createSkill } from '../../src/service/skill-service.ts';
 import type { SourceSettings } from '../../src/service/source-service.ts';
@@ -193,20 +194,21 @@ export async function settledProject(
     ['买家', 'buyer01'],
     ['客服', 'kefu01'],
   ] as const) {
-    const { account } = await createEnvAccount(
-      db,
-      sources,
-      s.userId,
-      s.workspaceId,
-      s.projectId,
-      picked.get('测试')!,
-      {
-        role_name,
-        account_name,
-        credential_type: 'password',
-        secret: SECRET,
-        data_permission: 'read_only',
-      },
+    const account = await inWorkspace(db, s.userId, s.workspaceId, async (tx, ctx) =>
+      createEnvAccount(
+        tx,
+        ctx,
+        s.projectId,
+        picked.get('测试')!,
+        {
+          role_name,
+          account_name,
+          credential_type: 'password',
+          secret: SECRET,
+          data_permission: 'read_only',
+        },
+        await secretColumns(tx, sources.masterKey, { secret: SECRET }),
+      ),
     );
     picked.set(role_name, account.id).set(account_name, account.id);
   }
@@ -335,6 +337,7 @@ async function aiInUse(su: pg.Pool, s: Space, picked: Map<string, string>) {
   }
 }
 
+const proxyKey = generateKeyPairSync('x25519');
 /** 演示用的模型服务：问什么都通 */
 export const demoProxy = {
   info: async () => ({
@@ -342,7 +345,10 @@ export const demoProxy = {
     model: 'model-a',
     address: 'demo',
     port: 1,
-    key: { public_key: '', fingerprint: '' },
+    key: {
+      public_key: proxyKey.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+      fingerprint: 'demo',
+    },
   }),
   try: async () => ({ ok: true, ms: 5, error: null }),
 } as unknown as ModelProxy;
@@ -392,6 +398,27 @@ const BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
   }),
   'settings.add_environment': ({ s, args }) => addEnvironment(s, args, args.env_tier),
   'settings.add_production': ({ s, args }) => addEnvironment(s, args, 'production'),
+  // 表单里 AI 没填的，和要人自己填的，都由人补上
+  'settings.add_account': ({ s, args, id }) => ({
+    url: `/projects/${s.projectId}/environments/${id(String(args.environment ?? '测试').replace('环境', ''))}/accounts`,
+    body: {
+      role_name: args.role_name,
+      credential_type: args.credential_type ?? 'password',
+      ...(args.credential_type === 'cookie' ? {} : { account_name: args.account_name ?? 'admin' }),
+      secret: args.credential_type === 'cookie' ? `sid=${SECRET}` : SECRET,
+      data_permission: args.data_permission ?? 'read_only',
+    },
+  }),
+  'settings.account_password': ({ s, args: { account, ...change }, id }) => ({
+    method: 'PATCH',
+    url: `/projects/${s.projectId}/env-accounts/${id(account)}`,
+    body: { ...change, secret: change.credential_type === 'cookie' ? `sid=${SECRET}` : SECRET },
+  }),
+  'settings.edit_account': ({ s, args: { account, ...change }, id }) => ({
+    method: 'PATCH',
+    url: `/projects/${s.projectId}/env-accounts/${id(account)}`,
+    body: change,
+  }),
   'settings.delete_account': ({ s, args, id }) => ({
     method: 'DELETE',
     url: `/projects/${s.projectId}/env-accounts/${id(args.account)}`,
@@ -550,6 +577,10 @@ const BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
       () => 'publish',
       () => ({}),
     ),
+  'settings.add_runner': ({ args }) => ({
+    url: '/runners',
+    body: { name: args.name ?? '新执行器', role: args.role ?? 'bot' },
+  }),
   'settings.rename_runner': (x) => runner(x, '', { name: x.args.name }, 'PATCH'),
   'settings.drain_runner': ({ args, id }) => ({
     url: `/runners/${id(args.runner)}/drain`,
@@ -645,6 +676,15 @@ const BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
       },
     };
   },
+  'settings.connect': ({ args }) => ({
+    url: '/connectors',
+    body: {
+      plugin_id: String(args.platform).toLowerCase().replace(' ', '-'),
+      name: args.name ?? args.platform,
+      config: { base_url: 'http://filled.test', ...(args.config as object) },
+      credential: { token: SECRET },
+    },
+  }),
   'settings.test_connector': ({ args, id }) => ({
     url: `/connectors/${id(args.connector)}/verify`,
   }),
@@ -677,6 +717,25 @@ const BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
   'settings.delete_connector': ({ args, id }) => ({
     method: 'DELETE',
     url: `/connectors/${id(args.connector)}${args.purge_secret ? '?purge_secret=true' : ''}`,
+  }),
+  'settings.model_service': async ({ args, get }) => ({
+    method: 'PUT',
+    url: '/ai-settings/gateway',
+    body: {
+      rev: (await get<AiSettingsView>('/ai-settings')).rev,
+      gateway: {
+        api: 'openai-completions',
+        base_url: 'https://filled.example.com/v1',
+        model: 'model-a',
+        ...args,
+        api_key: SECRET,
+      },
+    },
+  }),
+  'settings.server_model': async ({ get }) => ({
+    method: 'PUT',
+    url: '/ai-settings/gateway',
+    body: { rev: (await get<AiSettingsView>('/ai-settings')).rev, gateway: null },
   }),
   'settings.ai_settings': async ({ args, get }) => {
     const now = await get<AiSettingsView>('/ai-settings');
@@ -762,6 +821,14 @@ const BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
 
 const MORE: Record<string, Partial<Stage>> = {
   'settings.try_ai': { unlogged: true },
+  'settings.add_runner': { once: 'runner.already_added' },
+  'settings.server_model': {
+    ready: ({ press }) =>
+      press('settings.model_service', {
+        base_url: 'https://own.example.com/v1',
+        model: 'model-own',
+      }),
+  },
   'settings.test_connector': { asks: true },
   'settings.check_code': { asks: true },
   'settings.check_log': { asks: true, log_service: true },

@@ -29,7 +29,7 @@ import {
 import { createWorkspace, insertRow, updateRow } from '../src/db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan } from '../src/orchestrator/advance.ts';
 import { pgOrchestrator } from '../src/orchestrator/flow.ts';
-import { createThisComputer, revokeRunner } from '../src/service/runner-admin-service.ts';
+import { addRunner, revokeRunner } from '../src/service/runner-admin-service.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
 import { startSysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
@@ -621,7 +621,9 @@ describe('PC 客户端里的本机执行器（M3j）', () => {
   it('「使用这台电脑」只在个人空间：登记成本人的个人执行器，接个人空间的单；个人执行器不接团队空间的单', async () => {
     const team = await seedSpace(db, 'pc-team');
     const thisComputer = (s: Space) =>
-      createThisComputer(db, s.userId, s.workspaceId, { name: '我的 MacBook', role: 'bot' });
+      asUser(s, (tx, ctx) =>
+        addRunner(tx, ctx, s.userId, { name: '我的 MacBook', role: 'bot', this_computer: true }),
+      );
     await expect(thisComputer(team)).rejects.toMatchObject({
       status: 409,
       code: 'runner.personal_space_only',

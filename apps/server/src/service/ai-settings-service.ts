@@ -248,89 +248,107 @@ export async function updateAiSettings(
   );
 }
 
+type Gateway = NonNullable<SetAiGatewayRequest['gateway']>;
+// at another address or in another protocol every model is tested again before it sees screenshots
+const untested = { visionModels: null };
+
+/** What the settings held is destroyed, and what the last try said goes with the model it was about. */
+async function forgetGateway(
+  tx: Tx,
+  ctx: ActorCtx,
+  { s, secret }: Awaited<ReturnType<typeof rowToChange>>,
+  replaced: boolean,
+) {
+  await tx.update(aiSettings).set({ lastTry: null }).where(eq(aiSettings.id, s.id));
+  if (secret && replaced)
+    await updateRow(
+      tx,
+      ctx,
+      secretItems,
+      secret.id,
+      { ciphertext: null, wrappedDek: null, rotationState: 'revoked_purged' } as never,
+      { revertMode: 'non_revertible' },
+    );
+}
+
+/** Back to the model this server was set up with. */
+export async function useServerModel(
+  tx: Tx,
+  ctx: ActorCtx,
+  info: ModelProxyInfo | null,
+  rev?: number,
+) {
+  if (!info?.model) throw new ApiFailure(409, 'ai.no_server_model');
+  const now = await rowToChange(tx, ctx);
+  await updateRow(
+    tx,
+    ctx,
+    aiSettings,
+    now.s.id,
+    { api: null, baseUrl: null, model: null, secretId: null, ...(now.secret && untested) },
+    { expectedRev: rev },
+  );
+  await forgetGateway(tx, ctx, now, true);
+}
+
 /**
  * The workspace's own model. Address, protocol and API key are sealed together to the proxy's key, so
  * the key cannot be pointed at another address by someone who does not know it: changing either needs
  * the key again; the model's name alone does not.
  */
 export async function setAiGateway(
-  db: Db,
-  proxy: ModelProxy | undefined,
-  userId: string,
-  ws: string,
-  req: SetAiGatewayRequest,
-): Promise<AiSettingsView> {
-  const info = await infoOf(proxy);
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    const { s, secret } = await rowToChange(tx, ctx);
-    const g = req.gateway;
-    // at another address or in another protocol every model is tested again before it sees screenshots
-    const untested = { visionModels: null };
-    const drop = () =>
-      updateRow(
-        tx,
-        ctx,
-        secretItems,
-        secret!.id,
-        { ciphertext: null, wrappedDek: null, rotationState: 'revoked_purged' } as never,
-        { revertMode: 'non_revertible' },
-      );
-    if (!g) {
-      if (!info?.model) throw new ApiFailure(409, 'ai.no_server_model');
-      await updateRow(
-        tx,
-        ctx,
-        aiSettings,
-        s.id,
-        { api: null, baseUrl: null, model: null, secretId: null, ...(secret && untested) },
-        { expectedRev: req.rev },
-      );
-      await tx.update(aiSettings).set({ lastTry: null }).where(eq(aiSettings.id, s.id));
-      if (secret) await drop();
-      return view(tx, userId, info);
-    }
-    const baseUrl = g.base_url.trim().replace(/\/+$/, '');
-    const model = g.model.trim();
-    if (!model) throw new ApiFailure(400, 'ai.model_required');
-    const key = g.api_key?.trim();
-    if (!key) {
-      if (!secret?.ciphertext || s.baseUrl !== baseUrl || s.api !== g.api)
-        throw new ApiFailure(400, 'ai.key_required');
-      await updateRow(tx, ctx, aiSettings, s.id, { model }, { expectedRev: req.rev });
-    } else {
-      if (!info) throw new ApiFailure(503, 'ai.proxy_offline');
-      const secretId = crypto.randomUUID();
-      const envelope = sealToRunner(info.key.public_key, info.key.fingerprint, secretId, {
-        api: g.api,
-        base_url: baseUrl,
-        api_key: key,
-      });
-      await insertRow(tx, ctx, secretItems, {
-        id: secretId,
-        credentialClass: 'llm_gateway',
-        ciphertext: JSON.stringify(envelope),
-        hint: key.length >= 8 ? key.slice(-4) : '',
-      });
-      await updateRow(
-        tx,
-        ctx,
-        aiSettings,
-        s.id,
-        {
-          api: g.api,
-          baseUrl,
-          model,
-          secretId,
-          ...((s.api !== g.api || s.baseUrl !== baseUrl) && untested),
-        },
-        { expectedRev: req.rev },
-      );
-      if (secret) await drop();
-    }
-    await tx.update(aiSettings).set({ lastTry: null }).where(eq(aiSettings.id, s.id));
-    return view(tx, userId, info);
+  tx: Tx,
+  ctx: ActorCtx,
+  info: ModelProxyInfo | null,
+  g: Gateway,
+  rev?: number,
+): Promise<void> {
+  const now = await rowToChange(tx, ctx);
+  const { s, secret } = now;
+  const baseUrl = g.base_url.trim().replace(/\/+$/, '');
+  const model = g.model.trim();
+  if (!model) throw new ApiFailure(400, 'ai.model_required');
+  const key = g.api_key?.trim();
+  if (!key) {
+    if (!secret?.ciphertext || s.baseUrl !== baseUrl || s.api !== g.api)
+      throw new ApiFailure(400, 'ai.key_required');
+    await updateRow(tx, ctx, aiSettings, s.id, { model }, { expectedRev: rev });
+    return forgetGateway(tx, ctx, now, false);
+  }
+  if (!info) throw new ApiFailure(503, 'ai.proxy_offline');
+  const secretId = crypto.randomUUID();
+  const envelope = sealToRunner(info.key.public_key, info.key.fingerprint, secretId, {
+    api: g.api,
+    base_url: baseUrl,
+    api_key: key,
   });
+  await insertRow(tx, ctx, secretItems, {
+    id: secretId,
+    credentialClass: 'llm_gateway',
+    ciphertext: JSON.stringify(envelope),
+    hint: key.length >= 8 ? key.slice(-4) : '',
+  });
+  await updateRow(
+    tx,
+    ctx,
+    aiSettings,
+    s.id,
+    {
+      api: g.api,
+      baseUrl,
+      model,
+      secretId,
+      ...((s.api !== g.api || s.baseUrl !== baseUrl) && untested),
+    },
+    { expectedRev: rev },
+  );
+  await forgetGateway(tx, ctx, now, true);
+}
+
+/** Which model service is in use; null: the server's own. */
+export async function gatewayNow(tx: Tx) {
+  const r = await rowOf(tx);
+  return own(r) ? { api: r!.s.api!, base_url: r!.s.baseUrl!, model: r!.s.model! } : null;
 }
 
 type Who = { userId: string; ws: string };

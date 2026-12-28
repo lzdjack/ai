@@ -5,7 +5,6 @@
 import {
   grants,
   type CreateRunnerRequest,
-  type CreateThisComputerRequest,
   type RevokeRunnerResult,
   type RunnerEnrollment,
   type RunnerHost,
@@ -22,7 +21,7 @@ import { inPersonalSpace, listRunnerRows, listRunnerSteps } from '../repo/runner
 import { changed as encryptionChanged } from './encryption-service.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
-import { issueEnrollToken } from './runner-service.ts';
+import { issueEnrollToken, newEnrollToken } from './runner-service.ts';
 import { ticketNo } from './ticket-service.ts';
 
 const MANAGE = 'core:workspace:manage';
@@ -74,47 +73,30 @@ export function listRunners(db: Db, userId: string, ws: string): Promise<RunnerL
   });
 }
 
-/** A new executor waiting to enroll; the token is in this answer only. */
-export function createRunner(
-  db: Db,
-  userId: string,
-  ws: string,
-  req: CreateRunnerRequest,
-): Promise<RunnerEnrollment> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    const name = runnerName(req.name);
-    // 团队修单执行器登记时默认带上 computer 角色（06 §16.8 AC8c）；机器无可用 Docker 运行时不会派给它
-    const roles = req.role === 'bot' && req.computer !== false ? ['bot', 'computer'] : [req.role];
-    const { runnerId, token } = await issueEnrollToken(tx, ctx, { name, roles });
-    const runner = await one(tx, runnerId);
-    return { runner, token, expires_at: runner.enroll_expires_at! };
-  });
-}
-
 /**
- * 「使用这台电脑」(M3j): an executor of the caller's own, built into the desktop client, waiting to
- * enroll. Only in a personal space: there all work is the owner's; a team space's work stays with
- * the team's executors (local folders in a team space come with M3k).
+ * A new executor waiting to enroll; the token is in this answer only. 「使用这台电脑」(M3j) is one of the
+ * caller's own, built into the desktop client: only in a personal space, there all work is the owner's; a
+ * team space's work stays with the team's executors (local folders in a team space come with M3k).
  */
-export function createThisComputer(
-  db: Db,
+export async function addRunner(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
-  req: CreateThisComputerRequest,
+  req: CreateRunnerRequest & { this_computer?: boolean },
+  token = newEnrollToken(),
 ): Promise<RunnerEnrollment> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    if (!(await inPersonalSpace(tx))) throw new ApiFailure(409, 'runner.personal_space_only');
-    const name = runnerName(req.name);
-    const { runnerId, token } = await issueEnrollToken(tx, ctx, {
-      name,
-      roles: [req.role],
-      personalOf: userId,
-    });
-    const runner = await one(tx, runnerId);
-    return { runner, token, expires_at: runner.enroll_expires_at! };
+  if (req.this_computer && !(await inPersonalSpace(tx)))
+    throw new ApiFailure(409, 'runner.personal_space_only');
+  // 团队修单执行器登记时默认带上 computer 角色（06 §16.8 AC8c）；机器无可用 Docker 运行时不会派给它
+  const opens = req.role === 'bot' && !req.this_computer && req.computer !== false;
+  const { runnerId } = await issueEnrollToken(tx, ctx, {
+    name: runnerName(req.name),
+    roles: opens ? ['bot', 'computer'] : [req.role],
+    ...(req.this_computer ? { personalOf: userId } : {}),
+    token,
   });
+  const runner = await one(tx, runnerId);
+  return { runner, token, expires_at: runner.enroll_expires_at! };
 }
 
 /** One executor as the page shows it, revoked or not. */

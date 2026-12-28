@@ -350,7 +350,7 @@ function placeOf(x: LogSourceIn, services: Services): LogSourceRow['place'] {
 // ---------- changing them ----------
 
 /** The environment somebody named, or the page's id of it. */
-async function environmentIn(tx: Tx, projectId: string, said: string) {
+export async function environmentIn(tx: Tx, projectId: string, said: string) {
   const all = await tx
     .select({ id: environments.id, name: environments.name })
     .from(environments)
