@@ -22,6 +22,7 @@ import { notifications } from './realtime/notifications.ts';
 import { initInstanceAdmin } from './service/account-service.ts';
 import { addressAllowed, configureOutbound } from './service/outbound.ts';
 import { modelProxy } from './service/model-proxy.ts';
+import { kernelConnectors } from './service/plugins.ts';
 import { localVault } from './service/vault.ts';
 import { serveVault, vaultClient } from './service/vault-socket.ts';
 import {
@@ -85,11 +86,12 @@ const toolSet = (vault: Vault) => {
   const proxy = modelProxy(llmProxySocket(c));
   const leaseSettings = aiWorkerSettings(c);
   const find = findCodeSettings(c);
-  const connectors = sources?.connectors;
+  const connectors = sources?.connectors ?? kernelConnectors();
   return aiToolSet({
     work: {
       db,
       vault,
+      connectors,
       plugins: pluginSettings(c),
       evidenceDir,
       proxy,

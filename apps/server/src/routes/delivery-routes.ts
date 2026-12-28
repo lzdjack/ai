@@ -20,9 +20,9 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
+import type { ActionHost } from '../actions/define.ts';
 import { runAction } from '../actions/run.ts';
 import { toTest } from '../actions/release/to-test.ts';
-import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import * as dl from '../service/delivery-service.ts';
@@ -41,10 +41,11 @@ const Item = Type.Object({
 });
 export function deliveryRoutes(
   app: FastifyInstance,
-  db: Db,
+  host: ActionHost,
   a: AccountSettings,
   s: SourceSettings,
 ) {
+  const { db } = host;
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -89,7 +90,7 @@ export function deliveryRoutes(
         ...(r.environment_id ? { environment: r.environment_id } : {}),
         ...(r.tester_id ? { tester: r.tester_id } : {}),
       };
-      const { result } = await runAction(db, { userId: user(req), ws }, toTest, args, {
+      const { result } = await runAction(host, { userId: user(req), ws }, toTest, args, {
         key: actionKey(req),
         clientSource: uiSource(),
       });

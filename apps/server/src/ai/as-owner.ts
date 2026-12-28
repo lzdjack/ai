@@ -9,6 +9,7 @@ import type { ModelProxy } from '../service/model-proxy.ts';
 import type { PluginSettings } from '../service/plugin-event-service.ts';
 import type { AttentionSettings } from '../service/attention-settings.ts';
 import type { FindCodeSettings } from '../service/find-code-service.ts';
+import type { ConnectorRegistry } from '../service/plugins.ts';
 import type { Vault } from '../service/vault.ts';
 import type { AiTool, AiToolCall, AiToolWho } from './tools.ts';
 
@@ -16,6 +17,8 @@ export interface WorkToolDeps {
   db: Db;
   /** the keys stay there; this process never holds the master key (06 §16.2 D9) */
   vault: Vault;
+  /** 代码平台和收单平台的连接方式；不传用内置的 */
+  connectors?: ConnectorRegistry;
   plugins: PluginSettings | undefined;
   evidenceDir: string;
   /** 问用的是哪个模型、能不能看图；没有就当看不了 */
