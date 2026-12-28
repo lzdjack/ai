@@ -217,6 +217,7 @@ const SETTINGS = [
   'project_skills',
   'workflow_templates',
   'runners',
+  'org_units',
 ];
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -226,7 +227,8 @@ export async function actionBench(o: BenchOptions = {}) {
   const db = createDb(t.appUrl, { max: 8 });
   const workerDb = createDb(`${t.appUrl}?application_name=worker`, { max: 10 });
   const su = new pg.Pool({ connectionString: t.superUrl, max: 2 });
-  const { settings } = testAccounts();
+  // 没有邮件的私有部署：管理员能给成员生成重置密码的链接
+  const { settings } = testAccounts({ smtpEnabled: false });
   const sources = testSources(demoPlatforms());
   const evidenceDir = path.join(os.tmpdir(), t.name);
   let logs: Awaited<ReturnType<typeof demoLogs>> | null = null;
@@ -659,6 +661,7 @@ export async function actionBench(o: BenchOptions = {}) {
       .replace(UUID, (id) => known.get(id.toLowerCase()) ?? '<编号>')
       .replaceAll(s.slug, '<空间>')
       .replace(/"own-[0-9a-f]+"/g, '"<插件>"')
+      .replace(/"custom_[0-9a-f]{8}"/g, '"<角色>"')
       .replace(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d[^"\\]*/g, '<时间>')
       .replace(/\b[0-9a-f]{64}\b/g, '<摘要>');
   }

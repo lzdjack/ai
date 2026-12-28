@@ -193,6 +193,17 @@ function heldRows(h: MemberHandover) {
   ];
 }
 
+/** 接替人：按编号给的那位不在了、停用了，说的是「不能接手」，不是找不到要停用的那位 */
+async function successorOf(tx: Tx, ref: string) {
+  try {
+    return await MEMBER.find(tx, ref, false);
+  } catch (e) {
+    if (e instanceof ApiFailure && e.code === 'member.not_found')
+      throw new ApiFailure(400, 'member.successor_invalid');
+    throw e;
+  }
+}
+
 export const deactivate = defineAction({
   ...same,
   id: 'members.deactivate',
@@ -216,15 +227,15 @@ export const deactivate = defineAction({
   check: (tx, userId, m, a) =>
     refusalFrom(async () => {
       await deactivatable(tx, userId, m.id);
-      if (a) await handoverTo(tx, m.id, (await MEMBER.find(tx, a.successor, false)).id);
+      if (a) await handoverTo(tx, m.id, (await successorOf(tx, a.successor)).id);
     }),
   async run(tx, ctx, userId, m, a) {
-    const to = await MEMBER.find(tx, a.successor, false);
+    const to = await successorOf(tx, a.successor);
     const handed = await deactivateMember(tx, ctx, userId, m.id, { successor_user_id: to.id });
     return { name: m.name, to: to.name, handed };
   },
   async card(tx, _userId, m, a) {
-    const to = await MEMBER.find(tx, a.successor, false);
+    const to = await successorOf(tx, a.successor);
     return {
       text: tr('ai.card.member.deactivate', { name: m.name }),
       fields: [row('successor', to.name), ...heldRows(await heldBy(tx, m.id))],

@@ -19,6 +19,7 @@ import {
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
 import type { Action, ActionHost } from '../actions/define.ts';
+import { linkIdentity, unknownPerson, unlinkIdentity } from '../actions/members/identities.ts';
 import { runAction } from '../actions/run.ts';
 import { collectNowAction, deleteTriggerAction } from '../actions/settings/connectors.ts';
 import { saveRule, ticketFields, trialCollect } from '../actions/settings/intake.ts';
@@ -157,11 +158,21 @@ export function intakeRoutes(
   );
   app.post(
     '/v1/workspaces/:ws/identities',
-    { schema: { params: Ws, body: BindIdentityRequest } },
-    async (req) => ik.bindIdentity(db, user(req), p<Static<typeof Ws>>(req).ws, req.body as never),
+    { schema: { params: Ws, headers: ActionHeaders, body: BindIdentityRequest } },
+    async (req) => {
+      const { user_id, connector_id, ...account } = req.body as Static<typeof BindIdentityRequest>;
+      const args = { member: user_id, connector: connector_id, ...account };
+      const { identity_id } = await act(req, linkIdentity, args);
+      return ik.readIdentity(db, user(req), p<ItemP>(req).ws, identity_id as string);
+    },
   );
-  app.delete('/v1/workspaces/:ws/identities/:id', { schema: { params: Item } }, async (req) =>
-    ik.unbindIdentity(db, user(req), p<ItemP>(req).ws, p<ItemP>(req).id),
+  app.delete(
+    '/v1/workspaces/:ws/identities/:id',
+    { schema: { params: Item, headers: ActionHeaders } },
+    async (req) => {
+      await act(req, unlinkIdentity, { identity: p<ItemP>(req).id });
+      return { ok: true };
+    },
   );
   app.get(
     '/v1/workspaces/:ws/identity-issues',
@@ -173,11 +184,20 @@ export function intakeRoutes(
     {
       schema: {
         params: Item,
+        headers: ActionHeaders,
         body: ResolveIdentityIssueRequest,
         response: { 200: IdentityIssueRow },
       },
     },
-    async (req) =>
-      ik.resolveIdentityIssue(db, user(req), p<ItemP>(req).ws, p<ItemP>(req).id, req.body as never),
+    async (req) => {
+      const { ws, id } = p<ItemP>(req);
+      const { action, user_id, reason } = req.body as {
+        action: string;
+        user_id?: string;
+        reason?: string;
+      };
+      await act(req, unknownPerson, { issue: id, do: action, member: user_id, reason });
+      return ik.readIdentityIssue(db, user(req), ws, id);
+    },
   );
 }

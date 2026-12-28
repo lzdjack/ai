@@ -1,7 +1,9 @@
 // 外部账号：平台上的人是空间里的谁。关联本身不带来权限，但以后他名下的单都会找到这个人，所以每次先确认。
 import { BindIdentityRequest, type ResolveIdentityIssueRequest } from '@cloudcraft/core-protocol';
+import { eq } from 'drizzle-orm';
 import { Type } from 'typebox';
 import type { Tx } from '../../db/client.ts';
+import { users } from '../../db/schema/index.ts';
 import { tr } from '../../service/i18n.ts';
 import {
   bindable,
@@ -12,7 +14,7 @@ import {
 } from '../../service/intake-service.ts';
 import { ApiFailure } from '../../service/errors.ts';
 import { defineAction, refusalFrom } from '../define.ts';
-import { CONNECTOR, row, said } from '../settings/targets.ts';
+import { CONNECTOR, ID, row, said } from '../settings/targets.ts';
 import { IDENTITY, IDENTITY_ISSUE, MEMBER, MemberRef } from './targets.ts';
 
 const closed = { additionalProperties: false };
@@ -27,12 +29,12 @@ export const linkIdentity = defineAction({
   not_for: '处理某一张单上认不出的人；连接平台；个人的代码平台账号登录。',
   examples: [
     {
-      say: '收单平台上的 zhouning01 就是周宁',
-      args: { member: '周宁', connector: '收单平台', external_id: 'zhouning01' },
+      say: '示例工单源上的 zhouning01 就是周宁',
+      args: { member: '周宁', connector: '示例工单源', external_id: 'zhouning01' },
     },
     {
-      say: '把王敏和收单平台的账号 wangmin 关联起来',
-      args: { member: '王敏', connector: '收单平台', external_id: 'wangmin' },
+      say: '把王敏和示例工单源的账号 wangmin 关联起来',
+      args: { member: '王敏', connector: '示例工单源', external_id: 'wangmin' },
     },
   ],
   input: Type.Object(
@@ -114,10 +116,17 @@ interface SettleArgs {
 async function wayOut(tx: Tx, a: SettleArgs): Promise<ResolveIdentityIssueRequest> {
   if (a.do === 'cancel') return { action: a.do, reason: a.reason };
   if (!a.member) throw new ApiFailure(400, 'identity_issue.who');
-  return { action: a.do, user_id: (await PERSON(tx, a.member)).id };
+  return { action: a.do, user_id: (await personOf(tx, a.member)).id };
 }
-/** 只管这张单的人不一定看得了成员目录，给编号也认 */
-const PERSON = (tx: Tx, ref: string) => MEMBER.find(tx, ref, false);
+/** 只管派这张单的人不一定看得了成员目录：页面给他的是编号，照样认；是不是在职成员由 service 查 */
+async function personOf(tx: Tx, ref: string): Promise<{ id: string; name: string }> {
+  if (!ID.test(ref)) return MEMBER.find(tx, ref, false);
+  const [u] = await tx
+    .select({ id: users.id, name: users.displayName })
+    .from(users)
+    .where(eq(users.id, ref));
+  return u ?? { id: ref, name: '' };
+}
 
 export const unknownPerson = defineAction({
   id: 'members.unknown_person',
@@ -162,13 +171,15 @@ export const unknownPerson = defineAction({
     refusalFrom(async () => issueSettleable(tx, userId, i, a && (await wayOut(tx, a)))),
   async run(tx, ctx, userId, i, a) {
     await resolveIdentityIssue(tx, ctx, userId, i, await wayOut(tx, a));
-    return { name: i.name, how: tr(`ai.card.identity.${a.do}`) };
+    return { name: i.name, how: tr(`ai.card.identity.way.${a.do}`) };
   },
   card: async (tx, _userId, i, a) => ({
     text: tr('ai.card.identity.issue', { name: i.name }),
     fields: [
-      row('how', tr(`ai.card.identity.${a.do}`)),
-      ...(a.member && a.do !== 'cancel' ? [row('person', (await PERSON(tx, a.member)).name)] : []),
+      row('how', tr(`ai.card.identity.way.${a.do}`)),
+      ...(a.member && a.do !== 'cancel'
+        ? [row('person', (await personOf(tx, a.member)).name)]
+        : []),
       ...(a.reason ? [row('reason', a.reason)] : []),
     ],
   }),

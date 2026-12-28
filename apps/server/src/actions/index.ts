@@ -11,6 +11,17 @@ import { sendBack } from './item/send-back.ts';
 import { giveBack, handIn, takeOver } from './item/takeover.ts';
 import { adopt, change, moveProject, retriage } from './item/triage.ts';
 import { undoItem } from './item/undo.ts';
+import { linkIdentity, unknownPerson, unlinkIdentity } from './members/identities.ts';
+import {
+  deactivate,
+  invite,
+  memberDepartments,
+  memberRolesAction,
+  resetPassword,
+  revokeInvite,
+} from './members/people.ts';
+import { addRole, deleteRoleAction, editRole } from './members/roles.ts';
+import { addUnit, deleteUnit, editUnit, unitProjects } from './members/units.ts';
 import { letGo, retest } from './release/decide.ts';
 import { approveMerge, rejectMerge } from './release/merge.ts';
 import { mergeMain, retryStep, toProduction } from './release/production.ts';
@@ -196,4 +207,21 @@ export const ACTIONS = checkActions([
   releaseAiAction,
   aiVision,
   tryAi,
+  // 设置 · 成员与身份
+  invite,
+  revokeInvite,
+  deactivate,
+  memberDepartments,
+  resetPassword,
+  memberRolesAction,
+  addUnit,
+  editUnit,
+  unitProjects,
+  deleteUnit,
+  addRole,
+  editRole,
+  deleteRoleAction,
+  linkIdentity,
+  unlinkIdentity,
+  unknownPerson,
 ]);

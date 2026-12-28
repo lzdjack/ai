@@ -759,14 +759,15 @@ export function orgCalls(ws: string): OrgCalls {
     setMemberRoles: (user, role_ids) =>
       call<unknown>('PUT', `${w}/members/${user}/roles`, { role_ids }),
     setMemberOrgUnits: (user, body) => call<unknown>('PUT', `${w}/members/${user}/org-units`, body),
-    invite: (body) => call<CreatedInvitation>('POST', `${w}/invitations`, body),
+    invite: (body, key) => call<CreatedInvitation>('POST', `${w}/invitations`, body, withKey(key)),
     handover: (user) => call<MemberHandover>('GET', `${w}/members/${user}/handover`),
     deactivate: (user, successor_user_id) =>
       call<unknown>('POST', `${w}/members/${user}/deactivate`, { successor_user_id }),
     // the server refuses it elsewhere too; offered only where the instance mails nothing
     resetLink:
       boot?.deploy_mode === 'self_hosted' && !boot.smtp_enabled
-        ? (user) => call<ResetLink>('POST', `${w}/members/${user}/reset-link`)
+        ? (user, key) =>
+            call<ResetLink>('POST', `${w}/members/${user}/reset-link`, undefined, withKey(key))
         : undefined,
   };
 }

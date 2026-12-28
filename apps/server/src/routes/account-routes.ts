@@ -2,6 +2,7 @@
 // §3.7, §10.1). Clients authenticate with `Authorization: Bearer <access token>`.
 import {
   AcceptInvitationRequest,
+  ActionHeaders,
   ChangePasswordRequest,
   CreateInvitationRequest,
   CreateOrgUnitRequest,
@@ -46,7 +47,18 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
-import type { Db } from '../db/client.ts';
+import type { Action, ActionHost } from '../actions/define.ts';
+import {
+  deactivate,
+  invite,
+  memberDepartments,
+  memberRolesAction,
+  resetPassword,
+  revokeInvite,
+} from '../actions/members/people.ts';
+import { addRole, deleteRoleAction, editRole } from '../actions/members/roles.ts';
+import { addUnit, deleteUnit, editUnit, unitProjects } from '../actions/members/units.ts';
+import { runAction } from '../actions/run.ts';
 import { RECENT_MAX_MS, startHub, type From, type Hub } from '../realtime/hub.ts';
 import type { Notifications } from '../realtime/notifications.ts';
 import * as accounts from '../service/account-service.ts';
@@ -61,6 +73,7 @@ import * as iam from '../service/iam-service.ts';
 import * as members from '../service/member-service.ts';
 import * as org from '../service/org-service.ts';
 import * as rbac from '../service/role-service.ts';
+import { pressed } from './action-routes.ts';
 import { adminAuth } from './admin-routes.ts';
 import { personOrKey } from './key-auth.ts';
 
@@ -89,16 +102,26 @@ const from = (q: Static<typeof WsQuery>): From =>
 
 export function accountRoutes(
   app: FastifyInstance,
-  db: Db,
+  host: ActionHost,
   s: AccountSettings,
   notes: Notifications,
 ) {
+  const { db } = host;
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(s, m[1]!) : null;
     if (!id) throw new ApiFailure(401, 'auth.unauthenticated');
     return id;
   };
+  /** 人点了按钮：走操作清单里的那一个 */
+  const act = (req: FastifyRequest, action: Action, args: object) =>
+    runAction(
+      host,
+      { userId: user(req), ws: (req.params as Static<typeof WsParams>).ws },
+      action,
+      { ...args },
+      pressed(req),
+    );
 
   // every route but signing in: a token from before the user's sessions ended is refused
   let hub: Hub | null = null;
@@ -298,16 +321,13 @@ export function accountRoutes(
 
   app.put(
     '/v1/workspaces/:ws/members/:user/org-units',
-    { schema: { params: MemberParams, body: SetMemberOrgUnitsRequest } },
+    { schema: { params: MemberParams, headers: ActionHeaders, body: SetMemberOrgUnitsRequest } },
     async (req, reply) => {
       const p = req.params as Static<typeof MemberParams>;
-      await org.setMemberOrgUnits(
-        db,
-        user(req),
-        p.ws,
-        p.user,
-        req.body as Static<typeof SetMemberOrgUnitsRequest>,
-      );
+      await act(req, memberDepartments, {
+        member: p.user,
+        ...(req.body as SetMemberOrgUnitsRequest),
+      });
       return reply.code(204).send();
     },
   );
@@ -324,10 +344,17 @@ export function accountRoutes(
 
   app.post(
     '/v1/workspaces/:ws/members/:user/reset-link',
-    { schema: { params: MemberParams } },
+    { schema: { params: MemberParams, headers: ActionHeaders } },
     async (req, reply) => {
       const p = req.params as Static<typeof MemberParams>;
-      return reply.code(201).send(await members.memberResetLink(db, s, user(req), p.ws, p.user));
+      if (!accounts.resetLinksAllowed(s)) throw new ApiFailure(403, 'auth.reset_link_forbidden');
+      const done = await act(req, resetPassword, { member: p.user });
+      // 链接只给一次；重送的同一次点击拿不到第二份
+      if (done.again) throw new ApiFailure(409, 'member.reset_link_shown');
+      return reply.code(201).send({
+        url: accounts.resetUrl(s, done.prepared as string),
+        expires_at: done.result.expires_at,
+      });
     },
   );
 
@@ -336,34 +363,25 @@ export function accountRoutes(
     {
       schema: {
         params: MemberParams,
+        headers: ActionHeaders,
         body: DeactivateMemberRequest,
         response: { 200: MemberHandover },
       },
     },
     async (req) => {
       const p = req.params as Static<typeof MemberParams>;
-      return members.deactivateMember(
-        db,
-        user(req),
-        p.ws,
-        p.user,
-        req.body as Static<typeof DeactivateMemberRequest>,
-      );
+      const { successor_user_id } = req.body as Static<typeof DeactivateMemberRequest>;
+      return (await act(req, deactivate, { member: p.user, successor: successor_user_id })).result
+        .handed;
     },
   );
 
   app.put(
     '/v1/workspaces/:ws/members/:user/roles',
-    { schema: { params: MemberParams, body: SetMemberRolesRequest } },
+    { schema: { params: MemberParams, headers: ActionHeaders, body: SetMemberRolesRequest } },
     async (req, reply) => {
       const p = req.params as Static<typeof MemberParams>;
-      await rbac.setMemberRoles(
-        db,
-        user(req),
-        p.ws,
-        p.user,
-        req.body as Static<typeof SetMemberRolesRequest>,
-      );
+      await act(req, memberRolesAction, { member: p.user, ...(req.body as SetMemberRolesRequest) });
       return reply.code(204).send();
     },
   );
@@ -380,39 +398,32 @@ export function accountRoutes(
   );
   app.post(
     '/v1/workspaces/:ws/roles',
-    { schema: { params: WsParams, body: CreateRoleRequest } },
-    async (req, reply) =>
-      reply
-        .code(201)
-        .send(
-          await rbac.createRole(
-            db,
-            user(req),
-            (req.params as Static<typeof WsParams>).ws,
-            req.body as Static<typeof CreateRoleRequest>,
-          ),
-        ),
+    { schema: { params: WsParams, headers: ActionHeaders, body: CreateRoleRequest } },
+    async (req, reply) => {
+      const { ws } = req.params as Static<typeof WsParams>;
+      const { name, from_role_id } = req.body as Static<typeof CreateRoleRequest>;
+      const { result } = await act(req, addRole, { name, from: from_role_id });
+      return reply.code(201).send(await rbac.readRole(db, user(req), ws, result.role_id as string));
+    },
   );
   app.patch(
     '/v1/workspaces/:ws/roles/:id',
-    { schema: { params: ItemParams, body: UpdateRoleRequest } },
+    { schema: { params: ItemParams, headers: ActionHeaders, body: UpdateRoleRequest } },
     async (req) => {
       const p = req.params as Static<typeof ItemParams>;
-      return rbac.updateRole(
-        db,
-        user(req),
-        p.ws,
-        p.id,
-        req.body as Static<typeof UpdateRoleRequest>,
-      );
+      await act(req, editRole, { role: p.id, ...(req.body as Static<typeof UpdateRoleRequest>) });
+      return rbac.readRole(db, user(req), p.ws, p.id);
     },
   );
   app.delete(
     '/v1/workspaces/:ws/roles/:id',
-    { schema: { params: ItemParams, querystring: RevQuery } },
+    { schema: { params: ItemParams, headers: ActionHeaders, querystring: RevQuery } },
     async (req, reply) => {
       const p = req.params as Static<typeof ItemParams>;
-      await rbac.deleteRole(db, user(req), p.ws, p.id, (req.query as Static<typeof RevQuery>).rev);
+      await act(req, deleteRoleAction, {
+        role: p.id,
+        rev: (req.query as Static<typeof RevQuery>).rev,
+      });
       return reply.code(204).send();
     },
   );
@@ -429,45 +440,35 @@ export function accountRoutes(
   );
   app.post(
     '/v1/workspaces/:ws/org-units',
-    { schema: { params: WsParams, body: CreateOrgUnitRequest } },
-    async (req, reply) =>
-      reply
+    { schema: { params: WsParams, headers: ActionHeaders, body: CreateOrgUnitRequest } },
+    async (req, reply) => {
+      const { ws } = req.params as Static<typeof WsParams>;
+      const { result } = await act(req, addUnit, req.body as Static<typeof CreateOrgUnitRequest>);
+      return reply
         .code(201)
-        .send(
-          await org.createOrgUnit(
-            db,
-            user(req),
-            (req.params as Static<typeof WsParams>).ws,
-            req.body as Static<typeof CreateOrgUnitRequest>,
-          ),
-        ),
+        .send(await org.readOrgUnit(db, user(req), ws, result.unit_id as string));
+    },
   );
   app.patch(
     '/v1/workspaces/:ws/org-units/:id',
-    { schema: { params: ItemParams, body: UpdateOrgUnitRequest } },
+    { schema: { params: ItemParams, headers: ActionHeaders, body: UpdateOrgUnitRequest } },
     async (req) => {
       const p = req.params as Static<typeof ItemParams>;
-      return org.updateOrgUnit(
-        db,
-        user(req),
-        p.ws,
-        p.id,
-        req.body as Static<typeof UpdateOrgUnitRequest>,
-      );
+      const body = req.body as Static<typeof UpdateOrgUnitRequest>;
+      // 带着能看哪些项目的，就是改权限；没带的，做完能撤回
+      await act(req, body.default_package ? unitProjects : editUnit, { department: p.id, ...body });
+      return org.readOrgUnit(db, user(req), p.ws, p.id);
     },
   );
   app.delete(
     '/v1/workspaces/:ws/org-units/:id',
-    { schema: { params: ItemParams, querystring: RevQuery } },
+    { schema: { params: ItemParams, headers: ActionHeaders, querystring: RevQuery } },
     async (req, reply) => {
       const p = req.params as Static<typeof ItemParams>;
-      await org.deleteOrgUnit(
-        db,
-        user(req),
-        p.ws,
-        p.id,
-        (req.query as Static<typeof RevQuery>).rev,
-      );
+      await act(req, deleteUnit, {
+        department: p.id,
+        rev: (req.query as Static<typeof RevQuery>).rev,
+      });
       return reply.code(204).send();
     },
   );
@@ -477,22 +478,23 @@ export function accountRoutes(
     {
       schema: {
         params: WsParams,
+        headers: ActionHeaders,
         body: CreateInvitationRequest,
         response: { 201: CreatedInvitation },
       },
     },
-    async (req, reply) =>
-      reply
-        .code(201)
-        .send(
-          await iam.createInvitation(
-            db,
-            s,
-            user(req),
-            (req.params as Static<typeof WsParams>).ws,
-            req.body as Static<typeof CreateInvitationRequest>,
-          ),
-        ),
+    async (req, reply) => {
+      const done = await act(req, invite, req.body as Static<typeof CreateInvitationRequest>);
+      // 链接和口令只给一次；重送的同一次点击拿不到第二份
+      if (done.again) throw new ApiFailure(409, 'invitation.already_shown');
+      const secrets = done.prepared as iam.InvitationSecrets;
+      return reply.code(201).send({
+        id: done.result.invitation_id as string,
+        ...secrets,
+        link: `${s.publicUrl.replace(/\/$/, '')}/join/${secrets.token}`,
+        expires_at: done.result.expires_at as string,
+      });
+    },
   );
   app.get(
     '/v1/workspaces/:ws/invitations',
@@ -505,16 +507,13 @@ export function accountRoutes(
   );
   app.delete(
     '/v1/workspaces/:ws/invitations/:id',
-    { schema: { params: ItemParams, querystring: RevQuery } },
+    { schema: { params: ItemParams, headers: ActionHeaders, querystring: RevQuery } },
     async (req, reply) => {
       const p = req.params as Static<typeof ItemParams>;
-      await iam.revokeInvitation(
-        db,
-        user(req),
-        p.ws,
-        p.id,
-        (req.query as Static<typeof RevQuery>).rev,
-      );
+      await act(req, revokeInvite, {
+        invitation: p.id,
+        rev: (req.query as Static<typeof RevQuery>).rev,
+      });
       return reply.code(204).send();
     },
   );

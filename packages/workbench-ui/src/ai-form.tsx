@@ -4,13 +4,18 @@ import type {
   AiSettingsView,
   EnvAccountRow,
   EnvironmentRow,
+  Member,
+  OrgUnitRow,
   PluginInfo,
+  RoleRow,
   RunnerConnectInfo,
   RunnerSummary,
 } from '@cloudcraft/core-protocol';
 import { LockIcon, useT } from '@cloudcraft/ui-kit';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { InviteDialog, ResetLinkDialog } from './org-dialogs.tsx';
+import type { OrgCalls } from './org-parts.tsx';
 import { ConnectorDrawer } from './onboarding-drawers.tsx';
 import { AccountDrawer, type AccountStart } from './onboarding-env.tsx';
 import { errText, type OnboardingCalls } from './onboarding-parts.tsx';
@@ -21,6 +26,7 @@ import type { PlatformCalls } from './settings-parts.tsx';
 export interface FormWorld {
   calls: OnboardingCalls;
   platform: PlatformCalls;
+  org: OrgCalls;
   /** 浏览器打开云匠用的地址 */
   browserUrl: string;
 }
@@ -42,6 +48,8 @@ const FORMS: Record<string, (p: Opened) => ReactNode> = {
   'settings.connect': (p) => <PlatformForm {...p} />,
   'settings.add_runner': (p) => <RunnerForm {...p} />,
   'settings.model_service': (p) => <ModelForm {...p} />,
+  'members.invite': (p) => <InviteForm {...p} />,
+  'members.reset_link': (p) => <ResetForm {...p} />,
 };
 
 /** 打开前要读的；读不到就说原因，在读的时候先盖一层 */
@@ -165,6 +173,48 @@ function ModelForm({ w, card, onClose, onDone }: Opened) {
       ai={data}
       platform={w.platform}
       start={{ ...(card.values as object), key: card.id }}
+      onClose={onClose}
+      onDone={onDone}
+    />
+  );
+}
+
+function InviteForm({ w, card, onClose, onDone }: Opened) {
+  const { data, error } = useRead<{ roles: RoleRow[]; units: OrgUnitRow[]; members: Member[] }>(
+    async () => {
+      const [roles, units, members] = await Promise.all([
+        w.org.roles(),
+        w.org.orgUnits(),
+        w.org.members(),
+      ]);
+      return { roles, units, members };
+    },
+  );
+  const v = card.values as { email?: string; role_key?: string; org_unit_id?: string };
+  if (!data) return <Opening error={error} onClose={onClose} />;
+  return (
+    <InviteDialog
+      calls={w.org}
+      {...data}
+      unitId={v.org_unit_id ?? null}
+      start={{ key: card.id, email: v.email, role_key: v.role_key }}
+      onClose={onClose}
+      onDone={onDone}
+    />
+  );
+}
+
+/** 打开就生成；这里不能由管理员重置的，说清楚怎么办 */
+function ResetForm({ w, card, onClose, onDone }: Opened) {
+  const t = useT();
+  const v = card.values as { user_id: string; name: string; email: string };
+  const { resetLink } = w.org;
+  const make = useCallback((id: string) => resetLink!(id, card.id), [resetLink, card.id]);
+  if (!resetLink) return <Opening error={t('error.auth.reset_link_forbidden')} onClose={onClose} />;
+  return (
+    <ResetLinkDialog
+      member={{ user_id: v.user_id, display_name: v.name, email: v.email }}
+      make={make}
       onClose={onClose}
       onDone={onDone}
     />

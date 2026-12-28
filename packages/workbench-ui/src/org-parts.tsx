@@ -31,11 +31,12 @@ export interface OrgCalls {
   updateOrgUnit(id: string, body: UpdateOrgUnitRequest): Promise<OrgUnitRow>;
   setMemberRoles(userId: string, roleIds: string[]): Promise<unknown>;
   setMemberOrgUnits(userId: string, body: SetMemberOrgUnitsRequest): Promise<unknown>;
-  invite(body: CreateInvitationRequest): Promise<CreatedInvitation>;
+  /** `key`: the same card opened twice makes one invitation */
+  invite(body: CreateInvitationRequest, key?: string): Promise<CreatedInvitation>;
   handover(userId: string): Promise<MemberHandover>;
   deactivate(userId: string, successorId: string): Promise<unknown>;
   /** a one-time reset link for a member; only where the instance mails nothing (self-hosted) */
-  resetLink?: ((userId: string) => Promise<ResetLink>) | undefined;
+  resetLink?: ((userId: string, key?: string) => Promise<ResetLink>) | undefined;
 }
 
 /** A built-in role is named from its key, a custom one by its own name. */
