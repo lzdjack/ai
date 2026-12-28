@@ -16,6 +16,36 @@
     }
   ],
   "paths": {
+    "/v1/access-key": {
+      "get": {
+        "operationId": "getAccessKey",
+        "tags": [
+          "access-key"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessKeySelf"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/auth/admin-handoff/decline": {
       "post": {
         "operationId": "postAuthAdminHandoffDecline",
@@ -1152,6 +1182,139 @@
                 }
               }
             }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/access-keys": {
+      "get": {
+        "operationId": "getWorkspacesAccessKeys",
+        "tags": [
+          "access-keys"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessKeyList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postWorkspacesAccessKeys",
+        "tags": [
+          "access-keys"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAccessKeyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedAccessKey"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/access-keys/{id}": {
+      "delete": {
+        "operationId": "deleteWorkspacesAccessKeysById",
+        "tags": [
+          "access-keys"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content"
           },
           "default": {
             "description": "ApiError",
@@ -17720,6 +17883,167 @@
           }
         }
       },
+      "AccessKey": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "use",
+          "tail",
+          "allowed",
+          "no_ask",
+          "use_memory",
+          "can_confirm",
+          "state",
+          "expires_at",
+          "last_used_at",
+          "created_at",
+          "per_minute",
+          "per_day"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "use": {
+            "enum": [
+              "me",
+              "my_ai",
+              "others"
+            ],
+            "type": "string"
+          },
+          "tail": {
+            "type": "string"
+          },
+          "allowed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "nullable": true
+          },
+          "no_ask": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "use_memory": {
+            "type": "boolean"
+          },
+          "can_confirm": {
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "active",
+              "expired",
+              "idle"
+            ],
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "per_minute": {
+            "type": "integer"
+          },
+          "per_day": {
+            "type": "integer"
+          }
+        }
+      },
+      "AccessKeyChoice": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "confirms",
+          "reads"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "confirms": {
+            "type": "boolean"
+          },
+          "reads": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AccessKeyList": {
+        "type": "object",
+        "required": [
+          "items",
+          "choices",
+          "idle_days"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessKey"
+            }
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessKeyChoice"
+            }
+          },
+          "idle_days": {
+            "type": "integer"
+          }
+        }
+      },
+      "AccessKeySelf": {
+        "type": "object",
+        "required": [
+          "workspace_id",
+          "name",
+          "use",
+          "can_confirm",
+          "expires_at"
+        ],
+        "properties": {
+          "workspace_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "use": {
+            "enum": [
+              "me",
+              "my_ai",
+              "others"
+            ],
+            "type": "string"
+          },
+          "can_confirm": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "type": "string"
+          }
+        }
+      },
       "ActionGate": {
         "type": "object",
         "required": [
@@ -18809,6 +19133,84 @@
           },
           "has_more": {
             "type": "boolean"
+          }
+        }
+      },
+      "AiDone": {
+        "type": "object",
+        "required": [
+          "turn_id",
+          "client_msg_ids",
+          "reason",
+          "actions",
+          "cards"
+        ],
+        "properties": {
+          "turn_id": {
+            "type": "integer"
+          },
+          "client_msg_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reason": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiTurnEndReason"
+              }
+            ],
+            "nullable": true
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiDoneAction"
+            }
+          },
+          "cards": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiDoneCard"
+            }
+          }
+        }
+      },
+      "AiDoneAction": {
+        "type": "object",
+        "required": [
+          "what",
+          "outcome"
+        ],
+        "properties": {
+          "what": {
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "done",
+              "failed",
+              "not_run",
+              "in_doubt",
+              "later"
+            ],
+            "type": "string"
+          }
+        }
+      },
+      "AiDoneCard": {
+        "type": "object",
+        "required": [
+          "name",
+          "link"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "link": {
+            "type": "string"
           }
         }
       },
@@ -20184,7 +20586,8 @@
               "already_read",
               "not_found",
               "not_read_only",
-              "busy"
+              "busy",
+              "withdrawn"
             ],
             "type": "string",
             "nullable": true
@@ -20213,7 +20616,8 @@
               "skill",
               "setup",
               "card_action",
-              "file"
+              "file",
+              "ticket"
             ],
             "type": "string"
           },
@@ -20244,6 +20648,11 @@
           "rev": {
             "type": "integer",
             "minimum": 0
+          },
+          "ticket_no": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
           },
           "file_id": {
             "type": "string",
@@ -20988,6 +21397,12 @@
           },
           "head_seq": {
             "type": "integer"
+          },
+          "done": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiDone"
+            }
           }
         }
       },
@@ -21119,6 +21534,9 @@
               }
             },
             "nullable": true
+          },
+          "by_key": {
+            "type": "boolean"
           },
           "turn_state": {
             "$ref": "#/components/schemas/AiTurnState"
@@ -21309,6 +21727,7 @@
             "enum": [
               "pc",
               "mobile",
+              "sdk",
               "auto_review",
               "rule"
             ],
@@ -23310,6 +23729,73 @@
         ],
         "type": "string"
       },
+      "CreateAccessKeyRequest": {
+        "type": "object",
+        "required": [
+          "name",
+          "use",
+          "allowed",
+          "expires_in_days",
+          "per_minute",
+          "per_day"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "use": {
+            "enum": [
+              "me",
+              "my_ai",
+              "others"
+            ],
+            "type": "string"
+          },
+          "allowed": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            "nullable": true
+          },
+          "no_ask": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
+          },
+          "use_memory": {
+            "type": "boolean"
+          },
+          "can_confirm": {
+            "type": "boolean"
+          },
+          "expires_in_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365
+          },
+          "per_minute": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          },
+          "per_day": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5000
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateAiConstraintRequest": {
         "type": "object",
         "required": [
@@ -23363,6 +23849,13 @@
           },
           "setup": {
             "type": "boolean"
+          },
+          "show": {
+            "enum": [
+              "text",
+              "voice"
+            ],
+            "type": "string"
           }
         }
       },
@@ -23788,6 +24281,21 @@
           "slug": {
             "type": "string",
             "pattern": "^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$"
+          }
+        }
+      },
+      "CreatedAccessKey": {
+        "type": "object",
+        "required": [
+          "item",
+          "key"
+        ],
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/AccessKey"
+          },
+          "key": {
+            "type": "string"
           }
         }
       },

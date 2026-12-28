@@ -11,7 +11,7 @@ import {
   unique,
   uuid,
 } from 'drizzle-orm/pg-core';
-import { CLIENT_SOURCES, LOGIN_CLIENTS, type LoginClient } from '../events.ts';
+import { CLIENT_SOURCES, SPOKEN_VIA, type SpokenVia } from '../events.ts';
 import { enumCheck, projects, users, workspaceTable } from './tenant.ts';
 
 /**
@@ -34,11 +34,13 @@ export const actionRuns = workspaceTable(
     targetType: text().notNull(),
     targetId: uuid().notNull(),
     clientSource: text().notNull(),
-    /** AI 照人的话做的：那句话是在哪种客户端上说的 */
-    saidVia: text().$type<LoginClient>(),
-    /** 出了确认卡的：谁点的、在哪种客户端上点的 */
+    /** AI 照人的话做的：那句话是在哪里说的 */
+    saidVia: text().$type<SpokenVia>(),
+    /** 拿登录钥匙说的：哪把；抄下名字，因为别人读不到钥匙那一行 */
+    accessKey: jsonb().$type<{ id: string; name: string; tail: string }>(),
+    /** 出了确认卡的：谁点的、在哪里点的 */
     confirmedBy: uuid().references(() => users.id),
-    confirmedVia: text().$type<LoginClient>(),
+    confirmedVia: text().$type<SpokenVia>(),
     /** 哪个会话里的哪一句；原话只有会话的主人读得到 */
     sessionId: uuid(),
     entryId: bigint({ mode: 'number' }),
@@ -54,8 +56,8 @@ export const actionRuns = workspaceTable(
     unique('action_runs_key').on(t.workspaceId, t.userId, t.runKey),
     index('action_runs_target_idx').on(t.workspaceId, t.targetType, t.targetId),
     enumCheck('action_runs_client_source_check', 'client_source', CLIENT_SOURCES),
-    enumCheck('action_runs_said_via_check', 'said_via', LOGIN_CLIENTS),
-    enumCheck('action_runs_confirmed_via_check', 'confirmed_via', LOGIN_CLIENTS),
+    enumCheck('action_runs_said_via_check', 'said_via', SPOKEN_VIA),
+    enumCheck('action_runs_confirmed_via_check', 'confirmed_via', SPOKEN_VIA),
     check('action_runs_confirmed_check', sql`(confirmed_by is null) = (confirmed_via is null)`),
     check('action_runs_said_check', sql`(session_id is null) = (entry_id is null)`),
   ],

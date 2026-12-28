@@ -96,6 +96,8 @@ export interface AccountSettings extends AuthSecrets {
   domainJoin?: { requestDays: number; retryDays: number };
   /** 集团邀请空间加入 (M3q): days an invitation waits (CC_GROUP_INVITE_DAYS, default 7) */
   groupInviteDays?: number;
+  /** 登录钥匙 (AL2a): days without use after which one stops (CC_ACCESS_KEY_IDLE_DAYS, default 90) */
+  accessKeyIdleDays?: number;
   /** 单点登录 (M3p): identity providers may be plain http (CC_SSO_ALLOW_HTTP; only the local sim) */
   ssoAllowHttp?: boolean;
 }

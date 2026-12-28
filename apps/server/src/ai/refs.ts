@@ -17,6 +17,7 @@ import {
   tickets,
 } from '../db/schema/index.ts';
 import type { Plan } from '../orchestrator/advance.ts';
+import { ticketsNamed } from '../service/assistant-tools.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { ticketName } from '../service/ticket-action.ts';
 
@@ -72,6 +73,17 @@ export async function resolveRefs(
             );
           if (!f) throw missing();
           return { kind: 'file', file_id: r.file_id, title: f.name.slice(0, 200) };
+        }
+        case 'ticket': {
+          if (!r.ticket_no) throw missing();
+          const [t] = (await ticketsNamed(tx, [r.ticket_no])).found;
+          if (!t) throw missing();
+          return {
+            kind: 'ticket',
+            work_item_id: t.id,
+            ticket_no: ticketName(t),
+            title: `${ticketName(t)} ${t.title}`.slice(0, 200),
+          };
         }
         case 'card_action':
           return cardAction(tx, r, c);
@@ -174,6 +186,8 @@ function refLine(r: AiRef): string {
         file_id: r.file_id,
         note: 'You cannot open it here; hand it over with new_ticket file_ids',
       });
+    case 'ticket':
+      return at({ read_with: 'read_ticket', ticket: r.ticket_no });
     case 'card_action':
       return at({
         card_button: r.title,

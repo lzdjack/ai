@@ -4,6 +4,7 @@ export * from './tenant.ts';
 export * from './core.ts';
 export * from './runner.ts';
 export * from './iam.ts';
+export * from './access-keys.ts';
 export * from './sources.ts';
 export * from './tickets.ts';
 export * from './logs.ts';

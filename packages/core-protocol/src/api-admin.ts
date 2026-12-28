@@ -413,6 +413,7 @@ export const AUDIT_TYPES = [
   'organizations',
   'organization_invites',
   'recovery_keys',
+  'access_keys',
   'ai_agent_profiles',
   'layout.preview_as',
   'rollbacks',

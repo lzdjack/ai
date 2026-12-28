@@ -11,7 +11,9 @@ import type {
 import { bool, defineSignal, obj } from '@cloudcraft/durable-session';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Orm, Tx } from '../db/client.ts';
+import type { LoginClient, SpokenVia } from '../db/events.ts';
 import {
+  accessKeys,
   aiAllowRules,
   aiApprovals,
   aiDurableSessions,
@@ -62,8 +64,14 @@ export interface CardDraft {
   /** 能批的人 */
   eligible: string[];
   ttlMs: number;
-  /** 不用问人：自动审查放行的、放行规则放的，出卡时就是已批 */
-  decided?: 'auto_review' | 'rule';
+  /** 不用问人：自动审查放行的、放行规则放的，出卡时就是已批；先没做、后来有人点了「做」的写着是谁在哪里点的 */
+  decided?: { via: 'auto_review' | 'rule' } | Released;
+}
+
+/** 谁在哪里点的「做」 */
+export interface Released {
+  via: LoginClient;
+  by: string;
 }
 
 export type Gate =
@@ -163,7 +171,12 @@ export async function insertCard(tx: Orm, lease: AiSessionLease, c: CardDraft): 
     reviewFailed: c.reviewFailed,
     expiresAt: sql`clock_timestamp() + ${c.ttlMs} * interval '1 ms'`,
     ...(c.decided
-      ? { status: 'approved', decidedVia: c.decided, decidedAt: sql`clock_timestamp()` }
+      ? {
+          status: 'approved',
+          decidedVia: c.decided.via,
+          decidedBy: 'by' in c.decided ? c.decided.by : null,
+          decidedAt: sql`clock_timestamp()`,
+        }
       : {}),
   });
   if (!c.decided)
@@ -198,7 +211,7 @@ export async function decideAiApproval(
     approvalId: string;
     decision: 'approved' | 'denied';
     userId: string;
-    via: 'pc' | 'mobile';
+    via: SpokenVia;
     /** 以后都允许：卡上能点时生成一条只放一模一样动作的规则 */
     remember?: boolean;
     /** 客户端已在本机验证过本人 */
@@ -218,7 +231,7 @@ export async function decideAiApproval(
   // 不批（取消）只看是不是合格的人：验证本人、手机能不能批只管批准（手机上只能看的卡也能取消）
   const allowed = sql`${aiApprovals.eligible} -> 'user_ids' ? ${d.userId}::text
     and (${d.decision === 'denied'} or ((not ${aiApprovals.strongAuth} or ${!!d.strongAuth})
-    and (${d.via === 'pc'} or ${aiApprovals.mobileAllowed})))`;
+    and (${d.via !== 'mobile'} or ${aiApprovals.mobileAllowed})))`;
   const [decided] = await tx
     .update(aiApprovals)
     .set({
@@ -307,9 +320,21 @@ export const conversationsOf = (tx: Orm, durableSessionId: string) =>
       workItemId: aiSessions.workItemId,
       aboutKind: aiSessions.aboutKind,
       aboutId: aiSessions.aboutId,
+      show: aiSessions.show,
+      key: {
+        id: accessKeys.id,
+        name: accessKeys.name,
+        tail: accessKeys.tail,
+        use: accessKeys.use,
+        allowed: accessKeys.allowed,
+        noAsk: accessKeys.noAsk,
+        useMemory: accessKeys.useMemory,
+      },
       comparing: sql<boolean>`${aiSessions.aboutKind} is not distinct from 'request' and exists (
         select 1 from ticket_requests r
          where r.id = ${aiSessions.aboutId} and r.place->>'project_id' is not null)`,
     })
     .from(aiSessions)
+    // 作废了的也带着：正在跑的那次照样按它的规则来
+    .leftJoin(accessKeys, eq(accessKeys.id, aiSessions.accessKeyId))
     .where(eq(aiSessions.durableSessionId, durableSessionId));

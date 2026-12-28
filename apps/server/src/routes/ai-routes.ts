@@ -86,7 +86,8 @@ import { answerOffer, listOffers } from '../service/offer-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
-import { loginClient } from '../service/request-source.ts';
+import { spokenVia } from '../service/request-source.ts';
+import { personOrKey } from './key-auth.ts';
 
 const uuid = Type.String({ format: 'uuid' });
 const Ws = Type.Object({ ws: uuid });
@@ -111,6 +112,9 @@ export function aiRoutes(
     if (!id) throw new ApiFailure(401, 'auth.unauthenticated');
     return { userId: id, workspaceId: (req.params as { ws: string }).ws };
   };
+  /** 登录的人，或者拿着他的钥匙的程序（docs/10 §9.3）：只有下面用到它的几处认钥匙 */
+  const speaker = (req: FastifyRequest) =>
+    personOrKey(db, a, req, (req.params as Static<typeof Ws>).ws);
   const B = '/v1/workspaces/:ws/ai';
 
   app.get(
@@ -123,7 +127,7 @@ export function aiRoutes(
     { schema: { params: Ws, body: CreateAiTopicRequest, response: { 201: AiSessionSummary } } },
     async (req, reply) => {
       reply.code(201);
-      return createAiTopic(db, who(req), req.body as CreateAiTopicRequest);
+      return createAiTopic(db, await speaker(req), req.body as CreateAiTopicRequest);
     },
   );
   app.get(`${B}/offers`, { schema: { params: Ws, response: { 200: AiOfferList } } }, async (req) =>
@@ -140,7 +144,7 @@ export function aiRoutes(
     async (req) =>
       readAiSession(
         db,
-        who(req),
+        await speaker(req),
         (req.params as Static<typeof One>).id,
         req.query as Static<typeof AiSessionQuery>,
         layouts,
@@ -177,17 +181,17 @@ export function aiRoutes(
     async (req) =>
       decideAiCard(
         db,
-        who(req),
+        await speaker(req),
         (req.params as Static<typeof One>).id,
         req.body as AiApprovalDecision,
-        loginClient(),
+        spokenVia(),
         waker,
       ),
   );
   app.post(
     `${B}/commands`,
     { schema: { params: Ws, body: AiCommand, response: { 200: AiReceipt } } },
-    async (req) => aiCommand(db, who(req), req.body as AiCommand, waker, layouts),
+    async (req) => aiCommand(db, await speaker(req), req.body as AiCommand, waker, layouts),
   );
   app.get(
     `${B}/inbox/:client_msg_id`,
@@ -195,7 +199,7 @@ export function aiRoutes(
     async (req) =>
       aiReceipt(
         db,
-        who(req),
+        await speaker(req),
         (req.query as Static<typeof AiReceiptQuery>).session_id,
         (req.params as Static<typeof Receipt>).client_msg_id,
       ),

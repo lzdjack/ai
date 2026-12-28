@@ -10,6 +10,7 @@ import { Type, type Static } from 'typebox';
 import {
   AI_ABOUT_KINDS,
   AI_ACTION_TIERS,
+  AI_APPROVAL_VIA,
   AI_CALL_OUTCOMES,
   AI_CONSTRAINT_SCOPES,
   AI_FEED_KINDS,
@@ -30,6 +31,7 @@ import {
   AI_SETUP_STEPS,
   AI_TURN_END_REASONS,
 } from './ai-colleague.ts';
+import { AI_SHOWS, AiDone } from './api-access-keys.ts';
 import { ATTACHMENTS_PER_REQUEST } from './api-attachments.ts';
 import {
   AiCommandRun,
@@ -71,6 +73,8 @@ export const AiSessionSummary = Type.Object({
   work_item_id: Nullable(uuid),
   /** 关于一份 Skill 或开工向导的话题；一人一个，从原来的地方再问就回到它 */
   about: Nullable(Type.Object({ kind: Type.Enum([...AI_ABOUT_KINDS]), skill_id: Nullable(uuid) })),
+  /** 拿登录钥匙说的话在这个会话里（10 §9.3） */
+  by_key: Type.Optional(Type.Boolean()),
   turn_state: AiTurnState,
   /** 等你确认的卡几张 */
   pending_cards: Type.Integer(),
@@ -89,6 +93,8 @@ export const CreateAiTopicRequest = Type.Object({
   work_item_id: Type.Optional(uuid),
   skill_id: Type.Optional(uuid),
   setup: Type.Optional(Type.Boolean()),
+  /** 只有拿钥匙说话的程序写：它能显示什么（10 §9.4） */
+  show: Type.Optional(Type.Enum([...AI_SHOWS])),
 });
 export type CreateAiTopicRequest = Static<typeof CreateAiTopicRequest>;
 
@@ -109,6 +115,8 @@ export const AiRef = Type.Object({
   /** skill：哪份，问的时候草稿是第几版 */
   skill_id: Type.Optional(uuid),
   rev: Type.Optional(Type.Integer({ minimum: 0 })),
+  /** ticket：单号（M-8），或外面那边的编号 */
+  ticket_no: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
   /** file：POST …/request-files 传上来、还没用掉的那一份 */
   file_id: Type.Optional(uuid),
   /** setup：向导的哪一步 */
@@ -305,7 +313,7 @@ export const AiSettledCard = Type.Object({
   tier: Type.Enum(AI_ACTION_TIERS),
   status: Type.Enum(['approved', 'denied', 'expired', 'voided']),
   /** 谁、在哪答的；rule、auto_review 是没问人就放行的 */
-  decided_via: Nullable(Type.Enum(['pc', 'mobile', 'auto_review', 'rule'])),
+  decided_via: Nullable(Type.Enum([...AI_APPROVAL_VIA])),
   decided_by_name: Nullable(Type.String()),
   /** 答复、过期或作废的时间 */
   at: Type.String(),
@@ -340,6 +348,8 @@ export const AiSessionDetail = Type.Object({
   has_more: Type.Boolean(),
   /** 读到第几号为止；订阅时从这里接着收 */
   head_seq: Type.Integer(),
+  /** 用钥匙说话的会话才有：上一次答完时系统给的清单 */
+  done: Type.Optional(Type.Array(AiDone)),
 });
 export type AiSessionDetail = Static<typeof AiSessionDetail>;
 
@@ -389,7 +399,8 @@ export const AiReceipt = Type.Object({
   client_msg_id: Type.String(),
   /** accepted 已登记、等 AI 处理；处理完再查会变成 converted / rejected */
   status: AiReceiptStatus,
-  reason: Nullable(Type.Enum([...AI_REJECT_REASONS])),
+  /** withdrawn：AI 还没读到就收回了 */
+  reason: Nullable(Type.Enum([...AI_REJECT_REASONS, 'withdrawn'])),
 });
 export type AiReceipt = Static<typeof AiReceipt>;
 
@@ -685,6 +696,7 @@ export type AiWsEvent =
         last_end: AiSessionDetail['last_end'];
         queued: AiSessionDetail['queued'];
         approvals: AiSessionDetail['approvals'];
+        done?: AiSessionDetail['done'];
       };
     }
   /** 逐字增量：offset 是这段文字在本次生成里的起点（UTF-16 码元） */

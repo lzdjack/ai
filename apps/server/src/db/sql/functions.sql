@@ -120,6 +120,26 @@ begin
   perform set_config('app.visible_project_ids', app_resolve_visibility(p_user, p_workspace)::text, true);
 end $$;
 
+-- 登录钥匙（docs/10 §9.3）：按摘要找是哪把，顺手记下用过了。作废的、过期的、太久没用的、主人停用了的都当不认识；
+-- 主人还在不在这个空间由 app_enter 查。一分钟内只记一次，免得每个请求都写这一行。
+create or replace function app_use_access_key(p_hash text, p_idle_days int)
+returns table (id uuid, user_id uuid, workspace_id uuid)
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  k access_keys;
+begin
+  select a.* into k from access_keys a join users u on u.id = a.user_id
+  where a.token_hash = p_hash and a.deleted_at is null and a.expires_at > now()
+    and coalesce(a.last_used_at, a.created_at) > now() - make_interval(days => p_idle_days)
+    and u.status = 'active';
+  if k.id is null then
+    return;
+  end if;
+  update access_keys a set last_used_at = now()
+  where a.id = k.id and (a.last_used_at is null or a.last_used_at < now() - interval '1 minute');
+  return query select k.id, k.user_id, k.workspace_id;
+end $$;
+
 -- Creates a workspace with its creator as the first member and enters it.
 create or replace function app_create_workspace(p_user uuid, p_kind text, p_slug text, p_name text)
 returns uuid
@@ -1205,6 +1225,8 @@ grant execute on function app_accept_invitation(uuid, text) to cc_app;
 grant execute on function sys_assign_stream_seq(int) to cc_app;
 grant execute on function sys_assign_user_seq(int) to cc_app;
 grant execute on function sys_ensure_workspace_item(text) to cc_app;
+revoke all on function app_use_access_key(text, int) from public;
+grant execute on function app_use_access_key(text, int) to cc_app;
 grant execute on function app_enter(uuid, uuid) to cc_app;
 grant execute on function app_visible_to(uuid) to cc_app;
 grant execute on function app_create_workspace(uuid, text, text, text) to cc_app;
@@ -1428,7 +1450,7 @@ language sql stable security definer set search_path = public, pg_temp as $$
         and a.decided_via = 'auto_review'),
     (select count(*) from ai_approvals a, ws
       where a.workspace_id = ws.id and a.decided_at >= p_since and a.status = 'approved'
-        and a.decided_via in ('pc', 'mobile'))
+        and a.decided_via in ('pc', 'mobile', 'sdk'))
 $$;
 revoke all on function app_ai_guard_counts(timestamptz) from public;
 grant execute on function app_ai_guard_counts(timestamptz) to cc_app;

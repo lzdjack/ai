@@ -62,6 +62,7 @@ import * as members from '../service/member-service.ts';
 import * as org from '../service/org-service.ts';
 import * as rbac from '../service/role-service.ts';
 import { adminAuth } from './admin-routes.ts';
+import { personOrKey } from './key-auth.ts';
 
 const WsParams = Type.Object({ ws: Type.String({ format: 'uuid' }) });
 const OrgParams = Type.Object({ org: Type.String({ format: 'uuid' }) });
@@ -551,11 +552,10 @@ export function accountRoutes(
       '/v1/ws-ticket',
       { schema: { body: WsTicketRequest, response: { 200: WsTicket } } },
       async (req) => {
+        const ws = (req.body as Static<typeof WsTicketRequest>).workspace_id;
+        const who = await personOrKey(db, s, req, ws);
         try {
-          return await h.issueTicket(
-            user(req),
-            (req.body as Static<typeof WsTicketRequest>).workspace_id,
-          );
+          return await h.issueTicket(who.userId, ws, 'client', who.key);
         } catch (e) {
           if (e instanceof ApiFailure) throw e;
           throw new ApiFailure(404, 'workspace.not_found');

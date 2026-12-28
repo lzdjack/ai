@@ -897,6 +897,13 @@
       "when": 1798390922804,
       "tag": "0127_curved_malice",
       "breakpoints": true
+    },
+    {
+      "idx": 128,
+      "version": "7",
+      "when": 1798417994648,
+      "tag": "0128_majestic_energizer",
+      "breakpoints": true
     }
   ]
 }

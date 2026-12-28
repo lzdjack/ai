@@ -192,11 +192,12 @@ export async function consumeWsTicket(db: Exec, tokenHash: string, channel: Tick
     user_id: string;
     workspace_id: string;
     organization_id: string | null;
+    access_key_id: string | null;
   }>(sql`
     update ws_tickets set used_at = now()
     where token_hash = ${tokenHash} and channel = ${channel}
       and used_at is null and expires_at > now()
-    returning user_id, workspace_id, organization_id`);
+    returning user_id, workspace_id, organization_id, access_key_id`);
   return r.rows[0] ?? null;
 }
 
@@ -233,6 +234,19 @@ export async function announceSignOut(db: Exec, userId: string, at: number): Pro
   await db.execute(
     sql`select pg_notify('cc_signed_out', ${JSON.stringify({ user_id: userId, at })})`,
   );
+}
+
+/** 一把登录钥匙作废了：每个进程断开拿它连着的推送 */
+export async function announceKeyEnded(db: Exec, keyId: string): Promise<void> {
+  await db.execute(sql`select pg_notify('cc_key_ended', ${keyId})`);
+}
+
+/** 按摘要找登录钥匙，顺手记下用过了；停了的都找不到 (functions.sql) */
+export async function useAccessKey(db: Exec, hash: string, idleDays: number) {
+  const r = await db.execute<{ id: string; user_id: string; workspace_id: string }>(
+    sql`select id, user_id, workspace_id from app_use_access_key(${hash}, ${idleDays})`,
+  );
+  return r.rows[0] ?? null;
 }
 
 /**

@@ -4,6 +4,7 @@ import type { AiRoleGroup, AiRoleList, AiRoleView } from '@cloudcraft/core-proto
 import {
   COLLEAGUE_RULES,
   FIND_CODE_RULES,
+  KEY_RULES,
   LAYOUT_RULE,
   LEARNING_RULES,
   PERSONAL_RULE,
@@ -62,6 +63,7 @@ const ROLES: {
         [...COLLEAGUE_RULES, PERSONAL_RULE, TEAM_RULE],
         all.filter((t) => !t.triageOnly && !t.routineOnly),
       ),
+      group('key', Object.values(KEY_RULES)),
     ],
   },
   {

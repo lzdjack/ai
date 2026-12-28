@@ -7,7 +7,7 @@ import { inRead } from '../service/assistant-tools.ts';
 import { tr, type Locale } from '../service/i18n.ts';
 import type { LayoutContext } from '../service/layout-resolve.ts';
 import { layoutAction } from '../service/layout-service.ts';
-import { DO_ACTION } from './action-tools.ts';
+import { DO_ACTION } from './action-names.ts';
 import { cardAction } from './refs.ts';
 
 export async function pressCard(

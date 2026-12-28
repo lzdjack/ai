@@ -8,6 +8,7 @@ import type { AiWatch, AiWsEvent } from '@cloudcraft/core-protocol';
 import { and, asc, eq, gt, inArray, isNull, max, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { aiSessions, userChanges } from '../db/schema/index.ts';
+import { doneTurns } from '../ai/done.ts';
 import { asReader } from '../ai/read.ts';
 import { AI_DELTA_CHANNEL, onAiChanged } from '../ai/wake.ts';
 import { liveState } from '../service/ai-colleague-service.ts';
@@ -36,6 +37,8 @@ interface Watched {
 export interface AiConn {
   userId: string;
   workspaceId: string;
+  /** 拿哪把登录钥匙连的：只收得到这把钥匙自己的会话 */
+  key?: string;
   socket: AiSocket;
   ai?: { sessions: Map<string, Watched>; userLast: number; pumping: Promise<void> };
 }
@@ -48,6 +51,13 @@ interface Generation {
   start: number;
   text: string;
 }
+
+const mine = (c: AiConn) =>
+  and(
+    eq(aiSessions.ownerUserId, c.userId),
+    isNull(aiSessions.deletedAt),
+    c.key ? eq(aiSessions.accessKeyId, c.key) : undefined,
+  );
 
 const send = (c: AiConn, e: AiWsEvent) =>
   c.socket.send(JSON.stringify({ v: 1, ts: new Date().toISOString(), ...e }));
@@ -75,13 +85,7 @@ export async function startAiStream(db: Db, notes: Notifications, conns: () => I
         const [row] = await r.orm
           .select()
           .from(aiSessions)
-          .where(
-            and(
-              eq(aiSessions.id, sessionId),
-              eq(aiSessions.ownerUserId, c.userId),
-              isNull(aiSessions.deletedAt),
-            ),
-          );
+          .where(and(eq(aiSessions.id, sessionId), mine(c)));
         if (!row) return null;
         if (row.conversationId !== w.conversationId) return { switched: row.conversationId };
         const t = await transcript(r, {
@@ -95,7 +99,8 @@ export async function startAiStream(db: Db, notes: Notifications, conns: () => I
         });
         await fillTaught(r.orm, c.userId, t);
         await fillLookups(r.orm, c.userId, t);
-        return { t, live: await liveState(r, sessionId) };
+        const live = await liveState(r, sessionId);
+        return { t, live, ...(row.accessKeyId ? { done: await doneTurns(r, row) } : {}) };
       });
       if (!out) {
         c.ai?.sessions.delete(sessionId);
@@ -127,13 +132,14 @@ export async function startAiStream(db: Db, notes: Notifications, conns: () => I
           last_end: live.last_end,
           queued: live.queued,
           approvals: live.approvals,
+          ...('done' in out ? { done: out.done } : {}),
         },
       });
     });
 
   const pumpUser = (c: AiConn) =>
     queue(c, async () => {
-      if (!c.ai) return;
+      if (!c.ai || c.key) return;
       const rows = await asReader(db, c, (r) =>
         r.orm
           .select({ seq: userChanges.userSeq, kind: userChanges.kind, ref: userChanges.refId })
@@ -256,19 +262,13 @@ export async function startAiStream(db: Db, notes: Notifications, conns: () => I
                 conversationId: aiSessions.conversationId,
               })
               .from(aiSessions)
-              .where(
-                and(
-                  inArray(aiSessions.id, ids),
-                  eq(aiSessions.ownerUserId, c.userId),
-                  isNull(aiSessions.deletedAt),
-                ),
-              ),
+              .where(and(inArray(aiSessions.id, ids), mine(c))),
           )
         : [];
-      const mine = new Map(rows.map((x) => [x.id, x]));
+      const seen = new Map(rows.map((x) => [x.id, x]));
       c.ai.sessions.clear();
       for (const x of m.sessions) {
-        const row = mine.get(x.session_id);
+        const row = seen.get(x.session_id);
         if (!row) continue;
         const w: Watched = {
           durableSessionId: row.durableSessionId,

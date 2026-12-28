@@ -34,6 +34,9 @@ export const CLIENT_SOURCES = ['pc_ui', 'mobile_ui', 'ai', 'api', 'system_sync']
 /** 人在哪种客户端上：登录时定下，签在令牌里（docs/10 §2.5 规矩 5） */
 export const LOGIN_CLIENTS = ['pc', 'mobile'] as const;
 export type LoginClient = (typeof LOGIN_CLIENTS)[number];
+/** 人从哪里说话、点确认：两种客户端，或者拿登录钥匙的程序（docs/10 §9.3） */
+export const SPOKEN_VIA = [...LOGIN_CLIENTS, 'sdk'] as const;
+export type SpokenVia = (typeof SPOKEN_VIA)[number];
 export const REVERT_MODES = [
   'soft_undelete',
   'version_pointer',

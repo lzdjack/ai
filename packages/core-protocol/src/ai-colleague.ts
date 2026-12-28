@@ -18,8 +18,8 @@ export const AI_SESSION_STATUSES = ['active', 'archived'] as const;
 
 export const AI_TRUST = ['trusted', 'untrusted'] as const;
 
-/** 这条输入从哪来：app 是云匠自己写的，pc、mobile 是人在电脑、手机上说的（按登录身份认）；二期加 IM、邮件（§16.15） */
-export const AI_INBOX_CHANNELS = ['app', 'pc', 'mobile'] as const;
+/** 这条输入从哪来：app 是云匠自己写的，pc、mobile 是人在电脑、手机上说的，sdk 是拿登录钥匙说的（按登录身份认）；二期加 IM、邮件（§16.15） */
+export const AI_INBOX_CHANNELS = ['app', 'pc', 'mobile', 'sdk'] as const;
 export type AiInboxChannel = (typeof AI_INBOX_CHANNELS)[number];
 /**
  * regenerate：从那句话之前分叉出新版本重答；select：换到另一个版本；fork：从某一条起开一个新话题（§16.2 D7）。
@@ -78,7 +78,7 @@ export type AiOutletAnswer = (typeof AI_OUTLET_ANSWERS)[number];
 export const AI_APPROVAL_ORIGINS = ['foreground', 'background'] as const;
 export const AI_APPROVAL_STATUSES = ['pending', 'approved', 'denied', 'expired', 'voided'] as const;
 export type AiApprovalStatus = (typeof AI_APPROVAL_STATUSES)[number];
-export const AI_APPROVAL_VIA = ['pc', 'mobile', 'auto_review', 'rule'] as const;
+export const AI_APPROVAL_VIA = ['pc', 'mobile', 'sdk', 'auto_review', 'rule'] as const;
 /** ai_approvals.void_reason：用户插了话；回合停了 */
 export const AI_VOID_REASONS = ['interjected', 'stopped'] as const;
 export type AiVoidReason = (typeof AI_VOID_REASONS)[number];
@@ -200,8 +200,16 @@ export const AI_ASK_ENTRY = 'cc.ask';
  */
 export const AI_ABOUT_KINDS = ['skill', 'setup', 'request'] as const;
 export type AiAboutKind = (typeof AI_ABOUT_KINDS)[number];
-/** 引用能指什么：交付里的一处代码、一步的执行日志、一份 Skill、开工向导的一步、点了结果卡上的哪个按钮、贴的截图或录屏 */
-export const AI_REF_KINDS = ['code', 'log', 'skill', 'setup', 'card_action', 'file'] as const;
+/** 引用能指什么：交付里的一处代码、一步的执行日志、一份 Skill、开工向导的一步、点了结果卡上的哪个按钮、贴的截图或录屏、一张单 */
+export const AI_REF_KINDS = [
+  'code',
+  'log',
+  'skill',
+  'setup',
+  'card_action',
+  'file',
+  'ticket',
+] as const;
 /** 开工向导的步骤 */
 export const AI_SETUP_STEPS = ['connect', 'repos', 'envs', 'check'] as const;
 

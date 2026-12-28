@@ -24,7 +24,7 @@ import {
 import { and, desc, eq, gte, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 import type { Db, Orm } from '../db/client.ts';
 import type { ActionVia } from '../actions/run.ts';
-import type { LoginClient } from '../db/events.ts';
+import type { SpokenVia } from '../db/events.ts';
 import { aiApprovals, aiInbox, aiRecordEntries, aiRecordSubmissions } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
 import {
@@ -39,6 +39,7 @@ import {
   blockText,
   guardOf,
   LATER,
+  laterOf,
   markTaint,
   plan,
   READ_ONLY,
@@ -46,10 +47,13 @@ import {
   setAside,
   type ActionClass,
   type AiReviewer,
+  type BlockDraft,
   type GuardInput,
 } from './guard.ts';
 import { routineScope } from '../service/ai-routine-service.ts';
 import { gatewayOf } from '../service/ai-settings-service.ts';
+import { tellLater } from './card-notice.ts';
+import { KEY_BLOCK, opens, underKey, type SessionKey } from './key-rules.ts';
 import { OutletRefusedError, resumeClaim, throughOutlet } from './outlet.ts';
 import type { ToolCards } from './read.ts';
 import { ASKED_KINDS } from './refs.ts';
@@ -64,6 +68,8 @@ export interface AiToolWho {
   /** 以谁的身份办：会话主人（团队同事的会话为空），在哪个空间 */
   userId: string | null;
   workspaceId: string;
+  /** 拿登录钥匙说的话：是哪把（key-rules.ts） */
+  key?: SessionKey | null;
 }
 
 export interface AiToolCall extends AiToolWho {
@@ -91,7 +97,7 @@ export interface AiToolCall extends AiToolWho {
 /** 照哪句话做的、在哪种客户端上说的，出了确认卡的是谁点的（docs/10 §6.5）；都按会话记录查，不听模型说 */
 export interface CallSource {
   /** 定时自己跑的没有人说话 */
-  said?: { entryId: number; via: LoginClient | null };
+  said?: { entryId: number; via: SpokenVia | null };
   confirmed?: ActionVia['confirmed'];
 }
 
@@ -140,6 +146,8 @@ export interface AiTool {
   comparing?: true | 'only';
   /** 用哪台电脑；出口认领记下它，网关只给认领在那台电脑上的调用下发命令（§16.8） */
   env?(who: AiToolWho): Promise<string | null>;
+  /** 一个工具管很多件事的：这次做的是哪件；登录钥匙按件勾（key-rules.ts）。不写就是工具自己 */
+  does?(args: object): string;
   /** 确认卡上的「要做什么」，按参数生成 */
   describe(args: object, who: AiToolWho): string | Promise<string>;
   /** 确认卡上分行写的：发到、内容、第几轮……；label 已经是给人看的话 */
@@ -164,10 +172,19 @@ export interface AiTool {
 export const defineAiTool = <P extends object>(
   t: Omit<
     AiTool,
-    'parameters' | 'describe' | 'run' | 'halt' | 'refuse' | 'classify' | 'effectOf' | 'fields'
+    | 'parameters'
+    | 'describe'
+    | 'does'
+    | 'run'
+    | 'halt'
+    | 'refuse'
+    | 'classify'
+    | 'effectOf'
+    | 'fields'
   > & {
     parameters: ToolRegistration<P>['parameters'];
     describe(args: ToolArgs<P>, who: AiToolWho): string | Promise<string>;
+    does?(args: ToolArgs<P>): string;
     fields?(args: ToolArgs<P>, who: AiToolWho): AiCardField[] | Promise<AiCardField[]>;
     refuse?(args: ToolArgs<P>, who: AiToolWho): Promise<string | null>;
     classify?(args: ToolArgs<P>, who: AiToolWho): ActionClass | Promise<ActionClass>;
@@ -189,6 +206,10 @@ export interface AiToolSession {
   aboutId: string | null;
   /** 找代码的会话，但地方已经知道，只看有没有人提过 */
   comparing: boolean;
+  /** 拿哪把登录钥匙开的对话 */
+  key: SessionKey | null;
+  /** 说话的那边能显示什么 */
+  show: string | null;
 }
 
 /** 团队同事的这个会话能用它：给单子分诊的和找代码的各有各的一组 */
@@ -304,7 +325,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
             }
           : {}),
       });
-      const { id: sessionId, ownerUserId, kind } = await d.session(api.conversationId);
+      const { id: sessionId, ownerUserId, kind, key } = await d.session(api.conversationId);
       const approvalId = await api.memo<string>(CARD, context);
       const did = await api.memo<string>(DID, context);
       const { effect, taints } = t.effectOf?.(args, approvalId !== undefined) ?? t;
@@ -313,7 +334,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
       // 不在这里等：pi-durable 已经记下这次调用开始了，此时停住再换人，不可逆的会被当成结果不确定
       const leave = d.door.begin();
       try {
-        const who = { sessionId, userId: ownerUserId, workspaceId: d.lease.workspaceId };
+        const who = { sessionId, userId: ownerUserId, workspaceId: d.lease.workspaceId, key };
         const envId = (await t.env?.(who)) ?? undefined;
         const callKey = String(api.taskId);
         const live =
@@ -540,6 +561,7 @@ async function rule(
     sessionId: session.id,
     userId: session.ownerUserId,
     workspaceId: d.lease.workspaceId,
+    key: session.key,
   };
   const inTx = <T>(fn: (tx: Orm) => Promise<T>) => withAiSessionTx(d.db, d.lease, fn, d.settings);
   // 团队同事的回合只用给它的那几个工具，都只读或只交结果，不走确认卡（06 §16.18.5、§16.18.13、§16.20.1 第 33 条）
@@ -553,9 +575,13 @@ async function rule(
     const scope = await inTx((tx) => routineScope(tx, session.id));
     if (!tool.routineOnly && !scope.includes(tool.name)) return { block: OUT_OF_ROUTINE };
   } else if (tool.routineOnly) return { block: ROUTINE_ONLY };
+  const { key } = session;
+  if (key && !opens(key, tool, args)) return { block: KEY_BLOCK };
   const refused = await tool.refuse?.(args, who);
   if (refused) return { block: refused };
-  const cls = (await tool.classify?.(args, who)) ?? { tier: TIER_OF[tool.effect] };
+  const own = (await tool.classify?.(args, who)) ?? { tier: TIER_OF[tool.effect] };
+  const cls = key ? underKey(key, tool, args, own) : own;
+  if (!cls) return { block: KEY_BLOCK };
   const action = await tool.describe(args, who);
   // 一次回答里改满了就停下来问人（docs/10 §6.4）；修单的任务在自己的电脑和分支上改，有它自己的上限
   if (cls.tier !== 'read' && !tool.env && session.kind !== 'task') {
@@ -569,6 +595,7 @@ async function rule(
     }
     await keep(action);
   }
+  const fields = (await tool.fields?.(args, who)) ?? [];
   const g: GuardInput = {
     ...at,
     ownerUserId: session.ownerUserId,
@@ -577,10 +604,22 @@ async function rule(
     args,
     action,
     cls,
+    fields,
     task: session.kind === 'task',
+    outside: key?.use === 'others',
+  };
+  /** 记下被拦的；外面的人要做的、得主人点头的，告诉主人 */
+  const block = async (tx: Orm, tier: AiActionTier, b: BlockDraft) => {
+    const fresh = await recordBlock(tx, d.lease.workspaceId, g, tier, b);
+    if (fresh && g.outside && b.kind === LATER.kind)
+      await tellLater(tx, {
+        workspaceId: d.lease.workspaceId,
+        ownerUserId: session.ownerUserId!,
+        ...at,
+        key: key!.name,
+      });
   };
   const origin = BACKGROUND.includes(session.kind) ? 'background' : 'foreground';
-  const fields = (await tool.fields?.(args, who)) ?? [];
   const card = (more: Partial<CardDraft>): CardDraft => ({
     ...at,
     toolName: tool.name,
@@ -604,13 +643,13 @@ async function rule(
   const p = await inTx(async (tx) => {
     const p = await plan(tx, g);
     const gateway = p.kind === 'review' ? await gatewayOf(tx) : null;
-    if (p.kind === 'block') await recordBlock(tx, d.lease.workspaceId, g, p.tier, p.block);
-    if (p.kind === 'pass') await insertCard(tx, d.lease, card({ decided: p.via }));
+    if (p.kind === 'block') await block(tx, p.tier, p.block);
+    if (p.kind === 'pass') await insertCard(tx, d.lease, card({ decided: p.decided }));
     return { ...p, gateway };
   });
   if (p.kind === 'block') {
     if (p.block.reason === READ_ONLY.reason && g.task) d.trip(run.conversationId, 'read_only');
-    return { block: blockText(p.block) };
+    return { block: blockText(p.block, g.outside) };
   }
   // 要人看的卡带上 AI 自己说的话；直接做的不读会话记录
   if (p.kind === 'ask') {
@@ -646,14 +685,14 @@ async function rule(
   const asks = !verdict || (!verdict.allow && !!cls.asked);
   // 教一次：认不定是人说的也不出卡，由工具只算提交
   if (asks && cls.asked === 'submit') return null;
-  const block =
+  const no =
     asks && setAside(g)
-      ? LATER
+      ? laterOf(g)
       : verdict && !verdict.allow && !asks
         ? { kind: 'auto_review' as const, reason: verdict.reason }
         : null;
   await inTx(async (tx) => {
-    if (block) await recordBlock(tx, d.lease.workspaceId, g, p.tier, block);
+    if (no) await block(tx, p.tier, no);
     else
       await insertCard(
         tx,
@@ -665,10 +704,10 @@ async function rule(
               canRemember: !p.taint.length && !cls.asked,
               rationale,
             })
-          : card({ decided: 'auto_review' }),
+          : card({ decided: { via: 'auto_review' } }),
       );
   });
-  return block ? { block: blockText(block) } : null;
+  return no ? { block: blockText(no, g.outside) } : null;
 }
 
 interface Said {
@@ -825,12 +864,12 @@ async function sourceOf(
         .where(and(eq(aiApprovals.id, approvalId), isNotNull(aiApprovals.decidedBy)))
     : [];
   return {
-    ...(entry ? { said: { entryId: entry.id, via: (from?.channel as LoginClient) ?? null } } : {}),
+    ...(entry ? { said: { entryId: entry.id, via: (from?.channel as SpokenVia) ?? null } } : {}),
     ...(card
       ? {
           confirmed: {
             by: card.by!,
-            via: card.via as LoginClient,
+            via: card.via as SpokenVia,
             card: { text: card.text, fields: card.fields as AiCardField[] },
           },
         }
