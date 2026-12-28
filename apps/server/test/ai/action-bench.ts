@@ -840,7 +840,7 @@ export async function actionBench(o: BenchOptions = {}) {
 
   /** 确认卡上写的 */
   const cardFor = (s: Space, a: Action, args: Args) =>
-    cardOf(db, { userId: s.userId, ws: s.workspaceId }, a, args);
+    cardOf(deps, { userId: s.userId, ws: s.workspaceId }, a, args);
 
   /** 工作进程崩了重跑同一次调用：编号不变。`card`：人点过同意的那张卡 */
   function rerun(
