@@ -36,6 +36,7 @@ import { APPROVAL_KEY, ApprovalSettled, conversationsOf } from './approvals.ts';
 import { blockBreaker, sameCallBreaker, turnClock } from './breaker.ts';
 import type { AiReviewer } from './guard.ts';
 import { backgroundHook } from './context.ts';
+import { offers } from './key-rules.ts';
 import {
   inboxByClientId,
   markWithdrawn,
@@ -152,7 +153,11 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
   const sessions = new Map<ConversationId, AiToolSession>();
   const loadSessions = async () => {
     for (const x of await inTx((tx) => conversationsOf(tx, id)))
-      sessions.set(x.conversationId as ConversationId, { ...x, kind: x.kind as AiSessionKind });
+      sessions.set(x.conversationId as ConversationId, {
+        ...x,
+        kind: x.kind as AiSessionKind,
+        key: x.key as AiToolSession['key'],
+      });
   };
   async function sessionOf(conversationId: ConversationId): Promise<AiToolSession> {
     if (!sessions.has(conversationId)) await loadSessions();
@@ -290,7 +295,13 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
               : s.triageMaxModelCalls;
         const agent = await conversation.agent(ctx);
         // 同一个进程里各种会话共用一套工具，看得到哪些按会话定；和存着的一样就不写，工具列表不变才吃得到提示缓存
-        const remove = session.kind === 'task' ? notInTasks : [];
+        const { key } = session;
+        const remove =
+          session.kind === 'task'
+            ? notInTasks
+            : key
+              ? registrations.filter((_, i) => !offers(key, tools[i]!))
+              : [];
         const offered = new Set(agent.tools.map((t) => t.name));
         const sameTools = registrations.every((t) => offered.has(t.name) !== remove.includes(t));
         if (agent.maxTurns !== maxTurns || !sameTools)

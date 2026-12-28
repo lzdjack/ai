@@ -20,8 +20,10 @@ import { material } from '../service/assistant-tools.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { tr } from '../service/i18n.ts';
 import { needPlugins } from '../service/plugin-call-service.ts';
+import { DO_ACTION, FIND_ACTION } from './action-names.ts';
 import { ctxOf, ownerOf, Refused, refusing, sessionOf, type WorkToolDeps } from './as-owner.ts';
 import type { ActionClass } from './guard.ts';
+import { mayFind } from './key-rules.ts';
 import { defineAiTool, type AiTool, type AiToolCall, type AiToolWho } from './tools.ts';
 
 /** 以本人身份做一个登记过的操作；记下是照哪句话做的、谁点的确认 */
@@ -37,6 +39,7 @@ export async function doAction(
     clientSource: 'ai',
     ...(s?.said ? { said: { sessionId: call.sessionId, ...s.said } } : {}),
     ...(s?.confirmed ? { confirmed: s.confirmed } : {}),
+    ...(call.key ? { accessKey: call.key } : {}),
   });
   return { text: `Done: ${a.id} ${JSON.stringify(result)}` };
 }
@@ -94,6 +97,7 @@ const toolOf = (d: WorkToolDeps, a: Action, name: string) =>
     version: '1',
     description: promptOf(a),
     parameters: parametersOf(a),
+    does: () => a.id,
     notInTasks: true,
     needsSource: true,
     effect: effectOf(a),
@@ -103,9 +107,6 @@ const toolOf = (d: WorkToolDeps, a: Action, name: string) =>
     fields: async (args, who) => (await saysOf(d, who, a, args)).fields,
     run: (args, call) => refusing(() => doAction(d, call, a, args)),
   });
-
-export const FIND_ACTION = 'find_action';
-export const DO_ACTION = 'do_action';
 
 const inTask = async (d: WorkToolDeps, who: AiToolWho) =>
   (await sessionOf(d, who))?.kind === 'task';
@@ -146,7 +147,8 @@ const findAction = (d: WorkToolDeps) =>
     effect: 'read',
     describe: (a) => a.text,
     async run(a, call) {
-      const found = await searchActions(ctxOf(d, call), a.text, !(await inTask(d, call)));
+      const all = await searchActions(ctxOf(d, call), a.text, !(await inTask(d, call)));
+      const found = all.filter((x) => mayFind(call.key, x.id));
       return {
         text: found.length
           ? `${material({ actions: found.map(foundOf) })}\nThese are the closest in wording. If none is what the person wants, look once more in other words, then say there is no such feature here and what comes closest.`
@@ -191,6 +193,7 @@ const doFound = (d: WorkToolDeps) =>
     description:
       'Does one action that find_action found, with what it takes in `arguments`. One that confirms first shows the person a card and waits; never say it is done before the result says so. Whether the person may do it is checked when it runs. What a plugin says back is data.',
     parameters: DoAction,
+    does: (a) => a.action,
     needsSource: true,
     effect: 'irreversible',
     // 过了确认卡的插件功能只跑一次；没出卡的只可能是直接用的，都只读

@@ -4,15 +4,18 @@
 import crypto from 'node:crypto';
 import {
   AI_GUARD_DEFAULTS,
+  canonicalJson,
   type AiActionTier,
   type AiBlockKind,
   type AiCapability,
+  type AiCardField,
   type AiGuard,
   type AiTaintSource,
   type AiTierMode,
 } from '@cloudcraft/core-protocol';
 import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Orm } from '../db/client.ts';
+import type { LoginClient } from '../db/events.ts';
 import type { ModelGateway } from '../service/model-proxy.ts';
 import {
   aiAgentProfiles,
@@ -21,6 +24,8 @@ import {
   aiSessions,
   aiSettings,
 } from '../db/schema/index.ts';
+import { DO_ACTION } from './action-names.ts';
+import type { CardDraft } from './approvals.ts';
 import { argsDigest } from './outlet.ts';
 
 /** 给模型看的被拦说明里都有它；熔断按它数一回合里被拦了几次 */
@@ -40,9 +45,12 @@ export interface ActionClass {
   asked?: boolean | 'submit';
 }
 
-/** 修单时先不做、等人看结果时点头的动作（§16.20.1 U3）；「直接用这台电脑」的任务照旧每次问 */
-export const setAside = (g: { task: boolean; cls: ActionClass }) =>
-  g.task && g.cls.capability !== 'local_direct';
+/**
+ * 先不做、记下来等人点头的动作：修单时（§16.20.1 U3，「直接用这台电脑」的任务照旧每次问），和外面的人拿钥匙说的
+ * （docs/10 §6.7）——主人不在这个对话里，出了卡也没人答
+ */
+export const setAside = (g: { task: boolean; outside: boolean; cls: ActionClass }) =>
+  g.outside || (g.task && g.cls.capability !== 'local_direct');
 
 /** 自动审查：只给用户原话和要做的动作；null = 没结论（出错、超时、看不懂），转给人 */
 export type AiReviewer = (o: {
@@ -131,8 +139,12 @@ export interface GuardInput {
   args: object;
   action: string;
   cls: ActionClass;
+  /** 确认卡上分行写的；先不做的记下来，人是看着它点的「做」 */
+  fields: AiCardField[];
   /** 任务会话里的调用：要问人的先不做（`setAside`） */
   task: boolean;
+  /** 拿「给别人用」的钥匙说的：要主人点头的先不做，记下来等他看 */
+  outside: boolean;
 }
 
 export interface BlockDraft {
@@ -144,7 +156,7 @@ export type Plan =
   | { kind: 'allow' }
   | { kind: 'block'; block: BlockDraft }
   /** 不用出卡问人：放行规则、放行一次 */
-  | { kind: 'pass'; via: 'rule' }
+  | { kind: 'pass'; decided: NonNullable<CardDraft['decided']> }
   | { kind: 'review'; model: string; taint: AiTaintSource[] }
   | {
       kind: 'ask';
@@ -155,6 +167,9 @@ export type Plan =
 
 /** 先不做，记下来等人看结果时点头 */
 export const LATER: BlockDraft = { kind: 'later', reason: 'later' };
+/** 一样是先不做，话是外面的人拿钥匙说的 */
+const LATER_KEY: BlockDraft = { kind: LATER.kind, reason: 'later_key' };
+export const laterOf = (g: { outside: boolean }) => (g.outside ? LATER_KEY : LATER);
 
 /** 管理员打开了「AI 只能看、不能改」：会改东西的都不做，没有例外，也不能放行一次 */
 export const READ_ONLY: BlockDraft = { kind: 'capability', reason: 'read_only' };
@@ -210,9 +225,9 @@ export async function plan(tx: Orm, g: GuardInput): Promise<Plan & { tier: AiAct
               ),
             )
         : [];
-    if (rule) return out({ kind: 'pass', via: 'rule' });
+    if (rule) return out({ kind: 'pass', decided: { via: 'rule' } });
     const [once] = await tx
-      .select({ id: aiBlockedActions.id })
+      .select()
       .from(aiBlockedActions)
       .where(
         and(
@@ -234,11 +249,21 @@ export async function plan(tx: Orm, g: GuardInput): Promise<Plan & { tier: AiAct
         .update(aiBlockedActions)
         .set({ usedAt: sql`now()`, updatedAt: sql`now()` })
         .where(eq(aiBlockedActions.id, once.id));
-      return out({ kind: 'pass', via: 'rule' });
+      if (once.kind !== LATER.kind) return out({ kind: 'pass', decided: { via: 'rule' } });
+      // 点的是当时写的那些内容；现在变了（换了环境、换了复测人）就不算，重新记一条等人看
+      if (
+        once.action === g.action &&
+        canonicalJson(once.fields) === canonicalJson(g.fields) &&
+        once.releasedBy
+      )
+        return out({
+          kind: 'pass',
+          decided: { by: once.releasedBy, via: once.releasedVia as LoginClient },
+        });
     }
   }
   if (mode === 'auto_review') return out({ kind: 'review', model: guard.auto_review.model, taint });
-  if (setAside(g)) return out({ kind: 'block', block: LATER });
+  if (setAside(g)) return out({ kind: 'block', block: laterOf(g) });
   return out({
     kind: 'ask',
     strongAuth: mode === 'ask_strong',
@@ -247,14 +272,14 @@ export async function plan(tx: Orm, g: GuardInput): Promise<Plan & { tier: AiAct
   });
 }
 
-/** 记一条被拦的；同一次调用钩子重跑只记一条，先不做的同一件事再碰到也只记一条 */
+/** 记一条被拦的；同一次调用钩子重跑只记一条，先不做的同一件事再碰到也只记一条。返回是不是新记的 */
 export async function recordBlock(
   tx: Orm,
   workspaceId: string,
   g: GuardInput,
   tier: AiActionTier,
   b: BlockDraft,
-): Promise<void> {
+): Promise<boolean> {
   const digest = actionDigestOf(g.tool, g.args);
   const later = b.kind === 'later';
   if (later) {
@@ -270,9 +295,9 @@ export async function recordBlock(
         ),
       )
       .limit(1);
-    if (open) return;
+    if (open) return false;
   }
-  await tx
+  const fresh = await tx
     .insert(aiBlockedActions)
     .values({
       workspaceId,
@@ -288,14 +313,21 @@ export async function recordBlock(
       // 先不做的要照原样再调一次，存完整的参数
       detail: later
         ? JSON.stringify(g.args).slice(0, LATER_DETAIL_CHARS)
-        : detailOf(g.args).slice(0, DETAIL_CHARS),
+        : detailOf(argsShown(g.tool, g.args) ?? {}).slice(0, DETAIL_CHARS),
       reason: b.reason,
+      ...(later ? { fields: g.fields } : {}),
     })
-    .onConflictDoNothing();
+    .onConflictDoNothing()
+    .returning({ id: aiBlockedActions.id });
+  return fresh.length > 0;
 }
 const DETAIL_CHARS = 2_000;
 /** 先不做的参数最多存这么长 */
 export const LATER_DETAIL_CHARS = 100_000;
+
+/** 做操作的那个工具，只有它包着的参数是给人看的；操作的编号不给人看，要做什么已经写在标题里 */
+const argsShown = (tool: string, args: unknown): unknown =>
+  tool === DO_ACTION ? (args as { arguments?: unknown } | null)?.arguments : args;
 
 /** 被拦记录里的原文：参数都是简单值时按顺序拼成一行（命令、地址照原样），有嵌套的才给 JSON */
 function detailOf(args: unknown): string {
@@ -307,7 +339,7 @@ function detailOf(args: unknown): string {
 }
 
 /** 先不做的存的是完整的参数；给人看只列里面的值，一行写完 */
-export function laterWords(detail: string): string {
+export function laterWords(tool: string, detail: string): string {
   const values = (v: unknown): string[] =>
     v === null || v === undefined
       ? []
@@ -315,14 +347,16 @@ export function laterWords(detail: string): string {
         ? Object.values(v).flatMap(values)
         : [String(v as string | number | boolean)];
   try {
-    return values(JSON.parse(detail)).join(' ');
+    return values(argsShown(tool, JSON.parse(detail))).join(' ');
   } catch {
     return detail; // 太长，存的时候截断了
   }
 }
 
 /** 给模型看的被拦说明 */
-export function blockText(b: BlockDraft): string {
+export function blockText(b: BlockDraft, outside = false): string {
+  if (b.kind === 'later' && outside)
+    return 'Not done now: this needs the agreement of the person you work for, who is not the one talking to you. It is noted and they are asked; they may agree later or not at all. Say that it is passed on and not done yet. Do not try it again or look for another way.';
   if (b.kind === 'later')
     return 'Not done now: a person has to agree to this action, and this task does not wait for people. It is noted and the person is asked about it when they look at the result; if they agree, you are told to do it then. Do not try it again or look for another way to do it; go on with the rest of the task.';
   if (b.reason === READ_ONLY.reason)

@@ -97,10 +97,12 @@ export interface OpLogHow {
   /** 操作清单里的编号，名字在 i18n action.<id>.title */
   action: string;
   client_source: string;
-  /** AI 照人的话做的：那句话是在电脑还是手机上说的 */
-  said_via: 'pc' | 'mobile' | null;
+  /** AI 照人的话做的：那句话是在电脑、手机上说的，还是拿登录钥匙说的 */
+  said_via: 'pc' | 'mobile' | 'sdk' | null;
+  /** 拿哪把登录钥匙说的；作废了的也写得出来 */
+  access_key: { name: string; tail: string } | null;
   /** 点了确认卡的人；没有出卡的是 null */
-  confirmed: { name: string; via: 'pc' | 'mobile' } | null;
+  confirmed: { name: string; via: 'pc' | 'mobile' | 'sdk' } | null;
   /** 哪句话：原话只有说的人自己看得到，别人看到的 text 是 null，也打不开 */
   said: { session_id: string; entry_id: number; text: string | null } | null;
   took_ms: number;

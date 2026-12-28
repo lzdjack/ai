@@ -61,6 +61,7 @@ import {
   AI_ROUTINE_DELIVERIES,
   AI_ROUTINE_PAUSE_REASONS,
   AI_SESSION_KINDS,
+  AI_SHOWS,
   AI_SESSION_STATUSES,
   AI_TASK_KINDS,
   AI_TASK_STATUSES,
@@ -70,6 +71,8 @@ import {
   GATE_RESULTS,
   USER_CHANGE_KINDS,
 } from '@cloudcraft/core-protocol';
+import { LOGIN_CLIENTS } from '../events.ts';
+import { accessKeys } from './access-keys.ts';
 import { sharedLessons } from './lessons.ts';
 import { runners } from './runner.ts';
 import { skills } from './skills.ts';
@@ -173,6 +176,10 @@ export const aiSessions = workspaceTable(
     aboutKind: text(),
     aboutId: uuid(),
     taskId: uuid(),
+    /** 拿哪把登录钥匙说的话都在这里（docs/10 §9.3）；这个会话里能做什么照它定 */
+    accessKeyId: uuid(),
+    /** 那边能显示什么（docs/10 §9.4） */
+    show: text(),
     status: text().notNull().default('active'),
     /**
      * 回合污染（§16.11）：哪个回合（它第一条输入的提交编号）读过外部内容、读过哪些。只对那个回合有效，下一回合
@@ -193,6 +200,11 @@ export const aiSessions = workspaceTable(
     sameWs('ai_sessions_agent_fk', t.workspaceId, t.agentProfileId, aiAgentProfiles),
     sameWs('ai_sessions_parent_fk', t.workspaceId, t.parentSessionId, aiSessions),
     sameWs('ai_sessions_task_fk', t.workspaceId, t.taskId, aiTasks),
+    sameWs('ai_sessions_access_key_fk', t.workspaceId, t.accessKeyId, accessKeys),
+    enumCheck('ai_sessions_show_check', 'show', AI_SHOWS),
+    index('ai_sessions_access_key_idx')
+      .on(t.workspaceId, t.accessKeyId)
+      .where(sql`access_key_id is not null`),
     unique('ai_sessions_conversation_key').on(t.durableSessionId, t.conversationId),
     uniqueIndex('ai_sessions_main_key')
       .on(t.workspaceId, t.ownerUserId)
@@ -569,13 +581,18 @@ export const aiBlockedActions = workspaceTable(
     /** 参数原文，截断过 */
     detail: text().notNull(),
     reason: text().notNull(),
+    /** 先不做的：当时确认卡上分行写的那几项，人是看着它点的「做」 */
+    fields: jsonb(),
     releasedBy: uuid().references(() => users.id),
+    /** 在哪里点的 */
+    releasedVia: text(),
     releasedAt: ts(),
     usedAt: ts(),
   },
   (t) => [
     enumCheck('ai_blocked_actions_kind_check', 'kind', AI_BLOCK_KINDS),
     enumCheck('ai_blocked_actions_tier_check', 'tier', AI_ACTION_TIERS),
+    enumCheck('ai_blocked_actions_via_check', 'released_via', LOGIN_CLIENTS),
     sameWs('ai_blocked_actions_session_fk', t.workspaceId, t.sessionId, aiSessions),
     index('ai_blocked_actions_recent_idx').on(t.workspaceId, t.createdAt),
     unique('ai_blocked_actions_call_key').on(t.sessionId, t.callKey),

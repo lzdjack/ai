@@ -50,8 +50,9 @@ import type {
   UpdateTeamAgentRequest,
 } from '@cloudcraft/core-protocol';
 import type { ReactNode } from 'react';
+import type { AccessKeyCalls } from './access-keys.tsx';
 
-export interface PlatformCalls {
+export interface PlatformCalls extends AccessKeyCalls {
   runners(): Promise<RunnerSummary[]>;
   createRunner(body: CreateRunnerRequest): Promise<RunnerEnrollment>;
   /** 执行器连的地址 (01 §14.5) */

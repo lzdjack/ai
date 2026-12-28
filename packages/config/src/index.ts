@@ -259,6 +259,8 @@ export const ConfigSchema = Type.Object({
   CC_DOMAIN_JOIN_RETRY_DAYS: Type.Integer({ minimum: 0, maximum: 90, default: 7 }),
   // 集团邀请空间加入（06 §10.1，M3q）：邀请几天没人处理算失效
   CC_GROUP_INVITE_DAYS: Type.Integer({ minimum: 1, maximum: 90, default: 7 }),
+  // 登录钥匙（10 §9.3，AL2a）：这么多天没用就停
+  CC_ACCESS_KEY_IDLE_DAYS: Type.Integer({ minimum: 1, maximum: 3650, default: 90 }),
   CC_DOMAIN_RECHECK_HOURS: Type.Integer({ minimum: 1, maximum: 24 * 30, default: 24 }),
   // AI 同事的定时和主动检查（06 §16.2 D13，AC7a/AC7d）：连续几次跑完都没人打开看就自动暂停
   CC_AI_ROUTINE_UNSEEN_PAUSE: Type.Integer({ minimum: 1, maximum: 100, default: 5 }),

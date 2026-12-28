@@ -32,6 +32,7 @@ const violations: Array<[string, string, string, string]> = [
     "import '@earendil-works/pi-durable';",
     'cc/boundaries',
   ],
+  ['SDK 引用别的包', 'packages/sdk/src/a.ts', "import '@cloudcraft/ui-kit';", 'cc/boundaries'],
   ['模拟服务引用产品代码', 'sim/src/a.ts', "import '@cloudcraft/core-protocol';", 'cc/boundaries'],
   ['浏览器包用 Node 模块', 'packages/ui-kit/src/a.ts', "import 'node:fs';", 'cc/boundaries'],
   [

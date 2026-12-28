@@ -9,6 +9,7 @@ import { resolveStageSkill, type StageSkill } from '../service/skill-stages.ts';
 import { inWorkspace } from '../service/iam-service.ts';
 import type { Db, Orm } from '../db/client.ts';
 import { aiTasks, constraints, projects, skills, tickets, users } from '../db/schema/index.ts';
+import { keyBackground, mayRemember } from './key-rules.ts';
 import { LAYOUT_RULE, PERSONAL_RULE, routineBackground, teamPart } from './role-rules.ts';
 import { TASK_BACKGROUND } from './task-brief.ts';
 import { ticketName } from '../service/ticket-action.ts';
@@ -36,7 +37,11 @@ async function teamLessons(
   asked: string,
   limit: number,
 ): Promise<Picked<string> & { waiting: string[] }> {
-  if (!who.ownerUserId || ['task', 'routine_run', 'triage'].includes(who.kind))
+  if (
+    !who.ownerUserId ||
+    ['task', 'routine_run', 'triage'].includes(who.kind) ||
+    (who.key && !mayRemember(who.key))
+  )
     return { recent: [], matched: [], waiting: [] };
   const owner = who.ownerUserId;
   return inWorkspace(db, owner, ws, async (tx) => {
@@ -90,6 +95,10 @@ async function readBackground(
   const list = (title: string, lines: string[]) =>
     lines.length ? `${title}\n${lines.map((x) => `- ${x}`).join('\n')}` : '';
   const owner = session.ownerUserId;
+  const { key } = session;
+  const speaker = key ? keyBackground(key, session.show) : '';
+  // 外面的人和没让用记忆的 AI：主人的规矩、记忆、在做的任务都不带进来（docs/10 §6.7）
+  if (key && !mayRemember(key)) return { standing: speaker, tasks: '' };
   const rules = await tx
     .select({ text: constraints.text, expiresAt: constraints.expiresAt })
     .from(constraints)
@@ -152,6 +161,7 @@ async function readBackground(
       : [];
   return {
     standing: [
+      speaker,
       about
         ? `This topic is about ticket ${ticketName(about)}: ${flat(about.title)}. Read it with read_ticket for its current state.`
         : '',
@@ -206,7 +216,8 @@ export function backgroundHook(
   async function skillFor(who: AiToolSession): Promise<StageSkill | undefined> {
     // 任务会话里没有 draft_layout（§16.24）；定时的会话照「定时任务」那份
     const stage = who.kind === 'routine_run' ? 'routine' : 'layout';
-    if (!who.ownerUserId || who.kind === 'task' || (stage === 'layout' && !space.layout)) return;
+    if (!who.ownerUserId || who.kind === 'task' || who.key?.use === 'others') return;
+    if (stage === 'layout' && !space.layout) return;
     return inWorkspace(space.db, who.ownerUserId, space.ws, (tx, ctx) =>
       resolveStageSkill(tx, ctx, stage),
     );

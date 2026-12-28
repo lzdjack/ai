@@ -43,6 +43,30 @@ export async function tellCard(tx: Tx | Orm, c: CardNotice) {
     });
 }
 
+const laterKeyOf = (o: { sessionId: string; callKey: string }) =>
+  `ai_later:${o.sessionId}:${o.callKey}`;
+
+/** 拿「给别人用」的钥匙说的、要主人点头的一件事：先没做，告诉主人去看。锁屏上同样不写是什么 */
+export const tellLater = (
+  tx: Tx | Orm,
+  o: { workspaceId: string; ownerUserId: string; sessionId: string; callKey: string; key: string },
+) =>
+  notify(tx as Tx, ctxOf(o.workspaceId), o.ownerUserId, {
+    eventType: 'ai_later',
+    dedupeKey: laterKeyOf(o),
+    title: tr('notify.ai_later.title'),
+    body: tr('notify.ai_later.body', { key: o.key }),
+    refType: 'ai_session',
+    refId: o.sessionId,
+  });
+
+/** 主人放行了：那条通知跟着已读 */
+export const settleLaterNotice = (
+  tx: Tx | Orm,
+  workspaceId: string,
+  o: { sessionId: string; callKey: string },
+) => readNoticesByKey(tx as Tx, ctxOf(workspaceId), [laterKeyOf(o)]);
+
 /** 卡有了结论（批了、不批、过期、作废）：通知跟着已读，「待我处理」里不留 */
 export const settleCardNotices = (tx: Tx | Orm, workspaceId: string, approvalIds: string[]) =>
   readNoticesByKey(tx as Tx, ctxOf(workspaceId), approvalIds.map(keyOf));

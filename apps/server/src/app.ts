@@ -31,6 +31,7 @@ import { requestRoutes } from './routes/request-routes.ts';
 import { searchRoutes } from './routes/search-routes.ts';
 import { aiRoutes } from './routes/ai-routes.ts';
 import { aiWaker } from './ai/wake.ts';
+import { accessKeyRoutes } from './routes/access-key-routes.ts';
 import { settingsRoutes } from './routes/settings-routes.ts';
 import { rememberedRoutes } from './routes/remembered-routes.ts';
 import { teamAgentRoutes } from './routes/team-agent-routes.ts';
@@ -205,6 +206,7 @@ export function buildApp(o: {
       'phone host page not built; run pnpm --filter @cloudcraft/workbench-ui build',
     );
   const waker = aiWaker(o.db);
+  accessKeyRoutes(app, o.db, o.accounts, waker);
   sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir, o.modelProxy, o.same);
   deliveryRoutes(app, o.db, o.accounts, o.sources);
   logRoutes(app, o.db, o.accounts, o.sources);

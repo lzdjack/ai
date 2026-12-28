@@ -1,12 +1,13 @@
 // pnpm ai:try [2 找 …]：照着「怎样算做成了」（docs/10 §1.5、§14.3）一条一条走；不写就把有的都走一遍。
 // 正式的服务和 AI 工作进程，跑在临时库上，跑完删掉；用假模型，不花钱。需要 PostgreSQL（pnpm dev:up）。
-// 「找」：说一句中文，自带的操作和插件的功能都找得到，找到以后用「做操作」做，和直接叫一样。第 2 条：同一件事从页面按钮、卡上的按钮、和 AI 说话各做一遍，改到的数据和留下的记录一样，只有「从哪来」
+// 「找」：说一句中文，自带的操作和插件的功能都找得到，找到以后用「做操作」做，和直接叫一样。第 2 条：同一件事从页面按钮、卡上的按钮、和 AI 说话、别的程序用 SDK 各做一遍，改到的数据和留下的记录一样，只有「从哪来」
 // 不同；同一次点击送两遍只做一次。「确认」：先确认的操作没人点就不做，内容变了要重新点，连点两下只做一次；打开
-// 「AI 只能看、不能改」以后 AI 做不了，按钮照常。以后登记进清单的操作自动加进来。有一条不过，退出码是 1。
+// 「AI 只能看、不能改」以后 AI 做不了，按钮照常。「钥匙」：三种用途的登录钥匙各说同一句话，看谁来确认；作废以后马上不能用。以后登记进清单的操作自动加进来。有一条不过，退出码是 1。
 import crypto from 'node:crypto';
 import type { Action } from '../../src/actions/define.ts';
 import { ACTIONS } from '../../src/actions/index.ts';
 import { tr } from '../../src/service/i18n.ts';
+import { connect } from '@cloudcraft/sdk';
 import { actionBench, besidesCard, differences, VISITS, type ActionBench } from './action-bench.ts';
 
 const say = (line = '') => console.log(line);
@@ -54,6 +55,18 @@ async function sameEitherWay(b: ActionBench, a: Action) {
     ]);
     say(`      记录上写着从哪来：${runs.map((r) => FROM[r.client_source]).join('、')}`);
   }
+  const s = await b.demoSpace(a);
+  const { key } = await b.newKey(s, s.userId);
+  const bySdk = await b.watching(s, async () => (await b.sdk(key, a, args)).refused);
+  check('SDK 做成了，改到的数据、留下的记录和说话一样', [
+    ...(bySdk.refused ? [bySdk.refused] : []),
+    ...differences(byTalk.changes, bySdk.changes),
+  ]);
+  const [k] = await b.runs(s);
+  check(
+    `SDK 做的，记录上写着用哪把钥匙说的（${k?.key_name}）`,
+    k?.said_via === 'sdk' && k.key_name ? [] : [JSON.stringify(k)],
+  );
   const [r] = await b.runs(talked);
   check(
     `说话做的，记录上写着「${FROM[r?.client_source ?? ''] ?? '没记'}」、照哪句话做的`,
@@ -125,15 +138,79 @@ async function confirmAndLook(b: ActionBench) {
   }
 }
 
+/** 拿一把钥匙说一句，本人在电脑上点「同意」；说清楚每一步 */
+async function threeKeys(b: ActionBench) {
+  for (const a of ACTIONS) {
+    const args = a.examples[0]!.args as Record<string, unknown>;
+    say(`\n「${tr(`action.${a.id}.title`)}」（${a.id}）`);
+    for (const [use, name] of [
+      ['me', '我自己用'],
+      ['my_ai', '给我的 AI 用'],
+      ['others', '给别人用'],
+    ] as const) {
+      const s = await b.demoSpace(a);
+      const { key } = await b.newKey(s, s.userId, {
+        name,
+        use,
+        can_confirm: false,
+        allowed: use === 'others' ? [a.id] : null,
+      });
+      const outcomes: string[] = [];
+      let asked = 0;
+      for await (const e of await connect({ url: b.url, key }).say(b.wordsOf(a, args))) {
+        if (e.type === 'confirm') {
+          asked++;
+          const self = await e.approve().then(
+            () => '钥匙自己点成了',
+            () => null,
+          );
+          if (self) outcomes.push(self);
+          const { rows } = await b.su.query<{ id: string }>(
+            "select id from ai_approvals where workspace_id = $1 and status = 'pending'",
+            [s.workspaceId],
+          );
+          await b.call(s, s.userId, 'POST', `/ai/approvals/${rows[0]!.id}/decision`, {
+            body: { decision: 'approved' },
+          });
+        }
+        if (e.type === 'done') outcomes.push(...e.actions.map((x) => x.outcome));
+      }
+      const confirms = a.level === 'confirm';
+      const [cards, end, what] =
+        use === 'others'
+          ? [0, confirms ? 'later' : 'done', confirms ? '没做，记下来等本人看' : '勾上的，直接做']
+          : use === 'my_ai' || confirms
+            ? [1, 'done', '出卡给本人，本人点了才做']
+            : [0, 'done', '直接做'];
+      check(`${name}：${what}`, [
+        ...(asked === cards ? [] : [`出了 ${asked} 张卡`]),
+        ...(outcomes.join() === end ? [] : [`结果是：${outcomes.join('、') || '没有'}`]),
+        ...((await b.runs(s)).length === (end === 'done' ? 1 : 0) ? [] : ['做的次数不对']),
+      ]);
+    }
+  }
+  const s = await b.demoSpace();
+  const { key, item } = await b.newKey(s, s.userId);
+  await b.call(s, s.userId, 'DELETE', `/access-keys/${item.id}`);
+  const no = await connect({ url: b.url, key })
+    .say('还在吗')
+    .then(
+      () => '还能说话',
+      (e: { status?: number }) => (e.status === 401 ? null : String(e)),
+    );
+  check('作废以后马上不能用', no ? [no] : []);
+}
+
 const STEPS: Record<string, { title: string; run(b: ActionBench): Promise<void> }> = {
   找: { title: '说一句话找到能做的事', run: findAndDo },
   2: {
-    title: '三种用法一样（现在比按钮和说话，SDK 做好后加进来）',
+    title: '按钮、和 AI 说话、SDK 三种用法一样',
     async run(b) {
       for (const a of ACTIONS) await sameEitherWay(b, a);
     },
   },
   确认: { title: '先确认的要人点；AI 只能看、不能改', run: confirmAndLook },
+  钥匙: { title: '三种用途的登录钥匙：谁来确认，作废马上生效', run: threeKeys },
 };
 
 const wanted = process.argv.slice(2);

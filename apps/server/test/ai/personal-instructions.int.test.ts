@@ -6,6 +6,7 @@ import type { AiCommand, Me } from '@cloudcraft/core-protocol';
 import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { KEY_RULES } from '../../src/ai/role-rules.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker, type AiWorker } from '../../src/ai/worker.ts';
@@ -206,11 +207,12 @@ describe('个性化', () => {
       (await listAiRoles(db, [], A.userId, A.workspaceId)).items.find((x) => x.role === role)!;
     const lines = (r: Awaited<ReturnType<typeof page>>) => [
       r.body!,
-      // 这一条只在写了个性化时带上，那句「主动检查」只在它跑的时候带上
+      // 这一条只在写了个性化时带上，那句「主动检查」只在它跑的时候带上；拿登录钥匙来说话时才有的那几条在 access-keys 里看
       ...r.groups
         .flatMap((g) => g.rules)
         .filter((x) => !['personal', 'proactive'].includes(x.key))
-        .map((x) => x.text),
+        .map((x) => x.text)
+        .filter((x) => !Object.values(KEY_RULES).some((k) => k.text === x)),
     ];
     const topic = (await createAiTopic(db, A, {})).id;
     const before = await page('colleague');

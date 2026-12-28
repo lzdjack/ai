@@ -32,6 +32,7 @@ import {
   type ThemePref,
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { AccessKeysCard } from './access-keys.tsx';
 import { ago } from './intake-parts.tsx';
 import { fieldsOf, type FieldSchema } from './onboarding-drawers.tsx';
 import { Mark, errText } from './onboarding-parts.tsx';
@@ -437,6 +438,7 @@ export function SettingsAccounts(p: {
                 </div>
               </Card>
             ) : null}
+            <AccessKeysCard calls={platform} space={space} />
           </div>
         </ScrollArea>
         {codeHost && ai ? (

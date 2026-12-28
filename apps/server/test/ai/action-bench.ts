@@ -1,5 +1,5 @@
 // 操作清单的自动检查和 `pnpm ai:try` 共用的演示空间（docs/10 §14.2、§14.3）：登记时写的例子里说到的单子都在里面，
-// 同一个操作可以从页面按钮、卡上的按钮、和 AI 说话三处各做一遍，再看各改了哪些数据。服务和 AI 工作进程是正式代码，
+// 同一个操作可以从页面按钮、卡上的按钮、和 AI 说话、别的程序用 SDK 说话各做一遍，再看各改了哪些数据。服务和 AI 工作进程是正式代码，
 // 跑在临时库上；模型是假的，照剧本调工具。
 import crypto from 'node:crypto';
 import os from 'node:os';
@@ -12,10 +12,13 @@ import {
   type AiSessionDetail,
   type ApiError,
   type CardPressResult,
+  type CreateAccessKeyRequest,
+  type CreatedAccessKey,
   type DeliveryCard,
   type TicketDetail,
   type UiSpec,
 } from '@cloudcraft/core-protocol';
+import { connect, type SayOptions, type TurnEvent } from '@cloudcraft/sdk';
 import pg from 'pg';
 import type { Action, ActionCard } from '../../src/actions/define.ts';
 import { ACTIONS } from '../../src/actions/index.ts';
@@ -24,8 +27,10 @@ import { cardOf } from '../../src/actions/run.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { aiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker } from '../../src/ai/worker.ts';
-import { DO_ACTION } from '../../src/ai/action-tools.ts';
+import { DO_ACTION } from '../../src/ai/action-names.ts';
 import type { CallSource } from '../../src/ai/tools.ts';
+import { memoryTools } from '../../src/ai/memory-tools.ts';
+import { taskTools } from '../../src/ai/task-tools.ts';
 import { workTools } from '../../src/ai/work-tools.ts';
 import { buildApp } from '../../src/app.ts';
 import { createDb, withWorkspaceTx } from '../../src/db/client.ts';
@@ -111,9 +116,9 @@ const PAGE_BUTTONS: Record<
   },
 };
 
-/** 说话这件事自己留下的记录，和做了什么操作无关 */
+/** 说话这件事自己留下的记录，和做了什么操作无关；用钥匙说话会记下它最近一次用的时间，连推送要一张一次性的票 */
 const TALK =
-  /^(ai_(approvals|durable_sessions|inbox|outlet_claims|record_\w+|session_views|sessions)|user_changes)$/;
+  /^(access_keys|ai_(approvals|durable_sessions|inbox|outlet_claims|record_\w+|session_views|sessions)|user_changes|ws_tickets)$/;
 /** 只说明「从哪来」的几项（单独核对），和每次都不同的编号 */
 const WHERE_FROM: Record<string, string[]> = {
   audit_probe: ['txid'],
@@ -121,6 +126,7 @@ const WHERE_FROM: Record<string, string[]> = {
   action_runs: [
     'client_source',
     'said_via',
+    'access_key',
     'session_id',
     'entry_id',
     'confirmed_by',
@@ -232,7 +238,7 @@ export async function actionBench() {
     sources,
     plugins,
   });
-  await app.ready();
+  const url = await app.listen({ port: 0, host: '127.0.0.1' });
   const notes = notifications(workerDb);
   const waker = aiWaker(db);
   const errors: unknown[] = [];
@@ -242,7 +248,7 @@ export async function actionBench() {
     plugins,
     evidenceDir,
   };
-  const tools = workTools(deps);
+  const tools = [...workTools(deps), ...taskTools(deps), ...memoryTools(deps)];
   /** 审查的 AI 认不认这是人自己说的 */
   let saidSo = true;
   const worker = await startAiWorker({
@@ -259,7 +265,7 @@ export async function actionBench() {
   async function call(
     s: DemoSpace,
     userId: string,
-    method: 'GET' | 'POST' | 'PUT',
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     url: string,
     o: { body?: object; key?: string; client?: LoginClient } = {},
   ) {
@@ -272,7 +278,7 @@ export async function actionBench() {
         ...(o.key ? { [ACTION_KEY_HEADER]: o.key } : {}),
       },
     });
-    return { status: res.statusCode, body: res.json() as unknown };
+    return { status: res.statusCode, body: res.body ? (res.json() as unknown) : null };
   }
 
   async function until<T>(what: string, get: () => Promise<T | undefined | false | null>) {
@@ -664,6 +670,11 @@ export async function actionBench() {
       await Promise.all([yes(), yes()]);
       await until('the turn', async () => answered(await readAiSession(db, who, main.id, {})));
     }
+    return refusedBy(a, heard, !!first.card, asks);
+  }
+
+  /** 从告诉模型的结果里看做成了没有，没做成是为什么；`heard`：说话之前模型被问过几次 */
+  function refusedBy(a: Action, heard: number, carded: boolean, asks = a.level === 'confirm') {
     const told = asked
       .slice(heard)
       .at(-1)
@@ -673,8 +684,46 @@ export async function actionBench() {
     const no = /^toolResult: (?:<harness>\n.*blocked: )?Not done: ([a-z0-9_.]+)\./.exec(told)?.[1];
     if (told.includes('set the AI to look only')) return 'ai.read_only';
     if (!no && !told.includes(`Done: ${a.id} `)) throw new Error(`${a.id}: ${told}`);
-    if (!no && asks && !first.card) throw new Error('did not ask first');
+    if (!no && asks && !carded) throw new Error('did not ask first');
     return no ?? null;
+  }
+
+  /** 新建一把登录钥匙；不写就是「我自己用」、能点确认、什么都能做 */
+  async function newKey(
+    s: DemoSpace,
+    userId: string,
+    more: Partial<CreateAccessKeyRequest> = {},
+  ): Promise<CreatedAccessKey> {
+    const body: CreateAccessKeyRequest = {
+      name: '示例程序',
+      use: 'me',
+      allowed: null,
+      can_confirm: !more.use || more.use === 'me',
+      expires_in_days: 30,
+      per_minute: 60,
+      per_day: 5000,
+      ...more,
+    };
+    const r = await call(s, userId, 'POST', '/access-keys', { body });
+    if (r.status !== 201) throw new Error(`no key: ${JSON.stringify(r.body)}`);
+    return r.body as CreatedAccessKey;
+  }
+
+  const wordsOf = (a: Action, args: Args, as?: Talk) =>
+    JSON.stringify({ calls: [[toolCall(a, args, as)]] } satisfies Script);
+
+  /** 别的程序拿着钥匙，经 SDK 说同一句话；要确认的由它点同意（连点两下） */
+  async function sdk(key: string, a: Action, args: Args, o: { as?: Talk } & SayOptions = {}) {
+    saidSo = true;
+    const heard = asked.length;
+    const cc = connect({ url, key });
+    const events: TurnEvent[] = [];
+    for await (const e of await cc.say(wordsOf(a, args, o.as), o)) {
+      events.push(e);
+      if (e.type === 'confirm') await Promise.all([e.approve(), e.approve()]);
+    }
+    const carded = events.some((e) => e.type === 'confirm');
+    return { refused: refusedBy(a, heard, carded), events };
   }
 
   /** 不经过模型，以这个人的身份跑一个工具 */
@@ -747,11 +796,13 @@ export async function actionBench() {
         words: boolean;
         confirmed: boolean;
         confirmed_via: string | null;
+        key_name: string | null;
         logged: string[] | null;
         took_ms: number;
       }>(
         `select r.action, r.client_source, r.said_via, r.entry_id is not null as words,
                 r.confirmed_by is not null as confirmed, r.confirmed_via, r.took_ms,
+                r.access_key ->> 'name' as key_name,
                 (select array_agg(distinct e.client_source) from events e where e.request_id = r.id::text) as logged
            from action_runs r where r.workspace_id = $1 order by r.created_at`,
         [s.workspaceId],
@@ -762,6 +813,11 @@ export async function actionBench() {
     db,
     su,
     errors,
+    url,
+    newKey,
+    wordsOf,
+    sdk,
+    until,
     demoSpace,
     watching,
     page,

@@ -3,6 +3,7 @@
 import type { LayoutContext } from '../service/layout-resolve.ts';
 import {
   maskSecrets,
+  READ_TICKETS,
   SECRET_MASK,
   SEND_TO_PC,
   type AiAboutKind,
@@ -20,6 +21,7 @@ import {
   type AiSessionList,
   type AiSessionSummary,
   type AiSessionView,
+  type AiShow,
   type AiTaskSummary,
   type AiTurnState,
   type CreateAiTopicRequest,
@@ -27,6 +29,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { Db, Orm, Tx } from '../db/client.ts';
+import type { SpokenVia } from '../db/events.ts';
 import {
   aiAgentProfiles,
   aiApprovals,
@@ -41,14 +44,16 @@ import {
   users,
 } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
+import { keyIn, spendMessage, spendRoom, type KeyWho } from './access-key-service.ts';
 import { ApiFailure } from './errors.ts';
 import { fillLookups } from './log-lookup-service.ts';
 import { inWorkspace, readInWorkspace } from './iam-service.ts';
 import { notify } from './notify-service.ts';
-import { loginClient } from './request-source.ts';
+import { spokenVia } from './request-source.ts';
 import { tr } from './i18n.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { decideAiApproval } from '../ai/approvals.ts';
+import { doneTurns } from '../ai/done.ts';
 import {
   conversations,
   family,
@@ -66,6 +71,8 @@ import { fillTaught } from './teach-service.ts';
 export interface Who {
   userId: string;
   workspaceId: string;
+  /** 拿登录钥匙来的：哪一把。只碰得到它自己开的对话（docs/10 §9.3） */
+  key?: string;
 }
 
 /** 列表里出现的会话种类；定时、草稿、分诊的会话不在这里 */
@@ -94,7 +101,14 @@ type About = Partial<Pick<SessionRow, 'workItemId' | 'aboutKind' | 'aboutId'>>;
 export async function newSession(
   tx: AnyTx,
   who: Who,
-  o: { kind: AiSessionKind; title?: string | null; about?: About; taskId?: string },
+  o: {
+    kind: AiSessionKind;
+    title?: string | null;
+    about?: About;
+    taskId?: string;
+    accessKeyId?: string;
+    show?: AiShow;
+  },
 ): Promise<SessionRow> {
   const agentProfileId = await profileOf(tx, who);
   const [durable] = await tx
@@ -111,6 +125,8 @@ export async function newSession(
       kind: o.kind,
       title: o.title ?? null,
       taskId: o.taskId ?? null,
+      accessKeyId: o.accessKeyId ?? null,
+      show: o.show ?? null,
       ...o.about,
     })
     .returning();
@@ -197,6 +213,7 @@ function summary(
           skill_id: row.aboutKind === 'skill' ? row.aboutId : null,
         }
       : null,
+    ...(row.accessKeyId ? { by_key: true } : {}),
     turn_state: stateOf(view),
     pending_cards: view?.approvals?.length ?? 0,
     task,
@@ -278,11 +295,28 @@ async function aboutOf(
     : null;
 }
 
+/** 钥匙自己的对话：用钥匙的名字叫，归本人，本人在列表里看得到 */
+async function keyTopic(db: Db, who: KeyWho, req: CreateAiTopicRequest): Promise<AiSessionSummary> {
+  await spendRoom(db, who, 'session');
+  return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
+    const key = await keyIn(tx, who.key);
+    if (!key) throw new ApiFailure(401, 'auth.unauthenticated');
+    const row = await newSession(tx, who, {
+      kind: 'topic',
+      title: key.name,
+      accessKeyId: key.id,
+      ...(req.show ? { show: req.show } : {}),
+    });
+    return summary(row, null);
+  });
+}
+
 export async function createAiTopic(
   db: Db,
   who: Who,
   req: CreateAiTopicRequest,
 ): Promise<AiSessionSummary> {
+  if (who.key) return keyTopic(db, { ...who, key: who.key }, req);
   const { row, fresh } = await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const of = await aboutOf(tx, who, req);
     if (!of)
@@ -334,15 +368,16 @@ export async function createAiTopic(
   return summary(row, live.view);
 }
 
-/** 以本人身份读会话行：别人的会话、团队同事会话（owner_user_id 为空）、已删的都当不存在 */
-async function sessionRow(r: Reader, userId: string, sessionId: string): Promise<SessionRow> {
+/** 以本人身份读会话行：别人的会话、团队同事会话（owner_user_id 为空）、已删的、钥匙拿来问别的会话的都当不存在 */
+async function sessionRow(r: Reader, who: Who, sessionId: string): Promise<SessionRow> {
   const [row] = await r.orm
     .select()
     .from(aiSessions)
     .where(
       and(
         eq(aiSessions.id, sessionId),
-        eq(aiSessions.ownerUserId, userId),
+        eq(aiSessions.ownerUserId, who.userId),
+        who.key ? eq(aiSessions.accessKeyId, who.key) : undefined,
         isNull(aiSessions.deletedAt),
       ),
     );
@@ -415,7 +450,7 @@ export async function readAiSession(
   layouts?: Omit<LayoutContext, 'ws' | 'userId'>,
 ): Promise<AiSessionDetail> {
   const detail = await readInWorkspace(db, who, async (r) => {
-    const row = await sessionRow(r, who.userId, sessionId);
+    const row = await sessionRow(r, who, sessionId);
     const t = await transcript(r, {
       workspaceId: who.workspaceId,
       durableSessionId: row.durableSessionId,
@@ -438,6 +473,7 @@ export async function readAiSession(
       items: t.items,
       has_more: t.hasMore,
       head_seq: t.headSeq,
+      ...(row.accessKeyId ? { done: await doneTurns(r, row) } : {}),
     };
   });
   // 会话持久化不含查询结果，每次读对话按当前权限恢复。
@@ -481,6 +517,22 @@ const rejected = (clientMsgId: string, reason: AiReceipt['reason']): AiReceipt =
   reason,
 });
 
+/** 拿钥匙的只能说话、喊停和收回；重答、换版本、分叉、停下本人别的会话都不行 */
+function needKeyCommand(cmd: AiCommand) {
+  if (!['send', 'stop', 'stop_and_send', 'withdraw'].includes(cmd.type))
+    throw new ApiFailure(403, 'auth.forbidden');
+}
+
+/** 拿钥匙说话时能指着的只有一张单和自己传的附件；给别人用的钥匙要勾过「查工单」才能指着单子 */
+async function needKeyRefs(r: Reader, keyId: string, cmd: AiCommand) {
+  const refs = 'refs' in cmd ? (cmd.refs ?? []) : [];
+  if (!refs.length) return;
+  const key = await keyIn(r.orm, keyId);
+  const reads = key && (key.use !== 'others' || key.allowed?.includes(READ_TICKETS));
+  if (refs.some((x) => x.kind !== 'file' && !(x.kind === 'ticket' && reads)))
+    throw new ApiFailure(422, 'ai.ref_not_found');
+}
+
 /**
  * 上行命令：核对过就在收件箱登记一条，提交后叫醒 worker。同一个客户端编号再来一次得到 duplicate，不再登记。
  * 重答、换版本、分叉要先读会话记录：这一轮是不是只读过、前一条是哪条、换到哪个版本，算好放进这一条里。
@@ -493,10 +545,12 @@ export async function aiCommand(
   layouts?: Omit<LayoutContext, 'ws' | 'userId'>,
 ): Promise<AiReceipt> {
   const id = cmd.client_msg_id;
+  if (who.key) needKeyCommand(cmd);
   if (cmd.type === 'stop_all') return stopAll(db, who, cmd.client_msg_id, waker);
 
   const prepared = await readInWorkspace(db, who, async (r) => {
-    const row = await sessionRow(r, who.userId, cmd.session_id);
+    const row = await sessionRow(r, who, cmd.session_id);
+    if (who.key) await needKeyRefs(r, who.key, cmd);
     const [known] = await r.orm
       .select({ id: aiInbox.id })
       .from(aiInbox)
@@ -627,11 +681,13 @@ export async function aiCommand(
   if ('reject' in prepared) return rejected(id, prepared.reject ?? null);
   const fresh = await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     let any = false;
+    if (who.key && prepared.posts.some((p) => p.kind === 'message' || p.kind === 'steer'))
+      await spendMessage(tx, who.key);
     for (const p of prepared.posts) {
       const row = await postAiInbox(tx, {
         sessionId: prepared.row.id,
         clientMsgId: p.clientMsgId,
-        channel: loginClient(),
+        channel: spokenVia(),
         kind: p.kind,
         payload: p.payload,
         expectedTurnId: p.expectedTurnId,
@@ -702,26 +758,29 @@ export async function sendAiCardToPc(
 /** 全部停止（D7）：我的每个会话里正在跑的回合都停下；任务和定时随 AC6、AC7 加进来 */
 /**
  * 答复一张确认卡（§16.10 第 3 条）：PC 和手机同时答也只有第一个合格的算数，算数就叫醒会话。没算数时说为什么、
- * 已有结论是谁给的。`via` 由路由按客户端请求头定（和审核工单同一个头）。
+ * 已有结论是谁给的。`via` 由路由按登录身份定。拿钥匙答的，钥匙要打开过「能用它点确认」，只答它自己对话里的，
+ * 不能替本人「以后都允许」，要在本机验证本人的也不行。
  */
 export async function decideAiCard(
   db: Db,
   who: Who,
   approvalId: string,
   d: AiApprovalDecision,
-  via: 'pc' | 'mobile',
+  via: SpokenVia,
   waker: AiWaker,
 ): Promise<AiApprovalOutcome> {
-  const out = await inWorkspace(db, who.userId, who.workspaceId, (tx) =>
-    decideAiApproval(tx, {
+  const out = await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
+    if (who.key && !(await keyMayAnswer(tx, who.key, approvalId)))
+      return { ok: false as const, reason: 'not_allowed' as const };
+    return decideAiApproval(tx, {
       approvalId,
       decision: d.decision,
       userId: who.userId,
       via,
-      remember: d.remember,
-      strongAuth: d.strong_auth,
-    }),
-  );
+      remember: !who.key && d.remember,
+      strongAuth: !who.key && d.strong_auth,
+    });
+  });
   if (out.ok) {
     waker.wake(out.durableSessionId);
     return { status: 'done', decided_by_name: null, void_reason: null };
@@ -736,6 +795,16 @@ export async function decideAiCard(
     tx.select({ name: users.displayName }).from(users).where(eq(users.id, out.decidedBy!)),
   );
   return { status: out.reason, decided_by_name: by?.name ?? null, void_reason: null };
+}
+
+async function keyMayAnswer(tx: Tx, keyId: string, approvalId: string): Promise<boolean> {
+  const [card] = await tx
+    .select({ id: aiApprovals.id })
+    .from(aiApprovals)
+    .innerJoin(aiSessions, eq(aiSessions.id, aiApprovals.sessionId))
+    .where(and(eq(aiApprovals.id, approvalId), eq(aiSessions.accessKeyId, keyId)));
+  if (!card) throw new NotFoundError();
+  return !!(await keyIn(tx, keyId))?.canConfirm;
 }
 
 async function stopAll(db: Db, who: Who, id: string, waker: AiWaker): Promise<AiReceipt> {
@@ -777,18 +846,22 @@ export async function aiReceipt(
   clientMsgId: string,
 ): Promise<AiReceipt> {
   return readInWorkspace(db, who, async (r) => {
-    await sessionRow(r, who.userId, sessionId);
+    await sessionRow(r, who, sessionId);
     const [x] = await r.orm
       .select({ status: aiInbox.status, reason: aiInbox.rejectReason })
       .from(aiInbox)
       .where(and(eq(aiInbox.sessionId, sessionId), eq(aiInbox.clientMsgId, clientMsgId)));
     if (!x) throw new NotFoundError();
     const status =
-      x.status === 'rejected' ? 'rejected' : x.status === 'converted' ? 'converted' : 'accepted';
+      x.status === 'rejected' || x.status === 'withdrawn'
+        ? 'rejected'
+        : x.status === 'converted'
+          ? 'converted'
+          : 'accepted';
     return {
       client_msg_id: clientMsgId,
       status,
-      reason: (x.reason as AiReceipt['reason']) ?? null,
+      reason: x.status === 'withdrawn' ? 'withdrawn' : (x.reason as AiReceipt['reason']),
     };
   });
 }
@@ -815,7 +888,7 @@ export async function listAiConstraints(
   sessionId?: string,
 ): Promise<AiConstraintList> {
   return readInWorkspace(db, who, async (r) => {
-    if (sessionId) await sessionRow(r, who.userId, sessionId);
+    if (sessionId) await sessionRow(r, who, sessionId);
     const rows = await r.orm
       .select({ c: constraints, title: aiSessions.title })
       .from(constraints)
@@ -852,7 +925,7 @@ export async function createAiConstraint(
   body: CreateAiConstraintRequest,
 ): Promise<AiConstraint> {
   const said = await readInWorkspace(db, who, async (r) => {
-    const row = await sessionRow(r, who.userId, body.session_id);
+    const row = await sessionRow(r, who, body.session_id);
     if (row.ownerUserId !== who.userId) throw new NotFoundError();
     const u = await userEntry(r, who, row, body.entry_id);
     return u?.said.text;

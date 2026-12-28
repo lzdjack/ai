@@ -20,12 +20,14 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
 import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
+import { spendRoom } from '../service/access-key-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { uploadRequestFile } from '../service/evidence-service.ts';
 import { assertMayRequest } from '../service/request-places.ts';
 import * as rq from '../service/request-service.ts';
 import type { SameGate } from '../service/same-judge.ts';
+import { personOrKey } from './key-auth.ts';
 
 const Ws = Type.Object({ ws: Type.String({ format: 'uuid' }) });
 const Item = Type.Object({
@@ -180,13 +182,15 @@ export function requestRoutes(
         },
       },
       async (req) => {
-        const userId = user(req);
+        const { ws } = p<WsP>(req);
+        const { userId, key } = await personOrKey(db, a, req, ws);
+        if (key) await spendRoom(db, { userId, workspaceId: ws, key }, 'file');
         const q = req.query as UploadRequestFileQuery;
         return uploadRequestFile(
           db,
           evidenceDir,
           userId,
-          p<WsP>(req).ws,
+          ws,
           { name: q.name, contentType: req.headers['content-type'] ?? '', body: req.raw },
           (tx) => assertMayRequest(tx, userId),
           q.file_id,

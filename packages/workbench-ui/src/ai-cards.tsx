@@ -212,10 +212,10 @@ export function decidedNote(
   return tOr(t, `aic.card.gone.${out.status}`, 'aic.card.gone.other');
 }
 
-/** 状态：已确认、已在手机上确认、已取消、已过期、已作废 */
+/** 状态：已确认、已在手机上确认、已用登录钥匙确认、已取消、已过期、已作废 */
 const settledState = (t: Translate, c: AiSettledCard) =>
-  c.status === 'approved' && c.decided_via === 'mobile'
-    ? t('aic.settled.mobile')
+  c.status === 'approved' && (c.decided_via === 'mobile' || c.decided_via === 'sdk')
+    ? t(`aic.settled.${c.decided_via}`)
     : t(`aic.settled.${c.status}`);
 
 /** 做成没有：已执行；没做的写为什么；取消的没有 */

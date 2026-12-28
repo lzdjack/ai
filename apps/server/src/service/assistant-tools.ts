@@ -14,7 +14,7 @@ import {
 import { and, desc, eq, gte, ilike, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import { Type, type Static, type TObject } from 'typebox';
 import { Value } from 'typebox/value';
-import { SNAPSHOT_READ, type Db, type Tx } from '../db/client.ts';
+import { SNAPSHOT_READ, type Db, type Orm, type Tx } from '../db/client.ts';
 import {
   infoRequests,
   projects,
@@ -109,7 +109,7 @@ export const inRead = <T>(c: LookupCtx, fn: (tx: Tx) => Promise<T>) =>
   inWorkspace(c.db, c.userId, c.ws, fn, SNAPSHOT_READ);
 
 /** The tickets a person means by these numbers (ours or the source platform's), as far as they see them. */
-export async function ticketsNamed(tx: Tx, names: string[]) {
+export async function ticketsNamed(tx: Tx | Orm, names: string[]) {
   const out: (typeof tickets.$inferSelect)[] = [];
   const unknown: string[] = [];
   for (const raw of names) {

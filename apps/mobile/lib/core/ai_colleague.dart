@@ -185,6 +185,7 @@ AiSessionDetail _withEvent(AiSessionDetail d, Map<String, Object?> e) {
       parentSessionId: s.parentSessionId,
       workItemId: s.workItemId,
       about: s.about,
+      byKey: s.byKey,
       turnState: turn == null ? AiTurnState.idle : AiTurnState.fromJson(turn.state.json!),
       pendingCards: approvals.length,
       task: s.task,

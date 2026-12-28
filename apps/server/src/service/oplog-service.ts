@@ -706,6 +706,7 @@ async function howOf(tx: Tx, ev: Ev): Promise<OpLogHow | null> {
     action: run.action,
     client_source: run.clientSource,
     said_via: run.saidVia,
+    access_key: run.accessKey && { name: run.accessKey.name, tail: run.accessKey.tail },
     confirmed:
       run.confirmedVia && r.confirmedBy ? { name: r.confirmedBy, via: run.confirmedVia } : null,
     said: run.sessionId

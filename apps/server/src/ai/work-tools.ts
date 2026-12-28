@@ -9,6 +9,7 @@ import { tr } from '../service/i18n.ts';
 import { sendBack } from '../actions/item/send-back.ts';
 import { botWayOf, handToBot, ticketName } from '../service/ticket-action.ts';
 import { createRequestTx } from '../service/request-service.ts';
+import { NEW_TICKET_TOOL } from './action-names.ts';
 import { actionTools, doAction } from './action-tools.ts';
 import { approvalIdOf } from './approvals.ts';
 import {
@@ -43,7 +44,6 @@ const lookupTool = (l: Lookup, d: WorkToolDeps) =>
   });
 
 /** 会话记录里认它的结果画结果卡 */
-export const NEW_TICKET_TOOL = 'new_ticket';
 /** 转告修单的 AI：只改云匠里的单子，人这回合说过就直接做（§16.20.1 U4） */
 const IN_CLOUDCRAFT: ActionClass = { tier: 'workspace', asked: true };
 

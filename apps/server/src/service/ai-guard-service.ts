@@ -28,7 +28,8 @@ import {
   aiSettings,
   users,
 } from '../db/schema/index.ts';
-import { codeHostWriteOn, guardOf, LATER, laterWords, READ_ONLY } from '../ai/guard.ts';
+import { settleLaterNotice } from '../ai/card-notice.ts';
+import { codeHostWriteOn, guardOf, LATER, laterOf, laterWords, READ_ONLY } from '../ai/guard.ts';
 import type { AiWaker } from '../ai/wake.ts';
 import { NotFoundError, recordEvent, updateRow } from '../db/write.ts';
 import { canEdit, need, rowToChange } from './ai-settings-service.ts';
@@ -307,7 +308,7 @@ function blockedItem(
     kind: r.kind as AiBlockedItem['kind'],
     tool: r.toolName,
     action: r.action,
-    detail: r.kind === LATER.kind ? laterWords(r.detail) : r.detail,
+    detail: r.kind === LATER.kind ? laterWords(r.toolName, r.detail) : r.detail,
     reason: reasonText(r.reason),
     session_id: r.sessionId,
     session_title: title,
@@ -325,7 +326,8 @@ function blockedItem(
 /** 能力开关拦的记成 capability_off.<谁关的>.<能力>，这里换成人话；自动审查的理由是模型写的一句话 */
 function reasonText(reason: string): string {
   if (reason === READ_ONLY.reason) return tr('aig.reason.read_only');
-  if (reason === LATER.reason) return tr('aig.reason.later');
+  if (reason === LATER.reason || reason === laterOf({ outside: true }).reason)
+    return tr(`aig.reason.${reason}`);
   const m = /^capability_off\.(workspace|person)\.(\w+)$/.exec(reason);
   if (!m) return reason;
   return tr(`aig.reason.${m[1]}`, { capability: tr(`aig.cap.${m[2]}`) });
@@ -367,9 +369,15 @@ export async function releaseAiBlocked(
       throw new ApiFailure(409, 'ai.later_strong_auth');
     const [b] = await tx
       .update(aiBlockedActions)
-      .set({ releasedAt: sql`now()`, releasedBy: userId, updatedAt: sql`now()` })
+      .set({
+        releasedAt: sql`now()`,
+        releasedBy: userId,
+        releasedVia: o.via,
+        updatedAt: sql`now()`,
+      })
       .where(and(eq(aiBlockedActions.id, id), isNull(aiBlockedActions.releasedAt)))
       .returning();
+    if (b && later) await settleLaterNotice(tx, ws, b);
     return {
       item: blockedItem(b ?? r.b, r.title, r.user, userId, admin),
       wake: b && later ? await doLater(tx, b) : null,
@@ -407,7 +415,7 @@ export async function aiSessionGuard(
       .select({
         rule: sql<number>`(count(*) filter (where ${a.decidedVia} = 'rule'))::int`,
         auto_review: sql<number>`(count(*) filter (where ${a.decidedVia} = 'auto_review'))::int`,
-        people: sql<number>`(count(*) filter (where ${a.decidedVia} in ('pc', 'mobile')))::int`,
+        people: sql<number>`(count(*) filter (where ${a.decidedVia} in ('pc', 'mobile', 'sdk')))::int`,
       })
       .from(a)
       .where(and(eq(a.sessionId, sessionId), eq(a.status, 'approved'), gte(a.decidedAt, since)));

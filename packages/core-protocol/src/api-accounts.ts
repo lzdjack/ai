@@ -317,6 +317,7 @@ export type Notification = Static<typeof Notification>;
 
 export const WsTicketRequest = Type.Object({ workspace_id: Uuid });
 export const WsTicket = Type.Object({ ticket: Type.String(), expires_in: Type.Integer() });
+export type WsTicket = Static<typeof WsTicket>;
 
 /** One change pushed over the WebSocket (06 §3.7): an RLS-filtered row summary or a tombstone. */
 export interface ChangeData {

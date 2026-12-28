@@ -5,7 +5,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { Value } from 'typebox/value';
 import { guardOf } from '../ai/guard.ts';
 import type { Db, Tx } from '../db/client.ts';
-import type { ClientSource, LoginClient } from '../db/events.ts';
+import type { ClientSource, SpokenVia } from '../db/events.ts';
 import { actionRuns } from '../db/schema/index.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { sha256 } from '../service/auth-crypto.ts';
@@ -25,9 +25,11 @@ export interface ActionVia {
   key: string;
   clientSource: ClientSource;
   /** AI 照哪句话做的 */
-  said?: { sessionId: string; entryId: number; via: LoginClient | null };
+  said?: { sessionId: string; entryId: number; via: SpokenVia | null };
+  /** 拿哪把登录钥匙说的 */
+  accessKey?: { id: string; name: string; tail: string };
   /** 出了确认卡的，谁点的，点的时候卡上写着什么 */
-  confirmed?: { by: string; via: LoginClient; card: ActionCard };
+  confirmed?: { by: string; via: SpokenVia; card: ActionCard };
 }
 
 export interface ActionDone {
@@ -136,6 +138,11 @@ export async function runAction(
         targetId: target.id,
         clientSource: via.clientSource,
         saidVia: via.said?.via,
+        accessKey: via.accessKey && {
+          id: via.accessKey.id,
+          name: via.accessKey.name,
+          tail: via.accessKey.tail,
+        },
         confirmedBy: via.confirmed?.by,
         confirmedVia: via.confirmed?.via,
         sessionId: via.said?.sessionId,

@@ -106,7 +106,7 @@ export async function ticketWork(
       action: {
         id: r.id,
         action: r.action,
-        detail: laterWords(r.detail),
+        detail: laterWords(r.toolName, r.detail),
         state: stateOf(r),
         strong_auth: strong.has(r.tier),
         pc_only: laterPcOnly(r),

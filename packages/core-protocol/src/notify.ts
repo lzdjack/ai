@@ -73,7 +73,13 @@ export const NOTIFY_KINDS: readonly NotifyKindSpec[] = [
     events: ['routine_done', 'routine_failed', 'routine_paused'],
   },
   /** AI 同事的确认卡（06 §16.10）：出卡时告诉能批的人；卡有了结论，这条通知跟着已读 */
-  { key: 'ai_approval', actionable: true, desktop: true, mobile: true, events: ['ai_card'] },
+  {
+    key: 'ai_approval',
+    actionable: true,
+    desktop: true,
+    mobile: true,
+    events: ['ai_card', 'ai_later'],
+  },
   /**
    * AI 同事的主动检查（AC7d）：默认关，有新发现、没写成卡（额度、模型出错）或连续未看自动暂停时通知；免打扰时段只进
    * 动态不推送，结束时汇总一条

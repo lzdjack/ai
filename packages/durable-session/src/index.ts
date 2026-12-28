@@ -29,6 +29,7 @@ export {
   type JsonObject,
   type LiveState,
   type SubmissionId,
+  type SubmissionRecord,
   type TaskId,
   type ToolRegistration,
 } from '@earendil-works/pi-durable';

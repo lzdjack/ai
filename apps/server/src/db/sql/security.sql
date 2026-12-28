@@ -14,6 +14,17 @@ drop trigger if exists cc_append_only on acceptance_checks;
 drop trigger if exists cc_visible_to_creator on acceptance_checks;
 drop trigger if exists cc_audit_probe on acceptance_checks;
 
+-- access_keys (workspace, definer)
+alter table access_keys enable row level security;
+alter table access_keys force row level security;
+drop policy if exists cc_tenant on access_keys;
+create policy cc_tenant on access_keys using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and user_id = nullif(current_setting('app.current_user_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on access_keys;
+create policy cc_definer on access_keys to cc_migrator using (true) with check (true);
+drop trigger if exists cc_append_only on access_keys;
+drop trigger if exists cc_visible_to_creator on access_keys;
+drop trigger if exists cc_audit_probe on access_keys;
+
 -- action_runs (mixed, append-only)
 alter table action_runs enable row level security;
 alter table action_runs force row level security;

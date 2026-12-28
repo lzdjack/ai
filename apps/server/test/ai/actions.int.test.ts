@@ -1,7 +1,8 @@
 // 操作清单的自动检查（docs/10 §14.2）：每个操作照它登记时写的例子、确认办法生成下面这些检查，新登记一个自动就有。
-// 从按钮做、和 AI 说话做，改到的数据和留下的记录一样；没权限的两边都做不了，原因也一样；同一个编号只做一次。
+// 从按钮做、和 AI 说话做、别的程序用 SDK 做，改到的数据和留下的记录一样；没权限的两边都做不了，原因也一样；同一个编号只做一次。
 import crypto from 'node:crypto';
 import type { ActionList, TicketDetail } from '@cloudcraft/core-protocol';
+import type { TurnEvent } from '@cloudcraft/sdk';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Action } from '../../src/actions/define.ts';
 import { ACTIONS } from '../../src/actions/index.ts';
@@ -34,7 +35,7 @@ describe.each(ACTIONS.map((a) => [a.id, a] as const))('%s', (_id, a) => {
   });
 
   it.each(a.examples.map((e) => [e.say, e] as const))(
-    '按钮和说话改的一样：%s',
+    '按钮、说话、SDK 改的一样：%s',
     async (_say, e) => {
       const talked = await b.demoSpace(a);
       const byTalk = await b.watching(talked, () => b.talk(talked, talked.userId, a, args(e)));
@@ -71,6 +72,33 @@ describe.each(ACTIONS.map((a) => [a.id, a] as const))('%s', (_id, a) => {
           },
         ]);
       }
+      const s = await b.demoSpace(a);
+      const { key } = await b.newKey(s, s.userId);
+      let events: TurnEvent[] = [];
+      const bySdk = await b.watching(s, async () => {
+        const r = await b.sdk(key, a, args(e));
+        events = r.events;
+        return r.refused;
+      });
+      expect(bySdk.refused).toBeNull();
+      expect(differences(byTalk.changes, bySdk.changes)).toEqual([]);
+      expect(await b.runs(s)).toMatchObject([
+        {
+          action: a.id,
+          client_source: 'ai',
+          said_via: 'sdk',
+          key_name: '示例程序',
+          words: true,
+          confirmed: a.level === 'confirm',
+          confirmed_via: a.level === 'confirm' ? 'sdk' : null,
+          logged: ['ai'],
+        },
+      ]);
+      expect(events.at(-1)).toEqual({
+        type: 'done',
+        reason: null,
+        actions: [{ what: expect.any(String), outcome: 'done' }],
+      });
     },
     60_000,
   );
@@ -147,7 +175,7 @@ describe.each(ACTIONS.map((a) => [a.id, a] as const))('%s', (_id, a) => {
     expect(await b.runs(s)).toHaveLength(1);
   }, 60_000);
 
-  it('没权限的、看不见的，按钮和说话都做不了，原因一样，数据没变', async () => {
+  it('没权限的、看不见的，按钮、说话、SDK 都做不了，原因一样，数据没变', async () => {
     const s = await b.demoSpace(a);
     for (const who of [s.viewer, s.outsider]) {
       const talked = await b.watching(s, () => b.talk(s, who, a, args(e)));
@@ -158,7 +186,9 @@ describe.each(ACTIONS.map((a) => [a.id, a] as const))('%s', (_id, a) => {
         const body = await press(s, who, a, args(e));
         expect(b.refusal(body), name).toBe(talked.refused);
       }
+      const { key } = await b.newKey(s, who);
       const nothing = await b.watching(s, async () => {
+        expect((await b.sdk(key, a, args(e))).refused).toBe(talked.refused);
         for (const { press } of b.waysToPress(a)) await press(s, who, a, args(e));
         return null;
       });

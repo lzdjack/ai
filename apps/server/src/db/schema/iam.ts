@@ -203,6 +203,8 @@ export const wsTickets = pgTable(
     channel: text().notNull().default('client'),
     /** group_handoff: the group whose 集团管理后台 it opens (workspace_id: the admin's own workspace in it) */
     organizationId: uuid().references(() => organizations.id),
+    /** 拿登录钥匙换的票：连上以后只看得到这把钥匙自己的对话 */
+    accessKeyId: uuid(),
     tokenHash: text().notNull().unique(),
     expiresAt: ts().notNull(),
     usedAt: ts(),
