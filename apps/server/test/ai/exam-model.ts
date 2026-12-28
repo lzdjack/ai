@@ -252,6 +252,8 @@ export async function examModel(
       rounds.delete(token);
       return null;
     },
+    // 「试一下模型」考的是会不会去试，不真的去试
+    try: async () => ({ ok: true, ms: 5, error: null }),
   } as unknown as ModelProxy;
 
   /** 看它说得清不清楚：另问一次模型；没答好是 null */
