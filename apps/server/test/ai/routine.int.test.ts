@@ -1,4 +1,5 @@
-import { save } from '../../src/service/layout-service.ts';
+import { saveLayout } from '../../src/actions/layout/layouts.ts';
+import { runAction } from '../../src/actions/run.ts';
 import { purgeLayoutDrafts } from '../../src/repo/layout-repo.ts';
 import { layoutTools } from '../../src/ai/layout-tools.ts';
 import type { AiRef } from '@cloudcraft/core-protocol';
@@ -610,41 +611,35 @@ it('草稿重交后现查，按钮弹十五分钟确认卡，重复确认只存�
         [s.workspaceId],
       )
     ).rows;
-  for (let i = 0; i < 3; i++) {
-    await send('保存', [{ kind: 'card_action', draft_id: card.draft_id }]);
-    const confirm = await until('confirm', async () => {
-      const d = await detail();
-      return d.turn?.state === 'waiting' && d.approvals[0];
-    });
-    expect(confirm.tool_name).toBe('save_layout');
-    expect(confirm.can_remember).toBe(false);
-    expect(Date.parse(confirm.expires_at) - Date.parse(confirm.created_at)).toBeCloseTo(900000, -3);
-    if (i < 2) expect(await versions()).toEqual([]);
-    if (!i) {
-      await su.query('delete from role_bindings where workspace_id=$1 and user_id=$2', [
-        s.workspaceId,
-        s.userId,
-      ]);
-      await su.query(
-        "insert into role_bindings(workspace_id,user_id,permission_key) values ($1,$2,'core:tickets:view')",
-        [s.workspaceId, s.userId],
-      );
-      expect((await detail()).items.find((x) => x.layout_draft)?.layout_draft?.can_save).toBe(
-        false,
-      );
-    }
-    await decideAiCard(db, who, confirm.id, { decision: 'approved' }, 'pc', waker);
-    await until('finished', async () => !(await detail()).turn);
-    if (!i) {
-      expect(await versions()).toEqual([]);
-      await su.query(
-        "insert into role_bindings(workspace_id,user_id,permission_key) values ($1,$2,'core:layouts:manage')",
-        [s.workspaceId, s.userId],
-      );
-      continue;
-    }
-    expect(await versions()).toEqual([{ version_no: 1, skill_version_no: 1, origin: 'ai_draft' }]);
-  }
+  // 卡上的「保存」直接存，不经过 AI；没权限的存不了，存过的不再存一遍
+  const press = (draft_id: string) =>
+    pressCard(
+      { ...layouts, ws: s.workspaceId, userId: s.userId },
+      { kind: 'card_action', draft_id },
+      { key: crypto.randomUUID(), clientSource: 'pc_ui' },
+      'zh-CN',
+    );
+  await su.query('delete from role_bindings where workspace_id=$1 and user_id=$2', [
+    s.workspaceId,
+    s.userId,
+  ]);
+  const may = (key: string) =>
+    su.query('insert into role_bindings(workspace_id,user_id,permission_key) values ($1,$2,$3)', [
+      s.workspaceId,
+      s.userId,
+      key,
+    ]);
+  await may('core:tickets:view');
+  expect((await detail()).items.find((x) => x.layout_draft)?.layout_draft?.can_save).toBe(false);
+  await expect(press(card.draft_id)).rejects.toMatchObject({ code: 'layout.forbidden' });
+  expect(await versions()).toEqual([]);
+  await may('core:layouts:manage');
+  expect(await press(card.draft_id)).toMatchObject({
+    outcome: 'done',
+    text: '团队看板已保存为第 1 版',
+  });
+  await expect(press(card.draft_id)).rejects.toMatchObject({ code: 'layout.draft_saved' });
+  expect(await versions()).toEqual([{ version_no: 1, skill_version_no: 1, origin: 'ai_draft' }]);
 
   const team = (
     await su.query(
@@ -682,20 +677,15 @@ it('草稿重交后现查，按钮弹十五分钟确认卡，重复确认只存�
       ])
     ).rows,
   ).toEqual([{ skill_id: team, skill_version_no: 2 }]);
-  await send('保存', [{ kind: 'card_action', draft_id: newer.draft_id }]);
-  const waiting = await until('confirm again', async () => {
-    const d = await detail();
-    return d.turn?.state === 'waiting' && d.approvals[0];
-  });
-  await save({ ...layouts, ws: s.workspaceId, userId: s.userId }, 'board', {
-    spec,
-    base_version_no: 1,
-  });
-  await decideAiCard(db, who, waiting.id, { decision: 'approved' }, 'pc', waker);
-  await until('conflict', async () => !(await detail()).turn);
-  expect((await detail()).items.findLast((x) => x.tool?.name === 'save_layout')?.text).toBe(
-    '这期间别人存了新版本，先在编辑页看看',
+  // 草稿起草以后别人存了新的一版：先去看看
+  await runAction(
+    layouts,
+    { userId: s.userId, ws: s.workspaceId },
+    saveLayout,
+    { slot: 'board', spec, base_version_no: 1 },
+    { key: crypto.randomUUID(), clientSource: 'pc_ui' },
   );
+  await expect(press(newer.draft_id)).rejects.toMatchObject({ code: 'layout.stale' });
   expect(await versions()).toHaveLength(2);
   await su.query("update ui_layout_drafts set created_at=now()-interval '31 days' where id=$1", [
     card.draft_id,

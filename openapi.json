@@ -6616,6 +6616,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -6670,6 +6678,14 @@
             "name": "slot",
             "in": "path",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -6771,6 +6787,14 @@
             "name": "slot",
             "in": "path",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -27733,7 +27757,8 @@
           "slot",
           "note",
           "view",
-          "can_save"
+          "can_save",
+          "saved_no"
         ],
         "properties": {
           "draft_id": {
@@ -27751,6 +27776,10 @@
           },
           "can_save": {
             "type": "boolean"
+          },
+          "saved_no": {
+            "type": "integer",
+            "nullable": true
           }
         }
       },

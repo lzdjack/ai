@@ -14,6 +14,7 @@ import { hasText } from '../service/i18n.ts';
 import type { ConnectorRegistry } from '../service/plugins.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
 import type { SameSettings } from '../service/same-settings.ts';
+import type { PluginSettings } from '../service/plugin-event-service.ts';
 import type { Vault } from '../service/vault.ts';
 
 /** 操作的对象：库里的一行，属于哪个项目（整个空间的没有） */
@@ -41,6 +42,8 @@ export interface ActionHost {
   vault: Vault;
   /** 装了哪些连接器；不传只有自带的几种 */
   connectors?: ConnectorRegistry;
+  /** 插件服务的设置；没有就查不了插件的数据 */
+  plugins?: PluginSettings | undefined;
   /** 模型代理；没有就试不了模型 */
   proxy?: ModelProxy;
   /** 合到一起的几个上限（CC_AI_SAME_*）；不传用推荐默认值 */

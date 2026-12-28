@@ -25,6 +25,7 @@ import 'ai_offers.dart';
 import 'ai_routine_page.dart' show AicRoutineResultBlock;
 import 'ai_task_parts.dart';
 import 'ai_teach.dart';
+import 'card_press.dart';
 import 'log_parts.dart';
 import 'night_parts.dart';
 import 'onboarding_envs_page.dart' show openAccountForm;
@@ -1201,9 +1202,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
       }
       flush();
       final draft = x.layoutDraft;
-      if (x.tool?.name == 'save_layout' && x.text.isNotEmpty) {
-        body.add(Text(x.text, style: TextStyle(color: c.inkOrange)));
-      } else if (draft != null) {
+      if (draft != null) {
         body.add(
           CcGlass(
             padding: const EdgeInsets.all(14),
@@ -1221,6 +1220,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                       UiLayout(view: draft.view),
                       Text(l.lyDraftSource, style: small),
                       if (!draft.canSave) Text(l.errorLayoutForbidden, style: small),
+                      if (draft.savedNo case final no?) Text(l.lyDraftSavedAs(no), style: small),
                       Row(
                         children: [
                           Expanded(
@@ -1244,15 +1244,19 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                           ),
                           Expanded(
                             child: CupertinoButton.filled(
-                              onPressed: !draft.canSave || running
+                              onPressed: !draft.canSave || draft.savedNo != null
                                   ? null
                                   : () => unawaited(
-                                      _run(
-                                        () => _n.send(
-                                          l.lySave,
-                                          refs: [AiRef(kind: AiRefKind.cardAction, draftId: draft.draftId)],
-                                        ),
-                                      ),
+                                      _run(() async {
+                                        await pressCard(
+                                          context,
+                                          ref,
+                                          AiRef(kind: AiRefKind.cardAction, draftId: draft.draftId),
+                                          ask: () async {},
+                                          onUnbuilt: widget.onUnbuilt ?? () {},
+                                        );
+                                        await _n.refresh(x.id);
+                                      }),
                                     ),
                               child: Text(l.lySave),
                             ),

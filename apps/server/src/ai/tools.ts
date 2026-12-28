@@ -655,7 +655,7 @@ async function rule(
     canRemember: false,
     reviewFailed: false,
     eligible: session.ownerUserId ? [session.ownerUserId] : [],
-    ttlMs: tool.name === 'save_layout' ? 15 * 60000 : d.settings.approvalMs[origin],
+    ttlMs: d.settings.approvalMs[origin],
     ...more,
   });
   const p = await inTx(async (tx) => {

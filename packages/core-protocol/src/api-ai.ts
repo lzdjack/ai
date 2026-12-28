@@ -196,6 +196,8 @@ export const LayoutDraftCard = Type.Object({
   note: Type.String(),
   view: LayoutView,
   can_save: Type.Boolean(),
+  /** 已经存成第几版；还没存的是空的 */
+  saved_no: Nullable(Type.Integer()),
 });
 export type LayoutDraftCard = Static<typeof LayoutDraftCard>;
 

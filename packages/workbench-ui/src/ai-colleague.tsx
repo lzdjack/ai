@@ -392,15 +392,7 @@ function ToolLine({ item }: { item: AiItem }) {
         <LogLookupCard x={item.log_lookup} />
       </div>
     );
-  const name = item.tool?.name ?? '';
   const failed = item.tool?.failed;
-  if (name === 'save_layout' && item.text)
-    return (
-      <div className="cc-uis-fail">
-        <WarnIcon />
-        {item.text}
-      </div>
-    );
   // 改了东西的一做完就写出来，不等 AI 说完那句话
   const did = !failed && !!item.tool?.did;
   return (
@@ -662,9 +654,13 @@ export function AiConversation(p: AiConversationProps) {
           busy={busy}
           open={() => p.cardHandlers?.onDraft?.(draft.slot, draft.draft_id)}
           save={() =>
-            void run(() =>
-              m.send(t('ly.save'), [{ kind: 'card_action', draft_id: draft.draft_id }]),
-            )
+            void run(async () => {
+              await p.cardHandlers?.onPress?.(t('ly.save'), {
+                kind: 'card_action',
+                draft_id: draft.draft_id,
+              });
+              await m.refresh(x.id);
+            })
           }
         />,
       );

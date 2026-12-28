@@ -1,4 +1,3 @@
-import { tr as label } from '../service/i18n.ts';
 import type { AiFormCard, LayoutDraftCard } from '@cloudcraft/core-protocol';
 // 以用户身份读 AI 会话的记录（docs/06 §16.9）：接口和实时推送用。走 pi-durable 的同一个存储适配包，只是事务是
 // 只读的、以这个用户的身份进空间，所以别人的会话在这里根本读不到（RLS 按写入单位的主人判断）。
@@ -464,7 +463,6 @@ export async function transcript(
       }
       if (tr.details?.taught) taught.set(base.id, tr.details.taught);
       if (tr.details?.log_lookup) lookups.set(base.id, tr.details.log_lookup.id);
-      const stale = tr.toolName === 'save_layout' && textOf(m) === label('ly.draft_stale');
       if (lastUser && e.byTaskId !== undefined && writes.has(String(e.byTaskId)))
         lastUser.read_only = false;
       // 改满了没做的那一步不单列，停下的那句话说了后面的还没做
@@ -472,10 +470,10 @@ export async function transcript(
       items.push({
         ...base,
         kind: 'tool',
-        text: stale ? label('ly.draft_stale') : '',
+        text: '',
         tool: {
           name: tr.toolName ?? '',
-          failed: stale || tr.isError === true || tr.details?.refused === true,
+          failed: tr.isError === true || tr.details?.refused === true,
           ...(tr.details?.about ? { about: tr.details.about } : {}),
           ...(tr.details?.did ? { did: tr.details.did } : {}),
         },

@@ -7,24 +7,28 @@ import {
   type LayoutCatalog,
   type LayoutDraft,
   type LayoutPreview,
+  type LayoutRevert,
   type LayoutSave,
   type LayoutView,
   type LayoutVersions,
   type UiSpec,
 } from '@cloudcraft/core-protocol';
-import { tr } from './i18n.ts';
+import type { Static } from 'typebox';
+import { hasText, tr } from './i18n.ts';
 import { bindArgs, type UiAction, checkLayout, LAYOUT_PARTS, plain } from '@cloudcraft/ui-spec';
-import type { Tx } from '../db/client.ts';
-import { recordEvent } from '../db/write.ts';
+import type { ActorCtx, Tx } from '../db/client.ts';
+import { uiLayouts } from '../db/schema/index.ts';
+import { recordEvent, restore } from '../db/write.ts';
 import * as repo from '../repo/layout-repo.ts';
 import { inRead } from './assistant-tools.ts';
 import { ApiFailure } from './errors.ts';
 import { permissionsOf, inWorkspace } from './iam-service.ts';
+import { namedIn } from './named.ts';
 import { resolveLayout, type LayoutContext as C } from './layout-resolve.ts';
 
 import { pluginQueries, pluginSlot } from './layout-plugins.ts';
 const MANAGE = 'core:layouts:manage';
-async function known(tx: Tx, c: C, slot: string) {
+async function known(tx: Tx, c: Pick<C, 'userId'>, slot: string) {
   if (!UI_SLOTS.some((x) => x === slot)) await pluginSlot(tx, c, slot);
 }
 async function manage(tx: Tx, c: C, slot: string) {
@@ -32,7 +36,7 @@ async function manage(tx: Tx, c: C, slot: string) {
     throw new ApiFailure(403, 'layout.forbidden');
   await known(tx, c, slot);
 }
-async function catalog(tx: Tx, c: C): Promise<LayoutCatalog> {
+async function catalog(tx: Tx, c: Who): Promise<LayoutCatalog> {
   return {
     queries: [
       ...LAYOUT_QUERIES.map((q) => ({ ...q, parameters: { ...q.parameters } })),
@@ -49,7 +53,7 @@ export function layoutCatalog(c: C, slot: string) {
     return catalog(tx, c);
   });
 }
-async function checked(tx: Tx, c: C, slot: string, raw: unknown) {
+async function checked(tx: Tx, c: Who, slot: string, raw: unknown) {
   const result = checkLayout(raw, { slot, catalog: await catalog(tx, c) });
   if (!result.ok) throw new ApiFailure(422, 'layout.check_failed', { problems: result.problems });
   return result.spec;
@@ -169,17 +173,32 @@ export async function createDraft(
       skill,
     ),
   );
-  return { draft_id: id, note: clean, slot, view: preview, can_save: preview.can_edit };
+  return {
+    draft_id: id,
+    note: clean,
+    slot,
+    view: preview,
+    can_save: preview.can_edit,
+    saved_no: null,
+  };
 }
 
 export function previewDraft(c: C, id: string) {
   return inRead(c, async (tx) => {
     const d = await draftOf(tx, c, id);
     const v = await view(tx, c, d.slot, undefined, { spec: d.spec });
-    return { draft_id: id, note: d.note, slot: d.slot, view: v, can_save: v.can_edit };
+    const saved = await repo.savedDraft(tx, id);
+    return {
+      draft_id: id,
+      note: d.note,
+      slot: d.slot,
+      view: v,
+      can_save: v.can_edit,
+      saved_no: saved?.version_no ?? null,
+    };
   });
 }
-async function draftOf(tx: Tx, c: C, id: string) {
+async function draftOf(tx: Tx, c: Pick<C, 'userId'>, id: string) {
   if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id))
     throw new ApiFailure(404, 'layout.draft_not_found');
   const d = await repo.ownDraft(tx, id, c.userId);
@@ -198,63 +217,117 @@ async function base(tx: Tx, slot: string, no: number | null) {
     throw new ApiFailure(409, 'layout.stale', current ? info(current) : undefined);
   return current;
 }
-export function revert(c: C, slot: string, p: { base_version_no: number; version_no: number }) {
-  return inWorkspace(c.db, c.userId, c.ws, async (tx, ctx) => {
-    await manage(tx, c, slot);
-    await repo.lockSlot(tx, c.ws, slot);
-    const current = await base(tx, slot, p.base_version_no);
-    const old = await repo.version(tx, slot, p.version_no);
-    if (!old) throw new ApiFailure(404, 'layout.version_not_found');
-    return repo.append(
-      tx,
-      ctx,
-      slot,
-      current,
-      await checked(tx, c, slot, old.v.spec),
-      old.v.note,
-      p.version_no,
-    );
-  });
+/** 说的是哪一处：页面给的是编号，人说的是名字 */
+export async function slotNamed(tx: Tx, userId: string, said: string): Promise<string> {
+  if (said.startsWith('ext:')) {
+    await pluginSlot(tx, { userId }, said);
+    return said;
+  }
+  return namedIn(
+    UI_SLOTS.map((id) => ({ id, name: slotName(id) })),
+    said,
+    'layout.slot',
+  ).id;
 }
-export function save(c: C, slot: string, p: LayoutSave, requestId?: string) {
-  return inWorkspace(
-    c.db,
-    c.userId,
-    c.ws,
-    async (tx, ctx) => {
-      await manage(tx, c, slot);
-      await repo.lockSlot(tx, c.ws, slot);
-      const d = p.draft_id ? await draftOf(tx, c, p.draft_id) : undefined;
-      if (d) {
-        if (d.slot !== slot) throw new ApiFailure(404, 'layout.draft_not_found');
-        const saved = await repo.savedDraft(tx, d.id);
-        if (saved) return saved;
-      }
-      const current = await base(tx, slot, p.base_version_no);
-      return repo.append(
-        tx,
-        ctx,
-        slot,
-        current,
-        await checked(tx, c, slot, p.spec),
-        plain(p.note ?? d?.note ?? ''),
-        undefined,
-        d,
-      );
-    },
+export const slotName = (slot: string) => (hasText('ly.' + slot) ? tr('ly.' + slot) : slot);
+
+/** 谁在哪个空间改，能查哪些插件 */
+type Who = Pick<C, 'userId' | 'ws' | 'plugins'>;
+/** 存了哪一处的第几版，之前是第几版（没搭过的是空的） */
+export interface LayoutSavedAs {
+  slot: string;
+  version_no: number;
+  was: number | null;
+}
+type SaveOf = Partial<LayoutSave> & { slot?: string };
+
+/** 要存的是哪一处、存成第几版；草稿起草以后有人存过新的，先去看看 */
+export async function toSave(tx: Tx, userId: string, p: SaveOf) {
+  const d = p.draft_id ? await draftOf(tx, { userId }, p.draft_id) : undefined;
+  if (d && p.slot && d.slot !== p.slot) throw new ApiFailure(404, 'layout.draft_not_found');
+  const slot = d?.slot ?? p.slot;
+  const spec = p.spec ?? d?.spec;
+  if (!slot || !spec) throw new ApiFailure(404, 'layout.draft_not_found');
+  if (d && (await repo.savedDraft(tx, d.id))) throw new ApiFailure(409, 'layout.draft_saved');
+  await known(tx, { userId }, slot);
+  const current = await base(tx, slot, p.base_version_no ?? d?.baseVersionNo ?? null);
+  return { slot, spec, current, d, no: (current?.v.versionNo ?? 0) + 1 };
+}
+export async function saveIn(tx: Tx, ctx: ActorCtx, c: Who, p: SaveOf): Promise<LayoutSavedAs> {
+  const { slot } = await toSave(tx, c.userId, p);
+  await repo.lockSlot(tx, c.ws, slot);
+  const { spec, current, d } = await toSave(tx, c.userId, p);
+  const { version_no } = await repo.append(
+    tx,
+    ctx,
+    slot,
+    current,
+    await checked(tx, c, slot, spec),
+    plain(p.note ?? d?.note ?? ''),
     undefined,
-    requestId ? { clientSource: 'ai', requestId } : undefined,
+    d,
   );
+  return { slot, version_no, was: current?.v.versionNo ?? null };
 }
-export function remove(c: C, slot: string) {
-  return inWorkspace(c.db, c.userId, c.ws, async (tx, ctx) => {
-    await manage(tx, c, slot);
-    await repo.lockSlot(tx, c.ws, slot);
-    const current = await repo.version(tx, slot);
-    if (!current) throw new ApiFailure(404, 'layout.not_found');
-    await repo.remove(tx, ctx, current);
-  });
+
+export async function toRemove(tx: Tx, slot: string) {
+  const current = await repo.version(tx, slot);
+  if (!current) throw new ApiFailure(404, 'layout.not_found');
+  return current;
 }
+/** 回到第几版；没说的是前一版 */
+export async function toRevert(tx: Tx, slot: string, p: Partial<Static<typeof LayoutRevert>>) {
+  const current = await toRemove(tx, slot);
+  if (p.base_version_no !== undefined) await base(tx, slot, p.base_version_no);
+  const no = p.version_no ?? current.v.versionNo - 1;
+  const old = no > 0 && (await repo.version(tx, slot, no));
+  if (!old) throw new ApiFailure(404, 'layout.version_not_found');
+  return { current, old };
+}
+export async function revertIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  c: Who,
+  slot: string,
+  p: Partial<Static<typeof LayoutRevert>>,
+): Promise<LayoutSavedAs> {
+  await repo.lockSlot(tx, c.ws, slot);
+  const { current, old } = await toRevert(tx, slot, p);
+  const spec = await checked(tx, c, slot, old.v.spec);
+  const { version_no } = await repo.append(
+    tx,
+    ctx,
+    slot,
+    current,
+    spec,
+    old.v.note,
+    old.v.versionNo,
+  );
+  return { slot, version_no, was: current.v.versionNo };
+}
+export async function removeIn(tx: Tx, ctx: ActorCtx, slot: string) {
+  await repo.lockSlot(tx, ctx.workspaceId, slot);
+  const current = await toRemove(tx, slot);
+  await repo.remove(tx, ctx, current);
+  return { slot, layout_id: current.layout.id };
+}
+
+/** 撤回存的这一版：照之前那版再存一版，之前没搭过的就去掉；后来又存过的不动 */
+export async function undoSave(tx: Tx, ctx: ActorCtx, done: LayoutSavedAs) {
+  await repo.lockSlot(tx, ctx.workspaceId, done.slot);
+  const current = await repo.version(tx, done.slot);
+  if (current?.v.versionNo !== done.version_no) throw changed(done.slot);
+  if (done.was === null) return repo.remove(tx, ctx, current);
+  const old = (await repo.version(tx, done.slot, done.was))!;
+  await repo.append(tx, ctx, done.slot, current, old.v.spec, old.v.note, done.was);
+}
+export async function undoRemove(tx: Tx, ctx: ActorCtx, done: { slot: string; layout_id: string }) {
+  await repo.lockSlot(tx, ctx.workspaceId, done.slot);
+  if (await repo.version(tx, done.slot)) throw changed(done.slot);
+  await restore(tx, ctx, uiLayouts, done.layout_id);
+}
+const changed = (slot: string) =>
+  new ApiFailure(409, 'action.changed_since', { name: slotName(slot) });
 
 // 卡片只提交位置。工具、参数及列表项全部由服务端在点击者的快照中重建。
 export function layoutAction(c: C, r: AiRef): Promise<AiRef> {

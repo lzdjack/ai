@@ -3,7 +3,7 @@ import { obj, str, oneOf, unknown } from '@cloudcraft/durable-session';
 import { describeLayout } from '@cloudcraft/ui-spec';
 import { ApiFailure } from '../service/errors.ts';
 import { tr } from '../service/i18n.ts';
-import { createDraft, draft, save } from '../service/layout-service.ts';
+import { createDraft } from '../service/layout-service.ts';
 import { ctxOf, refusing, type WorkToolDeps } from './as-owner.ts';
 import { defineAiTool, type AiTool } from './tools.ts';
 
@@ -35,52 +35,12 @@ export function layoutTools(d: WorkToolDeps, timeoutMs: number, viewTimeoutMs?: 
               call.layoutSkill,
             );
             return {
-              text: 'Draft ready. Wait for the user to choose Save. ' + card.draft_id,
+              text: `Draft ready, nothing is saved yet. The person sees it with a Save button. Only when they say to save it, call save_layout with draft_id ${card.draft_id}.`,
               cards: { layout_draft: card },
             };
           } catch (e) {
             if (e instanceof ApiFailure && e.code === 'layout.check_failed')
               return { text: 'Fix the draft: ' + JSON.stringify(e.data) };
-            throw e;
-          }
-        }),
-    }),
-    defineAiTool({
-      name: 'save_layout',
-      notInTasks: true,
-      version: '1',
-      description:
-        'Request confirmation to save a reviewed draft. Only after the person explicitly chooses Save.',
-      parameters: obj({ draft_id: str({ minLength: 36, maxLength: 36 }) }),
-      effect: 'idempotent',
-      classify: () => ({ tier: 'workspace', ask: true }),
-      describe: async (a, who) => {
-        try {
-          const row = await draft(ctxOf(d, who), a.draft_id);
-          return tr('ly.draft_confirm', {
-            slot: tr('ly.' + row.slot),
-            n: (row.base_version_no ?? 0) + 1,
-          });
-        } catch (e) {
-          if (e instanceof ApiFailure) return tr('error.layout.draft_not_found');
-          throw e;
-        }
-      },
-      run: (a, call) =>
-        refusing(async () => {
-          const c = ctxOf(d, call);
-          const row = await draft(c, a.draft_id);
-          try {
-            const v = await save(
-              c,
-              row.slot,
-              { ...row, draft_id: a.draft_id },
-              call.idempotencyKey,
-            );
-            return { text: tr('ly.draft_done', { n: v.version_no }) };
-          } catch (e) {
-            if (e instanceof ApiFailure && e.code === 'layout.stale')
-              return { text: tr('ly.draft_stale'), refused: true };
             throw e;
           }
         }),
