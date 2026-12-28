@@ -23,7 +23,7 @@ import pg from 'pg';
 import type { Action, ActionCard } from '../../src/actions/define.ts';
 import { ACTIONS } from '../../src/actions/index.ts';
 import { toTest } from '../../src/actions/release/to-test.ts';
-import { cardOf } from '../../src/actions/run.ts';
+import { cardOf, undoAction } from '../../src/actions/run.ts';
 import type { DriveDeps } from '../../src/ai/drive.ts';
 import type { AiReviewer } from '../../src/ai/guard.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
@@ -84,25 +84,41 @@ export interface Outcome {
 /** 表 → 少了哪些行、多了哪些行；改过的行两边各一条 */
 export type Changes = Record<string, { before: string[]; after: string[] }>;
 
+export interface Press {
+  /** 页面上叫什么 */
+  button: string;
+  method?: 'POST' | 'PUT' | 'DELETE';
+  url: string;
+  body?: object;
+}
+export interface PageAt {
+  s: Space;
+  args: Args;
+  /** 下拉框里选的那一项 */
+  id(name: unknown): string;
+  /** 页面打开时读到的 */
+  get<T>(url: string): Promise<T>;
+}
+
+/** 工单页打开时看到的那一份 */
+const ticketOf = ({ args, id, get }: PageAt) => get<TicketDetail>(`/tickets/${id(args.item)}`);
+
 /** 页面上专门的按钮走自己的接口，一起比；没有专门接口的，按卡上的按钮比 */
-const PAGE_BUTTONS: Record<
-  string,
-  (
-    t: TicketDetail,
-    args: Args,
-    picked: Map<string, string>,
-  ) => { url: string; body: object; button: string }
-> = {
-  'release.to_test': (t, args, picked) => ({
-    button: '发布页「发测试」',
-    url: `/tickets/${t.id}/delivery/test`,
-    body: {
-      round_no: t.rounds.at(-1)!.round_no,
-      ...(args.environment ? { environment_id: picked.get(String(args.environment)) } : {}),
-      ...(args.tester ? { tester_id: picked.get(String(args.tester)) } : {}),
-    },
-  }),
-  'item.send_back': (t, args) => {
+const PAGE_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
+  'release.to_test': async (x) => {
+    const [t, { args, id }] = [await ticketOf(x), x];
+    return {
+      button: '发布页「发测试」',
+      url: `/tickets/${t.id}/delivery/test`,
+      body: {
+        round_no: t.rounds.at(-1)!.round_no,
+        ...(args.environment ? { environment_id: id(args.environment) } : {}),
+        ...(args.tester ? { tester_id: id(args.tester) } : {}),
+      },
+    };
+  },
+  'item.send_back': async (x) => {
+    const [t, { args }] = [await ticketOf(x), x];
     const r = t.rounds.at(-1)!;
     return {
       button: '工单页「打回」',
@@ -230,6 +246,15 @@ const visits = {
 /** 说一件事有两种说法：直接叫手边的那个工具，或者找到以后用「做操作」 */
 export type Talk = 'at_hand' | 'found';
 
+/** 做完能撤回的操作改的是这几张表 */
+const SETTINGS = [
+  'projects',
+  'environments',
+  'log_sources',
+  'project_skills',
+  'workflow_templates',
+];
+
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function actionBench(o: BenchOptions = {}) {
@@ -316,10 +341,12 @@ export async function actionBench(o: BenchOptions = {}) {
   // ---------- 演示空间 ----------
 
   let spaces = 0;
-  /** `ready`：单子都到了这个操作能做的那一步；不写就都在等审核。`own`：不用例子里的单子，用这几张 */
+  /** `ready`：东西都到了这个操作能做的那一步；不写就是单子都在等审核。`own`：不用例子里的单子，用这几张 */
   async function demoSpace(ready?: Action, own?: DemoItems): Promise<DemoSpace> {
     const slug = `demospace${++spaces}x`;
     const base = await seedSpace(db, slug);
+    await su.query("update projects set name = '商城' where id = $1", [base.projectId]);
+    const settings = !!ready && ready.on.type !== 'ticket';
     const { repoId, targetId } = await withWorkspaceTx(db, base, async (tx, ctx) => {
       const r = await insertRow(tx, ctx, repos, {
         sourceType: 'local',
@@ -344,7 +371,9 @@ export async function actionBench(o: BenchOptions = {}) {
     // 新单子的编号从 1 往上排，先建编号大的才不会撞上
     const nos = own
       ? Object.keys(own).sort((a, b) => Number(b.slice(2)) - Number(a.slice(2)))
-      : itemsSaid();
+      : settings
+        ? []
+        : itemsSaid();
     for (const no of nos) items.set(no, await deliveredItem(base, no, own?.[no]));
     // 说话时新建的从 100 往上排，和这几张不会撞上
     await su.query('update workspace_counters set next_val = 100 where workspace_id = $1', [
@@ -354,11 +383,11 @@ export async function actionBench(o: BenchOptions = {}) {
       await member(base.workspaceId, `${slug}-viewer`, base.projectId),
       await member(base.workspaceId, `${slug}-outsider`, null),
     ];
-    const picked = new Map<string, string>();
+    const picked = new Map<string, string>([['demo/web', repoId]]);
     const approved = own
       ? new Map([...items].filter(([no]) => own[no]!.state === 'approved'))
       : items;
-    if (own || ready?.id === toTest.id)
+    if (own || settings || ready?.id === toTest.id)
       await readyToTest(base, { repoId, targetId, items: approved, picked });
     await putButtons(base);
     // 主对话第一次打开才建，先都建好，不算在操作改的数据里
@@ -501,7 +530,7 @@ export async function actionBench(o: BenchOptions = {}) {
   const itemsSaid = () => [
     ...new Set(
       ACTIONS.filter((a) => a.on.type === 'ticket').flatMap((a) =>
-        a.examples.map((e) => String((e.args as Args)[a.ref])),
+        a.examples.map((e) => String((e.args as Args)[a.ref!])),
       ),
     ),
   ];
@@ -585,7 +614,7 @@ export async function actionBench(o: BenchOptions = {}) {
       [s.workspaceId, '<空间>'],
       [s.projectId, '<项目>'],
       [s.userId, '<本人>'],
-      ...[...s.items].map(([no, id]) => [id, `<${no}>`] as [string, string]),
+      ...[...s.items, ...s.picked].map(([no, id]) => [id, `<${no}>`] as [string, string]),
     ]);
     return JSON.stringify(r)
       .replace(UUID, (id) => known.get(id.toLowerCase()) ?? '<编号>')
@@ -619,7 +648,7 @@ export async function actionBench(o: BenchOptions = {}) {
     r.status < 300 ? null : (r.body as ApiError).code;
 
   /** 工单页、设置页这些页面自己的按钮 */
-  const pages = new Map<string, { status: number; body: unknown }>();
+  const pages = new Map<string, Promise<Press>>();
   async function page(
     s: DemoSpace,
     userId: string,
@@ -627,14 +656,27 @@ export async function actionBench(o: BenchOptions = {}) {
     args: Args,
     o: { key?: string; client?: LoginClient } = {},
   ) {
-    const id = s.items.get(String(args[a.ref]))!;
-    // 页面上看到的那一份：单子的主人看到的
-    // 点几次都是同一个页面，看到的是同一份
-    const seen = pages.get(id) ?? (await call(s, s.userId, 'GET', `/tickets/${id}`));
-    if (seen.status !== 200) throw new Error(`no page to press on: ${JSON.stringify(seen.body)}`);
-    pages.set(id, seen);
-    const b = PAGE_BUTTONS[a.id]!(seen.body as TicketDetail, args, s.picked);
-    return call(s, userId, 'POST', b.url, { ...o, body: b.body });
+    const which = [s.workspaceId, a.id, JSON.stringify(args)].join();
+    // 页面是空间的主人打开的；点几次都是同一个页面，看到的是同一份
+    if (!pages.has(which))
+      pages.set(
+        which,
+        Promise.resolve(
+          PAGE_BUTTONS[a.id]!({
+            s,
+            args,
+            id: (name) => (s.items.get(String(name)) ?? s.picked.get(String(name)))!,
+            async get<T>(url: string) {
+              const seen = await call(s, s.userId, 'GET', url);
+              if (seen.status !== 200)
+                throw new Error(`no page to press on: ${JSON.stringify(seen.body)}`);
+              return seen.body as T;
+            },
+          }),
+        ),
+      );
+    const b = await pages.get(which)!;
+    return call(s, userId, b.method ?? 'POST', b.url, { ...o, body: b.body });
   }
 
   /** 摆在团队界面上的按钮：点的时候只说点的是哪一个 */
@@ -829,10 +871,34 @@ export async function actionBench(o: BenchOptions = {}) {
     return [...r.text.matchAll(/"action":"([^"]+)"/g)].map((m) => m[1]!);
   }
 
+  /** 撤回做过的一次 */
+  const undo = (s: Space, userId: string, runId: string, from: 'pc_ui' | 'ai' = 'pc_ui') =>
+    undoAction(db, { userId, ws: s.workspaceId }, runId, from).then(
+      () => null,
+      (e: { code?: string }) => {
+        if (!e.code) throw e;
+        return e.code;
+      },
+    );
+
+  /** 设置现在是什么样：没删掉的，不看改过几次、什么时候改的 */
+  async function settingsNow(s: Space) {
+    const { rows } = await su.query<{ row: object }>(
+      SETTINGS.map(
+        (x) =>
+          `select '${x}' as t, to_jsonb(x) - '{rev,updated_at}'::text[] as row from ${x} x
+            where workspace_id = $1 and deleted_at is null`,
+      ).join(' union all ') + ' order by t, row',
+      [s.workspaceId],
+    );
+    return rows;
+  }
+
   /** 这个空间里做过的操作，连同它留下的操作记录写的是从哪来 */
   const runs = async (s: Space) =>
     (
       await su.query<{
+        id: string;
         action: string;
         client_source: string;
         said_via: string | null;
@@ -843,7 +909,7 @@ export async function actionBench(o: BenchOptions = {}) {
         logged: string[] | null;
         took_ms: number;
       }>(
-        `select r.action, r.client_source, r.said_via, r.entry_id is not null as words,
+        `select r.id, r.action, r.client_source, r.said_via, r.entry_id is not null as words,
                 r.confirmed_by is not null as confirmed, r.confirmed_via, r.took_ms,
                 r.access_key ->> 'name' as key_name,
                 (select array_agg(distinct e.client_source) from events e where e.request_id = r.id::text) as logged
@@ -870,6 +936,8 @@ export async function actionBench(o: BenchOptions = {}) {
     rerun,
     cardFor,
     lookOnly,
+    undo,
+    settingsNow,
     find,
     installVisits,
     waysToTalk,
