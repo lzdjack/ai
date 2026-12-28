@@ -93,6 +93,28 @@ export async function cardOf(
   });
 }
 
+/** 要人自己填最后一步的：现在能不能做、先填好哪些；做不成的直接抛出原因 */
+export async function formOf(
+  host: ActionHost,
+  who: ActionWho,
+  a: Action,
+  args: Record<string, unknown>,
+) {
+  const bad = badArgs(a, args);
+  if (bad) throw bad;
+  return inWorkspace(host.db, who.userId, who.ws, async (tx) => {
+    const target = await a.on.find(tx, saidOf(a, args), false);
+    const no = await refusalOf(tx, who.userId, a, target, args);
+    if (no) throw new ApiFailure(no.status, no.code, no.data);
+    return {
+      action: a.id,
+      ...(await a.card(tx, who.userId, target, args, host)),
+      left: leftOf(a.id),
+      values: await a.form!(tx, who.userId, target, args, host),
+    };
+  });
+}
+
 /** 事务外先读回来的；读不成的原因先留着，做过了的照样给上次的结果 */
 async function preparedFor(
   host: ActionHost,
@@ -134,6 +156,8 @@ export async function runAction(
   const started = performance.now();
   const bad = badArgs(a, args);
   if (bad) throw bad;
+  if (a.level === 'person' && via.clientSource === 'ai')
+    throw new ApiFailure(409, 'action.by_person');
   // 先确认的，AI 送来时要有人点过的卡；人自己点按钮就是确认
   if (a.level === 'confirm' && via.clientSource === 'ai' && !via.confirmed)
     throw new ApiFailure(409, 'action.not_confirmed');
@@ -297,5 +321,8 @@ export function actionsOn(
 /** 还要人填的几项（卡上的按钮没带打回的意见） */
 export const missingOf = (a: Action, args: Record<string, unknown>): string[] =>
   ((a.input.required ?? []) as string[]).filter((k) => args[k] === undefined || args[k] === '');
+
+/** 还差哪一步要人自己做 */
+export const leftOf = (id: string, locale?: Locale) => tr(`action.${id}.left`, undefined, locale);
 
 export const titleOf = (id: string, locale?: Locale) => tr(`action.${id}.title`, undefined, locale);
