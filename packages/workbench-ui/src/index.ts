@@ -1,6 +1,7 @@
 // Pure-browser workbench views (docs/07 §2.2): ticket list, conversation, info rail.
 // Styles: import '@cloudcraft/workbench-ui/styles.css'.
 export * from './auth.tsx';
+export * from './cli-login.tsx';
 export * from './ticket-list.tsx';
 export * from './ticket-filter.tsx';
 export * from './ticket-rail.tsx';

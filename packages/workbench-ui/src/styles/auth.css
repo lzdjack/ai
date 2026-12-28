@@ -516,6 +516,10 @@ html.dark .au-sub {
   background: color-mix(in srgb, var(--blue) 14%, transparent);
   color: var(--ink-blue);
 }
+.au-tile.is-green {
+  background: color-mix(in srgb, var(--green) 16%, transparent);
+  color: var(--ink-green);
+}
 .au-tile.is-red {
   background: color-mix(in srgb, var(--red) 14%, transparent);
   color: var(--ink-red);
@@ -570,4 +574,67 @@ html.dark .au-sub {
   border-radius: 14px;
   background: var(--fill);
   text-align: left;
+}
+
+/* 命令行登录的同意页 (design PC-命令行登录; 10 §9.5) */
+.au-card.is-cli {
+  width: 500px;
+  padding: 30px 36px 28px;
+}
+.cli-facts {
+  margin-top: 18px;
+  border-radius: 14px;
+  background: var(--glass-2);
+  border: 1px solid var(--stroke);
+}
+.cli-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 14px;
+  font-size: 13px;
+}
+.cli-row + .cli-row {
+  border-top: 1px solid var(--hair);
+}
+.cli-row > svg,
+.cli-can > svg {
+  flex: none;
+  color: var(--text-3);
+}
+.cli-k {
+  width: 64px;
+  flex: none;
+  color: var(--text-2);
+}
+.cli-v {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cli-number {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 2px;
+}
+.cli-can {
+  display: grid;
+  grid-template-columns: 14px 1fr;
+  gap: 6px 8px;
+  margin-top: 14px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+.cli-can > svg {
+  margin-top: 4px;
+}
+.cli-act {
+  gap: 10px;
+  margin-top: 18px;
+}
+.cli-act > .au-btn {
+  flex: 1.4;
+}
+.cli-act > .au-btn.is-sec {
+  flex: 1;
 }

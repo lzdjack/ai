@@ -22,6 +22,7 @@ import { useLocalePref, type LocalePref } from '@cloudcraft/ui-kit';
 import {
   AccountMenu,
   AuthScreen,
+  CliLoginEnd,
   createInviteWatcher,
   DomainJoinScreen,
   InviteDeadCard,
@@ -47,6 +48,7 @@ import {
   platformCalls,
 } from './api.ts';
 import { App, type AppEntry } from './app.tsx';
+import { CliLogin, readCliLogin } from './cli-login.tsx';
 import { host } from './host.ts';
 import { useLive } from './live.ts';
 import { onLink } from './links.ts';
@@ -114,6 +116,8 @@ export function Root() {
     api.bootstrap().then(setBoot, () => {});
   }, []);
   const [resetToken, setResetToken] = useState(() => resetTokenOf(location.pathname));
+  /** cloudcraft login 打开的同意页（10 §9.5）：没登录就先登录，登好了回到它 */
+  const [cliLogin] = useState(readCliLogin);
   const [resetState, setResetState] = useState<ResetLinkState | null>(null);
   useEffect(() => {
     if (!resetToken) return;
@@ -396,6 +400,7 @@ export function Root() {
       />
     );
   }
+  if (cliLogin && 'end' in cliLogin) return <CliLoginEnd {...cliLogin} />;
   if (!me) {
     const seen = outInvitation && outPreview?.invitation === outInvitation ? outPreview : null;
     const authInvite =
@@ -476,6 +481,9 @@ export function Root() {
       </>
     );
   }
+
+  if (cliLogin && ws)
+    return <CliLogin asked={cliLogin} me={me} current={ws} onSwitchAccount={() => void logout()} />;
 
   if (domainJoin) {
     const personal = () => {

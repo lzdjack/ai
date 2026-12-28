@@ -98,7 +98,7 @@ export function AuthShell(p: {
   footer?: string | undefined;
   /** the footer pill's icon: the plug by default */
   footerIcon?: ReactNode;
-  kind?: 'invite' | 'reset' | 'state' | 'join' | 'sso';
+  kind?: 'invite' | 'reset' | 'state' | 'join' | 'sso' | 'cli';
 }) {
   return (
     <div className="au-root">
@@ -422,7 +422,13 @@ function SsoHead(p: { title: string; sub: string }) {
   );
 }
 
-function SsoTile(p: { tone: 'blue' | 'red'; icon: ReactNode; title: string; sub: ReactNode }) {
+/** the colour tile, a title and what it means, centred (designs PC-登录-单点登录, PC-命令行登录) */
+export function AuthHero(p: {
+  tone: 'blue' | 'green' | 'red';
+  icon: ReactNode;
+  title: string;
+  sub: ReactNode;
+}) {
   return (
     <div className="au-hero">
       <span className={`au-tile is-${p.tone}`}>{p.icon}</span>
@@ -500,7 +506,7 @@ function SsoCard(p: { sso: AuthSso; defaultEmail: string; onBack: (email: string
   if (back?.kind === 'failed')
     return (
       <AuthShell kind="sso">
-        <SsoTile
+        <AuthHero
           tone="red"
           icon={<WarnIcon width={26} height={26} />}
           title={t('auth.sso.failed')}
@@ -530,7 +536,7 @@ function SsoCard(p: { sso: AuthSso; defaultEmail: string; onBack: (email: string
   if (started)
     return (
       <AuthShell kind="sso">
-        <SsoTile
+        <AuthHero
           tone="blue"
           icon={<GlobeIcon width={26} height={26} />}
           title={t('auth.sso.wait.title')}
