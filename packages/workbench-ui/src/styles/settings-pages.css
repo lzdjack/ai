@@ -1081,3 +1081,182 @@
   flex: none;
   width: 76px;
 }
+
+/* 登录钥匙（图 PC-设置-我的账号-登录钥匙） */
+.st-key-ic {
+  color: #fff;
+}
+.st-key-ic.is-sm {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+}
+.st-key-ic.is-me {
+  background: linear-gradient(160deg, #5aa0ff, #1f6fff);
+}
+.st-key-ic.is-my_ai {
+  background: linear-gradient(160deg, #b08cff, #7a3ff2);
+}
+.st-key-ic.is-others,
+.st-key-ic.is-key {
+  background: linear-gradient(160deg, #ffb05a, #f07a1a);
+}
+.st-key-ic.is-key {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}
+.st-key-list {
+  margin-top: 8px;
+}
+.st-key {
+  padding: 9px 0;
+  border-top: 1px solid var(--hair);
+}
+.st-key-txt {
+  gap: 2px;
+  min-width: 0;
+}
+.st-key-off {
+  opacity: 0.6;
+}
+.st-key-state {
+  flex: none;
+}
+.st-key-end {
+  color: var(--ink-red);
+}
+.st-key-foot {
+  padding: 7px 0 5px;
+  border-top: 1px solid var(--hair);
+  line-height: 1.5;
+  align-items: flex-start;
+}
+.st-key-foot svg,
+.st-key-say svg {
+  flex: none;
+  margin-top: 3px;
+}
+.st-key-lead {
+  margin-top: 10px;
+  line-height: 1.65;
+}
+.st-key-dlg {
+  width: min(620px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+}
+.st-key-dlg.is-once {
+  width: min(560px, calc(100vw - 32px));
+}
+.st-key-body {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+.st-key-f {
+  margin-top: 14px;
+  gap: 6px;
+}
+.st-key-uses {
+  align-items: stretch;
+}
+.st-key-use {
+  flex: 1;
+  min-width: 0;
+  padding: 11px 12px;
+  border-radius: 12px;
+  background: var(--well);
+  border: 1px solid var(--hair);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.st-key-use.is-on {
+  border-color: var(--blue);
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+.st-key-say {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--fill);
+  line-height: 1.5;
+  align-items: flex-start;
+}
+.st-key-rules {
+  margin-top: 8px;
+}
+.st-key-rule {
+  padding: 8px 0;
+  border-top: 1px solid var(--hair);
+}
+.st-key-rules > .st-key-rule:first-child {
+  border-top: 0;
+}
+.st-key-rule-t {
+  gap: 1px;
+  min-width: 0;
+}
+.st-key-rule .cc-switch,
+.st-key-rule .cc-seg {
+  flex: none;
+}
+.st-key-ticks {
+  margin-top: 4px;
+}
+.st-key-ticks.is-row {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 16px;
+}
+.st-key-rules > .st-key-ticks {
+  margin: 0 0 6px;
+}
+.st-key-tick {
+  padding: 5px 0;
+  min-width: 0;
+  cursor: pointer;
+}
+.st-key-tick .cc-checkbox,
+.st-key-tick-t {
+  flex: none;
+}
+.st-key-limit {
+  flex: none;
+}
+.st-key-limit .cc-input {
+  width: 56px;
+}
+.st-key-limit .cc-input.is-wide {
+  width: 64px;
+}
+.st-key-once {
+  margin-top: 14px;
+}
+.st-key-once .cc-input {
+  min-width: 0;
+}
+.st-key-once input {
+  font-family: var(--font-mono);
+}
+.st-key-warn {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  line-height: 1.5;
+  align-items: flex-start;
+  background: color-mix(in srgb, var(--orange) 9%, transparent);
+}
+.st-key-warn svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--ink-orange);
+}
+.st-key-ft {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hair);
+}

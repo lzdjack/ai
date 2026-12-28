@@ -1228,6 +1228,11 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       slots.closePage();
       setAiOpen(FEED);
       setDock('ai');
+    } else if (n.event_type === 'ai_later') {
+      // 别人拿钥匙要做的事：在「被拦记录」里点「做」才放行
+      slots.closePage();
+      setSettingsSection('ai');
+      setDock('settings');
     } else if ((n.ref_type === 'ai_session' || n.ref_type === 'ai_routine') && n.ref_id) {
       slots.closePage();
       setAiOpen(n.ref_id);

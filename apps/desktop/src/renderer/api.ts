@@ -4,6 +4,8 @@
 // sessionStorage. Nothing is asked of the server before sessionReady.
 import { ACTION_KEY_HEADER, grants } from '@cloudcraft/core-protocol';
 import type {
+  AccessKeyList,
+  CreatedAccessKey,
   ActionList,
   CardPressResult,
   AiTaskDetail,
@@ -824,6 +826,9 @@ export function platformCalls(ws: string): PlatformCalls {
       call<AiBlockedItem>('POST', `${w}/ai-guard/blocked/${id}/release`, {
         ...(strongAuth ? { strong_auth: true } : {}),
       }),
+    accessKeys: () => call<AccessKeyList>('GET', `${w}/access-keys`),
+    createAccessKey: (body) => call<CreatedAccessKey>('POST', `${w}/access-keys`, body),
+    endAccessKey: (id) => call('DELETE', `${w}/access-keys/${id}`),
     setMyCodeHostWrite: (body) =>
       call<AiGuardView>('PUT', `${w}/ai-guard/mine/code-host-write`, body),
     aiEgress: () => call<AiEgressView>('GET', `${w}/ai-egress`),

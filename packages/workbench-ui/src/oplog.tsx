@@ -607,6 +607,7 @@ function How({ t, how }: { t: Translate; how: OpLogHow }) {
           ? t(how.said_via ? `ol.how.from.ai_${how.said_via}` : 'ol.how.from.ai')
           : sourceName(t, how.client_source),
       )}
+      {how.access_key ? line('key', t('ol.how.key.n', { ...how.access_key })) : null}
       {ai
         ? line(
             'confirmed',

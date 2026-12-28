@@ -474,6 +474,8 @@ export interface AiConversationProps {
         workItem: string | null;
         /** 从 Skills、开工向导问出来的话题 */
         about: 'skill' | 'setup' | null;
+        /** 拿登录钥匙说的 */
+        byKey: boolean;
       }
     | { kind: 'task'; title: string; task: AiTaskSummary };
   /** 任务：这个任务有电脑时看画面 */
@@ -892,7 +894,7 @@ export function AiConversation(p: AiConversationProps) {
                     ? t('aic.topic.work_sub', { no: p.head.workItem })
                     : p.head.about
                       ? t(`aic.topic.${p.head.about}_sub`)
-                      : t('aic.topic.sub')}
+                      : t(p.head.byKey ? 'aic.topic.key_sub' : 'aic.topic.sub')}
                 </span>
               </div>
               {p.onOpenWorkItem ? (
@@ -1582,6 +1584,7 @@ export function AiColleaguePage(p: {
             title: summary.title ?? t('aic.topic.untitled'),
             workItem: summary.work_item_id ? (workItemOf(summary) ?? '') : null,
             about: summary.about?.kind === 'request' ? null : (summary.about?.kind ?? null),
+            byKey: summary.by_key ?? false,
           };
   const used = model.detail && head.kind === 'topic' ? refsUsed(model.detail.items) : [];
   const here = useThisComputer(p.thisComputer);
