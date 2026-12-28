@@ -36,7 +36,13 @@ export async function serveVault(socketPath: string, v: Vault): Promise<http.Ser
         res.writeHead(status, { 'content-type': 'application/json' });
         res.end(a === undefined ? undefined : JSON.stringify(a));
       };
-      let body: { c?: VaultPluginCall; ws?: string; userId?: string; taskId?: string } & {
+      let body: {
+        c?: VaultPluginCall;
+        ws?: string;
+        userId?: string;
+        taskId?: string;
+        ticketId?: string;
+      } & {
         ask?: VaultCodeAsk;
         log?: VaultLogAsk;
         who?: SettingWho;
@@ -77,7 +83,13 @@ export async function serveVault(socketPath: string, v: Vault): Promise<http.Ser
                           body.who &&
                           isSettingJob(body.job)
                         ? () => v.setting(body.who!, body.job as never, body.setting as never)
-                        : null;
+                        : req.method === 'POST' && req.url === '/branch-to-take' && body.ticketId
+                          ? () => v.branchToTake(body.ws!, body.userId!, body.ticketId!)
+                          : req.method === 'POST' &&
+                              req.url === '/heads-to-hand-in' &&
+                              body.ticketId
+                            ? () => v.headsToHandIn(body.ws!, body.userId!, body.ticketId!)
+                            : null;
       // the turn was stopped: whoever is asked for it is left too
       const left = new AbortController();
       res.on('close', () => left.abort());
@@ -131,6 +143,10 @@ export function vaultClient(socketPath: string): Vault {
     pluginCall: (c) => call('/plugin-call', { c }, CALL_MS),
     repoGuides: (ws, userId) => call('/repo-guides', { ws, userId }, GUIDES_MS),
     taskGit: (ws, userId, taskId) => call('/task-git', { ws, userId, taskId }, GUIDES_MS),
+    branchToTake: (ws, userId, ticketId) =>
+      call('/branch-to-take', { ws, userId, ticketId }, CODE_MS),
+    headsToHandIn: (ws, userId, ticketId) =>
+      call('/heads-to-hand-in', { ws, userId, ticketId }, CODE_MS),
     remotePlaces: (ask) => call('/remote-places', { ask }, PLACES_MS),
     searchPlace: (ask, query, limit) => call('/search-place', { ask, query, limit }, CODE_MS),
     searchLog: (log, signal) => call('/search-log', { log }, LOG_MS, signal),

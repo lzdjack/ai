@@ -1,5 +1,6 @@
 // pnpm ai:try [2 找 …]：照着「怎样算做成了」（docs/10 §1.5、§14.3）一条一条走；不写就把有的都走一遍。
 // 正式的服务和 AI 工作进程，跑在临时库上，跑完删掉；用假模型，不花钱。需要 PostgreSQL（pnpm dev:up）。
+// 第 1 条：不打开页面，只说话，一个 Bug 从新建走到发正式；修代码、打包这些机器做的当作做完了。
 // 「找」：说一句中文，自带的操作和插件的功能都找得到，找到以后用「做操作」做，和直接叫一样。第 2 条：同一件事从页面按钮、卡上的按钮、和 AI 说话、别的程序用 SDK 各做一遍，改到的数据和留下的记录一样，只有「从哪来」
 // 不同；同一次点击送两遍只做一次。「确认」：先确认的操作没人点就不做，内容变了要重新点，连点两下只做一次；打开
 // 「AI 只能看、不能改」以后 AI 做不了，按钮照常。「钥匙」：三种用途的登录钥匙各说同一句话，看谁来确认；作废以后马上不能用。「命令行」：登录、说一句、
@@ -13,7 +14,15 @@ import { ACTIONS } from '../../src/actions/index.ts';
 import { tr } from '../../src/service/i18n.ts';
 import type { AccessKeyList } from '@cloudcraft/core-protocol';
 import { connect } from '@cloudcraft/sdk';
-import { actionBench, besidesCard, differences, VISITS, type ActionBench } from './action-bench.ts';
+import {
+  actionBench,
+  besidesCard,
+  differences,
+  VISITS,
+  type ActionBench,
+  type DemoSpace,
+} from './action-bench.ts';
+import { fromReportToProduction } from './action-walk.ts';
 import { computer, ENTER, type CliOptions } from './cli-bench.ts';
 
 const say = (line = '') => console.log(line);
@@ -32,11 +41,11 @@ const FROM: Record<string, string> = {
 
 async function sameEitherWay(b: ActionBench, a: Action) {
   const e = a.examples[0]!;
-  const args = e.args as Record<string, unknown>;
+  const args = (s: DemoSpace) => b.argsOf(s, a, e);
   say(`\n「${tr(`action.${a.id}.title`)}」（${a.id}）`);
   const talked = await b.demoSpace(a);
   say(`  和 AI 说：「${e.say}」`);
-  const byTalk = await b.watching(talked, () => b.talk(talked, talked.userId, a, args));
+  const byTalk = await b.watching(talked, () => b.talk(talked, talked.userId, a, args(talked)));
   check('说话做成了', byTalk.refused ? [byTalk.refused] : []);
   say(`      改到的数据：${Object.keys(byTalk.changes).join('、')}`);
   for (const { name, press } of b.waysToPress(a)) {
@@ -46,13 +55,15 @@ async function sameEitherWay(b: ActionBench, a: Action) {
       client: name === '卡上的按钮' ? 'mobile' : 'pc',
     } as const;
     const pressed = await b.watching(s, async () =>
-      b.refusal(await press(s, s.userId, a, args, o)),
+      b.refusal(await press(s, s.userId, a, args(s), o)),
     );
     check(`${name}做成了，改到的数据、留下的记录和说话一样`, [
       ...(pressed.refused ? [pressed.refused] : []),
       ...besidesCard(differences(byTalk.changes, pressed.changes)),
     ]);
-    const again = await b.watching(s, async () => b.refusal(await press(s, s.userId, a, args, o)));
+    const again = await b.watching(s, async () =>
+      b.refusal(await press(s, s.userId, a, args(s), o)),
+    );
     const runs = await b.runs(s);
     check(`${name}同一次点击又送来一遍，没有再做`, [
       ...(again.refused ? [again.refused] : []),
@@ -63,7 +74,7 @@ async function sameEitherWay(b: ActionBench, a: Action) {
   }
   const s = await b.demoSpace(a);
   const { key } = await b.newKey(s, s.userId);
-  const bySdk = await b.watching(s, async () => (await b.sdk(key, a, args)).refused);
+  const bySdk = await b.watching(s, async () => (await b.sdk(key, a, args(s))).refused);
   check('SDK 做成了，改到的数据、留下的记录和说话一样', [
     ...(bySdk.refused ? [bySdk.refused] : []),
     ...differences(byTalk.changes, bySdk.changes),
@@ -97,10 +108,12 @@ async function findAndDo(b: ActionBench) {
   );
   check('没有「改回访」权限的人找不到它', theirs ? ['找到了'] : []);
   for (const a of ACTIONS) {
-    const args = a.examples[0]!.args as Record<string, unknown>;
+    const args = (s: DemoSpace) => b.argsOf(s, a, a.examples[0]!);
     const [one, two] = [await b.demoSpace(a), await b.demoSpace(a)];
-    const direct = await b.watching(one, () => b.talk(one, one.userId, a, args));
-    const found = await b.watching(two, () => b.talk(two, two.userId, a, args, { as: 'found' }));
+    const direct = await b.watching(one, () => b.talk(one, one.userId, a, args(one)));
+    const found = await b.watching(two, () =>
+      b.talk(two, two.userId, a, args(two), { as: 'found' }),
+    );
     check(`「${tr(`action.${a.id}.title`)}」找到以后再做，和直接做改的一样`, [
       ...(found.refused ? [found.refused] : []),
       ...differences(found.changes, direct.changes),
@@ -111,9 +124,9 @@ async function findAndDo(b: ActionBench) {
 async function confirmAndLook(b: ActionBench) {
   for (const a of ACTIONS) {
     const e = a.examples[0]!;
-    const args = e.args as Record<string, unknown>;
     say(`\n「${tr(`action.${a.id}.title`)}」（${a.id}）`);
     const s = await b.demoSpace(a);
+    const args = b.argsOf(s, a, e);
     if (a.level === 'confirm') {
       const card = await b.cardFor(s, a, args);
       say(`  确认卡：${card.text}`);
@@ -125,7 +138,7 @@ async function confirmAndLook(b: ActionBench) {
       const stale = await byAi({ ...card, text: `${card.text}！` });
       check('点过以后内容变了，不做', stale.includes('action.card_changed') ? [] : [stale]);
       const other = await b.demoSpace(a);
-      const no = await b.talk(other, other.userId, a, args);
+      const no = await b.talk(other, other.userId, a, b.argsOf(other, a, e));
       const runs = await b.runs(other);
       check('人连点两下「同意」，只做一次', [
         ...(no ? [no] : []),
@@ -147,7 +160,6 @@ async function confirmAndLook(b: ActionBench) {
 /** 拿一把钥匙说一句，本人在电脑上点「同意」；说清楚每一步 */
 async function threeKeys(b: ActionBench) {
   for (const a of ACTIONS) {
-    const args = a.examples[0]!.args as Record<string, unknown>;
     say(`\n「${tr(`action.${a.id}.title`)}」（${a.id}）`);
     for (const [use, name] of [
       ['me', '我自己用'],
@@ -163,7 +175,9 @@ async function threeKeys(b: ActionBench) {
       });
       const outcomes: string[] = [];
       let asked = 0;
-      for await (const e of await connect({ url: b.url, key }).say(b.wordsOf(a, args))) {
+      for await (const e of await connect({ url: b.url, key }).say(
+        b.wordsOf(a, b.argsOf(s, a, a.examples[0]!)),
+      )) {
         if (e.type === 'confirm') {
           asked++;
           const self = await e.approve().then(
@@ -212,7 +226,7 @@ async function commandLine(b: ActionBench) {
   const a = ACTIONS.find((x) => x.level === 'confirm')!;
   const s = await b.demoSpace(a);
   const pc = computer(b, s);
-  const words = b.wordsOf(a, a.examples[0]!.args as Record<string, unknown>);
+  const words = b.wordsOf(a, b.argsOf(s, a, a.examples[0]!));
   const go = async (what: string, argv: string[], exit: number, o: CliOptions = {}) => {
     const r = await pc.cli(argv, o);
     for (const line of `${r.err}${r.out}`.trim().split('\n')) say(`      ${line}`);
@@ -239,7 +253,17 @@ async function commandLine(b: ActionBench) {
   }
 }
 
+async function noPage(b: ActionBench) {
+  const { steps, runs } = await fromReportToProduction(b);
+  for (const [i, x] of steps.entries())
+    check(`「${x.say}」→ ${tr(`action.${x.action}.title`)}`, [
+      ...(x.refused ? [x.refused] : []),
+      ...(runs[i]?.client_source === 'ai' && runs[i].words ? [] : ['没记着是照哪句话做的']),
+    ]);
+}
+
 const STEPS: Record<string, { title: string; run(b: ActionBench): Promise<void> }> = {
+  1: { title: '不打开页面，只说话，一个 Bug 从新建走到发正式', run: noPage },
   找: { title: '说一句话找到能做的事', run: findAndDo },
   2: {
     title: '按钮、和 AI 说话、SDK 三种用法一样',

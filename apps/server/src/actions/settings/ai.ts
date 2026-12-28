@@ -48,9 +48,9 @@ import {
   Rev,
   row,
   said,
-  SPACE,
   type Change,
 } from './targets.ts';
+import { SPACE } from '../space.ts';
 
 const closed = { additionalProperties: false };
 const same = { page: 'ai', permission: 'core:workspace:manage', level: 'confirm' } as const;

@@ -21,9 +21,9 @@ import {
   type UploadEvidenceRequest,
 } from '@cloudcraft/core-protocol';
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
-import { LeaseLostError, withRunnerTx, type Db, type Tx } from '../db/client.ts';
+import { LeaseLostError, withRunnerTx, type ActorCtx, type Db, type Tx } from '../db/client.ts';
 import { evidences, requestFiles, rounds, tickets } from '../db/schema/index.ts';
-import { insertRow } from '../db/write.ts';
+import { insertRow, softDelete } from '../db/write.ts';
 import { getNodeRunWithFlow, lockHeldLease } from '../repo/runner-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
@@ -161,36 +161,85 @@ async function receive(dir: string, ws: string, types: readonly TicketFileType[]
  * (kind `attachment`, no node run) under the round the ticket is in. Anyone who can see the ticket may
  * add one; it shows only where it is taken along (a send-back, a question to the ticket's AI).
  */
-export async function uploadAttachment(
+export async function receiveAttachment(
   db: Db,
   dir: string,
   userId: string,
   ws: string,
   ticketId: string,
   u: Upload,
-): Promise<TicketAttachment> {
-  const at = (tx: Tx) => ticketRound(tx, ticketId);
+) {
   // who may, before the file is read
-  await inWorkspace(db, userId, ws, at);
-  const file = await receive(dir, ws, ATTACHMENT_TYPES, u);
-  try {
-    return await inWorkspace(db, userId, ws, async (tx, ctx) => {
-      const { projectId, roundId } = await at(tx);
-      const row = await insertRow(tx, ctx, evidences, {
-        ...file.row,
-        projectId,
-        roundId,
-        uploadedBy: userId,
-      });
-      file.keep();
-      return { id: row.id, name: row.name };
-    });
-  } finally {
-    file.drop();
-  }
+  await inWorkspace(db, userId, ws, (tx) => ticketRound(tx, ticketId));
+  return receive(dir, ws, ATTACHMENT_TYPES, u);
 }
 
-async function ticketRound(tx: Tx, ticketId: string) {
+/** What an attachment's row says of its file. */
+export type AttachmentFile = Pick<
+  typeof evidences.$inferSelect,
+  'name' | 'sha256' | 'contentType' | 'sizeBytes'
+>;
+
+/** Pictures put with the ticket's round of now; their files are kept already. */
+export async function attachIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  ticketId: string,
+  files: readonly AttachmentFile[],
+): Promise<TicketAttachment[]> {
+  const at = await ticketRound(tx, ticketId);
+  const out: TicketAttachment[] = [];
+  for (const { name, sha256, contentType, sizeBytes } of files) {
+    const row = await insertRow(tx, ctx, evidences, {
+      ...at,
+      kind: 'attachment',
+      nodeRunId: null,
+      uploadedBy: userId,
+      name,
+      sha256,
+      contentType,
+      sizeBytes,
+    });
+    out.push({ id: row.id, name: row.name });
+  }
+  return out;
+}
+
+/** The caller's own uploads that no request took, given to a ticket: they can be used again. */
+export async function picturesNamed(
+  tx: Tx,
+  userId: string,
+  ids: readonly string[],
+): Promise<AttachmentFile[]> {
+  const files = await filesForRequest(tx, userId, ids);
+  if (files.some((f) => !(ATTACHMENT_TYPES as readonly string[]).includes(f.contentType)))
+    throw new ApiFailure(400, 'attachment.bad_type');
+  return files;
+}
+
+/** Takes the caller's own attachments off again; one already gone stays gone. */
+export async function detachIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  ids: readonly string[],
+): Promise<void> {
+  const rows = await tx
+    .select({ id: evidences.id })
+    .from(evidences)
+    .where(
+      and(
+        inArray(evidences.id, [...ids]),
+        eq(evidences.uploadedBy, userId),
+        eq(evidences.kind, 'attachment'),
+        isNull(evidences.deletedAt),
+      ),
+    );
+  for (const r of rows) await softDelete(tx, ctx, evidences, r.id);
+}
+
+export async function ticketRound(tx: Tx, ticketId: string) {
   const [t] = await tx
     .select()
     .from(tickets)

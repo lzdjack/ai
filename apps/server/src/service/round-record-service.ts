@@ -14,7 +14,7 @@ import {
   type TaskDelivery,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
-import { SNAPSHOT_READ, type Db, type Tx } from '../db/client.ts';
+import { SNAPSHOT_READ, type ActorCtx, type Db, type Tx } from '../db/client.ts';
 import {
   environments,
   evidences,
@@ -57,7 +57,7 @@ interface BrowserSide {
   };
 }
 
-async function roundOf(tx: Tx, ticketId: string, no: number) {
+export async function roundOf(tx: Tx, ticketId: string, no: number) {
   const [r] = await tx
     .select({ round: rounds })
     .from(rounds)
@@ -383,32 +383,52 @@ function acceptanceText(output: unknown): string | null {
   });
 }
 
-/** Ticks or unticks something the caller has looked at. */
-export function setReviewMark(
-  db: Db,
+/**
+ * The file or screenshot of this round's delivery a person names: as the page writes it, or the end of
+ * one path when only one ends so. A name of nothing there would be a tick nobody ever sees.
+ */
+export function markNamed(
+  round: Pick<typeof rounds.$inferSelect, 'deliveryPayload'>,
+  kind: SetReviewMark['kind'],
+  said: string,
+): string {
+  const d = round.deliveryPayload as DeliveryCard | null;
+  const all =
+    kind === 'file'
+      ? (d?.repos ?? []).flatMap((r) => r.files.map((f) => `${r.repo}/${f.slice(2)}`))
+      : (d?.screenshots ?? []).map((x) => x.name);
+  if (all.includes(said)) return said;
+  const found = all.filter((x) => x.endsWith(`/${said}`));
+  if (found.length === 1) return found[0]!;
+  const problems = (found.length ? found : all).slice(0, 20);
+  throw new ApiFailure(404, 'review.mark_not_found', { problems });
+}
+
+/** Ticks or unticks something the caller has looked at, in the ticket's round `no`. */
+export async function markSeenIn(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
   ticketId: string,
   no: number,
   req: SetReviewMark,
-): Promise<{ seen: boolean }> {
-  return inWorkspace(db, userId, ws, async (tx) => {
-    const round = await roundOf(tx, ticketId, no);
-    await tx
-      .insert(reviewMarks)
-      .values({
-        workspaceId: ws,
-        projectId: round.projectId,
-        roundId: round.id,
-        userId,
-        kind: req.kind,
-        key: req.key,
-        deletedAt: req.seen ? null : new Date(),
-      })
-      .onConflictDoUpdate({
-        target: [reviewMarks.roundId, reviewMarks.userId, reviewMarks.kind, reviewMarks.key],
-        set: { deletedAt: req.seen ? null : new Date(), updatedAt: new Date() },
-      });
-    return { seen: req.seen };
-  });
+): Promise<void> {
+  const round = await roundOf(tx, ticketId, no);
+  const key = markNamed(round, req.kind, req.key);
+  const deletedAt = req.seen ? null : new Date();
+  await tx
+    .insert(reviewMarks)
+    .values({
+      workspaceId: ctx.workspaceId,
+      projectId: round.projectId,
+      roundId: round.id,
+      userId,
+      kind: req.kind,
+      key,
+      deletedAt,
+    })
+    .onConflictDoUpdate({
+      target: [reviewMarks.roundId, reviewMarks.userId, reviewMarks.kind, reviewMarks.key],
+      set: { deletedAt, updatedAt: new Date() },
+    });
 }

@@ -13,7 +13,8 @@ import {
   updateTeamAgent,
 } from '../../service/team-agent-service.ts';
 import { defineAction, refusalFrom } from '../define.ts';
-import { changedNames, changes, list, onOff, Rev, SPACE, type Change } from './targets.ts';
+import { changedNames, changes, list, onOff, Rev, type Change } from './targets.ts';
+import { SPACE } from '../space.ts';
 
 function teamChanges(now: TeamAgentSettings, after: TeamAgentSettings): Change[] {
   const none = tr('ai.card.none');

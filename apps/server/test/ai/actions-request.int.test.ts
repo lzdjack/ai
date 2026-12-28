@@ -1,0 +1,6 @@
+// 提一个问题、接着处理它的操作。每个操作要过哪些检查见 action-checks.ts
+import { ACTIONS } from '../../src/actions/index.ts';
+import { checkActions, useBench } from './action-checks.ts';
+
+useBench();
+checkActions(ACTIONS.filter((a) => a.id.startsWith('request.')));

@@ -28,7 +28,8 @@ import { tr } from '../../service/i18n.ts';
 import { namedIn } from '../../service/named.ts';
 import type { SecretColumns } from '../../service/secrets.ts';
 import { defineAction, refusalFrom, type TargetKind } from '../define.ts';
-import { ACTING_USER, beforeAfter, ID, list, Rev, row, said, SPACE } from './targets.ts';
+import { ACTING_USER, beforeAfter, ID, list, Rev, row, said } from './targets.ts';
+import { SPACE } from '../space.ts';
 
 const closed = { additionalProperties: false };
 const same = { page: 'ai', permission: 'core:workspace:manage', on: SPACE, ref: null } as const;

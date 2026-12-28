@@ -2,10 +2,9 @@
 // allows; what runs is the service a click on the page runs.
 import type { BotInstructWay } from '@cloudcraft/core-protocol';
 import { and, eq } from 'drizzle-orm';
-import type { ActorCtx, Tx } from '../db/client.ts';
+import type { Tx } from '../db/client.ts';
 import { flowInstances, rounds, ticketAssignees, type tickets } from '../db/schema/index.ts';
-import { addSupplement } from './supplement-service.ts';
-import { retryIn, reviewable, ticketNo } from './ticket-service.ts';
+import { reviewable, ticketNo } from './ticket-service.ts';
 
 type Ticket = typeof tickets.$inferSelect;
 type Round = typeof rounds.$inferSelect;
@@ -42,21 +41,4 @@ export async function botWayOf(
     if (flow?.status === 'running') return { how: 'retry', round };
   }
   return no('not_now');
-}
-
-/** Hands the words over with the service a person's click runs; 「reject」 is the action 打回 (actions/). */
-export async function handToBot(
-  tx: Tx,
-  ctx: ActorCtx,
-  userId: string,
-  o: {
-    ticketId: string;
-    how: Exclude<BotInstructWay, 'reject'>;
-    round: typeof rounds.$inferSelect;
-    words: string;
-  },
-) {
-  if (o.how === 'supplement')
-    return addSupplement(tx, ctx, userId, o.ticketId, o.round.roundNo, o.words);
-  return retryIn(tx, ctx, userId, o.ticketId, { note: o.words });
 }

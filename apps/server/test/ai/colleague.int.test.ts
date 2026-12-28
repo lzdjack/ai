@@ -422,7 +422,7 @@ describe('推送', () => {
       streamIntervalMs: 20,
     });
     try {
-      // 先听再建：建完马上编号，后听的就漏了
+      // 先开始听，再建话题：听之前就编好号的不会推来
       await stream.watch(c, { op: 'ai.watch', sessions: [] });
       const s = await newTopic(A);
       const kinds = () =>

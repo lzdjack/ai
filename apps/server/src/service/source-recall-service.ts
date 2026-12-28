@@ -10,7 +10,7 @@
 import type { SourceRecallRequest, SourceRecallView, SourceState } from '@cloudcraft/core-protocol';
 import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
-import type { ActorCtx, Db, Tx } from '../db/client.ts';
+import type { ActorCtx, Tx } from '../db/client.ts';
 import {
   connectors,
   environments,
@@ -26,11 +26,11 @@ import { reportsOf } from '../repo/request-repo.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
-import { inWorkspace } from './iam-service.ts';
 import { notify } from './notify-service.ts';
 import {
   cancelTicket,
   dropWaitingDelivery,
+  fixes,
   releaseFacts,
   releaseWaitingTriageRound,
   startWaitingOwnerRound,
@@ -218,60 +218,52 @@ export async function sourceRecallOf(tx: Tx, t: Ticket): Promise<SourceRecallVie
  * what giving a ticket back does (the running round stops, the ticket closes as cancelled) and, like
  * 修复完成, stops a delivery that waits for someone; a release on its way has to end first.
  */
-export function decideSourceRecall(
-  db: Db,
+export async function recalled(tx: Tx, userId: string, t: Ticket): Promise<void> {
+  if (!(await fixes(tx, userId, t.id))) throw new ApiFailure(403, 'review.not_assignee');
+  if (!t.sourceRecalledAt || t.status === 'done')
+    throw new ApiFailure(409, 'ticket.source_recall_none');
+}
+
+export async function decideRecallIn(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
-  ticketId: string,
+  t: Ticket,
   req: SourceRecallRequest,
-) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const [t] = await tx
-      .select()
-      .from(tickets)
-      .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)))
-      .for('update');
-    if (!t) throw new ApiFailure(404, 'ticket.not_found');
-    const [mine] = await tx
-      .select({ id: ticketAssignees.id })
-      .from(ticketAssignees)
-      .where(and(eq(ticketAssignees.ticketId, t.id), eq(ticketAssignees.userId, userId)));
-    if (!mine) throw new ApiFailure(403, 'review.not_assignee');
-    if (!t.sourceRecalledAt || t.status === 'done')
-      throw new ApiFailure(409, 'ticket.source_recall_none');
-    if (req.decision === 'keep') {
-      // the same click from another device
-      if (t.sourceRecallKeptAt) return;
-      const next = await updateRow(tx, ctx, tickets, t.id, {
-        sourceRecallKeptAt: new Date(),
-        sourceRecallKeptBy: userId,
-      } as never);
-      let started = await startWaitingOwnerRound(tx, ctx, t.id);
-      if (!started) {
-        const [activeTriage] = await tx
-          .select({ id: triageResults.id })
-          .from(triageResults)
-          .where(
-            and(
-              eq(triageResults.ticketId, t.id),
-              sql`${triageResults.status} in ('queued', 'running')`,
-              isNull(triageResults.deletedAt),
-            ),
-          )
-          .limit(1);
-        if (!activeTriage) started = await releaseWaitingTriageRound(tx, ctx, t.id);
-      }
-      if (!started) await publishTicket(tx, ctx, next);
-      return;
+): Promise<void> {
+  await recalled(tx, userId, t);
+  if (req.decision === 'keep') {
+    // the same click from another device
+    if (t.sourceRecallKeptAt) return;
+    const next = await updateRow(tx, ctx, tickets, t.id, {
+      sourceRecallKeptAt: new Date(),
+      sourceRecallKeptBy: userId,
+    } as never);
+    let started = await startWaitingOwnerRound(tx, ctx, t.id);
+    if (!started) {
+      const [activeTriage] = await tx
+        .select({ id: triageResults.id })
+        .from(triageResults)
+        .where(
+          and(
+            eq(triageResults.ticketId, t.id),
+            sql`${triageResults.status} in ('queued', 'running')`,
+            isNull(triageResults.deletedAt),
+          ),
+        )
+        .limit(1);
+      if (!activeTriage) started = await releaseWaitingTriageRound(tx, ctx, t.id);
     }
-    if ((await releaseFacts(tx, t.id)).releasing)
-      throw new ApiFailure(409, 'ticket.cancel_releasing');
-    await dropWaitingDelivery(tx, ctx, t.id);
-    await cancelTicket(tx, ctx, t, {
-      said: {
-        by: userId,
-        reason: tr(`notify.request_dropped.recall_${t.sourceRecallKind ?? 'closed'}`),
-      },
-    });
+    if (!started) await publishTicket(tx, ctx, next);
+    return;
+  }
+  if ((await releaseFacts(tx, t.id)).releasing)
+    throw new ApiFailure(409, 'ticket.cancel_releasing');
+  await dropWaitingDelivery(tx, ctx, t.id);
+  await cancelTicket(tx, ctx, t, {
+    said: {
+      by: userId,
+      reason: tr(`notify.request_dropped.recall_${t.sourceRecallKind ?? 'closed'}`),
+    },
   });
 }
