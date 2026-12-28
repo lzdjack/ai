@@ -1,7 +1,12 @@
-// /v1 登录钥匙（docs/10 §9.3）：本人列出、新建、作废自己的；拿着钥匙的程序问自己是哪一把。
+// /v1 登录钥匙（docs/10 §9.3）：本人列出、新建、作废自己的；命令行登录（§9.5）；拿着钥匙的程序
+// 问自己是哪一把、作废自己这一把。
 import {
   AccessKeyList,
   AccessKeySelf,
+  CliLogin,
+  CliLoginCode,
+  CliLoginExchange,
+  CliLoginRequest,
   CreateAccessKeyRequest,
   CreatedAccessKey,
   READ_TICKETS,
@@ -87,5 +92,32 @@ export function accessKeyRoutes(app: FastifyInstance, db: Db, a: AccountSettings
   );
   app.get('/v1/access-key', { schema: { response: { 200: AccessKeySelf } } }, async (req) =>
     keys.readKeySelf(db, await keyOf(db, a, req)),
+  );
+  // 命令行退出登录：只能作废拿来的这一把
+  app.delete(
+    '/v1/access-key',
+    { schema: { response: { 204: Type.Null() } } },
+    async (req, reply) => {
+      const k = await keyOf(db, a, req);
+      await keys.endAccessKey(db, k, k.key, waker);
+      return reply.code(204).send();
+    },
+  );
+  app.post(
+    `${B}/cli-login`,
+    { schema: { params: Ws, body: CliLoginRequest, response: { 200: CliLoginCode } } },
+    async (req) => keys.approveCliLogin(db, who(req), req.body as CliLoginRequest),
+  );
+  app.post(
+    '/v1/auth/cli/exchange',
+    { schema: { body: CliLoginExchange, response: { 200: CliLogin } } },
+    async (req) =>
+      keys.exchangeCliLogin(
+        db,
+        a,
+        req.body as CliLoginExchange,
+        req.ip,
+        localeOf(req.headers['accept-language']),
+      ),
   );
 }

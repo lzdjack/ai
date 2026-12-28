@@ -96,6 +96,50 @@ export const AccessKeySelf = Type.Object({
 });
 export type AccessKeySelf = Static<typeof AccessKeySelf>;
 
+/** 命令行登录（10 §9.5）：网页上的同意页，要的东西都放在 # 后面，不进服务器的日志 */
+export const CLI_LOGIN_PATH = '/cli-login';
+export const CLI_LOGIN_DAYS = 90;
+export const CLI_LOGIN_CODE_SECONDS = 300;
+
+/** 核对号码：终端里和同意页上显示同一个，从 challenge 算 */
+export const cliLoginNumber = (challenge: string) => {
+  const hex = [...atob(challenge.slice(0, 4).replace(/-/g, '+').replace(/_/g, '/'))]
+    .map((c) => c.charCodeAt(0).toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase();
+  return `${hex.slice(0, 3)}-${hex.slice(3)}`;
+};
+
+/** 本人在网页上点了同意：给一个只能用一次的短码，不给钥匙 */
+export const CliLoginRequest = Type.Object(
+  {
+    /** 命令行手里那串随机字的 sha256；换钥匙时要拿得出原来那串 */
+    challenge: Type.String({ pattern: '^[A-Za-z0-9_-]{43}$' }),
+    /** 哪台电脑，写进钥匙的名字里 */
+    device: Type.String({ minLength: 1, maxLength: 200 }),
+  },
+  { additionalProperties: false },
+);
+export type CliLoginRequest = Static<typeof CliLoginRequest>;
+export const CliLoginCode = Type.Object({ code: Type.String() });
+export type CliLoginCode = Static<typeof CliLoginCode>;
+
+/** 命令行拿短码换钥匙；用一次就作废，拿错了也作废 */
+export const CliLoginExchange = Type.Object(
+  {
+    code: Type.String({ minLength: 20, maxLength: 200 }),
+    verifier: Type.String({ pattern: '^[A-Za-z0-9._~-]{43,128}$' }),
+  },
+  { additionalProperties: false },
+);
+export type CliLoginExchange = Static<typeof CliLoginExchange>;
+export const CliLogin = Type.Object({
+  key: Type.String(),
+  workspace_name: Type.String(),
+  expires_at: Type.String(),
+});
+export type CliLogin = Static<typeof CliLogin>;
+
 /** later：要本人点头，先记下来没做 */
 export const AI_DONE_OUTCOMES = [...AI_CALL_OUTCOMES, 'later'] as const;
 export type AiDoneOutcome = (typeof AI_DONE_OUTCOMES)[number];

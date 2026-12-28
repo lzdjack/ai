@@ -205,6 +205,9 @@ export const wsTickets = pgTable(
     organizationId: uuid().references(() => organizations.id),
     /** 拿登录钥匙换的票：连上以后只看得到这把钥匙自己的对话 */
     accessKeyId: uuid(),
+    /** cli_login（10 §9.5）：来换钥匙的要拿得出这串的原文；和是哪台电脑 */
+    challenge: text(),
+    device: text(),
     tokenHash: text().notNull().unique(),
     expiresAt: ts().notNull(),
     usedAt: ts(),
@@ -215,7 +218,12 @@ export const wsTickets = pgTable(
       'admin',
       'admin_handoff',
       'group_handoff',
+      'cli_login',
     ]),
+    check(
+      'ws_tickets_cli_login_check',
+      sql`channel <> 'cli_login' or (challenge is not null and device is not null)`,
+    ),
   ],
 );
 

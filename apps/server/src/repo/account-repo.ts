@@ -181,7 +181,7 @@ export async function myDomainJoin(
   return r.rows[0] ?? null;
 }
 
-export type TicketChannel = 'client' | 'admin' | 'admin_handoff' | 'group_handoff';
+export type TicketChannel = 'client' | 'admin' | 'admin_handoff' | 'group_handoff' | 'cli_login';
 
 /**
  * One-time ticket of one channel: valid once, until it expires. A ticket of another channel is
@@ -193,11 +193,13 @@ export async function consumeWsTicket(db: Exec, tokenHash: string, channel: Tick
     workspace_id: string;
     organization_id: string | null;
     access_key_id: string | null;
+    challenge: string | null;
+    device: string | null;
   }>(sql`
     update ws_tickets set used_at = now()
     where token_hash = ${tokenHash} and channel = ${channel}
       and used_at is null and expires_at > now()
-    returning user_id, workspace_id, organization_id, access_key_id`);
+    returning user_id, workspace_id, organization_id, access_key_id, challenge, device`);
   return r.rows[0] ?? null;
 }
 

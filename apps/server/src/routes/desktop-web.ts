@@ -5,6 +5,7 @@
 // are now (a new version is published by copying files, without restarting cc-app).
 import fs from 'node:fs';
 import path from 'node:path';
+import { CLI_LOGIN_PATH } from '@cloudcraft/core-protocol';
 import fastifyStatic from '@fastify/static';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { ADMIN_PAGE_HEADERS } from './admin-web.ts';
@@ -52,12 +53,14 @@ export function desktopWebRoutes(app: FastifyInstance, dir: string, sandboxUrl: 
   if (!fs.existsSync(page)) return false;
   const PAGE_HEADERS = pageHeaders(sandboxUrl);
   builtAssets(app, '/', dir);
-  // the page's own paths: the workbench, an invitation link, a password reset link
+  // the page's own paths: the workbench, an invitation link, a password reset link, the
+  // consent of a command line sign-in
   const send = (_req: unknown, reply: FastifyReply) =>
     sendPage(reply.headers({ ...PAGE_HEADERS, 'cache-control': 'no-cache' }), page);
   app.get('/', send);
   app.get('/join/*', send);
   app.get('/reset/*', send);
+  app.get(CLI_LOGIN_PATH, send);
   return true;
 }
 
