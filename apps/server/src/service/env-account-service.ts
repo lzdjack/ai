@@ -428,7 +428,7 @@ export async function setupFacts(tx: Tx): Promise<HealthCheckResponse['facts']> 
     .select({ name: connectors.name, status: connectors.status })
     .from(connectors)
     .where(and(eq(connectors.scope, 'workspace'), isNull(connectors.deletedAt)))
-    .orderBy(asc(connectors.createdAt));
+    .orderBy(asc(connectors.createdAt), asc(connectors.name));
   const repoList = await repoRows(tx);
   const rw = repoList.filter((r) => r.access_mode === 'read_write');
   const envs = await tx
