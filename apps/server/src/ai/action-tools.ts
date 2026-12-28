@@ -52,7 +52,7 @@ async function saysOf(
   args: Record<string, unknown>,
 ): Promise<ActionCard> {
   try {
-    return await cardOf(d.db, ownerOf(who), a, args);
+    return await cardOf(d, ownerOf(who), a, args);
   } catch (e) {
     if (e instanceof ApiFailure) return { text: titleOf(a.id, 'zh-CN'), fields: [] };
     throw e;
@@ -68,7 +68,7 @@ async function cannot(
 ): Promise<string | null> {
   if (a.level !== 'confirm') return null;
   const no = await refusing(async () => {
-    await cardOf(d.db, ownerOf(who), a, args, true);
+    await cardOf(d, ownerOf(who), a, args, true);
     return { text: '' };
   });
   return no.text || null;

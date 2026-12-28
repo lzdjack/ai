@@ -87,8 +87,8 @@ export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown>
   /** 现在能不能做；args 为 null 是页面在问按钮要不要变灰。只有这一处判断，执行前再跑一次 */
   check(tx: Tx, userId: string, target: T, args: Static<I> | null): Promise<Refusal | null>;
   /**
-   * 要先问代码平台的，在事务外做完：事务里不做网络调用。抛出的原因和 check 的一样给人看。这时权限还没查过，
-   * 用到密钥的在 vault 里自己查一遍
+   * 要先问代码平台的，在事务外做完：事务里不做网络调用。权限和 check 先过了才会来，抛出的原因和 check 的
+   * 一样给人看
    */
   prepare?(
     host: ActionHost,
@@ -108,7 +108,7 @@ export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown>
   /** level 为 undoable 时必填；多数用 service 里的 undoWrites：照这次留下的操作记录写回去 */
   undo?(tx: Tx, ctx: ActorCtx, run: ActionRun): Promise<void>;
   /** 要问人时确认卡上写的话：做什么、对谁做、现在和做完各是什么样；没说的写明用了哪个默认 */
-  card(tx: Tx, userId: string, target: T, args: Static<I>): Promise<ActionCard>;
+  card(tx: Tx, userId: string, target: T, args: Static<I>, host: ActionHost): Promise<ActionCard>;
 }
 /** 做过的一次操作 */
 export interface ActionRun {
