@@ -204,6 +204,8 @@ export const ConfigSchema = Type.Object({
   CC_AI_LESSON_ITEMS: Type.Integer({ minimum: 0, maximum: 200, default: 30 }),
   CC_AI_ROUND_LESSON_TOKENS: Type.Integer({ minimum: 0, maximum: 2000, default: 800 }),
   CC_AI_TASK_RECALL_MAX: Type.Integer({ minimum: 0, maximum: 10, default: 3 }),
+  // 话里写了单号、或在某张单的话题里问的，先查好一起给 AI（docs/10 §4.2）：最多几张
+  CC_AI_ASKED_TICKETS: Type.Integer({ minimum: 1, maximum: 10, default: 3 }),
   // Skill（06 §16.20）：修单每一步的目录最多列几份给 AI；多少天没被加载或读过就在 Skills 页提醒
   CC_AI_SKILL_CATALOG_MAX: Type.Integer({ minimum: 5, maximum: 100, default: 30 }),
   CC_LEARNING_STALE_DAYS: Type.Integer({ minimum: 1, maximum: 365, default: 60 }),

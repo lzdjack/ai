@@ -7,6 +7,7 @@ import { promptOf } from '../../src/actions/define.ts';
 import { ACTIONS } from '../../src/actions/index.ts';
 import { DO_ACTION, FIND_ACTION } from '../../src/ai/action-names.ts';
 import {
+  AHEAD_RULE,
   colleagueInstructions,
   KEY_RULES,
   reviewerInstructions,
@@ -59,6 +60,7 @@ export function textsNow(tools: readonly AiTool[]): Texts {
       'rules',
       [
         colleagueInstructions(skill('colleague')),
+        AHEAD_RULE.text,
         ...(['me', 'text', 'ask', 'secrets'] as const).map((k) => KEY_RULES[k].text),
         reviewerInstructions(),
         ...[FIND_ACTION, DO_ACTION, ASK_PERSON_TOOL].map(tool),

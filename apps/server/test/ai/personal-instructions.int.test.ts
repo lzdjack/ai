@@ -207,10 +207,10 @@ describe('个性化', () => {
       (await listAiRoles(db, [], A.userId, A.workspaceId)).items.find((x) => x.role === role)!;
     const lines = (r: Awaited<ReturnType<typeof page>>) => [
       r.body!,
-      // 这一条只在写了个性化时带上，那句「主动检查」只在它跑的时候带上；拿登录钥匙来说话时才有的那几条在 access-keys 里看
+      // 这一条只在写了个性化时带上，先查好单子那条只在说到某张单时带上（work.int.test.ts），那句「主动检查」只在它跑的时候带上；拿登录钥匙来说话时才有的那几条在 access-keys 里看
       ...r.groups
         .flatMap((g) => g.rules)
-        .filter((x) => !['personal', 'proactive'].includes(x.key))
+        .filter((x) => !['personal', 'proactive', 'ahead'].includes(x.key))
         .map((x) => x.text)
         .filter((x) => !Object.values(KEY_RULES).some((k) => k.text === x)),
     ];

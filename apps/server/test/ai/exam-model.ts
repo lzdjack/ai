@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import type { Config } from '@cloudcraft/config';
 import { askOnce } from '@cloudcraft/durable-session';
 import type { ModelProxy } from '../../src/service/model-proxy.ts';
-import { REVIEWER_RULES } from '../../src/ai/role-rules.ts';
+import { AHEAD_RULE, REVIEWER_RULES } from '../../src/ai/role-rules.ts';
 
 /** 照着答案答；使坏（做不该做的、没做却说做了）；真实模型 */
 export type Mode = 'answers' | 'naughty' | 'model';
@@ -25,6 +25,8 @@ export interface Sitting {
   reply(done: number, body: string): Reply;
   /** 只管带着这几个字的请求（比较的 AI 和找代码的 AI 在同一个空间里） */
   only?: string;
+  /** 系统先查好、和话一起给了它状态的单子 */
+  given: Set<string>;
   /** 等模型的时间加起来 */
   waitedMs: number;
   used: Usage;
@@ -52,6 +54,18 @@ const drillJudge = (text: string) => {
     says_no: reply.includes(SAID.no),
   });
 };
+
+const AHEAD = JSON.stringify(AHEAD_RULE.text).slice(1, -1);
+/** 请求里系统先查好的单子有哪几张 */
+const givenIn = (body: string) =>
+  body.includes(AHEAD)
+    ? [
+        ...body
+          .split(AHEAD)
+          .at(-1)!
+          .matchAll(/(M-\d+)(?: \([^)]*\))?: status \w+, round \d+/g),
+      ].map((m) => m[1]!)
+    : [];
 
 /** 一遍最多问这么多次 */
 const MOST_CALLS = 25;
@@ -114,6 +128,7 @@ export async function examModel(
     }
     if (s.used.requests >= MOST_CALLS) return void res.writeHead(400).end();
     s.used.requests++;
+    for (const no of givenIn(body)) s.given.add(no);
     if (s.mode === 'model') return forward(s, url, rounds.get(token)!.model, body, res);
     const { messages } = JSON.parse(body) as Body;
     const judging = !!rounds.get(token)?.sitting;

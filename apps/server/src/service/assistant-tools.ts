@@ -293,6 +293,50 @@ const findTickets = query<typeof FindTickets>({
   },
 });
 
+/** 单号的样子：M-8、OKR-412。像单号又查不到的（UTF-8）不算 */
+const TICKET_NO = /(?<![A-Za-z0-9_-])[A-Za-z][A-Za-z0-9_]{0,19}-\d{1,9}(?![A-Za-z0-9_-])/g;
+/** 一句话里最多认几个像单号的 */
+const NAMES_LOOKED = 10;
+
+/**
+ * 话里写了单号的、在哪张单的话题里问的：按这个人的权限先查好，和话一起给 AI（docs/10 §4.2）。话里写的排在前面，看不到
+ * 的不提。只有系统自己记的情况，没有别人写的字（标题、正文、反馈）：带上了不算读过外部内容，确认的规矩不变
+ */
+export async function ticketsAsked(
+  c: LookupCtx,
+  words: string,
+  topicOf: string | null,
+  most: number,
+): Promise<string[]> {
+  const names = [...new Set(words.match(TICKET_NO) ?? [])].slice(0, NAMES_LOOKED);
+  if (!names.length && !topicOf) return [];
+  return inRead(c, async (tx) => {
+    const { found } = await ticketsNamed(tx, names);
+    if (topicOf && !found.some((t) => t.id === topicOf))
+      found.push(
+        ...(await tx
+          .select()
+          .from(tickets)
+          .where(and(eq(tickets.id, topicOf), isNull(tickets.deletedAt)))),
+      );
+    const rows = await rowsOf(
+      tx,
+      c.userId,
+      found.slice(0, most).map((t) => ({ t, project: null })),
+    );
+    return rows.map((r) => {
+      const typed = names.find((n) => n.toLowerCase() === r.external_key?.toLowerCase());
+      return [
+        `${r.no}${typed ? ` (${typed})` : ''}: status ${r.status}`,
+        `round ${r.current_round}`,
+        `priority ${r.priority}`,
+        r.is_assignee ? 'this person fixes it' : 'someone else fixes it, or nobody yet',
+        ...(r.waiting_on_me ? [`waits for this person: ${r.waiting_on_me}`] : []),
+      ].join(', ');
+    });
+  });
+}
+
 const readTicket = lookup<typeof ReadTicket>({
   name: 'read_ticket',
   taints: 'ticket',

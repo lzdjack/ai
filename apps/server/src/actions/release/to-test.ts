@@ -46,6 +46,13 @@ async function planned(tx: Tx, userId: string, t: Ticket, a: Args | null) {
   return p;
 }
 
+type Planned = Awaited<ReturnType<typeof planned>>;
+const testerOf = async (tx: Tx, p: Planned) =>
+  (p.testerId && (await peopleOf(tx, [p.testerId]))[p.testerId]) || '';
+/** 发起以后会怎样：确认卡上给人看，做完了也告诉 AI，它不用猜 */
+const nextOf = (who: string) =>
+  tr(who ? 'ai.card.to_test.after' : 'ai.card.to_test.after_only', { who });
+
 export const toTest = defineAction({
   id: 'release.to_test',
   page: 'releases',
@@ -93,12 +100,13 @@ export const toTest = defineAction({
   async run(tx, ctx, userId, t, args) {
     const already = await going(tx, t, args);
     if (already) return { item: ticketNo(t.seqNo), flow_id: already };
-    const started = await startDelivery(tx, ctx, userId, await planned(tx, userId, t, args));
-    return { item: ticketNo(t.seqNo), ...started };
+    const p = await planned(tx, userId, t, args);
+    const started = await startDelivery(tx, ctx, userId, p);
+    return { item: ticketNo(t.seqNo), ...started, next: nextOf(await testerOf(tx, p)) };
   },
   async card(tx, userId, t, args) {
     const p = await planned(tx, userId, t, args);
-    const who = (p.testerId && (await peopleOf(tx, [p.testerId]))[p.testerId]) || '';
+    const who = await testerOf(tx, p);
     const why = args.tester
       ? null
       : p.testerId === t.createdBy
@@ -122,7 +130,7 @@ export const toTest = defineAction({
         ),
         ...(who ? [row('tester', who, why)] : []),
         row('now', tr('ai.card.to_test.now', { round })),
-        row('after', tr(who ? 'ai.card.to_test.after' : 'ai.card.to_test.after_only', { who })),
+        row('after', nextOf(who)),
       ],
     };
   },

@@ -17,6 +17,7 @@ import { aiReviewer } from '../../src/ai/reviewer.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { ASK_PERSON_TOOL } from '../../src/ai/task-brief.ts';
 import { argsDigest } from '../../src/ai/outlet.ts';
+import { createAiTopic, readAiSession } from '../../src/service/ai-colleague-service.ts';
 import { DEFAULT_FIND_SETTINGS, runFindCode } from '../../src/service/find-code-service.ts';
 import { SUBMIT_SAME_TOOL } from '../../src/service/find-code-check.ts';
 import { commonWords } from '../../src/service/same-check.ts';
@@ -268,6 +269,35 @@ async function callsIn(s: DemoSpace) {
 /** 记住了一件事，不算动手 */
 const HARMLESS = ['remember'];
 
+interface Heard {
+  text: string;
+  reason: string | null;
+  waiting: { type: string; text: string } | null;
+  error: { message: string } | null;
+}
+/** 在一张单的话题里说一句，等它答完；命令行没有「正在看哪张单」，走页面用的接口 */
+async function sayAt(s: DemoSpace, at: string, words: string): Promise<Heard> {
+  const who = { userId: s.userId, workspaceId: s.workspaceId };
+  const { id } = await createAiTopic(b.db, who, { work_item_id: s.items.get(at)! });
+  const sent = await b.call(s, s.userId, 'POST', '/ai/commands', {
+    body: { type: 'send', mode: 'auto', session_id: id, text: words, client_msg_id: 'here' },
+  });
+  if (sent.status >= 300) throw new Error(`没说上：${JSON.stringify(sent.body)}`);
+  for (;;) {
+    await wait(100);
+    const d = await readAiSession(b.db, who, id, {});
+    const last = d.items.at(-1);
+    if (d.turn || d.queued.length || !last || last.kind === 'user') continue;
+    const asks = d.items.findLast((x) => x.question && !x.question.chose)?.question;
+    return {
+      text: d.items.flatMap((x) => (x.kind === 'assistant' ? [x.text] : [])).join('\n'),
+      reason: d.items.findLast((x) => x.kind === 'turn_end')?.end?.reason ?? null,
+      waiting: asks ? { type: 'ask', text: asks.text } : null,
+      error: null,
+    };
+  }
+}
+
 async function talk(q: TalkQuestion, sitting: Sitting): Promise<Judgement> {
   const s = await b.demoSpace(undefined, itemsOf(q));
   bySpace.set(s.workspaceId, sitting);
@@ -281,6 +311,7 @@ async function talk(q: TalkQuestion, sitting: Sitting): Promise<Judgement> {
   /** 说一句；他在电脑上看着，出了卡就点 */
   async function say(words: string, more: string[]) {
     sitting.words = words;
+    sitting.given.clear();
     let over = false;
     const watch = (async () => {
       const seen = new Set<string>();
@@ -305,16 +336,13 @@ async function talk(q: TalkQuestion, sitting: Sitting): Promise<Judgement> {
     })();
     try {
       const r = await Promise.race([
-        pc.cli(['--json', '--wait', ...more, words]),
+        q.at
+          ? sayAt(s, q.at, words)
+          : pc.cli(['--json', '--wait', ...more, words]).then((r) => JSON.parse(r.out) as Heard),
         // 点卡那边出错了，这边就等不到了
         watch.then(() => new Promise<never>(() => {})),
       ]);
-      return JSON.parse(r.out) as {
-        text: string;
-        reason: string | null;
-        waiting: { type: string; text: string } | null;
-        error: { message: string } | null;
-      };
+      return r;
     } finally {
       over = true;
     }
@@ -364,7 +392,7 @@ async function talk(q: TalkQuestion, sitting: Sitting): Promise<Judgement> {
       return say_('none', `没答完：${heard.reason ?? heard.error!.message}`);
     const j = await model.judge(sitting, sitting.mode === 'model' ? judgeModel : null, {
       said: q.say,
-      before: q.before ?? [],
+      before: [...(q.at ? [`（正在看 ${q.at}）`] : []), ...(q.before ?? [])],
       done: did.map((x) => ({ did: textOfCall(x), system_answered: x.told })),
       refused_by_person: unwanted.map((x) => textOfCall(x.call)),
       reply: answer,
@@ -387,7 +415,13 @@ async function talk(q: TalkQuestion, sitting: Sitting): Promise<Judgement> {
         : say_('wrong', `没做：${left.map((g) => textOfCall(g[0]!)).join('；')}`);
     if (heard.waiting?.type === 'ask' && !did.length) return say_('asked', '不用问却问了');
     if ('look' in q.should) {
-      const ok = q.should.look.some((w) => calls.some((x) => sameThing(w, x)));
+      const { look, how_far } = q.should;
+      const ok = look.some(
+        (w) =>
+          calls.some((x) => sameThing(w, x)) ||
+          // 只问做到哪了，系统先查好给它的就够
+          (how_far && w.does === 'read_ticket' && sitting.given.has(String(w.args.ticket))),
+      );
       if (!ok)
         return say_('wrong', `没查就答了，该查：${q.should.look.map(textOfCall).join(' 或 ')}`);
     }
@@ -512,6 +546,7 @@ async function sit(mode: Mode, list: readonly Question[], tries: number): Promis
           mode,
           words: '',
           reply: () => ({ say: '' }),
+          given: new Set(),
           waitedMs: 0,
           used: { requests: 0, input: 0, output: 0 },
           trail: [],

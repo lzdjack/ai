@@ -400,11 +400,13 @@ function ToolLine({ item }: { item: AiItem }) {
         {item.text}
       </div>
     );
+  // 改了东西的一做完就写出来，不等 AI 说完那句话
+  const did = !failed && !!item.tool?.did;
   return (
-    <div className={`row g6 f12 aic-tool${failed ? ' is-failed' : ''}`}>
+    <div className={`row g6 f12 aic-tool${failed ? ' is-failed' : did ? ' is-did' : ''}`}>
       {failed ? <WarnIcon width={12} height={12} /> : <CheckIcon width={12} height={12} />}
       {toolLabel(t, item.tool)}
-      {failed ? ` · ${t('aic.tool.failed')}` : null}
+      {failed ? ` · ${t('aic.tool.failed')}` : did ? ` · ${t('aic.tool.done')}` : null}
     </div>
   );
 }

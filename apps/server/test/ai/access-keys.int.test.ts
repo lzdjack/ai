@@ -13,7 +13,7 @@ import { connect, type AskEvent, type ConfirmEvent, type TurnEvent } from '@clou
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { sendBack } from '../../src/actions/item/send-back.ts';
 import { toTest } from '../../src/actions/release/to-test.ts';
-import { KEY_RULES } from '../../src/ai/role-rules.ts';
+import { AHEAD_RULE, KEY_RULES } from '../../src/ai/role-rules.ts';
 import { actionBench, type ActionBench, type DemoSpace } from './action-bench.ts';
 import { asked, type Script } from './model.ts';
 
@@ -166,6 +166,9 @@ it('给别人用：只有勾上的几件；要主人点头的先记下来、告�
   expect(one(later, 'card')).toEqual([]);
   expect(doneOf(later).actions).toEqual([{ what: expect.any(String), outcome: 'later' }]);
   expect(asked.at(-1)!.messages.join('\n')).toContain(KEY_RULES.others.text);
+  // 没勾「查工单」：话里写了单号，也不把单子里写的带给它
+  expect(asked.at(-1)!.text).toContain(String(TEST.item));
+  expect(asked.at(-1)!.messages.join('\n')).not.toContain(AHEAD_RULE.text);
   expect(asked.at(-1)!.tools.sort()).toEqual(['ask_person', 'do_action', 'find_action']);
   expect(await b.runs(s)).toEqual([]);
   // 再说一遍不会记第二条
@@ -202,6 +205,10 @@ it('给别人用：只有勾上的几件；要主人点头的先记下来、告�
   expect((await notes()).rows).toMatchObject([{ read: true }]);
   const did = await all(await cc.say(b.wordsOf(toTest, TEST)));
   expect(doneOf(did).actions).toMatchObject([{ outcome: 'done' }]);
+  // 它知道现在只是开始发、发好了通知谁，不用猜
+  expect(asked.at(-1)!.messages.join('\n')).toMatch(
+    /Done: release\.to_test .*开始发布，发好了通知.+复测/,
+  );
   expect(await b.runs(s)).toMatchObject([
     { key_name: '官网反馈', said_via: 'sdk', confirmed: true, confirmed_via: 'pc' },
   ]);

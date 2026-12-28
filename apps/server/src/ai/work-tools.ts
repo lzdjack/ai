@@ -4,7 +4,7 @@
 // 登记进操作清单的（打回）和插件的功能从 action-tools.ts 来，不在这里写。
 import { ATTACHMENTS_PER_REQUEST, REQUEST_TEXT_MAX } from '@cloudcraft/core-protocol';
 import { arr, int, obj, opt, str } from '@cloudcraft/durable-session';
-import { LOOKUPS, runLookup, type Lookup } from '../service/assistant-tools.ts';
+import { LOOKUPS, runLookup, ticketsAsked, type Lookup } from '../service/assistant-tools.ts';
 import { tr } from '../service/i18n.ts';
 import { sendBack } from '../actions/item/send-back.ts';
 import { botWayOf, handToBot, ticketName } from '../service/ticket-action.ts';
@@ -37,6 +37,11 @@ const lookupTool = (l: Lookup, d: WorkToolDeps) =>
     taints: l.taints,
     notInTasks: l.notInTasks,
     describe: () => l.name,
+    ...(l.name === 'read_ticket'
+      ? {
+          ahead: (who, a) => ticketsAsked(ctxOf(d, who), a.words, a.topicOf, a.tickets),
+        }
+      : {}),
     async run(a, call) {
       const r = await runLookup(ctxOf(d, call), l, a as Record<string, unknown>);
       return { text: r.text };

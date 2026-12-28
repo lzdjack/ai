@@ -346,6 +346,9 @@
 .aic-tool svg {
   color: var(--ink-green);
 }
+.aic-tool.is-did {
+  color: var(--text);
+}
 .aic-tool.is-failed svg,
 .aic-end,
 .aic-warn {

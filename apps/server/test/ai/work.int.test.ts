@@ -27,6 +27,7 @@ import { createSkill, skillDetail } from '../../src/service/skill-service.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testSources, type Space } from '../fixtures.ts';
+import { AHEAD_RULE } from '../../src/ai/role-rules.ts';
 import { asked, scriptedModel, type Script } from './model.ts';
 
 let t: TestDb;
@@ -239,6 +240,43 @@ describe('AI 同事替人办事', () => {
     });
     expect(lastAsked()).toContain('This topic is about ticket M-7');
     expect(lastAsked()).toMatch(/toolResult: M-7 status fixing.*Login button does nothing/s);
+  });
+
+  it('先查好单子：话里写了单号的、在单子的话题里问的，和话一起给模型；只有状态，没有别人写的字；看不到的不带', async () => {
+    const ahead = () => asked.at(-1)!.messages.find((m) => m.includes(AHEAD_RULE.text));
+    const sources = async (id: string) =>
+      (await su.query('select taint_sources as s from ai_sessions where id = $1', [id])).rows[0].s;
+    // 主对话里，紧挨着中文也认得出；单号写两遍只带一次
+    const main = (await listAiSessions(db, A)).items.find((x) => x.kind === 'main')!;
+    await say(A, main.id, { calls: [], note: '把m-7打回，UTF-8 的问题，M-7' });
+    await ended(A, main.id, 1);
+    expect(
+      ahead()!.match(/M-7: status fixing, round 1, priority P2, this person fixes it/g),
+    ).toHaveLength(1);
+    // 别人写的字没有带，不算读过外部内容，确认的规矩不变
+    expect(lastAsked()).not.toContain('Login button');
+    expect(await sources(main.id)).toEqual([]);
+    // 没说单号的不带
+    await say(A, main.id, { calls: [], note: '怎么邀请同事' });
+    await ended(A, main.id, 2);
+    expect(ahead()).toBeUndefined();
+    // 话题挂着的那张，不用说（用另一张单：M-7 的话题后面的用例还要用）
+    const mine = crypto.randomUUID();
+    await su.query(
+      `insert into tickets (id, workspace_id, project_id, title, status, seq_no, current_round)
+       values ($1, $2, $3, 'Export drops a column', 'fixing', 9, 0)`,
+      [mine, S.workspaceId, S.projectId],
+    );
+    const about = await createAiTopic(db, A, { work_item_id: mine });
+    await say(A, about.id, { calls: [], note: '这个怎么样了' });
+    await ended(A, about.id, 1);
+    expect(ahead()).toContain('M-9: status fixing');
+    expect(ahead()).not.toContain('Export drops');
+    // 别的空间的人写同一个单号，什么也没有
+    const other = await createAiTopic(db, O, {});
+    await say(O, other.id, { calls: [], note: 'M-7 怎么样了' });
+    await ended(O, other.id, 1);
+    expect(ahead()).toBeUndefined();
   });
 
   it('让 Bot 接着做：先出卡，批准后按这一轮补给 Bot', async () => {

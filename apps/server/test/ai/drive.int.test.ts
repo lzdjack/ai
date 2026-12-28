@@ -18,7 +18,7 @@ import { aiTasks, constraints, memoryItems } from '../../src/db/schema/index.ts'
 import { notifications } from '../../src/realtime/notifications.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, type Space } from '../fixtures.ts';
-import { asked, scriptedModel, testTools, type Script } from './model.ts';
+import { asked, scriptedModel, testTools, type Script, peeks } from './model.ts';
 import { newAiSession, outsideWorld, type AiSession } from './seed.ts';
 
 let t: TestDb;
@@ -210,6 +210,30 @@ describe('停止', () => {
       { reason: 'stopped', calls: ['slow in_doubt', 'charge not_run'] },
     ]);
     expect(await effects(s)).toEqual(['lookup']);
+  });
+
+  it('只查看的一起查；同一步里有要改东西的，就一件一件照顺序做', async () => {
+    let letGo!: () => void;
+    await hire({ hold: new Promise<void>((r) => (letGo = r)) });
+    Object.assign(peeks, { now: 0, most: 0 });
+    const reads = await ask({ calls: [['peek', 'peek', 'peek']] });
+    await until('three at once', async () => peeks.now === 3);
+    const mixed = await ask({ calls: [['peek', 'charge', 'peek']] });
+    await until('the mixed one to start', async () => peeks.now === 4);
+    // 该一起跑的话，这时早跑起来了
+    await wait(300);
+    expect(peeks.now).toBe(4);
+    expect(await effects(mixed)).toEqual([]);
+    expect(await rows('select 1 from ai_approvals where session_id = $1', mixed.sessionId)).toEqual(
+      [],
+    );
+    letGo();
+    await idle(reads);
+    expect(await effects(reads)).toEqual(['peek', 'peek', 'peek']);
+    await decide((await cardOf(mixed)).id, 'approved');
+    await until('the mixed one', async () => (await effects(mixed)).length === 3);
+    expect(await effects(mixed)).toEqual(['peek', 'charge', 'peek']);
+    await idle(mixed);
   });
 
   it('持有会话的进程没反应：别人 1 秒多就接手并停下，不等租约过期', async () => {

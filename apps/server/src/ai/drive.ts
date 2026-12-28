@@ -195,6 +195,7 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
       db: d.db,
       ws: lease.workspaceId,
       layout: d.tools.some((t) => t.name === 'draft_layout'),
+      ahead: d.tools.find((t) => t.ahead),
     });
     const toolDeps = {
       layoutSkill,
@@ -243,7 +244,8 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
           stream: { maxRetries: 0 },
           retry: { maxRetries: s.modelRetries, baseDelayMs: s.modelRetryMs },
           restartLimit: s.restartLimit,
-          toolExecution: 'sequential',
+          // 只查看的一起做，别的照顺序：每个工具自己说（tools.ts atOnce）
+          toolExecution: 'parallel',
           // 留够一次回答的位置；整理出的摘要是一条 pi.compaction，原文不删
           compaction: {
             enabled: true,

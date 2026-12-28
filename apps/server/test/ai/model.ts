@@ -12,7 +12,7 @@ import type { AiEffectClass } from '@cloudcraft/core-protocol';
 import { defineAiTool, type AiTool } from '../../src/ai/tools.ts';
 import type { Db } from '../../src/db/client.ts';
 
-type ToolName = 'charge' | 'charge_as_told' | 'lookup' | 'slow' | 'broken';
+type ToolName = 'charge' | 'charge_as_told' | 'lookup' | 'slow' | 'broken' | 'peek';
 /** 内置工具（core-tools.ts）要带自己的参数 */
 type Call = ToolName | { name: string; args: Parameters<typeof fauxToolCall>[1] };
 export interface Script {
@@ -107,6 +107,9 @@ const step: Step = (context) => {
 faux.setResponses([step]);
 export const scriptedModel: ProviderStreams = faux.provider;
 
+/** `peek` 现在有几个在跑、最多同时几个 */
+export const peeks = { now: 0, most: 0 };
+
 /**
  * 扣款和查询都在「外部世界」记一笔；slow 要跑一阵（给了 `hold` 就一直等到它兑现），收到停止就停；broken 每次都失败
  */
@@ -143,6 +146,12 @@ export function testTools(
     // 像「做操作」那样，按参数才知道不可逆
     tool('charge_as_told', 'irreversible', undefined, () => ({ effect: 'irreversible' })),
     tool('lookup', 'read'),
+    // 只查看，要跑一阵
+    tool('peek', 'read', async () => {
+      peeks.most = Math.max(peeks.most, ++peeks.now);
+      await o.hold;
+      peeks.now--;
+    }),
     tool(
       'slow',
       'idempotent',
