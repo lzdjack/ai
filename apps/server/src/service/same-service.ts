@@ -280,9 +280,14 @@ const ticketOf = (tx: Tx, id: string | null): Promise<Ticket | undefined> =>
 /** 现在能不能分开：和别人的合着修的，或者自己那张已经修好、说还没好的 */
 export async function splitsFrom(tx: Tx, r: RequestRow) {
   if (r.status === 'joined' || (r.status === 'ticketed' && r.same?.again_id)) return;
+  await fixedTicketOf(tx, r);
+}
+
+async function fixedTicketOf(tx: Tx, r: RequestRow): Promise<Ticket> {
   const t = r.status === 'ticketed' ? await ticketOf(tx, r.ticketId) : undefined;
   if (!t || !(t.status === 'done' || (await isUsable(tx, t))))
     throw new ApiFailure(409, 'request.not_joined');
+  return t;
 }
 
 /**
@@ -379,6 +384,7 @@ async function sayAgain(tx: Tx, ctx: ActorCtx, userId: string, r: RequestRow): P
       .where(and(eq(ticketRequests.id, r.same.again_id), isNull(ticketRequests.deletedAt)));
     if (again) return again;
   }
+  const t = await fixedTicketOf(tx, r);
   const item = r.item as IntakeItem | null;
   const fields = { ...r.fields };
   delete fields.project_id;

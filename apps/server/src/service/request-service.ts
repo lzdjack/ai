@@ -61,6 +61,7 @@ import { inWorkspace, membersWith, permissionsOf } from './iam-service.ts';
 import { hintsOf, publishRequest } from './intake-service.ts';
 import { canDecide, learnPlace } from './lesson-service.ts';
 import { notify, settleRequestNotices } from './notify-service.ts';
+import { namedIn } from './named.ts';
 import { deleteEventOf } from './oplog-service.ts';
 import { assertMayRequest, mayCreateIn, onlyPlace } from './request-places.ts';
 import {
@@ -570,10 +571,7 @@ export async function handOverIn(tx: Tx, ctx: ActorCtx, userId: string, r: Row, 
       said: r.text.length,
     } satisfies StoredPlace,
   } as never);
-  const [me] = await tx
-    .select({ name: users.displayName })
-    .from(users)
-    .where(eq(users.id, userId));
+  const [me] = await tx.select({ name: users.displayName }).from(users).where(eq(users.id, userId));
   await notify(tx, ctx, to.user_id, {
     eventType: 'request_handed_over',
     dedupeKey: `request_handed_over:${r.id}`,
@@ -682,12 +680,7 @@ async function assertMine(tx: Tx, userId: string, r: Row) {
 }
 
 /** 对一个问题做完一件事以后给他看的：能不能做，那件事已经查过 */
-export function requestAfter(
-  db: Db,
-  userId: string,
-  ws: string,
-  id: string,
-): Promise<RequestView> {
+export function requestAfter(db: Db, userId: string, ws: string, id: string): Promise<RequestView> {
   return inWorkspace(db, userId, ws, async (tx) => {
     const [r] = await tx.select().from(ticketRequests).where(eq(ticketRequests.id, id));
     if (!r) throw new ApiFailure(404, 'request.not_found');
@@ -695,25 +688,82 @@ export function requestAfter(
   });
 }
 
-/** 本人看得见的，新的在前；`open`：只要还没建成工单的 */
-export async function requestsSeen(
-  tx: Tx,
-  userId: string,
-  o: { ticketId?: string; open?: boolean; limit: number },
-): Promise<RequestView[]> {
+/** 还没建成工单的 */
+const OPEN = ['finding', 'asking', 'waiting'] as const;
+
+/** 本人提的、问到他的，还没建成工单，新的在前 */
+export async function requestsOpen(tx: Tx, userId: string, limit: number): Promise<RequestView[]> {
   const rows = await tx
     .select()
     .from(ticketRequests)
     .where(
+      and(isNull(ticketRequests.deletedAt), ofHis(userId), inArray(ticketRequests.status, OPEN)),
+    )
+    .orderBy(desc(ticketRequests.createdAt), desc(ticketRequests.id))
+    .limit(limit);
+  return requestViews(tx, userId, rows);
+}
+
+const ofHis = (userId: string) =>
+  or(eq(ticketRequests.createdBy, userId), eq(ticketRequests.askedUserId, userId));
+
+/** 一次最多在这么多个里按标题找 */
+const NAMED_AMONG = 200;
+
+/**
+ * 人说的是哪个问题：它建成的那张单（`ticketId`）、标题里的几个字；什么都没说就是本人最近一个到了 `statuses` 这几步的。
+ * 只在本人看得见的里面找
+ */
+export async function requestNamed(
+  tx: Tx,
+  userId: string,
+  said: { ticketId?: string; words?: string },
+  statuses: readonly RequestStatus[],
+): Promise<string> {
+  const one = (rows: Row[]) => {
+    if (!rows[0]) throw new ApiFailure(404, 'request.not_found');
+    return rows[0].id;
+  };
+  if (said.ticketId) {
+    const all = await tx.select().from(ticketRequests).where(ofTicket(said.ticketId));
+    // 几个人说的是同一个问题：先看本人提的那个，再看这张单最早的那个
+    const rank = (r: Row) => (r.createdBy === userId ? 0 : r.ticketId ? 1 : 2);
+    return one(
+      all.sort((a, b) => rank(a) - rank(b) || a.createdAt.getTime() - b.createdAt.getTime()),
+    );
+  }
+  const newest = tx
+    .select()
+    .from(ticketRequests)
+    .where(
       and(
-        o.ticketId ? ofTicket(o.ticketId) : await readable(tx, userId),
-        o.open ? notInArray(ticketRequests.status, ['ticketed', 'joined', 'archived']) : undefined,
+        said.words ? await readable(tx, userId) : ofHis(userId),
+        isNull(ticketRequests.deletedAt),
+        inArray(ticketRequests.status, statuses),
       ),
     )
     .orderBy(desc(ticketRequests.createdAt), desc(ticketRequests.id))
-    .limit(o.limit);
-  return requestViews(tx, userId, rows);
+    .limit(said.words ? NAMED_AMONG : 1);
+  if (!said.words) return one(await newest);
+  const views = await requestViews(tx, userId, await newest);
+  return namedIn(
+    views.map((v) => ({ id: v.id, name: v.title || v.text })),
+    said.words,
+    'request.named',
+  ).id;
 }
+
+/** 做完一件事以后告诉人和 AI 的：哪个问题、现在到哪一步、建成了哪张单 */
+export async function requestNow(tx: Tx, userId: string, r: Row) {
+  const [v] = await requestViews(tx, userId, [r]);
+  return seenNow(v!);
+}
+export const seenNow = (v: RequestView) => ({
+  request_id: v.id,
+  title: v.title,
+  status: v.status,
+  ...(v.ticket ? { item: v.ticket.no } : {}),
+});
 
 /** As this reader sees them: no project, ticket or value of a place they do not see. */
 export async function requestViews(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]> {

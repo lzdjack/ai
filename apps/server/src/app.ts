@@ -64,7 +64,6 @@ import type { PluginSettings } from './service/plugin-event-service.ts';
 import type { RoutineSettings } from './service/ai-routine-service.ts';
 import { APP_SANDBOX_DEFAULT, type AppSandboxSettings } from './service/plugin-view-service.ts';
 import { trackSource } from './service/request-source.ts';
-import { sameGate } from './service/same-judge.ts';
 import type { SameSettings } from './service/same-settings.ts';
 
 export type { ApiError };
@@ -222,7 +221,7 @@ export function buildApp(o: {
   customPluginRoutes(app, o.db, o.accounts, o.sources);
   hostRoutes(app, o.db, evidenceDir, o.sources);
   intakeRoutes(app, o.db, o.accounts, o.sources);
-  requestRoutes(app, o.db, o.accounts, evidenceDir, () => sameGate(o.same, o.modelProxy));
+  requestRoutes(app, host, o.accounts, evidenceDir);
   searchRoutes(app, o.db, o.accounts);
   workflowRoutes(app, o.db, o.accounts);
   skillRoutes(app, o.db, o.accounts, o.sources, o.aiTools ?? []);

@@ -15,6 +15,9 @@ import { letGo, retest } from './release/decide.ts';
 import { approveMerge, rejectMerge } from './release/merge.ts';
 import { mergeMain, retryStep, toProduction } from './release/production.ts';
 import { toTest } from './release/to-test.ts';
+import { drop, handOver, splitOff } from './request/follow.ts';
+import { newRequest } from './request/new.ts';
+import { answerPlace, attachRepo, lookAgain, notHere } from './request/place.ts';
 
 /** 做完能撤回的（level 为 undoable） */
 const CAN_UNDO = [addAttachment, adopt, change, moveProject, takeOver];
@@ -51,6 +54,14 @@ export const ACTIONS = checkActions([
   markDoubt,
   recheck,
   sendToPc,
+  newRequest,
+  answerPlace,
+  attachRepo,
+  notHere,
+  lookAgain,
+  splitOff,
+  handOver,
+  drop,
   toTest,
   approveMerge,
   rejectMerge,

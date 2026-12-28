@@ -33,12 +33,15 @@ import type { PluginSettings } from './plugin-event-service.ts';
 import { like } from '../repo/search-repo.ts';
 import { ticketGroups, withinTickets } from '../repo/ticket-repo.ts';
 import { releaseAsksOf, releaseRows } from './release-list-service.ts';
+import { requestsOpen } from './request-service.ts';
 import { fence, ticketMaterial } from './ticket-material.ts';
 import { ticketNo } from './ticket-service.ts';
 import { waitingText } from './ticket-waiting.ts';
 import type { Vault } from './vault.ts';
 
 const ROWS = 30;
+/** 还没建成工单的问题最多带几个 */
+const REQUESTS = 10;
 const TICKET_CHARS = 24_000;
 
 const ReadTicket = Type.Object({
@@ -242,6 +245,34 @@ const ticketStats = query<typeof TicketStats>({
     };
   },
 });
+/** 本人提的、还没建成工单的问题：在找、在问放哪、要人看看 */
+async function notItemsYet(tx: Tx, userId: string) {
+  const all = await requestsOpen(tx, userId, REQUESTS);
+  if (!all.length) return [];
+  const names = new Map(
+    (await tx.select({ id: projects.id, name: projects.name }).from(projects)).map((p) => [
+      p.id,
+      p.name,
+    ]),
+  );
+  return all.map((r) => ({
+    request: r.id,
+    title: r.title,
+    status: r.status,
+    ...(r.reason ? { why: r.reason } : {}),
+    ...(r.question
+      ? {
+          which_project: r.question.candidates.map((x) => ({
+            project: names.get(x.project_id),
+            why: x.why,
+          })),
+        }
+      : {}),
+    ...(r.attach?.state === 'ask' ? { add_repo: r.attach.repo } : {}),
+    ...(r.helper ? { may_ask: r.helper.name } : {}),
+  }));
+}
+
 const findTickets = query<typeof FindTickets>({
   name: 'find_tickets',
   taints: 'ticket',
@@ -267,7 +298,10 @@ const findTickets = query<typeof FindTickets>({
       .leftJoin(projects, eq(projects.id, tickets.projectId))
       .where(where);
     const rows = await rowsOf(tx, c.userId, found);
+    // 列表和卡片只要单子；AI 还要知道本人提了什么还没建成单、停在哪一问
+    const open = within ? [] : await notItemsYet(tx, c.userId);
     return {
+      ...(open.length ? { not_tickets_yet: open } : {}),
       total: total!.n,
       listed: rows.length,
       tickets: rows.map((r, i) => ({
