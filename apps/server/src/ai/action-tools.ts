@@ -41,7 +41,12 @@ export async function doAction(
     ...(s?.confirmed ? { confirmed: s.confirmed } : {}),
     ...(call.key ? { accessKey: call.key } : {}),
   });
-  return { text: `Done: ${a.id} ${JSON.stringify(result)}` };
+  const { request_id } = result;
+  return {
+    text: `Done: ${a.id} ${JSON.stringify(result)}`,
+    // 对着一个问题做的，回答下面跟着那张问题卡
+    ...(typeof request_id === 'string' ? { cards: { request_id } } : {}),
+  };
 }
 
 /** 卡上和操作记录里写的话；对象已经找不到的只写操作的名字，做的时候自会说为什么做不成 */
