@@ -12,6 +12,7 @@ import { doneTurns } from '../ai/done.ts';
 import { asReader } from '../ai/read.ts';
 import { AI_DELTA_CHANNEL, onAiChanged } from '../ai/wake.ts';
 import { liveState } from '../service/ai-colleague-service.ts';
+import { fillForms } from '../service/ai-form-service.ts';
 import { fillLookups } from '../service/log-lookup-service.ts';
 import { fillTaught } from '../service/teach-service.ts';
 import { transcript } from '../ai/read.ts';
@@ -99,6 +100,7 @@ export async function startAiStream(db: Db, notes: Notifications, conns: () => I
         });
         await fillTaught(r.orm, c.userId, t);
         await fillLookups(r.orm, c.userId, t);
+        await fillForms(r.orm, c.userId, t);
         const live = await liveState(r, sessionId);
         return { t, live, ...(row.accessKeyId ? { done: await doneTurns(r, row) } : {}) };
       });
