@@ -28,8 +28,9 @@ import { verifyAccessToken } from '../service/auth-crypto.ts';
 import * as dl from '../service/delivery-service.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { listPersonalAccounts, savePersonalAccount } from '../service/personal-accounts.ts';
-import { actionKey } from './action-routes.ts';
-import { releaseSettings, saveReleaseConfig } from '../service/release-config-service.ts';
+import { releaseSetup } from '../actions/settings/release.ts';
+import { actionKey, pressed } from './action-routes.ts';
+import { releaseSettings } from '../service/release-config-service.ts';
 import { releaseList } from '../service/release-list-service.ts';
 import { uiSource } from '../service/request-source.ts';
 import type { SourceSettings } from '../service/source-service.ts';
@@ -177,15 +178,29 @@ export function deliveryRoutes(
     const { ws, id } = item(req);
     return releaseSettings(db, user(req), ws, id);
   });
-  app.put(RC, { schema: { params: Item, body: ReleaseConfigRequest } }, async (req) => {
-    const { ws, id } = item(req);
-    return saveReleaseConfig(
-      db,
-      s,
-      user(req),
-      ws,
-      id,
-      req.body as Static<typeof ReleaseConfigRequest>,
-    );
-  });
+  app.put(
+    RC,
+    {
+      schema: {
+        params: Item,
+        headers: ActionHeaders,
+        body: ReleaseConfigRequest,
+        response: Done,
+      },
+    },
+    async (req) => {
+      const { ws, id } = item(req);
+      const { repo_id, provider_connector_id, target_ref, ...rest } =
+        req.body as ReleaseConfigRequest;
+      const args = {
+        project: id,
+        repo: repo_id,
+        ...(provider_connector_id === undefined ? {} : { connector: provider_connector_id }),
+        ...(provider_connector_id ? { target_ref: target_ref ?? {} } : {}),
+        ...rest,
+      };
+      await runAction(host, { userId: user(req), ws }, releaseSetup, args, pressed(req));
+      return { ok: true as const };
+    },
+  );
 }

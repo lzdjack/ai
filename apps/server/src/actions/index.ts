@@ -21,6 +21,7 @@ import {
   revokeAiRule,
 } from './settings/ai.ts';
 import { aiSites, aiVision, releaseAiAction, tryAi } from './settings/ai-reach.ts';
+import { releaseSetup } from './settings/release.ts';
 import { checkAccounts, recheck, tryBuild } from './settings/checks.ts';
 import { addEnvironment, addProduction, deleteAccount } from './settings/environments.ts';
 import {
@@ -84,6 +85,7 @@ export const ACTIONS = checkActions([
   repoSettings,
   repoAccess,
   codeSource,
+  releaseSetup,
   removeRepo,
   removeProject,
   editFlow,

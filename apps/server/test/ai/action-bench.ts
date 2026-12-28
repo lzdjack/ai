@@ -210,6 +210,7 @@ const SETTINGS = [
   'log_sources',
   'repos',
   'repo_targets',
+  'release_configs',
   'project_skills',
   'workflow_templates',
   'runners',

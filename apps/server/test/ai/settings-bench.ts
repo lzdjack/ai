@@ -1,6 +1,7 @@
 // 演示空间里「设置 · 项目」这一块（action-bench.ts 用）：例子里说到的环境账号、日志、技能、流程版本都先备好；页面上每个
 // 按钮送的是什么也写在这里，页面给的都是编号和整张表，不是人说的名字。
 import {
+  KERNEL_COMMAND,
   KERNEL_GIT,
   type AiAccessGroup,
   type AiEgressView,
@@ -15,6 +16,7 @@ import {
   type EnvAccountList,
   type EvidenceRetentionView,
   type LogSourceList,
+  type ReleaseSettingsView,
   type RepoList,
   type RunnerList,
   type ProjectList,
@@ -83,6 +85,7 @@ export async function settledProject(
       defaultBranch: 'main',
     });
     picked.set('demo/admin', admin.id);
+    await updateRow(tx, ctx, repos, picked.get('demo/web')!, { accessMode: 'read_write' });
     for (const [name, enabled] of [
       ['网关日志', true],
       ['订单日志', false],
@@ -124,6 +127,12 @@ export async function settledProject(
         ...more,
       });
     };
+    const release = await insertRow(tx, ctx, connectors, {
+      name: '自动发布',
+      pluginId: KERNEL_COMMAND,
+      category: 'release',
+    });
+    picked.set('自动发布', release.id);
     const codeSource = await connect('示例代码库', {
       pluginId: 'demo-code',
       category: 'code_source',
@@ -476,6 +485,28 @@ const BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
       ...(project ? { project_id: s.projectId } : {}),
     },
   }),
+  'settings.release': async ({ s, args, id, get }) => {
+    const { repo, connector, target, test_branch, ...rest } = args;
+    const who = Object.entries(rest as Record<string, { users?: string[] }>).filter(
+      ([f]) => f !== 'project',
+    );
+    const url = `/projects/${s.projectId}/release-config`;
+    const { items } = await get<ReleaseSettingsView>(url);
+    const now = items.find((x) => !repo || x.repo_id === id(repo))!;
+    return {
+      method: 'PUT',
+      url,
+      body: {
+        repo_id: now.repo_id,
+        test_branch: test_branch ?? now.test_branch,
+        ...(connector ? { provider_connector_id: id(connector), target_ref: target } : {}),
+        ...now.policies,
+        ...Object.fromEntries(
+          who.map(([f, p]) => [f, p.users ? { ...p, users: p.users.map(id) } : p]),
+        ),
+      },
+    };
+  },
   'settings.code_source': ({ args, id }) => ({
     method: 'PUT',
     url: `/repos/${id(args.repo)}/code-source`,
