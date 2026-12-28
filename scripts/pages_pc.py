@@ -3550,7 +3550,7 @@ def p_approve():
 # =====================================================================
 # 设置 · 我的账号（个人 Apollo 账号，2026-11-21 用户确认）
 # =====================================================================
-def p_myacct(codehost=False):
+def p_myacct(codehost=False, keys=""):
     def yes(t="能"):
         return f'<span class="row g4 f12 w6" style="color:var(--ink-green);justify-content:center">{I("check",12,3)}{t}</span>'
     def no(t="不能"):
@@ -3592,7 +3592,7 @@ def p_myacct(codehost=False):
     <div class="cc-textarea" style="height:62px;min-height:0;margin-top:7px;padding:8px 12px;font-size:13px;line-height:1.6">用中文回答，先说结论再讲过程，少用术语。<br>我管审批和考勤，不用从头介绍这两个项目。</div>
     <div class="row g8" style="margin-top:8px"><span class="f11 t3 grow" style="line-height:1.5">不影响修单：同一张单谁来修，带的东西都一样。项目的规矩请在对话里教，全队都用得上。</span><span class="f11 t3">40 / 1500</span><span class="cc-btn cc-btn-sm cc-btn-pri">保存</span></div>
   </div>'''
-    fade = "" if codehost else "-webkit-mask-image:linear-gradient(0deg,transparent 0,#000 36px);mask-image:linear-gradient(0deg,transparent 0,#000 36px)"
+    fade = "" if codehost or keys else "-webkit-mask-image:linear-gradient(0deg,transparent 0,#000 36px);mask-image:linear-gradient(0deg,transparent 0,#000 36px)"
     main = f'''<main class="glass pn grow" style="min-width:0">
 <header class="thead"><div class="row g10"><div class="col grow"><h1>我的账号</h1><div class="f12 t3" style="margin-top:2px">你的登录信息、在各平台的个人账号，以及外观与语言</div></div>
   <span class="chip2">{I("spark",13,style="color:var(--ink-purple)")}也可以问 AI「我能合哪些分支？」</span></div></header>
@@ -3646,7 +3646,110 @@ def p_myacct(codehost=False):
   <div class="row g8" style="margin-top:5px;opacity:.55"><span class="ck" style="background:var(--text-3);width:16px;height:16px">{I("x",10,3.2)}</span><span class="f12 grow"><span class="mono">bot-fix</span> / 管理员代签</span></div></div>''',
         f'''<div class="card" style="padding:12px 14px"><div class="mini">外观与凭据过期规则</div>
   <div class="f11 t2" style="margin-top:6px;line-height:1.6">• 主题和语言在电脑和手机上同步。<br>• 个人令牌到期前 7 天提醒；用到时还没填的，会在操作的地方直接弹窗让你补填。</div></div>''')
+    if keys:
+        # 登录钥匙（AL2a）：往下滚到底的样子，从「你能做什么」起
+        top = main.index('  <div class="card" style="padding:9px 14px">')
+        main = main[:top] + main[main.index('  <div class="card" style="padding:10px 14px 4px">'):]
+        end = main.rindex("</div>\n</main>")
+        main = main[:end] + keys + main[end:]
     return set_left("我的账号") + main + right
+
+
+# =====================================================================
+# 设置 · 我的账号 · 登录钥匙（AL2a，10 §6.7、§9.3、§10.4）
+# =====================================================================
+_KEY_USE = {
+    "me": ("user", "我自己用", "你写的脚本、你的语音音箱", "linear-gradient(160deg,#5AA0FF,#1F6FFF)"),
+    "my_ai": ("bot", "给我的 AI 用", "你在用的别的 AI 助手", "linear-gradient(160deg,#B08CFF,#7A3FF2)"),
+    "others": ("globe", "给别人用", "例如官网上的反馈窗口", "linear-gradient(160deg,#FFB05A,#F07A1A)"),
+}
+
+
+def _keys_card():
+    def row(use, name, tail, last, can, end, off=""):
+        ic, label, _, bg = _KEY_USE[use]
+        dim = "opacity:.6;" if off else ""
+        right = (f'<span class="f12 t3" style="flex:none">{off}</span><span class="cc-btn cc-btn-xs cc-btn-ghost">删掉</span>' if off
+                 else '<span class="cc-btn cc-btn-xs cc-btn-ghost" style="color:var(--ink-red)">作废</span>')
+        return f'''<div class="row g10" style="padding:9px 0;border-top:1px solid var(--hair)"><span class="ic-box" style="width:30px;height:30px;border-radius:9px;background:{bg};{dim}">{I(ic,14)}</span>
+      <div class="col grow" style="gap:2px;min-width:0;{dim}"><div class="row g6"><span class="f13 w7">{name}</span><span class="tag tg-n" style="height:18px;font-size:10.5px">{label}</span><span class="mono f12 t3">…{tail}</span></div>
+      <span class="f12 t3 ell">{can} · {last} · {end}</span></div>{right}</div>'''
+    return f'''  <div class="card" style="padding:10px 14px 6px">
+    <div class="row g8"><span class="sec grow">登录钥匙</span><span class="f12 t3">让你的程序和别的 AI 也能找 AI 同事</span><span class="cc-btn cc-btn-xs cc-btn-pri">{I("plus",12,2.6)}新建钥匙</span></div>
+    <div style="margin-top:8px">
+    {row("me","客厅音箱","7f2a","3 分钟前用过","你能做的都行","2027-03-27 到期")}
+    {row("my_ai","写代码的助手","c04d","昨天用过","你能做的都行，会改东西的都先问你","2027-01-26 到期")}
+    {row("others","官网反馈窗口","91be","1 小时前用过","只能提一个问题","不过期")}
+    {row("me","旧的日报脚本","20aa","9 月 21 日用过","你能做的都行","2027-06-01 到期","90 天没用，停了")}</div>
+    <div class="row g6 f12 t3" style="padding:7px 0 5px;border-top:1px solid var(--hair);line-height:1.5;align-items:flex-start">{I("help",12,style="flex:none;margin-top:3px")}<span>钥匙只在新建时显示一次。作废以后马上不能用，正连着的也会断开。用它做的事，操作记录里写着是哪把。</span></div>
+  </div>
+'''
+
+
+def p_myacct_keys():
+    return p_myacct(keys=_keys_card())
+
+
+def _key_dialog(use):
+    def pick(k):
+        ic, label, eg, bg = _KEY_USE[k]
+        on = k == use
+        ring = "box-shadow:0 0 0 2px var(--blue);border-color:transparent" if on else ""
+        return f'''<div class="col g6" style="flex:1;min-width:0;padding:11px 12px;border-radius:12px;background:var(--well);border:1px solid var(--hair);{ring}">
+      <div class="row g8"><span class="ic-box" style="width:26px;height:26px;border-radius:8px;background:{bg}">{I(ic,13)}</span><span class="f13 w7 grow">{label}</span></div>
+      <span class="f12 t3">{eg}</span></div>'''
+    def tick(t, on, sub=""):
+        ck = f'<span class="cc-checkbox is-checked" style="flex:none;display:inline-flex;align-items:center;justify-content:center;color:#fff">{I("check",11,3)}</span>' if on else '<span class="cc-checkbox" style="flex:none"></span>'
+        return f'<label class="row g8 f13" style="padding:5px 0;min-width:0">{ck}<span style="flex:none">{t}</span><span class="f12 t3 ell">{sub}</span></label>'
+    def sel(v, w):
+        return f'<span class="cc-select cc-select-sm" style="width:{w}px;flex:none"><span class="cc-sel-val">{v}</span><span class="cc-sel-sp"></span><span class="cc-sel-caret">{I("chevd",12)}</span></span>'
+    def line(t, d, right):
+        return f'<div class="row g12" style="padding:8px 0;border-top:1px solid var(--hair)"><div class="col grow" style="gap:1px;min-width:0"><span class="f13 w6">{t}</span><span class="f12 t3">{d}</span></div>{right}</div>'
+    seg = lambda a, b: f'<span class="cc-seg cc-seg-xs" style="flex:none"><span class="on" style="height:100%">{a}</span><span style="height:100%">{b}</span></span>'
+    sw = lambda on: f'<span class="cc-switch{" on" if on else ""}" style="flex:none"></span>'
+    if use == "others":
+        name = "官网反馈窗口"
+        rules = f'''<div style="padding:8px 0;border-top:1px solid var(--hair)"><span class="f13 w6">能做哪几件事</span>
+      <div style="margin-top:4px">{tick("提一个问题", True)}{tick("查工单", False, "对方能看到你看得到的工单")}{tick("打回", False)}{tick("发到测试环境", False, "要你点头的，记下来等你看")}</div></div>'''
+        note = "说话的人算外面的人，不算你说的，也看不到你的记忆。要确认的事不会做，记下来等你看。"
+    elif use == "my_ai":
+        name = "写代码的助手"
+        rules = (line("能做什么", "不会超过你自己的权限", seg("我能做的都行", "只能做勾选的"))
+                 + f'''<div style="padding:8px 0;border-top:1px solid var(--hair)"><div class="col" style="gap:1px"><span class="f13 w6">不用问我的几件事</span><span class="f12 t3">别的只要会改东西，都先发到你手机上让你点</span></div>
+      <div class="row g16" style="margin-top:4px">{tick("提一个问题", True)}{tick("打回", False)}</div></div>'''
+                 + line("让它用我的记忆", "记住的事、要求和以前的对话", sw(False)))
+        note = "它说的话不算你说的：它可能刚读过一个网页，照着网页说。"
+    else:
+        name = "客厅音箱"
+        rules = (line("能做什么", "不会超过你自己的权限", seg("我能做的都行", "只能做勾选的"))
+                 + line("能用它点「确认」", "关着时，要确认的发到你手机上", sw(False)))
+        note = "拿着它说话就算你本人说的，会用你的记忆。别交给别人，也别交给别的 AI。"
+    return f'''<div class="scrim"></div>
+<div class="dlg" style="left:50%;top:50%;width:620px;transform:translate(-50%,-50%);padding:20px 22px">
+  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#FFC15A,#F08A00)">{I("key",16)}</span><div class="col grow"><span class="f18 w7">新建登录钥匙</span><span class="f12 t3">只在「云匠研发」这个空间能用</span></div><span class="cc-close">{I("x",14)}</span></div>
+  <div style="margin-top:14px"><div class="flabel">名字</div><div class="cc-input">{name}</div></div>
+  <div style="margin-top:12px"><div class="flabel">给谁用</div><div class="row g8" style="align-items:stretch">{pick("me")}{pick("my_ai")}{pick("others")}</div></div>
+  <div class="row g6 f12 t2" style="margin-top:10px;padding:8px 12px;border-radius:10px;background:var(--fill);line-height:1.5;align-items:flex-start">{I("help",12,style="flex:none;margin-top:3px")}<span>{note}</span></div>
+  <div style="margin-top:8px">{rules}
+    {line("什么时候过期", "90 天没用也会自动停", sel("90 天后", 120))}
+    {line("最多用多少", "超了先不接，过一会儿再说", '<div class="row g6 f12 t2" style="flex:none">每分钟<span class="cc-input cc-input-sm" style="width:56px">10</span>句，每天<span class="cc-input cc-input-sm" style="width:64px">200</span>句</div>')}</div>
+  <div class="row g10" style="margin-top:6px;padding-top:12px;border-top:1px solid var(--hair)"><span class="grow"></span><span class="cc-btn cc-btn-sec">取消</span><span class="cc-btn cc-btn-pri" style="padding:0 18px">新建</span></div>
+</div>'''
+
+
+def p_myacct_key_new(use):
+    return p_myacct_keys() + '<!--OVERLAY-->' + _key_dialog(use)
+
+
+def p_myacct_key_once():
+    dlg = f'''<div class="scrim"></div>
+<div class="dlg" style="left:50%;top:50%;width:560px;transform:translate(-50%,-50%);padding:20px 22px">
+  <div class="row g10"><span class="ic-box" style="background:linear-gradient(160deg,#FFC15A,#F08A00)">{I("key",16)}</span><div class="col grow"><span class="f18 w7">「写代码的助手」建好了</span><span class="f12 t3">现在就把钥匙存好，关掉以后再也看不到</span></div></div>
+  <div class="row g8" style="margin-top:14px"><div class="cc-input grow" style="min-width:0"><span class="mono f13 ell">cck_Vq3T8mZr2LxN7bYw5KpHs9DfGjE4uAcQ1o6tRiMc04d</span></div><span class="cc-btn cc-btn-md cc-btn-pri">{I("copy",13)}复制</span></div>
+  <div class="row g8 f13" style="margin-top:12px;padding:10px 12px;border-radius:10px;background:color-mix(in srgb,var(--orange) 9%,transparent);line-height:1.5"><span style="display:flex;color:var(--ink-orange)">{I("alert",14,2.2)}</span><span>拿到它的人就能用。不要发到聊天里，也不要写进代码仓库；漏出去了就在这里作废。</span></div>
+  <div class="row g10" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--hair)"><span class="grow"></span><span class="cc-btn cc-btn-sec">存好了，关掉</span></div>
+</div>'''
+    return p_myacct_keys() + '<!--OVERLAY-->' + dlg
 
 
 # =====================================================================
@@ -4714,6 +4817,11 @@ PAGES = {
     "members": ("设置 · 成员与身份", "set", p_members()),
     "notify": ("设置 · 通知", "set", p_notify()),
     "myacct": ("设置 · 我的账号", "set", p_myacct()),
+    "myacct-keys": ("设置 · 我的账号 · 登录钥匙", "set", p_myacct_keys()),
+    "myacct-key-me": ("设置 · 我的账号 · 新建登录钥匙 · 我自己用", "set", p_myacct_key_new("me")),
+    "myacct-key-my-ai": ("设置 · 我的账号 · 新建登录钥匙 · 给我的 AI 用", "set", p_myacct_key_new("my_ai")),
+    "myacct-key-others": ("设置 · 我的账号 · 新建登录钥匙 · 给别人用", "set", p_myacct_key_new("others")),
+    "myacct-key-once": ("设置 · 我的账号 · 登录钥匙只显示一次", "set", p_myacct_key_once()),
     "myacct-codehost": ("设置 · 我的账号 · 往代码仓库网站写", "set", p_myacct_codehost()),
     "edge": ("边界状态", None, p_edge()),
     "empty": ("空状态", None, p_empty()),
