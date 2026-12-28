@@ -397,7 +397,11 @@ export function sourceRoutes(
       >;
       // 改构建设置和允许改代码是两个操作，一次只做一个
       const tune = !!settings || !!reset_overrides;
-      if (tune && (access_mode || project_id)) throw new ApiFailure(400, 'repo.one_change');
+      if (tune && (access_mode || project_id)) {
+        // 看不到这个仓库的，先回看不到
+        await src.readRepo(db, user(req), ws, id);
+        throw new ApiFailure(400, 'repo.one_change');
+      }
       await (tune
         ? press(req, ws, repoSettings, {
             repo: id,
