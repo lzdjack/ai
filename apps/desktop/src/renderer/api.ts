@@ -360,6 +360,9 @@ export async function call<T>(
   return json as T;
 }
 
+/** 这次操作的编号；没有就由服务端自己起 */
+const withKey = (key?: string) => (key ? { [ACTION_KEY_HEADER]: key } : undefined);
+
 /** The change stream of a workspace (06 §3.7), opened with a one-time ticket good for 15 seconds. */
 export async function streamUrl(workspaceId: string): Promise<string> {
   const { ticket } = await call<{ ticket: string }>('POST', '/v1/ws-ticket', {
@@ -528,11 +531,13 @@ export function onboardingCalls(ws: string): OnboardingCalls {
         credential: await sealedCredential(ws, 'connector', v.credential),
       }),
     verifyStored: (id) => call<VerifyResult>('POST', `${w}/connectors/${id}/verify`),
-    createConnector: async (v) =>
-      call<ConnectorRow>('POST', `${w}/connectors`, {
-        ...v,
-        credential: await sealedCredential(ws, 'connector', v.credential),
-      }),
+    createConnector: async (v, key) =>
+      call<ConnectorRow>(
+        'POST',
+        `${w}/connectors`,
+        { ...v, credential: await sealedCredential(ws, 'connector', v.credential) },
+        withKey(key),
+      ),
     updateConnector: async (id, body) =>
       call<ConnectorRow>('PATCH', `${w}/connectors/${id}`, {
         ...body,
@@ -585,11 +590,12 @@ export function onboardingCalls(ws: string): OnboardingCalls {
       call<EnvironmentRow>('POST', `${w}/projects/${id}/environments`, v),
     envAccounts: (id) =>
       call<Page<EnvAccountRow>>('GET', `${w}/projects/${id}/env-accounts`).then((r) => r.items),
-    createEnvAccount: async (id, env, body) =>
+    createEnvAccount: async (id, env, body, key) =>
       call(
         'POST',
         `${w}/projects/${id}/environments/${env}/accounts`,
         await sealedEnvSecret(ws, body),
+        withKey(key),
       ),
     tryEnvAccount: async (id, env, body) =>
       call(
@@ -597,8 +603,13 @@ export function onboardingCalls(ws: string): OnboardingCalls {
         `${w}/projects/${id}/environments/${env}/accounts/try`,
         await sealedEnvSecret(ws, body),
       ),
-    updateEnvAccount: async (id, account, body) =>
-      call('PATCH', `${w}/projects/${id}/env-accounts/${account}`, await sealedEnvSecret(ws, body)),
+    updateEnvAccount: async (id, account, body, key) =>
+      call(
+        'PATCH',
+        `${w}/projects/${id}/env-accounts/${account}`,
+        await sealedEnvSecret(ws, body),
+        withKey(key),
+      ),
     deleteEnvAccount: (id, account) =>
       call<unknown>('DELETE', `${w}/projects/${id}/env-accounts/${account}`),
     healthCheck: () => call<HealthCheckResponse>('POST', `${w}/onboarding/health-check`),
@@ -778,7 +789,7 @@ export function platformCalls(ws: string): PlatformCalls {
   const w = `/v1/workspaces/${ws}`;
   return {
     runners: () => call<Page<RunnerSummary>>('GET', `${w}/runners`).then((r) => r.items),
-    createRunner: (body) => call<RunnerEnrollment>('POST', `${w}/runners`, body),
+    createRunner: (body, key) => call<RunnerEnrollment>('POST', `${w}/runners`, body, withKey(key)),
     runnerConnect: () => call<RunnerConnectInfo>('GET', `${w}/runners/connect`),
     saveRunnerConnect: (url) => call<RunnerConnectInfo>('PUT', `${w}/runners/connect`, { url }),
     checkRunnerConnect: (url) =>
@@ -807,7 +818,8 @@ export function platformCalls(ws: string): PlatformCalls {
     capabilities: () => call<MyCapabilities>('GET', `${w}/me/capabilities`),
     ai: () => call<AiSettingsView>('GET', `${w}/ai-settings`),
     saveAi: (body) => call<AiSettingsView>('PATCH', `${w}/ai-settings`, body),
-    setGateway: (body) => call<AiSettingsView>('PUT', `${w}/ai-settings/gateway`, body),
+    setGateway: (body, key) =>
+      call<AiSettingsView>('PUT', `${w}/ai-settings/gateway`, body, withKey(key)),
     tryAi: () => call<AiTryResult>('POST', `${w}/ai-settings/try`),
     setAiVision: (body) => call<AiVisionResult>('PUT', `${w}/ai-settings/vision`, body),
     engineRoutes: () => call<EngineRouteList>('GET', `${w}/engine-routes`),

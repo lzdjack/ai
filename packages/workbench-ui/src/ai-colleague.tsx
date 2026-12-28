@@ -1,4 +1,5 @@
 import { DraftCard } from './ai-cards.tsx';
+import { FormCard, type FormWorld } from './ai-form.tsx';
 import { TICKET_FILE_TYPES, UI_SLOTS, type UiSlot } from '@cloudcraft/core-protocol';
 // AI 同事页（01 §4；定稿图 PC-AI同事、PC-AI同事-话题、PC-空状态-2 第 1 格）：左栏主对话和话题，中间是会话，
 // 右栏是等你决定、来源工作项和记住的要求。会话的读写都在 ai-data.ts，这里只管怎么显示。
@@ -501,6 +502,8 @@ export interface AiConversationProps {
   initialText?: string;
   /** 结果卡上点了什么 */
   cardHandlers?: AiCardHandlers;
+  /** 「差一步，你来填」的表单用到的接口 */
+  forms?: FormWorld;
   /** 停在这一句上（操作记录「去看这句话」） */
   seek?: number | null | undefined;
   /** 任务：一轮做完的结果卡，放在对话最后（§16.12） */
@@ -645,7 +648,7 @@ export function AiConversation(p: AiConversationProps) {
   for (const [i, x] of items.entries()) {
     if (x.at) settledUntil(new Date(x.at).toISOString());
     // 搜日志各占一行，不收进去
-    if (task && x.kind === 'tool' && !x.question && !x.log_lookup) {
+    if (task && x.kind === 'tool' && !x.question && !x.log_lookup && !x.form) {
       if (!x.step) tools.push(x);
       continue;
     }
@@ -663,6 +666,15 @@ export function AiConversation(p: AiConversationProps) {
               m.send(t('ly.save'), [{ kind: 'card_action', draft_id: draft.draft_id }]),
             )
           }
+        />,
+      );
+    else if (x.form)
+      flow.push(
+        <FormCard
+          key={x.id}
+          card={x.form}
+          world={p.forms}
+          onDone={() => void m.refresh(x.id).catch(() => {})}
         />,
       );
     else if (x.kind === 'brief') flow.push(<TaskBrief key={x.id} item={x} />);
@@ -1387,6 +1399,7 @@ export function AiColleaguePage(p: {
   /** 桌面端：这台电脑，可以登记成本机（AC5-4b）；网页版不传 */
   thisComputer?: ThisComputer;
   requests: RequestWorld;
+  forms?: FormWorld;
   onUpload: UploadFile;
   /** 我说的、等我说一句代码在哪的 */
   reports: RequestView[];
@@ -1722,6 +1735,7 @@ export function AiColleaguePage(p: {
           }
           initialText={head.kind === 'main' ? p.initialText : undefined}
           cardHandlers={cards((text, ref) => model.send(text, [ref]))}
+          forms={p.forms}
           seek={id === p.open ? p.openAt : null}
           result={
             head.kind === 'task' && task?.result ? (

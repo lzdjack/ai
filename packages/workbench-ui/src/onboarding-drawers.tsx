@@ -128,6 +128,8 @@ export function ConnectorDrawer(p: {
   calls: OnboardingCalls;
   plugins: PluginInfo[];
   initialPlugin?: string;
+  /** 对话里的表单卡先填好的几项，和存的时候用的操作编号 */
+  start?: { key: string; name?: string; config: Record<string, unknown> };
   connector?: ConnectorRow;
   /** editing a ticket source: open the rule of this project (or a new one for it) */
   focusProject?: string | null;
@@ -146,8 +148,10 @@ export function ConnectorDrawer(p: {
     edit?.plugin_id ?? p.initialPlugin ?? p.plugins[0]?.id ?? '',
   );
   const plugin = p.plugins.find((x) => x.id === pluginId);
-  const [name, setName] = useState(edit?.name ?? '');
-  const [config, setConfig] = useState<Record<string, string>>(() => stringsOf(edit?.config));
+  const [name, setName] = useState(edit?.name ?? p.start?.name ?? '');
+  const [config, setConfig] = useState<Record<string, string>>(() =>
+    stringsOf(edit?.config ?? p.start?.config),
+  );
   const [cred, setCred] = useState<Record<string, string>>({});
   const [check, setCheck] = useState<VerifyResult | null>(null);
   // 数据加密: the test connection is made by an executor, which can open what is typed
@@ -276,7 +280,12 @@ export function ConnectorDrawer(p: {
         });
         p.onSaved(row);
       } else
-        p.onSaved(await p.calls.createConnector({ ...body(), name: name.trim() || plugin!.name }));
+        p.onSaved(
+          await p.calls.createConnector(
+            { ...body(), name: name.trim() || plugin!.name },
+            p.start?.key,
+          ),
+        );
     } catch (e) {
       const err = e as { code?: string; data?: { target?: string } };
       if (err.code === 'source.repo_url_redirect' && err.data?.target) {

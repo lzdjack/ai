@@ -48,12 +48,16 @@ export interface OnboardingCalls extends OpLogCalls {
   }): Promise<VerifyResult>;
   /** 用存着的地址和令牌测 */
   verifyStored(id: string): Promise<VerifyResult>;
-  createConnector(v: {
-    plugin_id: string;
-    name: string;
-    config: Record<string, unknown>;
-    credential: Record<string, unknown>;
-  }): Promise<ConnectorRow>;
+  createConnector(
+    v: {
+      plugin_id: string;
+      name: string;
+      config: Record<string, unknown>;
+      credential: Record<string, unknown>;
+      /** 从对话里的表单卡打开的：存的时候用卡的编号，卡就算做完 */
+    },
+    key?: string,
+  ): Promise<ConnectorRow>;
   updateConnector(
     id: string,
     body: UpdateConnectorRequest,
@@ -81,6 +85,7 @@ export interface OnboardingCalls extends OpLogCalls {
     projectId: string,
     envId: string,
     body: CreateEnvAccountRequest,
+    key?: string,
   ): Promise<{ account: EnvAccountRow; flow_id: string }>;
   /** 保存前试登录: the result is the env_login node's output of this flow */
   tryEnvAccount(
@@ -92,6 +97,7 @@ export interface OnboardingCalls extends OpLogCalls {
     projectId: string,
     id: string,
     body: UpdateEnvAccountRequest,
+    key?: string,
   ): Promise<{ account: EnvAccountRow; flow_id: string | null }>;
   deleteEnvAccount(projectId: string, id: string): Promise<unknown>;
   healthCheck(): Promise<HealthCheckResponse>;

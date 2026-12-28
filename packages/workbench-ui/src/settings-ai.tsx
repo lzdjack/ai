@@ -482,7 +482,7 @@ export function SettingsAi(p: {
         />
       ) : null}
       {connect ? (
-        <ConnectDialog
+        <ModelServiceDialog
           ai={ai}
           platform={platform}
           onClose={() => setConnect(false)}
@@ -516,17 +516,20 @@ export function SettingsAi(p: {
   );
 }
 
-function ConnectDialog(p: {
+/** 接自己的模型服务 */
+export function ModelServiceDialog(p: {
   ai: AiSettingsView;
   platform: PlatformCalls;
+  /** 对话里的表单卡先填好的几项，和存的时候用的操作编号 */
+  start?: { key: string; api?: Api; base_url?: string; model?: string };
   onClose: () => void;
   onDone: (v: AiSettingsView) => void;
 }) {
   const t = useT();
   const own = p.ai.gateway.source === 'own' ? p.ai.gateway : null;
-  const [api, setApi] = useState<Api>((own?.api as Api | null) ?? MODEL_APIS[0]);
-  const [url, setUrl] = useState(own?.base_url ?? '');
-  const [model, setModel] = useState(own?.model ?? '');
+  const [api, setApi] = useState<Api>(p.start?.api ?? (own?.api as Api | null) ?? MODEL_APIS[0]);
+  const [url, setUrl] = useState(p.start?.base_url ?? own?.base_url ?? '');
+  const [model, setModel] = useState(p.start?.model ?? own?.model ?? '');
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -543,7 +546,7 @@ function ConnectDialog(p: {
       ...(key.trim() ? { api_key: key.trim() } : {}),
     };
     try {
-      p.onDone(await p.platform.setGateway({ rev: p.ai.rev, gateway }));
+      p.onDone(await p.platform.setGateway({ rev: p.ai.rev, gateway }, p.start?.key));
     } catch (e) {
       setError(errText(e));
       setBusy(false);
