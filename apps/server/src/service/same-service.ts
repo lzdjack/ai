@@ -277,6 +277,14 @@ const ticketOf = (tx: Tx, id: string | null): Promise<Ticket | undefined> =>
     async () => id && (await tx.select().from(tickets).where(eq(tickets.id, id)))[0],
   ).then((t) => t || undefined);
 
+/** 现在能不能分开：和别人的合着修的，或者自己那张已经修好、说还没好的 */
+export async function splitsFrom(tx: Tx, r: RequestRow) {
+  if (r.status === 'joined' || (r.status === 'ticketed' && r.same?.again_id)) return;
+  const t = r.status === 'ticketed' ? await ticketOf(tx, r.ticketId) : undefined;
+  if (!t || !(t.status === 'done' || (await isUsable(tx, t))))
+    throw new ApiFailure(409, 'request.not_joined');
+}
+
 /**
  * 「不是同一个 / 分开 / 还没好 / 单独修我这个」 (第 20、21 条): a ticket of its own, fixed at once, never compared
  * again. Of whoever said it first, once theirs is over: the same words again, as another request.
@@ -287,8 +295,8 @@ export async function splitTx(
   userId: string,
   r: RequestRow,
 ): Promise<RequestRow> {
+  await splitsFrom(tx, r);
   if (r.status === 'ticketed') return sayAgain(tx, ctx, userId, r);
-  if (r.status !== 'joined') throw new ApiFailure(409, 'request.not_joined');
   const [first] = await tx
     .select()
     .from(ticketRequests)
@@ -371,9 +379,6 @@ async function sayAgain(tx: Tx, ctx: ActorCtx, userId: string, r: RequestRow): P
       .where(and(eq(ticketRequests.id, r.same.again_id), isNull(ticketRequests.deletedAt)));
     if (again) return again;
   }
-  const t = await ticketOf(tx, r.ticketId);
-  if (!t || !(t.status === 'done' || (await isUsable(tx, t))))
-    throw new ApiFailure(409, 'request.not_joined');
   const item = r.item as IntakeItem | null;
   const fields = { ...r.fields };
   delete fields.project_id;

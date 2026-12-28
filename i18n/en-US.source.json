@@ -9477,8 +9477,8 @@
   "ai.card.restart.after": "31e06d43cc39",
   "ai.card.resend.now": "061c91e0c753",
   "ai.card.resend.after": "613597d7f1f0",
-  "ai.card.merge.now": "0595705203c2",
-  "ai.card.merge.after": "f25c0b2f9a5a",
+  "ai.card.merge.now": "3656d89a6341",
+  "ai.card.merge.after": "26a4fe58f3c3",
   "ai.card.hand_in.now": "3fb1e2b6f2a5",
   "ai.card.hand_in.after": "e5aacad2fcd9",
   "ai.card.complete.not_live": "f99ab6b5aa01",
@@ -9551,5 +9551,7 @@
   "ai.card.to_production.after": "9035c5c0bf07",
   "ai.card.to_production.after_merge": "4f3977172080",
   "ai.card.retry_step.now": "0deec6570bf9",
-  "ai.card.retry_step.after": "d7aeb89a280f"
+  "ai.card.retry_step.after": "d7aeb89a280f",
+  "ai.card.mr.now": "0595705203c2",
+  "ai.card.mr.after": "f25c0b2f9a5a"
 }

@@ -9477,8 +9477,8 @@
   "ai.card.restart.after": "Round {round} starts from the beginning on the same branch",
   "ai.card.resend.now": "The last try did not go through",
   "ai.card.resend.after": "They are posted again as a comment on source issue {no}",
-  "ai.card.merge.now": "Waiting for review, not merged",
-  "ai.card.merge.after": "Merged into {branch} with your account, and the release goes on",
+  "ai.card.merge.now": "The two tickets are fixed separately",
+  "ai.card.merge.after": "{item} stops and its content goes to {into}, to be fixed and released with it",
   "ai.card.hand_in.now": "You are working on branch {branch}",
   "ai.card.hand_in.after": "The pushed code is checked, then waits for review",
   "ai.card.complete.not_live": "Not live in production yet",
@@ -9551,5 +9551,7 @@
   "ai.card.to_production.after": "Released to {env} right away; real users get the new version",
   "ai.card.to_production.after_merge": "Merged back to the main branch first ({main}), then released to {env}; real users get the new version",
   "ai.card.retry_step.now": "Failed after {count} attempts",
-  "ai.card.retry_step.after": "Starts again from this step with your account"
+  "ai.card.retry_step.after": "Starts again from this step with your account",
+  "ai.card.mr.now": "Waiting for review, not merged",
+  "ai.card.mr.after": "Merged into {branch} with your account, and the release goes on"
 }

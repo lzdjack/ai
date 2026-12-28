@@ -49,8 +49,8 @@ export const approveMerge = defineAction({
       field('mr', mr.externalIid ? `${repo} !${mr.externalIid}` : repo),
       field('version', mr.headSha?.slice(0, 7) ?? ''),
       ...said(a.comment),
-      field('now', tr('ai.card.merge.now')),
-      field('after', tr('ai.card.merge.after', { branch: mr.targetBranch })),
+      field('now', tr('ai.card.mr.now')),
+      field('after', tr('ai.card.mr.after', { branch: mr.targetBranch })),
     ]);
   },
 });
