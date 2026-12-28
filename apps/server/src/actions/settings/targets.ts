@@ -18,7 +18,8 @@ import { undoWrites } from '../../service/oplog-service.ts';
 import type { ActionRun, TargetKind } from '../define.ts';
 import type { ActorCtx } from '../../db/client.ts';
 
-const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+/** 页面给的是编号 */
+export const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export const said = (description: string) =>
   Type.String({ minLength: 1, maxLength: 200, description });

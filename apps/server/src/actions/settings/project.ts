@@ -27,7 +27,18 @@ import {
 } from '../../service/source-service.ts';
 import { ApiFailure } from '../../service/errors.ts';
 import { defineAction, refusalFrom } from '../define.ts';
-import { beforeAfter, list, PROJECT, ProjectRef, REPO, Rev, row, said, undoOf } from './targets.ts';
+import {
+  ID,
+  beforeAfter,
+  list,
+  PROJECT,
+  ProjectRef,
+  REPO,
+  Rev,
+  row,
+  said,
+  undoOf,
+} from './targets.ts';
 
 const closed = { additionalProperties: false };
 const MANAGE = 'core:projects:manage' as const;
@@ -47,7 +58,9 @@ const ownerPlan = async (
       ? null
       : a.owner.trim() === '我'
         ? userId
-        : await memberNamed(tx, p.id, a.owner, 'project.owner'),
+        : ID.test(a.owner)
+          ? a.owner
+          : await memberNamed(tx, p.id, a.owner, 'project.owner'),
   rev: a.rev,
 });
 

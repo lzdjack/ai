@@ -93,6 +93,7 @@ describe('DP11d 删项目（权限、rev、在修拦截、软删与操作记录�
   let space: Space;
   let app: ReturnType<typeof buildApp>;
   let adminToken: string;
+  let memberId: string;
   let memberToken: string;
 
   const { settings: accounts } = testAccounts();
@@ -126,7 +127,8 @@ describe('DP11d 删项目（权限、rev、在修拦截、软删与操作记录�
         });
       },
     );
-    memberToken = signAccessToken(accounts, member!.id);
+    memberId = member!.id;
+    memberToken = signAccessToken(accounts, memberId);
 
     app = buildApp({
       db,
@@ -200,13 +202,19 @@ describe('DP11d 删项目（权限、rev、在修拦截、软删与操作记录�
     const proj = list1.body.items.find((x) => x.id === projectId)!;
     expect(typeof proj.rev).toBe('number');
 
-    // 2. Without permission -> 403
-    const forbidden = await call(
-      'DELETE',
-      `${ws()}/projects/${projectId}?rev=${proj.rev}`,
-      memberToken,
+    // 2. Not told a project is there that they cannot see -> 404; sees it, without permission -> 403
+    const remove = () =>
+      call('DELETE', `${ws()}/projects/${projectId}?rev=${proj.rev}`, memberToken);
+    expect((await remove()).status).toBe(404);
+    await withWorkspaceTx(db, space, (tx, ctx) =>
+      insertRow(tx, ctx, roleBindings, {
+        userId: memberId,
+        permissionKey: 'core:tickets:view',
+        scopeType: 'project',
+        scopeId: projectId,
+      }),
     );
-    expect(forbidden.status).toBe(403);
+    expect((await remove()).status).toBe(403);
 
     // 3. Stale rev -> 409 common.rev_conflict
     const stale = await call(

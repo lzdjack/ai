@@ -337,7 +337,7 @@ export function sourceRoutes(
   );
   app.delete(
     '/v1/workspaces/:ws/repos/:id',
-    { schema: { params: Item, response: { 200: DeleteResult } } },
+    { schema: { params: Item, headers: ActionHeaders, response: { 200: DeleteResult } } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
       const { event_id } = await press(req, ws, removeRepo, { repo: id });
@@ -359,7 +359,7 @@ export function sourceRoutes(
   });
   app.post(
     '/v1/workspaces/:ws/projects/:id/trial-build',
-    { schema: { params: Item } },
+    { schema: { params: Item, headers: ActionHeaders } },
     async (req, reply) => {
       const { ws, id } = p<Static<typeof Item>>(req);
       return reply.code(202).send(await press(req, ws, tryBuild, { project: id }));
@@ -380,7 +380,7 @@ export function sourceRoutes(
   );
   app.delete(
     '/v1/workspaces/:ws/projects/:id',
-    { schema: { params: Item, querystring: DeleteProjectQuery } },
+    { schema: { params: Item, headers: ActionHeaders, querystring: DeleteProjectQuery } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
       const q = req.query as DeleteProjectQuery;
@@ -401,6 +401,7 @@ export function sourceRoutes(
     {
       schema: {
         params: Item,
+        headers: ActionHeaders,
         body: CreateEnvironmentRequest,
         response: { 201: EnvironmentRow },
       },
@@ -477,6 +478,7 @@ export function sourceRoutes(
     {
       schema: {
         params: AccountItem,
+        headers: ActionHeaders,
         querystring: DeleteConfigQuery,
         response: { 200: DeleteResult },
       },
@@ -490,7 +492,7 @@ export function sourceRoutes(
   );
   app.post(
     '/v1/workspaces/:ws/projects/:id/env-accounts/check',
-    { schema: { params: Item, body: CheckAccountsRequest } },
+    { schema: { params: Item, headers: ActionHeaders, body: CheckAccountsRequest } },
     async (req, reply) => {
       const { ws, id } = p<Static<typeof Item>>(req);
       const { ids } = req.body as Static<typeof CheckAccountsRequest>;
@@ -500,7 +502,7 @@ export function sourceRoutes(
   // 「AI 体检」(01 §11 step 4; 06 §10.3 POST /v1/onboarding/health-check, under the workspace)
   app.post(
     '/v1/workspaces/:ws/onboarding/health-check',
-    { schema: { params: Ws, response: { 202: HealthCheckResponse } } },
+    { schema: { params: Ws, headers: ActionHeaders, response: { 202: HealthCheckResponse } } },
     async (req, reply) =>
       reply.code(202).send(await press(req, p<Static<typeof Ws>>(req).ws, recheck, {})),
   );

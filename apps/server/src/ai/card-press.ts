@@ -30,15 +30,14 @@ export async function pressCard(
     Object.entries(found ? given : (pressed.args ?? {})).filter(([k]) => !a.page_only?.includes(k)),
   );
   const missing = missingOf(a, args);
+  const more = missing.length > 0 || a.level === 'confirm';
+  // 不是哪张单的（设置），没有单子可打开：和 AI 说，由它出确认卡
+  if (more && a.on.type !== 'ticket')
+    return { outcome: 'ask', action: null, text: null, ticket_id: null };
   // 要先确认的，到那张单上点：发到哪、谁复测都写在按钮边上
-  if ((missing.length || a.level === 'confirm') && (!a.ref || !missing.includes(a.ref))) {
+  if (more && !missing.includes(a.ref!)) {
     const target = await inRead(c, (tx) => a.on.find(tx, saidOf(a, args), false));
-    return {
-      outcome: 'fill',
-      action: a.id,
-      text: null,
-      ticket_id: a.on.type === 'ticket' ? target.id : null,
-    };
+    return { outcome: 'fill', action: a.id, text: null, ticket_id: target.id };
   }
   const { result } = await runAction(c.db, c, a, args, via);
   return {

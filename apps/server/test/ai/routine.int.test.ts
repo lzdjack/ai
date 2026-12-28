@@ -497,6 +497,9 @@ describe('AI 同事的定时', () => {
            (result #> '{spec,elements,l,props,button}') || $2) where id = $1`,
         [results[0]!.id, { tool, args }],
       );
+    // 设置里要先确认的，没有单子可打开：交给 AI 出确认卡，不直接做
+    await button('do_action', { action: 'settings.delete_project', project: '不存在的' });
+    expect(await press()).toMatchObject({ outcome: 'ask', ticket_id: null });
     await button('do_action', { action: 'item.send_back', item: '$item.id' });
     expect(await press()).toMatchObject({ outcome: 'fill', action: 'item.send_back' });
     await button('tell_bot', { ticket: '$item.id', round: 1, instruction: 'x' });
