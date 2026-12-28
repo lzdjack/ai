@@ -38,6 +38,7 @@ import { teamAgentRoutes } from './routes/team-agent-routes.ts';
 import { triageRoutes } from './routes/triage-routes.ts';
 import { skillRoutes } from './routes/skill-routes.ts';
 import { layoutRoutes } from './routes/layout-routes.ts';
+import type { ActionHost } from './actions/define.ts';
 import { localVault } from './service/vault.ts';
 import { oplogRoutes } from './routes/oplog-routes.ts';
 import { opsRoutes } from './routes/ops-routes.ts';
@@ -207,8 +208,14 @@ export function buildApp(o: {
     );
   const waker = aiWaker(o.db);
   accessKeyRoutes(app, o.db, o.accounts, waker);
-  sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir, o.modelProxy, o.same);
-  deliveryRoutes(app, o.db, o.accounts, o.sources);
+  const host: ActionHost = {
+    db: o.db,
+    vault: localVault(o.db, o.sources, o.plugins),
+    connectors: o.sources.connectors,
+    ...(o.same ? { find: { same: o.same } } : {}),
+  };
+  sourceRoutes(app, host, o.accounts, o.sources, evidenceDir, o.modelProxy);
+  deliveryRoutes(app, host, o.accounts, o.sources);
   logRoutes(app, o.db, o.accounts, o.sources);
   moduleRoutes(app, o.db, o.accounts, o.sources, o.plugins, apps);
   customPluginRoutes(app, o.db, o.accounts, o.sources);
@@ -219,8 +226,7 @@ export function buildApp(o: {
   workflowRoutes(app, o.db, o.accounts);
   skillRoutes(app, o.db, o.accounts, o.sources, o.aiTools ?? []);
   const layoutDeps = {
-    db: o.db,
-    vault: localVault(o.db, o.sources, o.plugins),
+    ...host,
     plugins: o.plugins,
     evidenceDir,
     ...o.layouts,
@@ -233,7 +239,7 @@ export function buildApp(o: {
   settingsRoutes(app, o.db, o.accounts, o.sources, waker, o.modelProxy);
   teamAgentRoutes(app, o.db, o.accounts);
   rememberedRoutes(app, o.db, o.accounts);
-  triageRoutes(app, o.db, o.accounts, o.sources);
+  triageRoutes(app, host, o.accounts);
 
   aiRoutes(app, o.db, o.accounts, waker, o.sources, o.routines, layoutDeps);
   computerRoutes(app, o.db, o.accounts, o.sources.masterKey, notes, o.egress);

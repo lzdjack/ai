@@ -2,6 +2,7 @@
 // 卡里取。登记进操作清单的直接做，不经过 AI；还缺要人填的几项，或者要先确认的，就打开那张单；清单里没有的照旧交给 AI。
 import type { AiRef, CardPressResult } from '@cloudcraft/core-protocol';
 import { ACTIONS } from '../actions/index.ts';
+import type { ActionHost } from '../actions/define.ts';
 import { missingOf, runAction, type ActionVia } from '../actions/run.ts';
 import { inRead } from '../service/assistant-tools.ts';
 import { tr, type Locale } from '../service/i18n.ts';
@@ -11,7 +12,7 @@ import { DO_ACTION } from './action-names.ts';
 import { cardAction } from './refs.ts';
 
 export async function pressCard(
-  c: LayoutContext,
+  c: LayoutContext & ActionHost,
   ref: AiRef,
   via: ActionVia,
   locale: Locale,
@@ -34,7 +35,7 @@ export async function pressCard(
     const target = await inRead(c, (tx) => a.on.find(tx, String(args[a.ref]), false));
     return { outcome: 'fill', action: a.id, text: null, ticket_id: target.id };
   }
-  const { result } = await runAction(c.db, c, a, args, via);
+  const { result } = await runAction(c, c, a, args, via);
   return {
     outcome: 'done',
     action: a.id,

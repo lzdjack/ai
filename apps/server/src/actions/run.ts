@@ -5,14 +5,15 @@ import { and, eq, sql } from 'drizzle-orm';
 import { Value } from 'typebox/value';
 import { guardOf } from '../ai/guard.ts';
 import type { Db, Tx } from '../db/client.ts';
-import type { ClientSource, SpokenVia } from '../db/events.ts';
+import type { ClientSource, LoginClient, SpokenVia } from '../db/events.ts';
 import { actionRuns } from '../db/schema/index.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { sha256 } from '../service/auth-crypto.ts';
 import { tr, type Locale } from '../service/i18n.ts';
+import { spokenVia } from '../service/request-source.ts';
 import { inWorkspace, permissionsOf } from '../service/iam-service.ts';
 import { ACTIONS } from './index.ts';
-import type { Action, ActionCard, Refusal, TargetRow } from './define.ts';
+import type { Action, ActionCard, ActionHost, Refusal, TargetRow } from './define.ts';
 
 export interface ActionWho {
   userId: string;
@@ -80,8 +81,31 @@ export async function cardOf(
   });
 }
 
+/** 事务外先读回来的；读不成的原因先留着，做过了的照样给上次的结果 */
+async function preparedFor(
+  host: ActionHost,
+  who: ActionWho,
+  a: Action,
+  args: Record<string, unknown>,
+): Promise<{ ok: unknown } | { no: ApiFailure }> {
+  if (!a.prepare) return { ok: undefined };
+  try {
+    const target = await inWorkspace(host.db, who.userId, who.ws, (tx) =>
+      a.on.find(tx, String(args[a.ref]), false),
+    );
+    return { ok: await a.prepare(host, who, target) };
+  } catch (e) {
+    if (e instanceof ApiFailure) return { no: e };
+    throw e;
+  }
+}
+
+/** 人在哪里点的头：确认卡上点的，不然就是说这句话、点这个按钮的地方 */
+const clientOf = (via: ActionVia): LoginClient =>
+  (via.confirmed?.via ?? via.said?.via ?? spokenVia()) === 'mobile' ? 'mobile' : 'pc';
+
 export async function runAction(
-  db: Db,
+  host: ActionHost,
   who: ActionWho,
   a: Action,
   args: Record<string, unknown>,
@@ -95,8 +119,9 @@ export async function runAction(
     throw new ApiFailure(409, 'action.not_confirmed');
   const id = crypto.randomUUID();
   const digest = sha256(canonicalJson(args));
+  const before = await preparedFor(host, who, a, args);
   return inWorkspace(
-    db,
+    host.db,
     who.userId,
     who.ws,
     async (tx, ctx) => {
@@ -125,7 +150,12 @@ export async function runAction(
           canonicalJson(via.confirmed.card)
       )
         throw new ApiFailure(409, 'action.card_changed');
-      const result = await a.run(tx, ctx, who.userId, target, args);
+      if ('no' in before) throw before.no;
+      const result = await a.run(tx, ctx, who.userId, target, args, {
+        host,
+        prepared: before.ok,
+        client: clientOf(via),
+      });
       await tx.insert(actionRuns).values({
         id,
         workspaceId: who.ws,
