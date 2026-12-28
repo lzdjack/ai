@@ -40,6 +40,7 @@
   },
   "devDependencies": {
     "@apidevtools/swagger-parser": "13.1.0",
+    "@cloudcraft/cli": "workspace:*",
     "@cloudcraft/sdk": "workspace:*",
     "@types/nodemailer": "8.0.2",
     "@types/pg": "8.23.1",

@@ -1,0 +1,28 @@
+{
+  "name": "@cloudcraft/cli",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "云匠命令行：在终端里和 AI 同事说话，只用 SDK（10 §9.5）",
+  "exports": {
+    ".": "./src/run.ts"
+  },
+  "bin": {
+    "cloudcraft": "./dist/cloudcraft.mjs"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@cloudcraft/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

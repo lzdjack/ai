@@ -12,6 +12,8 @@ const ROOT = path.resolve(import.meta.dirname, '../..');
 const BROWSER_PACKAGES = new Set(['ui-kit', 'ui-spec-react', 'workbench-ui', 'admin-ui']);
 /** 给别的程序用的包：只能从 core-protocol 拿类型（docs/10 §9.2） */
 const SDK_PACKAGE = 'packages/sdk';
+/** 命令行只用 SDK（docs/10 §9.5）；它的测试要真的服务和假模型，放在服务端的 test 里，只有那里能引用它 */
+const CLI_APP = 'apps/cli';
 
 /** 按目录判断元素类型 */
 function elementOfDir(relDir) {
@@ -80,6 +82,7 @@ function allowed(from, to) {
   if (from.dir === to.dir) return true;
   switch (from.kind) {
     case 'app':
+      if (from.dir === CLI_APP) return to.dir === SDK_PACKAGE;
       return to.kind === 'package' || to.kind === 'browser';
     case 'package':
       if (from.dir === SDK_PACKAGE) return to.dir === 'packages/core-protocol';
@@ -160,6 +163,7 @@ const boundaries = {
         const pkg = spec.split('/').slice(0, 2).join('/');
         const to = WORKSPACE.get(pkg);
         if (!to) return context.report({ node, messageId: 'unknown', data: { spec } });
+        if (to.dir === CLI_APP && rel.startsWith('apps/server/test/')) return;
         if (!allowed(from, to))
           context.report({ node, messageId: 'forbidden', data: { from: from.dir, to: to.dir } });
         return;
