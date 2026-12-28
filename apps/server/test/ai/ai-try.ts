@@ -14,7 +14,14 @@ import { ACTIONS } from '../../src/actions/index.ts';
 import { tr } from '../../src/service/i18n.ts';
 import type { AccessKeyList } from '@cloudcraft/core-protocol';
 import { connect } from '@cloudcraft/sdk';
-import { actionBench, besidesCard, differences, VISITS, type ActionBench } from './action-bench.ts';
+import {
+  actionBench,
+  besidesCard,
+  differences,
+  VISITS,
+  type ActionBench,
+  type DemoSpace,
+} from './action-bench.ts';
 import { fromReportToProduction } from './action-walk.ts';
 import { computer, ENTER, type CliOptions } from './cli-bench.ts';
 
@@ -34,11 +41,11 @@ const FROM: Record<string, string> = {
 
 async function sameEitherWay(b: ActionBench, a: Action) {
   const e = a.examples[0]!;
-  const args = e.args as Record<string, unknown>;
+  const args = (s: DemoSpace) => b.argsOf(s, a, e);
   say(`\n「${tr(`action.${a.id}.title`)}」（${a.id}）`);
   const talked = await b.demoSpace(a);
   say(`  和 AI 说：「${e.say}」`);
-  const byTalk = await b.watching(talked, () => b.talk(talked, talked.userId, a, args));
+  const byTalk = await b.watching(talked, () => b.talk(talked, talked.userId, a, args(talked)));
   check('说话做成了', byTalk.refused ? [byTalk.refused] : []);
   say(`      改到的数据：${Object.keys(byTalk.changes).join('、')}`);
   for (const { name, press } of b.waysToPress(a)) {
@@ -48,13 +55,15 @@ async function sameEitherWay(b: ActionBench, a: Action) {
       client: name === '卡上的按钮' ? 'mobile' : 'pc',
     } as const;
     const pressed = await b.watching(s, async () =>
-      b.refusal(await press(s, s.userId, a, args, o)),
+      b.refusal(await press(s, s.userId, a, args(s), o)),
     );
     check(`${name}做成了，改到的数据、留下的记录和说话一样`, [
       ...(pressed.refused ? [pressed.refused] : []),
       ...besidesCard(differences(byTalk.changes, pressed.changes)),
     ]);
-    const again = await b.watching(s, async () => b.refusal(await press(s, s.userId, a, args, o)));
+    const again = await b.watching(s, async () =>
+      b.refusal(await press(s, s.userId, a, args(s), o)),
+    );
     const runs = await b.runs(s);
     check(`${name}同一次点击又送来一遍，没有再做`, [
       ...(again.refused ? [again.refused] : []),
@@ -65,7 +74,7 @@ async function sameEitherWay(b: ActionBench, a: Action) {
   }
   const s = await b.demoSpace(a);
   const { key } = await b.newKey(s, s.userId);
-  const bySdk = await b.watching(s, async () => (await b.sdk(key, a, args)).refused);
+  const bySdk = await b.watching(s, async () => (await b.sdk(key, a, args(s))).refused);
   check('SDK 做成了，改到的数据、留下的记录和说话一样', [
     ...(bySdk.refused ? [bySdk.refused] : []),
     ...differences(byTalk.changes, bySdk.changes),
@@ -99,10 +108,12 @@ async function findAndDo(b: ActionBench) {
   );
   check('没有「改回访」权限的人找不到它', theirs ? ['找到了'] : []);
   for (const a of ACTIONS) {
-    const args = a.examples[0]!.args as Record<string, unknown>;
+    const args = (s: DemoSpace) => b.argsOf(s, a, a.examples[0]!);
     const [one, two] = [await b.demoSpace(a), await b.demoSpace(a)];
-    const direct = await b.watching(one, () => b.talk(one, one.userId, a, args));
-    const found = await b.watching(two, () => b.talk(two, two.userId, a, args, { as: 'found' }));
+    const direct = await b.watching(one, () => b.talk(one, one.userId, a, args(one)));
+    const found = await b.watching(two, () =>
+      b.talk(two, two.userId, a, args(two), { as: 'found' }),
+    );
     check(`「${tr(`action.${a.id}.title`)}」找到以后再做，和直接做改的一样`, [
       ...(found.refused ? [found.refused] : []),
       ...differences(found.changes, direct.changes),
@@ -113,9 +124,9 @@ async function findAndDo(b: ActionBench) {
 async function confirmAndLook(b: ActionBench) {
   for (const a of ACTIONS) {
     const e = a.examples[0]!;
-    const args = e.args as Record<string, unknown>;
     say(`\n「${tr(`action.${a.id}.title`)}」（${a.id}）`);
     const s = await b.demoSpace(a);
+    const args = b.argsOf(s, a, e);
     if (a.level === 'confirm') {
       const card = await b.cardFor(s, a, args);
       say(`  确认卡：${card.text}`);
@@ -127,7 +138,7 @@ async function confirmAndLook(b: ActionBench) {
       const stale = await byAi({ ...card, text: `${card.text}！` });
       check('点过以后内容变了，不做', stale.includes('action.card_changed') ? [] : [stale]);
       const other = await b.demoSpace(a);
-      const no = await b.talk(other, other.userId, a, args);
+      const no = await b.talk(other, other.userId, a, b.argsOf(other, a, e));
       const runs = await b.runs(other);
       check('人连点两下「同意」，只做一次', [
         ...(no ? [no] : []),
@@ -149,7 +160,6 @@ async function confirmAndLook(b: ActionBench) {
 /** 拿一把钥匙说一句，本人在电脑上点「同意」；说清楚每一步 */
 async function threeKeys(b: ActionBench) {
   for (const a of ACTIONS) {
-    const args = a.examples[0]!.args as Record<string, unknown>;
     say(`\n「${tr(`action.${a.id}.title`)}」（${a.id}）`);
     for (const [use, name] of [
       ['me', '我自己用'],
@@ -165,7 +175,9 @@ async function threeKeys(b: ActionBench) {
       });
       const outcomes: string[] = [];
       let asked = 0;
-      for await (const e of await connect({ url: b.url, key }).say(b.wordsOf(a, args))) {
+      for await (const e of await connect({ url: b.url, key }).say(
+        b.wordsOf(a, b.argsOf(s, a, a.examples[0]!)),
+      )) {
         if (e.type === 'confirm') {
           asked++;
           const self = await e.approve().then(
@@ -214,7 +226,7 @@ async function commandLine(b: ActionBench) {
   const a = ACTIONS.find((x) => x.level === 'confirm')!;
   const s = await b.demoSpace(a);
   const pc = computer(b, s);
-  const words = b.wordsOf(a, a.examples[0]!.args as Record<string, unknown>);
+  const words = b.wordsOf(a, b.argsOf(s, a, a.examples[0]!));
   const go = async (what: string, argv: string[], exit: number, o: CliOptions = {}) => {
     const r = await pc.cli(argv, o);
     for (const line of `${r.err}${r.out}`.trim().split('\n')) say(`      ${line}`);
