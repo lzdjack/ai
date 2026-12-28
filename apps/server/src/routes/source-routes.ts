@@ -66,7 +66,6 @@ import { actionsOn, runAction } from '../actions/run.ts';
 import { checkAccounts, recheck, tryBuild } from '../actions/settings/checks.ts';
 import { addEnvironment, addProduction, deleteAccount } from '../actions/settings/environments.ts';
 import { removeProject, removeRepo } from '../actions/settings/project.ts';
-import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
@@ -86,7 +85,8 @@ import * as codeSource from '../service/code-source-service.ts';
 import * as takeover from '../service/takeover-service.ts';
 import * as tk from '../service/ticket-service.ts';
 import { mergeTicket, notSame } from '../service/same-service.ts';
-import { DEFAULT_SAME_SETTINGS, type SameSettings } from '../service/same-settings.ts';
+import type { ActionHost } from '../actions/define.ts';
+import { DEFAULT_SAME_SETTINGS } from '../service/same-settings.ts';
 
 const Ws = Type.Object({ ws: Type.String({ format: 'uuid' }) });
 const Item = Type.Object({
@@ -158,13 +158,14 @@ const sendBackArgs = (id: string, r: ReviewRequest) => ({
 
 export function sourceRoutes(
   app: FastifyInstance,
-  db: Db,
+  host: ActionHost,
   a: AccountSettings,
   s: src.SourceSettings,
   evidenceDir: string,
   proxy: ModelProxy | undefined,
-  same: SameSettings = DEFAULT_SAME_SETTINGS,
 ) {
+  const { db } = host;
+  const same = host.find?.same ?? DEFAULT_SAME_SETTINGS;
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -173,7 +174,7 @@ export function sourceRoutes(
   };
   const p = <T>(req: FastifyRequest) => req.params as T;
   const press = async (req: FastifyRequest, ws: string, a: Action, args: object) =>
-    (await runAction(db, { userId: user(req), ws }, a, { ...args }, pressed(req))).result;
+    (await runAction(host, { userId: user(req), ws }, a, { ...args }, pressed(req))).result;
   /** 一张单，加上看的人现在能对它做什么 */
   const detail = async (req: FastifyRequest, t: Promise<tk.TicketRecord>) => {
     const { ws } = p<Static<typeof Item>>(req);
@@ -543,7 +544,7 @@ export function sourceRoutes(
       const r = req.body as ReviewRequest;
       if (r.decision === 'approve')
         return detail(req, tk.approveTicket(db, user(req), ws, id, r, s, loginClient()));
-      await runAction(db, { userId: user(req), ws }, sendBack, sendBackArgs(id, r), {
+      await runAction(host, { userId: user(req), ws }, sendBack, sendBackArgs(id, r), {
         key: actionKey(req),
         clientSource: uiSource(),
       });

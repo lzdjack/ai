@@ -14,10 +14,10 @@ import {
   UpdateLogSourceRequest,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { ActionHost } from '../actions/define.ts';
 import { Type, type Static } from 'typebox';
 import { deleteLog, logSettings, openLogs } from '../actions/settings/logs.ts';
 import { runAction, runOneOf } from '../actions/run.ts';
-import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
@@ -33,7 +33,13 @@ const Source = Type.Object({ ws: uuid, id: uuid, sid: uuid });
 const OfTicket = Type.Object({ ws: uuid, tid: uuid });
 const PROJECT = '/v1/workspaces/:ws/projects/:id';
 
-export function logRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s: SourceSettings) {
+export function logRoutes(
+  app: FastifyInstance,
+  host: ActionHost,
+  a: AccountSettings,
+  s: SourceSettings,
+) {
+  const { db } = host;
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -93,7 +99,7 @@ export function logRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s: S
       const { ws, sid } = p(req);
       const args = { log: sid, rev: (req.query as DeleteLogSourceQuery).rev };
       const { result } = await runAction(
-        db,
+        host,
         { userId: user(req), ws },
         deleteLog,
         args,
@@ -119,7 +125,7 @@ export function logRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s: S
       // 让 AI 多看到一点的，是另一个要先确认的操作
       const pick = async () =>
         (await logs.opensLogs(db, who.userId, ws, id, body)) ? openLogs : logSettings;
-      await runOneOf(db, who, pick, { project: id, ...body }, pressed(req));
+      await runOneOf(host, who, pick, { project: id, ...body }, pressed(req));
       return logs.listLogSources(db, who.userId, ws, id);
     },
   );

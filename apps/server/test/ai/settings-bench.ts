@@ -24,9 +24,7 @@ import {
   type StepEdit,
 } from '../../src/service/workflow-service.ts';
 import type { Space } from '../fixtures.ts';
-import type { PageAt, Press } from './action-bench.ts';
-
-type Args = Record<string, unknown>;
+import type { Args, PageAt, Press, Stage } from './action-stages.ts';
 
 /** 环境账号存着的密码：给 AI 看的、留下的记录里都不能有它 */
 export const SECRET = 'pa55-买家-不能给AI看';
@@ -129,29 +127,25 @@ export async function settledProject(
   for (const v of rows) picked.set(`第 ${v.no} 版`, v.id);
 }
 
-export const SETTINGS_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
+const BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
   'settings.recheck': () => ({
-    button: '项目页「让 Bot 重新检查」',
     url: '/onboarding/health-check',
     body: {},
   }),
   'settings.check_accounts': async ({ s, args, id, get }) => {
     const { items } = await get<EnvAccountList>(`/projects/${s.projectId}/env-accounts`);
     return {
-      button: '环境账号「重新检查」',
       url: `/projects/${s.projectId}/env-accounts/check`,
       body: { ids: args.account ? [id(args.account)] : items.map((x) => x.id) },
     };
   },
   'settings.trial_build': ({ s }) => ({
-    button: '「试构建」',
     url: `/projects/${s.projectId}/trial-build`,
     body: {},
   }),
   'settings.add_environment': ({ s, args }) => addEnvironment(s, args, args.env_tier),
   'settings.add_production': ({ s, args }) => addEnvironment(s, args, 'production'),
   'settings.delete_account': ({ s, args, id }) => ({
-    button: '环境账号「删除」',
     method: 'DELETE',
     url: `/projects/${s.projectId}/env-accounts/${id(args.account)}`,
   }),
@@ -161,7 +155,6 @@ export const SETTINGS_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Pre
     const { items } = await get<LogSourceList>(`/projects/${s.projectId}/log-sources`);
     const { rev } = items.find((x) => x.id === id(args.log))!;
     return {
-      button: '服务器日志「移除」',
       method: 'DELETE',
       url: `/projects/${s.projectId}/log-sources/${id(args.log)}?rev=${rev}`,
     };
@@ -170,7 +163,6 @@ export const SETTINGS_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Pre
     const url = `/projects/${s.projectId}/no-owner-policy`;
     const { rev } = await get<ProjectNoOwnerPolicyView>(url);
     return {
-      button: '「没负责人的单」保存',
       method: 'PUT',
       url,
       body: {
@@ -181,7 +173,6 @@ export const SETTINGS_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Pre
     };
   },
   'settings.toggle_skill': ({ s, args, id }) => ({
-    button: '技能开关',
     method: 'PUT',
     url: `/projects/${s.projectId}/skills/${id(args.skill)}`,
     body: { enabled: args.on },
@@ -190,7 +181,6 @@ export const SETTINGS_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Pre
     const url = `/projects/${s.projectId}/evidence-retention`;
     const now = await get<EvidenceRetentionView>(url);
     return {
-      button: '「截图和录像」保存',
       method: 'PUT',
       url,
       body: {
@@ -203,7 +193,6 @@ export const SETTINGS_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Pre
     };
   },
   'settings.remove_repo': ({ args, id }) => ({
-    button: '代码仓库「移除」',
     method: 'DELETE',
     url: `/repos/${id(args.repo)}`,
   }),
@@ -211,7 +200,6 @@ export const SETTINGS_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Pre
     const { items } = await get<ProjectList>('/projects');
     const { rev } = items.find((x) => x.id === s.projectId)!;
     return {
-      button: '「删除项目」',
       method: 'DELETE',
       url: `/projects/${s.projectId}?rev=${rev}`,
     };
@@ -220,7 +208,6 @@ export const SETTINGS_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Pre
     flow(
       s,
       get,
-      '流程画布「保存草稿」',
       'PUT',
       () => 'draft',
       (v) => ({
@@ -231,7 +218,6 @@ export const SETTINGS_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Pre
     flow(
       s,
       get,
-      '流程「换模板」',
       'POST',
       () => 'preset',
       () => ({ preset_key: args.preset }),
@@ -240,7 +226,6 @@ export const SETTINGS_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Pre
     flow(
       s,
       get,
-      '流程「发布」',
       'POST',
       () => 'publish',
       () => ({}),
@@ -249,15 +234,17 @@ export const SETTINGS_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Pre
     flow(
       s,
       get,
-      '版本「切回这一版」',
       'POST',
       () => `versions/${id(`第 ${String(args.version)} 版`)}/activate`,
       () => ({}),
     ),
 };
 
+export const SETTINGS_STAGES: Record<string, Stage> = Object.fromEntries(
+  Object.entries(BUTTONS).map(([id, press]) => [id, { press: async (x) => press(x) }]),
+);
+
 const addEnvironment = (s: Space, args: Args, env_tier: unknown = 'test_gate'): Press => ({
-  button: '「加环境」',
   url: `/projects/${s.projectId}/environments`,
   body: {
     name: args.name,
@@ -275,7 +262,6 @@ async function logs({ s, args, id, get }: PageAt): Promise<Press> {
   for (const x of (args.off ?? []) as string[]) enabled[id(x)] = false;
   const less = (args.mask_less ?? []) as string[];
   return {
-    button: '服务器日志「保存」',
     method: 'PUT',
     url: `/projects/${s.projectId}/log-settings`,
     body: {
@@ -292,14 +278,12 @@ async function logs({ s, args, id, get }: PageAt): Promise<Press> {
 async function flow(
   s: Space,
   get: PageAt['get'],
-  button: string,
   method: 'POST' | 'PUT',
   to: () => string,
   body: (v: WorkflowTemplateView) => object,
 ): Promise<Press> {
   const v = await get<WorkflowTemplateView>(`/projects/${s.projectId}/workflow`);
   return {
-    button,
     method,
     url: `/projects/${s.projectId}/workflow/${to()}`,
     body: { ...body(v), rev: v.rev },

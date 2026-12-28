@@ -18,10 +18,10 @@ import {
   SkillStageView,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { ActionHost } from '../actions/define.ts';
 import { Type, type Static } from 'typebox';
 import { runAction } from '../actions/run.ts';
 import { toggleSkill } from '../actions/settings/project.ts';
-import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import type { AiTool } from '../ai/tools.ts';
@@ -44,11 +44,12 @@ type P = Partial<Static<typeof ProjectSkill>> & { ws: string };
 
 export function skillRoutes(
   app: FastifyInstance,
-  db: Db,
+  host: ActionHost,
   a: AccountSettings,
   s: SourceSettings,
   aiTools: readonly AiTool[],
 ) {
+  const { db } = host;
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -69,7 +70,7 @@ export function skillRoutes(
       const { ws, id, sid } = p(req);
       const { enabled, version_id } = req.body as SetProjectSkillRequest;
       const args = { project: id, skill: sid, on: enabled, version_id };
-      await runAction(db, { userId: user(req), ws }, toggleSkill, args, pressed(req));
+      await runAction(host, { userId: user(req), ws }, toggleSkill, args, pressed(req));
       return sk.projectSkill(db, user(req), ws, id!, sid!);
     },
   );

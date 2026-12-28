@@ -34,7 +34,7 @@ export async function doAction(
   args: Record<string, unknown>,
 ) {
   const s = call.source;
-  const { result } = await runAction(d.db, ownerOf(call), a, args, {
+  const { result } = await runAction(d, ownerOf(call), a, args, {
     key: call.idempotencyKey,
     clientSource: 'ai',
     ...(s?.said ? { said: { sessionId: call.sessionId, ...s.said } } : {}),

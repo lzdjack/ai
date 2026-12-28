@@ -42,10 +42,10 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
+import type { ActionHost } from '../actions/define.ts';
 import { runAction } from '../actions/run.ts';
 import { keepEvidence, noOwner } from '../actions/settings/project.ts';
 import type { AiWaker } from '../ai/wake.ts';
-import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import * as egress from '../service/ai-egress-service.ts';
 import * as guard from '../service/ai-guard-service.ts';
@@ -71,12 +71,13 @@ type P = Static<typeof Item>;
 
 export function settingsRoutes(
   app: FastifyInstance,
-  db: Db,
+  host: ActionHost,
   a: AccountSettings,
   s: SourceSettings,
   waker: AiWaker,
   proxy?: ModelProxy,
 ) {
+  const { db } = host;
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -358,7 +359,7 @@ export function settingsRoutes(
     async (req) => {
       const { ws, id } = p(req);
       const args = { project: id, ...(req.body as Static<typeof SaveEvidenceRetentionRequest>) };
-      await runAction(db, { userId: user(req), ws }, keepEvidence, args, pressed(req));
+      await runAction(host, { userId: user(req), ws }, keepEvidence, args, pressed(req));
       return retention.evidenceRetention(db, user(req), ws, id);
     },
   );
@@ -384,7 +385,7 @@ export function settingsRoutes(
       const { ws, id } = p(req);
       const { policy, fallback_owner_user_id, rev } = req.body as SaveProjectNoOwnerPolicyRequest;
       const args = { project: id, policy, owner: fallback_owner_user_id ?? undefined, rev };
-      await runAction(db, { userId: user(req), ws }, noOwner, args, pressed(req));
+      await runAction(host, { userId: user(req), ws }, noOwner, args, pressed(req));
       return ownerPolicy.getProjectNoOwnerPolicy(db, user(req), ws, id);
     },
   );

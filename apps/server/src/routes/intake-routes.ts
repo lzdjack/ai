@@ -17,7 +17,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
-import type { Db } from '../db/client.ts';
+import type { ActionHost } from '../actions/define.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
@@ -32,7 +32,13 @@ const Item = Type.Object({
 });
 type ItemP = Static<typeof Item>;
 
-export function intakeRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s: SourceSettings) {
+export function intakeRoutes(
+  app: FastifyInstance,
+  host: ActionHost,
+  a: AccountSettings,
+  s: SourceSettings,
+) {
+  const { db } = host;
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
