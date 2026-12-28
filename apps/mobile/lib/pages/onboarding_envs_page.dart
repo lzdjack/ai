@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/onboarding.dart';
+import '../core/session.dart' show ApiFailure;
 import '../core/theme.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
@@ -412,9 +413,46 @@ Future<bool> addTestAccount(BuildContext context, WidgetRef ref, String project,
   }
 }
 
+/// 对话里「差一步，你来填」的卡点开的那张：AI 说好的先填上，密码由本人填。存好了回 true。
+Future<bool> openAccountForm(BuildContext context, WidgetRef ref, AiFormCard card) async {
+  final project = card.values['project_id'] as String;
+  final keep = ref.listenManual(envsProvider(project), (_, _) {});
+  try {
+    var v = await ref.read(envsProvider(project).future);
+    final id = card.values['account_id'];
+    final old = v.accounts.where((a) => a.id == id).firstOrNull;
+    if (id != null && old == null) {
+      if (!context.mounted) return false;
+      throw ApiFailure('env_account.not_found', L.of(context).errorEnvAccountNotFound);
+    }
+    if (v.envs.isEmpty) {
+      if (!context.mounted) return false;
+      final made = await showCupertinoModalPopup<String>(
+        context: context,
+        builder: (_) => _EnvSheet(project: project),
+      );
+      if (made == null) return false;
+      v = await ref.read(envsProvider(project).future);
+    }
+    final at = old?.environmentId ?? card.values['environment_id'];
+    final env = v.envs.where((e) => e.id == at).firstOrNull ?? v.envs.first;
+    if (!context.mounted) return false;
+    final saved = await showCupertinoModalPopup<bool>(
+      context: context,
+      builder: (_) => _AccountSheet(project: project, env: env, old: old, start: card),
+    );
+    return saved ?? false;
+  } finally {
+    keep.close();
+  }
+}
+
 /// 添加账号 / 编辑账号.
 class _AccountSheet extends ConsumerStatefulWidget {
-  const _AccountSheet({required this.project, required this.env, this.old});
+  const _AccountSheet({required this.project, required this.env, this.old, this.start});
+
+  /// 从对话里的表单卡打开的
+  final AiFormCard? start;
   final String project;
   final EnvironmentRow env;
   final EnvAccountRow? old;
@@ -426,12 +464,15 @@ class _AccountSheet extends ConsumerStatefulWidget {
 enum _Doing { trying, saving, deleting }
 
 class _AccountSheetState extends ConsumerState<_AccountSheet> {
-  late final _role = TextEditingController(text: widget.old?.roleName);
-  late final _name = TextEditingController(text: _wasCookie ? '' : widget.old?.accountName);
+  String? _said(String k) => widget.start?.values[k] as String?;
+  late final _role = TextEditingController(text: _said('role_name') ?? widget.old?.roleName);
+  late final _name = TextEditingController(text: _said('account_name') ?? (_wasCookie ? '' : widget.old?.accountName));
   final _secret = TextEditingController();
-  late bool _cookie = _wasCookie;
+  late bool _cookie = _said('credential_type') == null ? _wasCookie : _said('credential_type') == 'cookie';
   // the PC's default: 正式环境 only looks
-  late bool _canEdit = widget.old == null
+  late bool _canEdit = _said('data_permission') != null
+      ? _said('data_permission') == 'read_write'
+      : widget.old == null
       ? widget.env.envTier != 'production'
       : widget.old!.dataPermission == EnvAccountRowDataPermission.readWrite;
   _Doing? _doing;
@@ -501,8 +542,9 @@ class _AccountSheetState extends ConsumerState<_AccountSheet> {
   });
 
   Future<void> _save() => _run(_Doing.saving, () async {
-    await _envs.save(widget.env.id, _draft, old: widget.old);
-    if (mounted) Navigator.of(context).pop();
+    final secret = _draft.secret.isNotEmpty;
+    final saved = await _envs.save(widget.env.id, _draft, old: widget.old, key: widget.start?.id);
+    if (mounted) Navigator.of(context).pop(saved && secret);
   });
 
   Future<void> _delete() async {

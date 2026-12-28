@@ -20,12 +20,14 @@ import '../ui/page_parts.dart' show CcSheet;
 import '../ui_spec/ui_layout.dart';
 import '../ui/widgets.dart' show CcGlass, CcPrimaryButton;
 import '../ui/tab_bar.dart' show ccAiTones;
+import 'ai_form_card.dart';
 import 'ai_offers.dart';
 import 'ai_routine_page.dart' show AicRoutineResultBlock;
 import 'ai_task_parts.dart';
 import 'ai_teach.dart';
 import 'log_parts.dart';
 import 'night_parts.dart';
+import 'onboarding_envs_page.dart' show openAccountForm;
 import 'request_parts.dart';
 import 'ticket_page.dart';
 
@@ -1188,7 +1190,12 @@ class _AicFeedState extends ConsumerState<AicFeed> {
     for (final (i, x) in items.indexed) {
       body.addAll(settledUntil(x.at));
       if (x.kind == AiItemKind.material) continue;
-      if (t != null && x.kind == AiItemKind.tool && x.question == null && x.requestId == null && x.logLookup == null) {
+      if (t != null &&
+          x.kind == AiItemKind.tool &&
+          x.question == null &&
+          x.requestId == null &&
+          x.logLookup == null &&
+          x.form == null) {
         if (x.step == null) tools.add(x);
         continue;
       }
@@ -1254,6 +1261,18 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                       ),
                     ],
                   ),
+          ),
+        );
+      } else if (x.form case final form?) {
+        body.add(
+          AicFormCard(
+            form,
+            onOpen: () => unawaited(
+              _run(() async {
+                // 存好了：重读这一条，卡就变成做完
+                if (await openAccountForm(context, ref, form)) await _n.refresh(x.id);
+              }),
+            ),
           ),
         );
       } else if (x.kind == AiItemKind.brief && x.brief != null) {

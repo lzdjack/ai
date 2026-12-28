@@ -323,7 +323,9 @@ class EnvsNotifier extends AsyncNotifier<EnvsView> {
   }
 
   /// Saves the account, then follows Bot's sign-in: its row spins until that ends.
-  Future<void> save(String env, AccountDraft d, {EnvAccountRow? old}) async {
+  /// [key]: the run a form card in the conversation is waiting for; the card counts as done once it is saved.
+  /// A change without a new secret is not what that card asks for, and goes without it. False when nothing changed.
+  Future<bool> save(String env, AccountDraft d, {EnvAccountRow? old, String? key}) async {
     try {
       final EnvAccountSaved r;
       if (old == null) {
@@ -331,17 +333,22 @@ class EnvsNotifier extends AsyncNotifier<EnvsView> {
           ws: _ws,
           id: project,
           env: env,
+          idempotencyKey: key,
           body: await _create(d),
         );
       } else {
         final s = await _secret(d.secret);
         final wasCookie = old.credentialType == EnvAccountRowCredentialType.cookie;
         final couldEdit = old.dataPermission == EnvAccountRowDataPermission.readWrite;
+        final name = d.cookie || d.name == (old.accountName ?? '') ? null : d.name;
+        final same = d.role == old.roleName && d.canEdit == couldEdit && d.cookie == wasCookie && name == null;
+        if (same && d.secret.isEmpty) return false;
         // only what changed: a new name or secret makes Bot sign in again
         r = await _api.projects.patchWorkspacesProjectsByIdEnvAccountsByAccount(
           ws: _ws,
           id: project,
           account: old.id,
+          idempotencyKey: d.secret.isEmpty ? null : key,
           body: UpdateEnvAccountRequest(
             roleName: d.role == old.roleName ? null : d.role,
             dataPermission: d.canEdit == couldEdit
@@ -354,7 +361,7 @@ class EnvsNotifier extends AsyncNotifier<EnvsView> {
                 : d.cookie
                 ? UpdateEnvAccountRequestCredentialType.cookie
                 : UpdateEnvAccountRequestCredentialType.password,
-            accountName: d.cookie || d.name == (old.accountName ?? '') ? null : d.name,
+            accountName: name,
             secret: s.plain,
             sealedSecret: s.sealed,
           ),
@@ -369,6 +376,7 @@ class EnvsNotifier extends AsyncNotifier<EnvsView> {
       );
       final flow = r.flowId;
       if (flow != null) unawaited(_watch(r.account.id, flow));
+      return true;
     } on Object catch (e) {
       throw ApiFailure.from(e);
     }
