@@ -7,16 +7,8 @@ import { namedIn } from '../../service/named.ts';
 import { projectRepoSpecs, trialBuild } from '../../service/source-service.ts';
 import { ApiFailure } from '../../service/errors.ts';
 import { defineAction, refusalFrom } from '../define.ts';
-import {
-  accountName,
-  beforeAfter,
-  list,
-  PROJECT,
-  ProjectRef,
-  row,
-  said,
-  SPACE,
-} from './targets.ts';
+import { accountName, beforeAfter, list, PROJECT, ProjectRef, row, said } from './targets.ts';
+import { SPACE } from '../space.ts';
 
 const closed = { additionalProperties: false };
 const MANAGE = 'core:projects:manage' as const;

@@ -60,33 +60,33 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
+import type { Action, ActionHost } from '../actions/define.ts';
+import { addAttachment } from '../actions/item/attachment.ts';
+import { complete, platformDone, recallDecide } from '../actions/item/close.ts';
+import { approve, markDoubt, markSeen, recheck } from '../actions/item/review.ts';
+import { reopen, restart, retry, sendToPc, stop } from '../actions/item/round.ts';
+import { merge, notSame } from '../actions/item/same.ts';
 import { sendBack } from '../actions/item/send-back.ts';
-import type { Action } from '../actions/define.ts';
+import { giveBack, handIn, takeOver } from '../actions/item/takeover.ts';
 import { actionsOn, runAction } from '../actions/run.ts';
-import { checkAccounts, recheck, tryBuild } from '../actions/settings/checks.ts';
+import { checkAccounts, recheck as recheckSpace, tryBuild } from '../actions/settings/checks.ts';
 import { addEnvironment, addProduction, deleteAccount } from '../actions/settings/environments.ts';
 import { removeProject, removeRepo } from '../actions/settings/project.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { localeOf } from '../service/i18n.ts';
-import { loginClient, uiSource } from '../service/request-source.ts';
-import { actionKey, pressed } from './action-routes.ts';
-import { evidenceFile, uploadAttachment, type Upload } from '../service/evidence-service.ts';
+import { pressed } from './action-routes.ts';
+import { evidenceFile, receiveAttachment, type Upload } from '../service/evidence-service.ts';
 import * as acc from '../service/env-account-service.ts';
 import * as aiAccess from '../service/ai-access-service.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
 import { getProjectReadiness } from '../service/project-readiness.ts';
-import { roundRecord, setReviewMark } from '../service/round-record-service.ts';
-import { markFinding, retrySecondReview } from '../service/second-review-service.ts';
-import { decideSourceRecall } from '../service/source-recall-service.ts';
+import { roundRecord } from '../service/round-record-service.ts';
 import * as src from '../service/source-service.ts';
 import * as codeSource from '../service/code-source-service.ts';
 import * as takeover from '../service/takeover-service.ts';
 import * as tk from '../service/ticket-service.ts';
-import { mergeTicket, notSame } from '../service/same-service.ts';
-import type { ActionHost } from '../actions/define.ts';
-import { DEFAULT_SAME_SETTINGS } from '../service/same-settings.ts';
 
 const Ws = Type.Object({ ws: Type.String({ format: 'uuid' }) });
 const Item = Type.Object({
@@ -144,16 +144,25 @@ const RemoteQuery = Type.Object({
 const BranchQuery = Type.Object({ q: Type.Optional(Type.String({ maxLength: 100 })) });
 const PluginQuery = Type.Object({ category: Type.Optional(Type.String()) });
 
-/** 页面审核时点打回：带上它看到的是哪一份交付，那份更新过就退回 */
-const sendBackArgs = (id: string, r: ReviewRequest) => ({
-  item: id,
-  comment: r.comment ?? '',
-  round: r.round_no,
-  seen: { delivery_digest: r.delivery_digest, review_rev: r.review_rev },
-  ...(r.reject_category ? { reject_category: r.reject_category } : {}),
-  ...(r.restart_from ? { restart_from: r.restart_from } : {}),
+/** 页面审核时看到的是哪一份交付：那份更新过就退回 */
+const seenOf = (r: ReviewRequest) => ({
+  delivery_digest: r.delivery_digest,
+  review_rev: r.review_rev,
+});
+const sendBackArgs = (r: ReviewRequest) => ({
   ...(r.location ? { location: r.location } : {}),
   ...(r.attachment_ids ? { attachment_ids: r.attachment_ids } : {}),
+  comment: r.comment ?? '',
+  round: r.round_no,
+  seen: seenOf(r),
+  ...(r.reject_category ? { reject_category: r.reject_category } : {}),
+  ...(r.restart_from ? { restart_from: r.restart_from } : {}),
+});
+const approveArgs = (r: ReviewRequest) => ({
+  round: r.round_no,
+  comment: r.comment,
+  accept_failed_checks: r.accept_failed_checks,
+  seen: { ...seenOf(r), acceptance_version: r.acceptance_version },
 });
 
 export function sourceRoutes(
@@ -165,7 +174,6 @@ export function sourceRoutes(
   proxy: ModelProxy | undefined,
 ) {
   const { db } = host;
-  const same = host.find?.same ?? DEFAULT_SAME_SETTINGS;
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -173,8 +181,12 @@ export function sourceRoutes(
     return id;
   };
   const p = <T>(req: FastifyRequest) => req.params as T;
-  const press = async (req: FastifyRequest, ws: string, a: Action, args: object) =>
-    (await runAction(host, { userId: user(req), ws }, a, { ...args }, pressed(req))).result;
+  /** 页面上的一个按钮：和 AI 照人的话做的是同一处 */
+  const act = (req: FastifyRequest, a: Action, args: Record<string, unknown>) =>
+    runAction(host, { userId: user(req), ws: p<Static<typeof Ws>>(req).ws }, a, args, pressed(req));
+  /** 只要做完的结果 */
+  const press = async (req: FastifyRequest, a: Action, args: object) =>
+    (await act(req, a, { ...args })).result;
   /** 一张单，加上看的人现在能对它做什么 */
   const detail = async (req: FastifyRequest, t: Promise<tk.TicketRecord>) => {
     const { ws } = p<Static<typeof Item>>(req);
@@ -340,8 +352,8 @@ export function sourceRoutes(
     '/v1/workspaces/:ws/repos/:id',
     { schema: { params: Item, headers: ActionHeaders, response: { 200: DeleteResult } } },
     async (req) => {
-      const { ws, id } = p<Static<typeof Item>>(req);
-      const { event_id } = await press(req, ws, removeRepo, { repo: id });
+      const { id } = p<Static<typeof Item>>(req);
+      const { event_id } = await press(req, removeRepo, { repo: id });
       return { ok: true, event_id };
     },
   );
@@ -362,8 +374,8 @@ export function sourceRoutes(
     '/v1/workspaces/:ws/projects/:id/trial-build',
     { schema: { params: Item, headers: ActionHeaders } },
     async (req, reply) => {
-      const { ws, id } = p<Static<typeof Item>>(req);
-      return reply.code(202).send(await press(req, ws, tryBuild, { project: id }));
+      const { id } = p<Static<typeof Item>>(req);
+      return reply.code(202).send(await press(req, tryBuild, { project: id }));
     },
   );
   app.get(
@@ -383,9 +395,9 @@ export function sourceRoutes(
     '/v1/workspaces/:ws/projects/:id',
     { schema: { params: Item, headers: ActionHeaders, querystring: DeleteProjectQuery } },
     async (req) => {
-      const { ws, id } = p<Static<typeof Item>>(req);
+      const { id } = p<Static<typeof Item>>(req);
       const q = req.query as DeleteProjectQuery;
-      const { event_id } = await press(req, ws, removeProject, { project: id, ...q });
+      const { event_id } = await press(req, removeProject, { project: id, ...q });
       return { ok: true, event_id };
     },
   );
@@ -408,15 +420,15 @@ export function sourceRoutes(
       },
     },
     async (req, reply) => {
-      const { ws, id } = p<Static<typeof Item>>(req);
+      const { id } = p<Static<typeof Item>>(req);
       const { env_tier, ...more } = req.body as Static<typeof CreateEnvironmentRequest>;
       const args = { project: id, ...more };
       return reply
         .code(201)
         .send(
           env_tier === 'production'
-            ? await press(req, ws, addProduction, args)
-            : await press(req, ws, addEnvironment, { ...args, env_tier }),
+            ? await press(req, addProduction, args)
+            : await press(req, addEnvironment, { ...args, env_tier }),
         );
     },
   );
@@ -485,9 +497,9 @@ export function sourceRoutes(
       },
     },
     async (req) => {
-      const { ws, account } = p<Static<typeof AccountItem>>(req);
+      const { account } = p<Static<typeof AccountItem>>(req);
       const q = req.query as DeleteConfigQuery;
-      const { event_id } = await press(req, ws, deleteAccount, { account, ...q });
+      const { event_id } = await press(req, deleteAccount, { account, ...q });
       return { ok: true, event_id };
     },
   );
@@ -495,17 +507,16 @@ export function sourceRoutes(
     '/v1/workspaces/:ws/projects/:id/env-accounts/check',
     { schema: { params: Item, headers: ActionHeaders, body: CheckAccountsRequest } },
     async (req, reply) => {
-      const { ws, id } = p<Static<typeof Item>>(req);
+      const { id } = p<Static<typeof Item>>(req);
       const { ids } = req.body as Static<typeof CheckAccountsRequest>;
-      return reply.code(202).send(await press(req, ws, checkAccounts, { project: id, ids }));
+      return reply.code(202).send(await press(req, checkAccounts, { project: id, ids }));
     },
   );
   // 「AI 体检」(01 §11 step 4; 06 §10.3 POST /v1/onboarding/health-check, under the workspace)
   app.post(
     '/v1/workspaces/:ws/onboarding/health-check',
     { schema: { params: Ws, headers: ActionHeaders, response: { 202: HealthCheckResponse } } },
-    async (req, reply) =>
-      reply.code(202).send(await press(req, p<Static<typeof Ws>>(req).ws, recheck, {})),
+    async (req, reply) => reply.code(202).send(await press(req, recheckSpace, {})),
   );
   app.get(
     '/v1/workspaces/:ws/projects/:id/fixers',
@@ -515,6 +526,12 @@ export function sourceRoutes(
       return tk.listProjectFixers(db, user(req), ws, id);
     },
   );
+  /** 做完回这张单现在的样子 */
+  const acted = async (req: FastifyRequest, a: Action, args: Record<string, unknown> = {}) => {
+    const { ws, id } = p<Static<typeof Item>>(req);
+    await act(req, a, { ...args, item: id });
+    return detail(req, tk.ticketDetail(db, user(req), ws, id));
+  };
   app.get(
     '/v1/workspaces/:ws/tickets',
     { schema: { params: Ws, querystring: TicketListQuery, response: { 200: TicketList } } },
@@ -536,28 +553,23 @@ export function sourceRoutes(
   );
   app.post(
     '/v1/workspaces/:ws/tickets/:id/review',
-    {
-      schema: { params: Item, headers: ActionHeaders, body: ReviewRequest, response: Detail },
-    },
+    { schema: { params: Item, headers: ActionHeaders, body: ReviewRequest, response: Detail } },
     async (req) => {
-      const { ws, id } = p<Static<typeof Item>>(req);
       const r = req.body as ReviewRequest;
-      if (r.decision === 'approve')
-        return detail(req, tk.approveTicket(db, user(req), ws, id, r, s, loginClient()));
-      await runAction(host, { userId: user(req), ws }, sendBack, sendBackArgs(id, r), {
-        key: actionKey(req),
-        clientSource: uiSource(),
-      });
-      return detail(req, tk.ticketDetail(db, user(req), ws, id));
+      return r.decision === 'approve'
+        ? acted(req, approve, approveArgs(r))
+        : acted(req, sendBack, sendBackArgs(r));
     },
   );
   // 重新开一轮: approved, delivery not started (06 §5.1a)
   app.post(
     '/v1/workspaces/:ws/tickets/:id/reopen',
-    { schema: { params: Item, body: ReopenRoundRequest, response: Detail } },
+    {
+      schema: { params: Item, headers: ActionHeaders, body: ReopenRoundRequest, response: Detail },
+    },
     async (req) => {
-      const { ws, id } = p<Static<typeof Item>>(req);
-      return detail(req, tk.reopenRound(db, user(req), ws, id, req.body as ReopenRoundRequest));
+      const { round_no, ...r } = req.body as ReopenRoundRequest;
+      return acted(req, reopen, { ...r, round: round_no });
     },
   );
   // a person's files: the body is the file, read as it comes onto the disk, never whole in memory
@@ -571,6 +583,7 @@ export function sourceRoutes(
     });
     const schema = (types: readonly string[]) => ({
       params: Item,
+      headers: ActionHeaders,
       querystring: UploadAttachmentQuery,
       body: { content: Object.fromEntries(types.map((t) => [t, { schema: Type.Any() }])) },
       response: { 200: TicketAttachment },
@@ -581,144 +594,132 @@ export function sourceRoutes(
       { schema: schema(ATTACHMENT_TYPES) },
       async (req) => {
         const { ws, id } = p<Static<typeof Item>>(req);
-        return uploadAttachment(db, evidenceDir, user(req), ws, id, upload(req));
+        const file = await receiveAttachment(db, evidenceDir, user(req), ws, id, upload(req));
+        // 先放好文件再登记：登记上了就一定打得开
+        file.keep();
+        const { result } = await act(req, addAttachment, { item: id, stored: file.row });
+        return (result.files as TicketAttachment[])[0]!;
       },
     );
   });
   app.post(
     '/v1/workspaces/:ws/tickets/:id/send-to-pc',
-    { schema: { params: Item, response: { 200: Ok } } },
+    { schema: { params: Item, headers: ActionHeaders, response: { 200: Ok } } },
     async (req) => {
-      const { ws, id } = p<Static<typeof Item>>(req);
-      return tk.sendToPc(db, user(req), ws, id);
+      await act(req, sendToPc, { item: p<Static<typeof Item>>(req).id });
+      return { ok: true as const };
     },
   );
   app.post(
     '/v1/workspaces/:ws/tickets/:id/complete',
-    { schema: { params: Item, body: CompleteTicketRequest, response: Detail } },
+    {
+      schema: {
+        params: Item,
+        headers: ActionHeaders,
+        body: CompleteTicketRequest,
+        response: Detail,
+      },
+    },
     async (req) => {
-      const { ws, id } = p<Static<typeof Item>>(req);
-      return detail(
-        req,
-        tk.completeTicket(db, user(req), ws, id, req.body as Static<typeof CompleteTicketRequest>),
-      );
+      const { confirm_unfinished } = req.body as Static<typeof CompleteTicketRequest>;
+      return acted(req, complete, { confirm_unfinished });
     },
   );
   // 「补充后让 Bot 重试」(06 §3.1)
   app.post(
     '/v1/workspaces/:ws/tickets/:id/retry',
-    { schema: { params: Item, body: RetryRoundRequest, response: Detail } },
-    async (req) => {
-      const { ws, id } = p<Static<typeof Item>>(req);
-      return detail(
-        req,
-        tk.retryRound(db, user(req), ws, id, req.body as Static<typeof RetryRoundRequest>),
-      );
-    },
+    { schema: { params: Item, headers: ActionHeaders, body: RetryRoundRequest, response: Detail } },
+    async (req) => acted(req, retry, req.body as RetryRoundRequest),
   );
   // 我来接手 (06 §3.1, §5.6)
   app.get('/v1/workspaces/:ws/tickets/:id/takeover', { schema: { params: Item } }, async (req) => {
     const { ws, id } = p<Static<typeof Item>>(req);
     return takeover.takeoverInfo(db, s, user(req), ws, id);
   });
-  app.post('/v1/workspaces/:ws/tickets/:id/takeover', { schema: { params: Item } }, async (req) => {
-    const { ws, id } = p<Static<typeof Item>>(req);
-    return detail(req, takeover.takeOver(db, s, user(req), ws, id));
-  });
+  app.post(
+    '/v1/workspaces/:ws/tickets/:id/takeover',
+    { schema: { params: Item, headers: ActionHeaders } },
+    async (req) => acted(req, takeOver),
+  );
   app.post(
     '/v1/workspaces/:ws/tickets/:id/takeover/cancel',
-    { schema: { params: Item } },
-    async (req) => {
-      const { ws, id } = p<Static<typeof Item>>(req);
-      return detail(req, takeover.cancelTakeover(db, user(req), ws, id));
-    },
+    { schema: { params: Item, headers: ActionHeaders } },
+    async (req) => acted(req, giveBack),
   );
   // 停止本轮 / 重新开始 (06 §3.1)
   app.post(
     '/v1/workspaces/:ws/tickets/:id/stop',
-    { schema: { params: Item, response: Detail } },
-    async (req) => {
-      const { ws, id } = p<Static<typeof Item>>(req);
-      return detail(req, takeover.stopRound(db, user(req), ws, id));
-    },
+    { schema: { params: Item, headers: ActionHeaders, response: Detail } },
+    async (req) => acted(req, stop),
   );
   app.post(
     '/v1/workspaces/:ws/tickets/:id/restart',
-    { schema: { params: Item, response: Detail } },
-    async (req) => {
-      const { ws, id } = p<Static<typeof Item>>(req);
-      return detail(req, takeover.restartStopped(db, user(req), ws, id));
-    },
+    { schema: { params: Item, headers: ActionHeaders, response: Detail } },
+    async (req) => acted(req, restart),
   );
   app.post(
     '/v1/workspaces/:ws/tickets/:id/self-delivery',
-    { schema: { params: Item, body: SelfDeliveryRequest } },
-    async (req) => {
-      const { ws, id } = p<Static<typeof Item>>(req);
-      return detail(
-        req,
-        takeover.selfDeliver(db, s, user(req), ws, id, req.body as SelfDeliveryRequest),
-      );
-    },
+    { schema: { params: Item, headers: ActionHeaders, body: SelfDeliveryRequest } },
+    async (req) => acted(req, handIn, req.body as SelfDeliveryRequest),
   );
   // 我已在原单确认 (05 step 13, 06 §2.7)
   app.post(
     '/v1/workspaces/:ws/tickets/:id/platform-confirm',
-    { schema: { params: Item, body: PlatformConfirmRequest, response: Detail } },
-    async (req) => {
-      const { ws, id } = p<Static<typeof Item>>(req);
-      const { external_id } = req.body as PlatformConfirmRequest;
-      return detail(req, tk.confirmPlatform(db, user(req), ws, id, external_id));
+    {
+      schema: {
+        params: Item,
+        headers: ActionHeaders,
+        body: PlatformConfirmRequest,
+        response: Detail,
+      },
     },
+    async (req) =>
+      acted(req, platformDone, { report: (req.body as PlatformConfirmRequest).external_id }),
   );
   // 同一个问题合到一起 / 不是同一个（06 §16.22 第 18 条）
   app.post(
     '/v1/workspaces/:ws/tickets/:id/merge',
-    { schema: { params: Item, body: MergeTicketRequest, response: Detail } },
+    {
+      schema: { params: Item, headers: ActionHeaders, body: MergeTicketRequest, response: Detail },
+    },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return detail(
-        req,
-        mergeTicket(db, user(req), ws, id, req.body as MergeTicketRequest, same.tellMax),
-      );
+      const r = req.body as MergeTicketRequest;
+      await act(req, merge, { ...r, item: id });
+      // 这张停掉了，往下看的是留下的那张
+      return detail(req, tk.ticketDetail(db, user(req), ws, r.into));
     },
   );
   app.post(
     '/v1/workspaces/:ws/tickets/:id/not-same',
-    { schema: { params: Item, body: NotSameRequest, response: Detail } },
+    { schema: { params: Item, headers: ActionHeaders, body: NotSameRequest, response: Detail } },
     async (req) => {
-      const { ws, id } = p<Static<typeof Item>>(req);
-      return detail(req, notSame(db, user(req), ws, id, req.body as NotSameRequest));
+      const { ticket_id, rev } = req.body as NotSameRequest;
+      return acted(req, notSame, { other: ticket_id, rev });
     },
   );
   // 原单撤回提醒: 仍然继续修 / 取消这张单 (M2k-1, 06 §3.1)
   app.post(
     '/v1/workspaces/:ws/tickets/:id/source-recall',
-    { schema: { params: Item, body: SourceRecallRequest, response: Detail } },
-    async (req) => {
-      const { ws, id } = p<Static<typeof Item>>(req);
-      await decideSourceRecall(db, user(req), ws, id, req.body as SourceRecallRequest);
-      return detail(req, tk.ticketDetail(db, user(req), ws, id));
+    {
+      schema: { params: Item, headers: ActionHeaders, body: SourceRecallRequest, response: Detail },
     },
+    async (req) => acted(req, recallDecide, req.body as SourceRecallRequest),
   );
   // 独立复核: one doubt marked, a look that could not be run run again (M2g, 06 §5.7 item 6)
   app.put(
     '/v1/workspaces/:ws/tickets/:id/rounds/:no/second-review/findings/:finding',
-    { schema: { params: Finding, body: MarkFindingRequest } },
+    { schema: { params: Finding, headers: ActionHeaders, body: MarkFindingRequest } },
     async (req) => {
-      const { ws, id, no, finding } = p<Static<typeof Finding>>(req);
-      await markFinding(db, user(req), ws, id, no, finding, req.body as MarkFindingRequest);
-      return detail(req, tk.ticketDetail(db, user(req), ws, id));
+      const { no, finding } = p<Static<typeof Finding>>(req);
+      const { mark } = req.body as MarkFindingRequest;
+      return acted(req, markDoubt, { doubt: finding, mark, round: no });
     },
   );
   app.post(
     '/v1/workspaces/:ws/tickets/:id/rounds/:no/second-review/retry',
-    { schema: { params: Round } },
-    async (req) => {
-      const { ws, id, no } = p<Static<typeof Round>>(req);
-      await retrySecondReview(db, user(req), ws, id, no);
-      return detail(req, tk.ticketDetail(db, user(req), ws, id));
-    },
+    { schema: { params: Round, headers: ActionHeaders } },
+    async (req) => acted(req, recheck, { round: p<Static<typeof Round>>(req).no }),
   );
   // what a round left for its reviewer: changes, screenshots, step logs (06 §6.2)
   app.get(
@@ -734,13 +735,16 @@ export function sourceRoutes(
     {
       schema: {
         params: Round,
+        headers: ActionHeaders,
         body: SetReviewMark,
         response: { 200: Type.Object({ seen: Type.Boolean() }) },
       },
     },
     async (req) => {
-      const { ws, id, no } = p<Static<typeof Round>>(req);
-      return setReviewMark(db, user(req), ws, id, no, req.body as Static<typeof SetReviewMark>);
+      const { id, no } = p<Static<typeof Round>>(req);
+      const r = req.body as Static<typeof SetReviewMark>;
+      await act(req, markSeen, { ...r, item: id, round: no });
+      return { seen: r.seen };
     },
   );
   // evidence files (screenshots, diff snapshots, step logs): the page loads them with the session's token (fetch → blob URL)

@@ -1,7 +1,7 @@
 // 人说的名字换成是哪一个：整个一样的优先，再看包含的；找不到、分不清就说出有哪些，不猜。页面给的是编号，也认。
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { Tx } from '../db/client.ts';
-import { users, workspaceMembers } from '../db/schema/index.ts';
+import { projects, users, workspaceMembers } from '../db/schema/index.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 
@@ -40,5 +40,27 @@ export async function memberNamed(tx: Tx, projectId: string, said: string, code:
       ),
     )
     .orderBy(asc(users.displayName));
+  return namedIn(all, said, code).id;
+}
+
+/** 同上；「我」是说话的人 */
+export const personNamed = async (
+  tx: Tx,
+  userId: string,
+  projectId: string,
+  said: string,
+  code: string,
+): Promise<string> =>
+  said.trim() === tr('named.me', undefined, 'zh-CN')
+    ? userId
+    : memberNamed(tx, projectId, said, code);
+
+/** 本人看得到的一个项目 */
+export async function projectNamed(tx: Tx, said: string, code: string): Promise<string> {
+  const all = await tx
+    .select({ id: projects.id, name: projects.name })
+    .from(projects)
+    .where(isNull(projects.deletedAt))
+    .orderBy(asc(projects.name));
   return namedIn(all, said, code).id;
 }

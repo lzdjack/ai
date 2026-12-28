@@ -1,16 +1,9 @@
 // 「设置 · 项目」里操作的对象：项目、整个空间、仓库、环境账号、日志来源。页面给编号，人和 AI 说的是名字；看不见的
 // 项目由数据库的行级权限挡着，这里查不到。
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import { Type } from 'typebox';
 import type { Tx } from '../../db/client.ts';
-import {
-  envAccounts,
-  environments,
-  logSources,
-  projects,
-  repos,
-  workspaces,
-} from '../../db/schema/index.ts';
+import { envAccounts, environments, logSources, projects, repos } from '../../db/schema/index.ts';
 import { ApiFailure } from '../../service/errors.ts';
 import { tr } from '../../service/i18n.ts';
 import { namedIn } from '../../service/named.ts';
@@ -53,18 +46,6 @@ export const PROJECT: TargetKind<typeof projects.$inferSelect & { projectId: str
     const [p] = await (lock ? q.for('update') : q);
     if (!p) throw new ApiFailure(404, 'project.not_found');
     return { ...p, projectId: p.id };
-  },
-};
-
-export const SPACE: TargetKind<{ id: string; projectId: null }> = {
-  type: 'workspace',
-  async find(tx) {
-    const [w] = await tx
-      .select({ id: workspaces.id })
-      .from(workspaces)
-      .where(eq(workspaces.id, sql`current_setting('app.current_workspace_id')::uuid`));
-    if (!w) throw new ApiFailure(404, 'workspace.not_found');
-    return { ...w, projectId: null };
   },
 };
 

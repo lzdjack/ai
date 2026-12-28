@@ -44,6 +44,8 @@ describe('凭据宿主', () => {
         if (c.target.tool === 'gone') throw new ApiFailure(403, 'capability.not_found');
         return { result: { content: [{ type: 'text', text: 'done' }] }, error: null };
       },
+      branchToTake: async () => 'ai/t',
+      headsToHandIn: async () => ({}) as never,
       repoGuides: async () => [{ label: 'r/README.md', text: 'hi' }],
       taskGit: async (_ws, _u, taskId) =>
         taskId === 't'
