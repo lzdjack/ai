@@ -3679,7 +3679,7 @@ def _keys_card():
     <div style="margin-top:8px">
     {row("me","客厅音箱","7f2a","3 分钟前用过","你能做的都行","2027-03-27 到期")}
     {row("my_ai","写代码的助手","c04d","昨天用过","你能做的都行，会改东西的都先问你","2027-01-26 到期")}
-    {row("others","官网反馈窗口","91be","1 小时前用过","只能提一个问题","不过期")}
+    {row("others","官网反馈窗口","91be","1 小时前用过","只能提一个问题","2027-12-27 到期")}
     {row("me","旧的日报脚本","20aa","9 月 21 日用过","你能做的都行","2027-06-01 到期","90 天没用，停了")}</div>
     <div class="row g6 f12 t3" style="padding:7px 0 5px;border-top:1px solid var(--hair);line-height:1.5;align-items:flex-start">{I("help",12,style="flex:none;margin-top:3px")}<span>钥匙只在新建时显示一次。作废以后马上不能用，正连着的也会断开。用它做的事，操作记录里写着是哪把。</span></div>
   </div>
