@@ -6,7 +6,7 @@ import type { DeliveryCard } from '@cloudcraft/core-protocol';
 import { hasText, tr } from '../../service/i18n.ts';
 import { kernelConnectors } from '../../service/plugins.ts';
 import { spokenVia } from '../../service/request-source.ts';
-import { markSeenIn, roundOf } from '../../service/round-record-service.ts';
+import { markNamed, markSeenIn, roundOf } from '../../service/round-record-service.ts';
 import {
   doubtNamed,
   doubtable,
@@ -138,8 +138,8 @@ export const markSeen = defineAction({
   not_for: '审核通过；处理独立复核提的疑点。',
   examples: [
     {
-      say: 'M-8 的 web/src/save.ts 我看过了',
-      args: { item: 'M-8', kind: 'file', key: 'web/src/save.ts', seen: true },
+      say: 'M-8 的 src/form.ts 我看过了',
+      args: { item: 'M-8', kind: 'file', key: 'src/form.ts', seen: true },
     },
     {
       say: 'M-12 那张 after-1.png 标成看过',
@@ -152,7 +152,7 @@ export const markSeen = defineAction({
       kind: { ...SetReviewMark.properties.kind, description: 'file 改动的文件；evidence 截图' },
       key: {
         ...SetReviewMark.properties.key,
-        description: '文件写「仓库名/路径」，截图写它的名字；先查工单拿到准确的写法',
+        description: '文件写「仓库名/路径」，只写路径也行；截图写它的名字',
       },
       seen: Type.Boolean({ description: 'true 看过了；false 取消' }),
       round: Round,
@@ -163,14 +163,18 @@ export const markSeen = defineAction({
   permission: null,
   on: TICKET,
   ref: 'item',
-  check: (tx, _userId, t, a) => refusalFrom(() => roundOf(tx, t.id, a?.round ?? t.currentRound)),
+  check: (tx, _userId, t, a) =>
+    refusalFrom(async () => {
+      const round = await roundOf(tx, t.id, a?.round ?? t.currentRound);
+      if (a) markNamed(round, a.kind, a.key);
+    }),
   async run(tx, ctx, userId, t, a) {
     await markSeenIn(tx, ctx, userId, t.id, a.round ?? t.currentRound, a);
     return { item: ticketNo(t.seqNo), key: a.key, seen: a.seen };
   },
-  card: async (_tx, _userId, t, a) =>
+  card: async (tx, _userId, t, a) =>
     itemCard('item.mark_seen', t, [
-      field('what', a.key),
+      field('what', markNamed(await roundOf(tx, t.id, a.round ?? t.currentRound), a.kind, a.key)),
       field('how', tr(a.seen ? 'ai.card.mark_seen.on' : 'ai.card.mark_seen.off')),
     ]),
 });

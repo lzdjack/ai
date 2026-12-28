@@ -9490,5 +9490,6 @@
   "error.triage.assignee_not_found": "Nobody called “{said}” can see this project",
   "error.triage.assignee_ambiguous": "More than one person is called “{said}”: {names}",
   "review.failed_verdict": "The automatic check of the change failed",
-  "named.me": "me"
+  "named.me": "me",
+  "error.review.mark_not_found": "This round has no such file or screenshot"
 }

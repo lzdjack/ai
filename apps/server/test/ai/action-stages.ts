@@ -13,6 +13,7 @@ import {
   releaseTasks,
   requestFiles,
   reviews,
+  ticketRequests,
   triageResults,
   verifyRuns,
 } from '../../src/db/schema/index.ts';
@@ -32,8 +33,6 @@ export interface Ready {
   items: Map<string, string>;
   /** 例子里说到的名字 → 编号；页面上点的是哪一条，也记在这里 */
   picked: Map<string, string>;
-  /** 在这个空间里但看不见这个项目的人 */
-  others: string[];
   /** 加一位能看单子的人 */
   person(name: string): Promise<string>;
   /** 空间的主人先在页面上做一件别的事 */
@@ -60,6 +59,8 @@ export interface Stage {
   ): Press | null;
   /** 看得见单子的人都能做：只有看不见的人做不了 */
   anyone?: true;
+  /** 只改本人的标记或者排队的活，没有要记进操作记录的数据 */
+  unlogged?: true;
 }
 
 const inSpace = (x: Ready, act: (tx: Tx, ctx: ActorCtx) => Promise<void>) =>
@@ -141,6 +142,19 @@ const question =
     });
   };
 
+/** 每张单都是从一个提上来的问题建的 */
+const reported = (x: Ready) =>
+  inSpace(x, async (tx, ctx) => {
+    for (const [no, ticketId] of x.items)
+      await insertRow(tx, ctx, ticketRequests, {
+        origin: 'manual',
+        status: 'ticketed',
+        text: `示例 ${no} 点了没反应`,
+        createdBy: x.s.userId,
+        ticketId,
+      });
+  });
+
 /** 单子是从别的平台收来的 */
 async function collected(x: Ready, keys: Record<string, string>) {
   await inSpace(x, async (tx, ctx) => {
@@ -153,7 +167,7 @@ async function collected(x: Ready, keys: Record<string, string>) {
   });
   for (const [no, id] of x.items)
     await x.su.query(
-      'update tickets set connector_id = $2, external_id = $3, external_key = $4 where id = $1',
+      `update tickets set source_type = 'connector', connector_id = $2, external_id = $3, external_key = $4 where id = $1`,
       [id, x.picked.get('connector'), `ext-${no}`, keys[no] ?? `REQ-${no}`],
     );
 }
@@ -304,8 +318,8 @@ export const STAGES: Record<string, Stage> = {
         [[...x.items.values()]],
       );
       await x.su.query(
-        `insert into node_runs (workspace_id, project_id, flow_instance_id, node_key, attempt_no, status, result)
-         select f.workspace_id, f.project_id, f.id, n ->> 'key', 1, 'succeeded', '{}'
+        `insert into node_runs (workspace_id, project_id, flow_instance_id, node_key, node_kind, status)
+         select f.workspace_id, f.project_id, f.id, n ->> 'key', 'ai_agent', 'done'
            from flow_instances f, jsonb_array_elements(f.plan -> 'nodes') n
           where f.ticket_id = any($1) and n ->> 'node_kind' = 'ai_agent'`,
         [[...x.items.values()]],
@@ -355,12 +369,14 @@ export const STAGES: Record<string, Stage> = {
     press: page('source-recall', rest),
   },
   'item.merge': {
+    ready: reported,
     press: (t, args, _picked, items) => ({
       url: `/tickets/${t.id}/merge`,
       body: { into: items.get(String(args.into)), rev: t.rev },
     }),
   },
   'item.not_same': {
+    ready: reported,
     press: (t, args, _picked, items) => ({
       url: `/tickets/${t.id}/not-same`,
       body: { ticket_id: items.get(String(args.other)), rev: t.rev },
@@ -400,16 +416,22 @@ export const STAGES: Record<string, Stage> = {
   },
   'item.adopt': {
     from: 'new',
-    ready: sorted((_no, x) => [
-      {
-        key: 'assignee',
-        value: x.picked.get('王敏')!,
-        reason: '上次就是王敏修的',
-        confidence: 'high',
-        previous: x.s.userId,
-      },
-      { key: 'severity', value: 'P1', reason: '影响下单', confidence: 'high', previous: 'P2' },
-    ]),
+    async ready(x) {
+      await sorted((_no, y) => [
+        {
+          key: 'assignee',
+          value: y.picked.get('王敏')!,
+          reason: '上次就是王敏修的',
+          confidence: 'high',
+          previous: null,
+        },
+        { key: 'severity', value: 'P1', reason: '影响下单', confidence: 'high', previous: 'P2' },
+      ])(x);
+      // 还没有负责人，才有建议可以采纳
+      await x.su.query('delete from ticket_assignees where ticket_id = any($1)', [
+        [...x.items.values()],
+      ]);
+    },
     press: (t, args, picked) => triageField(t, picked, args.field, 'adopt'),
   },
   'item.change': {
@@ -422,7 +444,15 @@ export const STAGES: Record<string, Stage> = {
   },
   'item.move_project': {
     from: 'new',
-    ready: sorted(),
+    async ready(x) {
+      await sorted()(x);
+      // 还在等分诊，没开始修，才能换项目
+      await setTickets(x, "status = 'pending'");
+      await x.su.query(
+        "update rounds set status = 'queued', queue_reason = 'waiting_triage' where ticket_id = any($1)",
+        [[...x.items.values()]],
+      );
+    },
     press: (t, args, picked) =>
       triageField(t, picked, 'project', 'change', { value: picked.get(String(args.project)) }),
   },
@@ -446,11 +476,19 @@ export const STAGES: Record<string, Stage> = {
     anyone: true,
   },
   'item.mark_seen': {
+    async ready(x) {
+      await x.su.query(
+        `update rounds set delivery_payload = jsonb_set(delivery_payload, '{screenshots}', $2)
+          where ticket_id = any($1)`,
+        [[...x.items.values()], JSON.stringify([{ name: 'after-1.png', sha256: 'c'.repeat(64) }])],
+      );
+    },
     press: (t, args) => ({
       ...page(`rounds/${lastRound(t).round_no}/marks`, rest)(t, args),
       method: 'PUT',
     }),
     anyone: true,
+    unlogged: true,
   },
   'item.mark_doubt': {
     ready: secondLook({
@@ -466,10 +504,12 @@ export const STAGES: Record<string, Stage> = {
       )(t, args),
       method: 'PUT',
     }),
+    unlogged: true,
   },
   'item.recheck': {
     ready: secondLook({ status: 'failed', model: 'other', error: 'timeout', findings: [] }),
     press: (t, args) => page(`rounds/${lastRound(t).round_no}/second-review/retry`)(t, args),
+    unlogged: true,
   },
   'release.to_test': {
     press: (t, args, picked) => ({

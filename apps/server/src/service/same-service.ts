@@ -184,8 +184,8 @@ export async function mergeFrom(tx: Tx, userId: string, t: Ticket) {
 /** 「合到一起」 (第 18 条) can be done now: both tickets held, and what each was first made of. */
 export async function mergeable(tx: Tx, userId: string, id: string, into: string, rev?: number) {
   const { t, o } = await heldTickets(tx, id, into);
-  if (!(await mayCreateIn(tx, userId, o.projectId))) throw new ApiFailure(404, 'ticket.not_found');
   await needCancel(tx, userId, t.projectId);
+  if (!(await mayCreateIn(tx, userId, o.projectId))) throw new ApiFailure(404, 'ticket.not_found');
   if (rev !== undefined && t.rev !== rev) throw new RevConflictError(t.rev);
   if (t.projectId !== o.projectId) throw new ApiFailure(409, 'ticket.merge_other_project');
   if (t.status === 'approved' || t.status === 'done' || (await hasActiveRelease(tx, t.id)))

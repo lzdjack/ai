@@ -339,7 +339,6 @@ export async function actionBench(o: BenchOptions = {}) {
         su,
         items,
         picked,
-        others: [viewer, outsider],
         person: (name) => named(base, name),
         async press(id, args) {
           const s = { ...base, slug, viewer, outsider, items, picked, hadRuns: 0 };
@@ -897,12 +896,14 @@ export async function actionBench(o: BenchOptions = {}) {
     call,
     runs,
     /** 说这个例子的时候给的参数：写不死的几项现在补上 */
-    argsOf: (s: DemoSpace, a: Action, e: Example): Args => ({
-      ...(e.args as Args),
-      ...STAGES[a.id]!.more?.(s.picked),
-    }),
+    argsOf(s: DemoSpace, a: Action, e: Example): Args {
+      const more = STAGES[a.id]!.more?.(s.picked);
+      // 没有要补的给原来那一份：卡上的按钮是照它认的
+      return more ? { ...(e.args as Args), ...more } : (e.args as Args);
+    },
     /** 看得见单子的人就能做，还是要有权限 */
     anyone: (a: Action) => !!STAGES[a.id]!.anyone,
+    unlogged: (a: Action) => !!STAGES[a.id]!.unlogged,
     /** 这个操作在页面上有哪几种按钮 */
     waysToPress: (a: Action) =>
       [

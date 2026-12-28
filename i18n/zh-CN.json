@@ -9490,5 +9490,6 @@
   "error.triage.assignee_not_found": "没找到叫「{said}」、又看得到这个项目的人",
   "error.triage.assignee_ambiguous": "叫「{said}」的人不止一个：{names}",
   "review.failed_verdict": "改动的自动检查没过",
-  "named.me": "我"
+  "named.me": "我",
+  "error.review.mark_not_found": "这一轮里没有这个文件或截图"
 }

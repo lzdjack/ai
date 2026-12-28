@@ -148,6 +148,8 @@ const seenOf = (r: ReviewRequest) => ({
   review_rev: r.review_rev,
 });
 const sendBackArgs = (r: ReviewRequest) => ({
+  ...(r.location ? { location: r.location } : {}),
+  ...(r.attachment_ids ? { attachment_ids: r.attachment_ids } : {}),
   comment: r.comment ?? '',
   round: r.round_no,
   seen: seenOf(r),
