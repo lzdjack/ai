@@ -37,7 +37,6 @@ import {
   workflowChain,
   type AfterApprove,
   type ApprovalRecordView,
-  type ApprovalRequest,
   type BundleUnitRole,
   type BundleView,
   type UnitUpgrade,
@@ -49,10 +48,7 @@ import {
   type DeliveryWaitReason,
   type EnvRollback,
   type RollbackVerification,
-  type MergeReviewRequest,
-  type RetestRequest,
   type StartedTestRelease,
-  type RetryDeliveryRequest,
   type RunWhenFacts,
   type StartTestReleaseRequest,
   type WorkflowGraph,
@@ -1549,72 +1545,117 @@ async function providersOf(tx: Tx, plan: Plan) {
 
 // ---------- 6 / 10 MR 审核 ----------
 
-export function reviewMerge(
-  db: Db,
+type Ticket = typeof tickets.$inferSelect;
+
+/** 这张单正在走的发布；没有就说没有 */
+async function goingFlow(tx: Tx, t: Ticket) {
+  const flow = await latestFlow(tx, t.id);
+  if (flow?.status !== 'running') throw new ApiFailure(409, 'delivery.not_running');
+  return { flow, plan: flow.plan as Plan };
+}
+const commentOf = (said?: string) => maskSecrets(said?.trim() ?? '').text;
+const neededComment = (said?: string) => {
+  const comment = commentOf(said);
+  if (!comment) throw new ApiFailure(400, 'review.comment_required');
+  return comment;
+};
+
+/** The MR waiting for this person's review; `head`: the one they saw — a newer push means looking again (06 §6.3). */
+async function mergeWaiting(tx: Tx, userId: string, t: Ticket, head?: string) {
+  const { flow, plan } = await goingFlow(tx, t);
+  const gate = await waitingNode(tx, flow.id, (k) => deliveryStepKey(k).endsWith('_mr_review'));
+  if (!gate) throw new ApiFailure(409, 'merge.not_waiting');
+  const c = cfgOf(plan.nodes.find((n) => n.key === gate.nodeKey));
+  const [mr] = await tx
+    .select()
+    .from(mergeRequests)
+    .where(
+      and(
+        eq(mergeRequests.flowInstanceId, flow.id),
+        eq(mergeRequests.repoId, c.repo_id),
+        eq(mergeRequests.direction, c.direction!),
+        eq(mergeRequests.state, 'open'),
+      ),
+    );
+  if (!mr) throw new ApiFailure(409, 'merge.not_waiting');
+  // each repo's MR is reviewed by its own reviewers, in a bundle too
+  const policy = mrReviewers(await targetOf(tx, t.projectId, c.repo_id), c.direction);
+  if (!(await allowed(tx, userId, policy, t, 'core:tickets:review')))
+    throw new ApiFailure(403, 'merge.not_reviewer');
+  if (head !== undefined && mr.headSha !== head) throw new ApiFailure(409, 'merge.head_changed');
+  return { flow, gate, mr };
+}
+
+export async function mergeApprovable(tx: Tx, userId: string, t: Ticket, head?: string) {
+  const now = await mergeWaiting(tx, userId, t, head);
+  const [repo] = await tx.select().from(repos).where(eq(repos.id, now.mr.repoId));
+  // merging uses the reviewer's own code-source account (06 §6.1, Plane B)
+  await needAccount(tx, userId, [repo?.connectorId ?? null]);
+  return { ...now, repo: repo?.path ?? '' };
+}
+
+export async function approveMergeIn(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
-  ticketId: string,
-  req: MergeReviewRequest,
+  t: Ticket,
+  a: { head?: string; comment?: string },
 ) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const t = await lockedTicket(tx, ticketId);
-    const flow = await latestFlow(tx, t.id);
-    if (flow?.status !== 'running') throw new ApiFailure(409, 'delivery.not_running');
-    const gate = await waitingNode(tx, flow.id, (k) => deliveryStepKey(k).endsWith('_mr_review'));
-    if (!gate) throw new ApiFailure(409, 'merge.not_waiting');
-    const node = (flow.plan as Plan).nodes.find((n) => n.key === gate.nodeKey)!;
-    const c = cfgOf(node);
-    const [mr] = await tx
-      .select()
-      .from(mergeRequests)
-      .where(
-        and(
-          eq(mergeRequests.flowInstanceId, flow.id),
-          eq(mergeRequests.repoId, c.repo_id),
-          eq(mergeRequests.direction, c.direction!),
-          eq(mergeRequests.state, 'open'),
-        ),
-      );
-    if (!mr) throw new ApiFailure(409, 'merge.not_waiting');
-    // each repo's MR is reviewed by its own reviewers, in a bundle too
-    const policy = mrReviewers(await targetOf(tx, t.projectId, c.repo_id), c.direction);
-    if (!(await allowed(tx, userId, policy, t, 'core:tickets:review')))
-      throw new ApiFailure(403, 'merge.not_reviewer');
-    // the head the reviewer saw; a newer push means looking again (06 §6.3)
-    if (mr.headSha !== req.expected_head_sha) throw new ApiFailure(409, 'merge.head_changed');
-    const comment = maskSecrets(req.comment?.trim() ?? '').text;
-    if (req.decision === 'approve') {
-      const [repo] = await tx.select().from(repos).where(eq(repos.id, mr.repoId));
-      // merging uses the reviewer's own code-source account (06 §6.1, Plane B)
-      await needAccount(tx, userId, [repo?.connectorId ?? null]);
-      await updateRow(tx, ctx, mergeRequests, mr.id, {
-        reviewerId: userId,
-        mergedBy: userId,
-        comment: comment || null,
-      } as never);
-      // the notice is about the step that opened this MR: a bundle's other MRs still wait
-      await settleTicketNotices(tx, ctx, t.id, {
-        events: ['merge_review'],
-        about: mr.nodeRunId ?? undefined,
-      });
-      await pgOrchestrator.signal(tx, ctx, flow.id, {
-        type: 'node_finished',
-        nodeRunId: gate.id,
-        outcome: 'done',
-      });
-      await touchTicket(tx, ctx, t);
-      return { ok: true };
-    }
-    if (!comment) throw new ApiFailure(400, 'review.comment_required');
-    const restartFrom = pickRestart(await choicesOf(tx, flow, 'merge_review'), req.restart_from);
-    await updateRow(tx, ctx, mergeRequests, mr.id, {
-      reviewerId: userId,
-      state: 'rejected',
-      comment,
-    } as never);
-    await sendBack(tx, ctx, t, flow, 'mr_rejected', comment, restartFrom);
-    return { ok: true };
+  const { flow, gate, mr } = await mergeApprovable(tx, userId, t, a.head);
+  await updateRow(tx, ctx, mergeRequests, mr.id, {
+    reviewerId: userId,
+    mergedBy: userId,
+    comment: commentOf(a.comment) || null,
+  } as never);
+  // the notice is about the step that opened this MR: a bundle's other MRs still wait
+  await settleTicketNotices(tx, ctx, t.id, {
+    events: ['merge_review'],
+    about: mr.nodeRunId ?? undefined,
   });
+  await stepDone(tx, ctx, t, flow.id, gate.id);
+}
+
+interface SentBack {
+  comment?: string;
+  restart_from?: string;
+}
+export async function mergeRejectable(
+  tx: Tx,
+  userId: string,
+  t: Ticket,
+  a: (SentBack & { head?: string }) | null,
+) {
+  const now = await mergeWaiting(tx, userId, t, a?.head);
+  if (!a) return { ...now, comment: '', restartFrom: null };
+  const comment = neededComment(a.comment);
+  const restartFrom = pickRestart(await choicesOf(tx, now.flow, 'merge_review'), a.restart_from);
+  return { ...now, comment, restartFrom };
+}
+
+export async function rejectMergeIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  t: Ticket,
+  a: SentBack & { head?: string },
+) {
+  const { flow, mr, comment, restartFrom } = await mergeRejectable(tx, userId, t, a);
+  await updateRow(tx, ctx, mergeRequests, mr.id, {
+    reviewerId: userId,
+    state: 'rejected',
+    comment,
+  } as never);
+  await sendBack(tx, ctx, t, flow, 'mr_rejected', comment, restartFrom);
+}
+
+/** 等人的这一步办完了，发布接着往下走 */
+async function stepDone(tx: Tx, ctx: ActorCtx, t: Ticket, flowId: string, nodeRunId: string) {
+  await pgOrchestrator.signal(tx, ctx, flowId, {
+    type: 'node_finished',
+    nodeRunId,
+    outcome: 'done',
+  });
+  await touchTicket(tx, ctx, t);
 }
 
 /**
@@ -1864,174 +1905,204 @@ export async function reworkInDelivery(
 
 // ---------- 9 复测 ----------
 
-export function retest(db: Db, userId: string, ws: string, ticketId: string, req: RetestRequest) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const t = await lockedTicket(tx, ticketId);
-    const flow = await latestFlow(tx, t.id);
-    if (flow?.status !== 'running') throw new ApiFailure(409, 'delivery.not_running');
-    const gate = await waitingNode(tx, flow.id, (k) => k === 'retest');
-    if (!gate) throw new ApiFailure(409, 'retest.not_waiting');
-    // the records waiting on this retest: one per released repo, decided together — a bundle is
-    // tested as the combination of its versions (00 §5.2)
-    const pending = await tx
-      .select({ rec: testRecords, rt: releaseTasks })
-      .from(testRecords)
-      .innerJoin(releaseTasks, eq(releaseTasks.id, testRecords.releaseTaskId))
-      .where(
-        and(
-          eq(releaseTasks.flowInstanceId, flow.id),
-          eq(testRecords.result, 'pending'),
-          isNull(testRecords.deletedAt),
-        ),
-      );
-    const asked = pending.find((x) => x.rt.id === req.release_task_id);
-    if (!asked) throw new ApiFailure(409, 'retest.not_waiting');
-    // only this version's tester (05 step 9)
-    if (asked.rec.testerId !== userId) throw new ApiFailure(403, 'retest.not_tester');
-    // a version that was overwritten by another release cannot be passed (06 §3.3)
-    if (pending.some((x) => x.rt.status === 'superseded'))
-      throw new ApiFailure(409, 'retest.superseded');
-    // built against an upstream released again since: it is upgraded and released again first
-    if (pending.some((x) => x.rt.status === 'stale_needs_upgrade'))
-      throw new ApiFailure(409, 'retest.stale');
-    const rt = { ...asked.rt, version: pending.map((x) => x.rt.version ?? '').join(' · ') };
-    const rec = asked.rec;
-    const comment = maskSecrets(req.comment?.trim() ?? '').text;
-    if (req.decision === 'pass') {
-      // who was put on the ticket since does not pass their own work
-      const own = cfgOf((flow.plan as Plan).nodes.find((n) => n.key === 'retest')).other_tester;
-      if (own && (await ownPeople(tx, t)).includes(userId))
-        throw new ApiFailure(403, 'retest.other_tester');
-      for (const x of pending) {
-        await updateRow(tx, ctx, testRecords, x.rec.id, {
-          result: 'passed',
-          comment: comment || null,
-          decidedAt: sql`now()`,
-        } as never);
-        await updateRow(tx, ctx, releaseTasks, x.rt.id, { status: 'effective' } as never);
-      }
-      await settleTicketNotices(tx, ctx, t.id, { events: ['retest_ready'] });
-      await pgOrchestrator.signal(tx, ctx, flow.id, {
-        type: 'node_finished',
-        nodeRunId: gate.id,
-        outcome: 'done',
-      });
-      // what it waits on now: an approval, the one click to production, or the merge back
-      const next = afterNode(flow.plan as Plan, 'retest');
-      const prod = next?.key === 'prod_request';
-      const releasers = prod
-        ? deployers(await targetOf(tx, t.projectId, cfgOf(next).repo_id), 'production')
-        : null;
-      const who = [
-        ...(await assigneesOf(tx, t.id)),
-        ...(releasers?.type === 'users'
-          ? await notDenied(tx, releasers.users ?? [], 'core:releases:run', t.projectId)
-          : []),
-      ];
-      await notifyAll(tx, ctx, who, {
-        event: 'retest_passed',
-        key: `retest_passed:${rec.id}`,
-        ticket: t,
-        title: tr(
-          isApprovalKey(next?.key ?? '')
-            ? 'notify.retest_passed.title_approval'
-            : prod
-              ? 'notify.retest_passed.title_prod'
-              : 'notify.retest_passed.title',
-          {
-            no: ticketNo(t.seqNo),
-            version: rt.version ?? '',
-          },
-        ),
-      });
-      const tested = await tx
-        .select({ repoId: releaseTasks.repoId, head: releaseTasks.testedFixHeadSha })
-        .from(releaseTasks)
-        .where(
-          inArray(
-            releaseTasks.id,
-            pending.map((x) => x.rt.id),
-          ),
-        );
-      const planned = (flow.plan as Plan).repos ?? [];
-      const headOf = (name: string) =>
-        tested.find((x) => x.repoId === planned.find((r) => r.name === name)?.id)?.head;
-      const [round] = await tx.select().from(rounds).where(eq(rounds.id, flow.roundId!));
-      await emitEvent(tx, ctx, 'test.passed', {
-        ...eventSubject(t),
-        round_no: round?.roundNo ?? t.currentRound,
-        // the fix branches, at the commit that was tested
-        repos: reposOf(round?.deliveryPayload as DeliveryCard | null).map((r) => ({
-          ...r,
-          commit_sha: headOf(r.repo) ?? r.commit_sha,
-        })),
-      });
-      await touchTicket(tx, ctx, t);
-      return { ok: true };
-    }
-    if (!comment) throw new ApiFailure(400, 'review.comment_required');
-    const restartFrom = pickRestart(await choicesOf(tx, flow, 'retest'), req.restart_from);
+interface RetestAnswer extends SentBack {
+  decision: 'pass' | 'reject';
+  /** the version the tester saw */
+  release_task_id?: string;
+}
+
+/** 这个人现在能不能填复测结果；`a` 为空是按钮在问 */
+export async function retestable(tx: Tx, userId: string, t: Ticket, a: RetestAnswer | null) {
+  const { flow, plan } = await goingFlow(tx, t);
+  const gate = await waitingNode(tx, flow.id, (k) => k === 'retest');
+  if (!gate) throw new ApiFailure(409, 'retest.not_waiting');
+  // the records waiting on this retest: one per released repo, decided together — a bundle is
+  // tested as the combination of its versions (00 §5.2)
+  const pending = await tx
+    .select({ rec: testRecords, rt: releaseTasks, env: environments.name })
+    .from(testRecords)
+    .innerJoin(releaseTasks, eq(releaseTasks.id, testRecords.releaseTaskId))
+    .innerJoin(environments, eq(environments.id, releaseTasks.environmentId))
+    .where(
+      and(
+        eq(releaseTasks.flowInstanceId, flow.id),
+        eq(testRecords.result, 'pending'),
+        isNull(testRecords.deletedAt),
+      ),
+    );
+  const asked = a?.release_task_id
+    ? pending.find((x) => x.rt.id === a.release_task_id)
+    : (pending.find((x) => x.rec.testerId === userId) ?? pending[0]);
+  if (!asked) throw new ApiFailure(409, 'retest.not_waiting');
+  // only this version's tester (05 step 9)
+  if (asked.rec.testerId !== userId) throw new ApiFailure(403, 'retest.not_tester');
+  // a version that was overwritten by another release cannot be passed (06 §3.3)
+  if (pending.some((x) => x.rt.status === 'superseded'))
+    throw new ApiFailure(409, 'retest.superseded');
+  // built against an upstream released again since: it is upgraded and released again first
+  if (pending.some((x) => x.rt.status === 'stale_needs_upgrade'))
+    throw new ApiFailure(409, 'retest.stale');
+  // who was put on the ticket since does not pass their own work
+  const own = cfgOf(plan.nodes.find((n) => n.key === 'retest')).other_tester;
+  if (a?.decision === 'pass' && own && (await ownPeople(tx, t)).includes(userId))
+    throw new ApiFailure(403, 'retest.other_tester');
+  const back =
+    a?.decision === 'reject'
+      ? {
+          comment: neededComment(a.comment),
+          restartFrom: pickRestart(await choicesOf(tx, flow, 'retest'), a.restart_from),
+        }
+      : null;
+  const version = pending.map((x) => x.rt.version ?? '').join(' · ');
+  return { flow, plan, gate, pending, version, rec: asked.rec, env: asked.env, back };
+}
+
+export async function retestIn(tx: Tx, ctx: ActorCtx, userId: string, t: Ticket, a: RetestAnswer) {
+  const { flow, plan, gate, pending, version, rec, back } = await retestable(tx, userId, t, a);
+  if (back) {
     for (const x of pending) {
       await updateRow(tx, ctx, testRecords, x.rec.id, {
         result: 'rejected',
-        comment,
+        comment: back.comment,
         decidedAt: sql`now()`,
       } as never);
       await updateRow(tx, ctx, releaseTasks, x.rt.id, { status: 'retest_rejected' } as never);
     }
-    await sendBack(tx, ctx, t, flow, 'test_rejected', comment, restartFrom);
-    await noteCorrection(tx, ctx, 'retest', t.projectId, null);
-    return { ok: true };
+    await sendBack(tx, ctx, t, flow, 'test_rejected', back.comment, back.restartFrom);
+    return noteCorrection(tx, ctx, 'retest', t.projectId, null);
+  }
+  for (const x of pending) {
+    await updateRow(tx, ctx, testRecords, x.rec.id, {
+      result: 'passed',
+      comment: commentOf(a.comment) || null,
+      decidedAt: sql`now()`,
+    } as never);
+    await updateRow(tx, ctx, releaseTasks, x.rt.id, { status: 'effective' } as never);
+  }
+  await settleTicketNotices(tx, ctx, t.id, { events: ['retest_ready'] });
+  await pgOrchestrator.signal(tx, ctx, flow.id, {
+    type: 'node_finished',
+    nodeRunId: gate.id,
+    outcome: 'done',
   });
+  // what it waits on now: an approval, the one click to production, or the merge back
+  const next = afterNode(plan, 'retest');
+  const prod = next?.key === 'prod_request';
+  const releasers = prod
+    ? deployers(await targetOf(tx, t.projectId, cfgOf(next).repo_id), 'production')
+    : null;
+  const who = [
+    ...(await assigneesOf(tx, t.id)),
+    ...(releasers?.type === 'users'
+      ? await notDenied(tx, releasers.users ?? [], 'core:releases:run', t.projectId)
+      : []),
+  ];
+  await notifyAll(tx, ctx, who, {
+    event: 'retest_passed',
+    key: `retest_passed:${rec.id}`,
+    ticket: t,
+    title: tr(
+      isApprovalKey(next?.key ?? '')
+        ? 'notify.retest_passed.title_approval'
+        : prod
+          ? 'notify.retest_passed.title_prod'
+          : 'notify.retest_passed.title',
+      {
+        no: ticketNo(t.seqNo),
+        version: version,
+      },
+    ),
+  });
+  const tested = await tx
+    .select({ repoId: releaseTasks.repoId, head: releaseTasks.testedFixHeadSha })
+    .from(releaseTasks)
+    .where(
+      inArray(
+        releaseTasks.id,
+        pending.map((x) => x.rt.id),
+      ),
+    );
+  const planned = plan.repos ?? [];
+  const headOf = (name: string) =>
+    tested.find((x) => x.repoId === planned.find((r) => r.name === name)?.id)?.head;
+  const [round] = await tx.select().from(rounds).where(eq(rounds.id, flow.roundId!));
+  await emitEvent(tx, ctx, 'test.passed', {
+    ...eventSubject(t),
+    round_no: round?.roundNo ?? t.currentRound,
+    // the fix branches, at the commit that was tested
+    repos: reposOf(round?.deliveryPayload as DeliveryCard | null).map((r) => ({
+      ...r,
+      commit_sha: headOf(r.repo) ?? r.commit_sha,
+    })),
+  });
+  await touchTicket(tx, ctx, t);
 }
 
 // ---------- 人工确认（高合规） ----------
+
+interface ApprovalAnswer extends SentBack {
+  decision: 'approve' | 'reject';
+}
 
 /**
  * A person in charge lets the delivery go on, or sends it back with a comment (06 §5.1a, preset
  * high_compliance). Sending back works as a failed retest does.
  */
-export function approveDelivery(
-  db: Db,
+export async function approvalOpen(tx: Tx, userId: string, t: Ticket, a: ApprovalAnswer | null) {
+  const { flow, plan } = await goingFlow(tx, t);
+  const gate = await waitingNode(tx, flow.id, isApprovalKey);
+  if (!gate) throw new ApiFailure(409, 'approval.not_waiting');
+  const node = plan.nodes.find((n) => n.key === gate.nodeKey);
+  const c = cfgOf(node);
+  // a Bot's dependency upgrade sent to code review is looked at by code reviewers (04 §5 rule 3)
+  const permission = c.step === 'upgrade_review' ? 'core:tickets:review' : 'core:releases:run';
+  if (!(await allowed(tx, userId, c.approvers ?? { type: 'anyone' }, t, permission)))
+    throw new ApiFailure(403, 'approval.not_allowed');
+  const back =
+    a?.decision === 'reject'
+      ? {
+          comment: neededComment(a.comment),
+          restartFrom: pickRestart(await choicesOf(tx, flow, 'approval'), a.restart_from),
+        }
+      : null;
+  return {
+    flow,
+    gate,
+    step: approvalName(node),
+    description: c.description ?? null,
+    version: await testedVersion(tx, flow.id),
+    back,
+  };
+}
+
+/** 这一步叫什么 */
+const approvalName = (n: PlanNode | undefined) =>
+  cfgOf(n).step === 'upgrade_review'
+    ? tr('rel.approval.upgrade')
+    : (n?.title ?? tr('rel.approval.step'));
+
+export async function approvalIn(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
-  ticketId: string,
-  req: ApprovalRequest,
+  t: Ticket,
+  a: ApprovalAnswer,
 ) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const t = await lockedTicket(tx, ticketId);
-    const flow = await latestFlow(tx, t.id);
-    if (flow?.status !== 'running') throw new ApiFailure(409, 'delivery.not_running');
-    const gate = await waitingNode(tx, flow.id, isApprovalKey);
-    if (!gate) throw new ApiFailure(409, 'approval.not_waiting');
-    const c = cfgOf((flow.plan as Plan).nodes.find((n) => n.key === gate.nodeKey));
-    // a Bot's dependency upgrade sent to code review is looked at by code reviewers (04 §5 rule 3)
-    const permission = c.step === 'upgrade_review' ? 'core:tickets:review' : 'core:releases:run';
-    if (!(await allowed(tx, userId, c.approvers ?? { type: 'anyone' }, t, permission)))
-      throw new ApiFailure(403, 'approval.not_allowed');
-    const comment = maskSecrets(req.comment?.trim() ?? '').text;
-    // who let it go on or sent it back stays with the step (DeliveryView.approval_records)
-    const record = (result: ApprovalRecordView['result']) =>
-      updateRow(tx, ctx, nodeRuns, gate.id, {
-        structuredOutput: { approval: { result, user_id: userId, comment: comment || null } },
-      });
-    if (req.decision === 'approve') {
-      await record('approved');
-      await settleTicketNotices(tx, ctx, t.id, { events: ['approval_waiting'], about: gate.id });
-      await pgOrchestrator.signal(tx, ctx, flow.id, {
-        type: 'node_finished',
-        nodeRunId: gate.id,
-        outcome: 'done',
-      });
-      await touchTicket(tx, ctx, t);
-      return { ok: true };
-    }
-    if (!comment) throw new ApiFailure(400, 'review.comment_required');
-    const restartFrom = pickRestart(await choicesOf(tx, flow, 'approval'), req.restart_from);
+  const { flow, gate, back } = await approvalOpen(tx, userId, t, a);
+  // who let it go on or sent it back stays with the step (DeliveryView.approval_records)
+  const record = (result: ApprovalRecordView['result']) =>
+    updateRow(tx, ctx, nodeRuns, gate.id, {
+      structuredOutput: {
+        approval: { result, user_id: userId, comment: commentOf(a.comment) || null },
+      },
+    });
+  if (back) {
     await record('rejected');
-    await sendBack(tx, ctx, t, flow, 'test_rejected', comment, restartFrom);
-    return { ok: true };
-  });
+    return sendBack(tx, ctx, t, flow, 'test_rejected', back.comment, back.restartFrom);
+  }
+  await record('approved');
+  await settleTicketNotices(tx, ctx, t.id, { events: ['approval_waiting'], about: gate.id });
+  await stepDone(tx, ctx, t, flow.id, gate.id);
 }
 
 const isApprovalKey = (k: string) => k.startsWith('gate_');
@@ -2068,34 +2139,53 @@ export async function approvalOpened(
     ticket: t,
     title: tr('notify.approval_waiting.title', {
       no: ticketNo(t.seqNo),
-      step: upgrade ? tr('rel.approval.upgrade') : (node.title ?? tr('rel.approval.step')),
+      step: approvalName(node),
     }),
   });
 }
 
 // ---------- 10 合回主分支（修复人点） ----------
 
-export function requestMainMerge(db: Db, userId: string, ws: string, ticketId: string) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const t = await lockedTicket(tx, ticketId);
-    const flow = await latestFlow(tx, t.id);
-    if (flow?.status !== 'running') throw new ApiFailure(409, 'delivery.not_running');
-    const gate = await waitingNode(tx, flow.id, (k) => k === 'main_request');
-    if (!gate) throw new ApiFailure(409, 'delivery.main_not_ready');
-    // the assignee asks for it, never automatic (05 step 10)
-    if (!(await allowed(tx, userId, { type: 'assignee' }, t, 'core:tickets:review')))
-      throw new ApiFailure(403, 'delivery.not_allowed');
-    // 正式发布任务从这一步开始 (05 step 10), when the template releases to production at all
-    if (inPlan(flow.plan as Plan, 'prod_build'))
-      await openStageTasks(tx, ctx, t, flow, userId, 'production');
-    await pgOrchestrator.signal(tx, ctx, flow.id, {
-      type: 'node_finished',
-      nodeRunId: gate.id,
-      outcome: 'done',
-    });
-    await touchTicket(tx, ctx, t);
-    return { ok: true };
-  });
+export async function mainMergeReady(tx: Tx, userId: string, t: Ticket) {
+  const { flow, plan } = await goingFlow(tx, t);
+  const gate = await waitingNode(tx, flow.id, (k) => k === 'main_request');
+  if (!gate) throw new ApiFailure(409, 'delivery.main_not_ready');
+  // the assignee asks for it, never automatic (05 step 10)
+  if (!(await allowed(tx, userId, { type: 'assignee' }, t, 'core:tickets:review')))
+    throw new ApiFailure(403, 'delivery.not_allowed');
+  return { flow, plan, gate, version: await testedVersion(tx, flow.id) };
+}
+
+export async function mergeMainIn(tx: Tx, ctx: ActorCtx, userId: string, t: Ticket) {
+  const { flow, plan, gate } = await mainMergeReady(tx, userId, t);
+  // 正式发布任务从这一步开始 (05 step 10), when the template releases to production at all
+  if (inPlan(plan, 'prod_build')) await openStageTasks(tx, ctx, t, flow, userId, 'production');
+  await stepDone(tx, ctx, t, flow.id, gate.id);
+}
+
+/** 这次发布里复测通过的版本；没有复测的流程是空的 */
+async function testedVersion(tx: Tx, flowId: string) {
+  const passed = await tx
+    .select({ version: releaseTasks.version })
+    .from(testRecords)
+    .innerJoin(releaseTasks, eq(releaseTasks.id, testRecords.releaseTaskId))
+    .where(and(eq(releaseTasks.flowInstanceId, flowId), eq(testRecords.result, 'passed')))
+    .orderBy(asc(releaseTasks.createdAt));
+  return passed.flatMap((x) => x.version ?? []).join(' · ');
+}
+
+/** 要合回主分支、要发出去的仓库 */
+export async function reposIn(tx: Tx, plan: Plan, step: 'main_mr_merge' | 'prod_build') {
+  const ids = plan.nodes
+    .filter((n) => deliveryStepKey(n.key) === step && !n.skip)
+    .map((n) => cfgOf(n).repo_id);
+  return ids.length
+    ? tx
+        .select({ path: repos.path, branch: repos.defaultBranch })
+        .from(repos)
+        .where(inArray(repos.id, ids))
+        .orderBy(asc(repos.path))
+    : [];
 }
 
 // ---------- 11 发布到正式环境 ----------
@@ -2140,120 +2230,168 @@ async function prodGates(tx: Tx, flow: typeof flowInstances.$inferSelect) {
 const mayRelease = (plan: Plan, g: Awaited<ReturnType<typeof prodGates>>) =>
   g.code_review && g.retest && (g.main_merged || mergesToo(plan));
 
-export function releaseProd(db: Db, userId: string, ws: string, ticketId: string) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const t = await lockedTicket(tx, ticketId);
-    const flow = await latestFlow(tx, t.id);
-    if (flow?.status !== 'running') throw new ApiFailure(409, 'delivery.not_running');
-    const gates = await prodGates(tx, flow);
-    if (!mayRelease(flow.plan as Plan, gates))
-      throw new ApiFailure(409, 'delivery.prod_gates_open', gates);
-    const gate = await waitingNode(tx, flow.id, (k) => k === 'prod_request');
-    if (!gate) throw new ApiFailure(409, 'delivery.prod_not_ready');
-    assertNotRecalled(t);
-    const c = cfgOf((flow.plan as Plan).nodes.find((n) => n.key === 'prod_request'));
-    if (isBundle(flow.plan as Plan)) {
-      // the units the clicker may not release wait for someone who may (04 §5 rule 4)
-      const mine = await releasableUnits(tx, userId, t, flow.plan as Plan, 'production');
-      if (!mine.length) throw new ApiFailure(403, 'delivery.not_allowed');
-      await needAccount(tx, userId, mine);
-    } else {
-      const target = await targetOf(tx, t.projectId, c.repo_id);
-      if (!(await allowed(tx, userId, deployers(target, 'production'), t, 'core:releases:run')))
-        throw new ApiFailure(403, 'delivery.not_allowed');
-      await needAccount(tx, userId, await providersOf(tx, flow.plan as Plan));
-    }
-    const tasks = await stageTasks(tx, flow.id, c.env_id);
-    // this click asks for the merge back too: the production release starts to exist here
-    if (!tasks.length) await openStageTasks(tx, ctx, t, flow, userId, 'production');
-    for (const task of tasks)
-      await updateRow(tx, ctx, releaseTasks, task.id, { triggeredBy: userId } as never);
-    await pgOrchestrator.signal(tx, ctx, flow.id, {
-      type: 'node_finished',
-      nodeRunId: gate.id,
-      outcome: 'done',
+/** 现在能不能发正式：发起前和点了确认以后都查这一处 */
+export async function prodReady(tx: Tx, userId: string, t: Ticket) {
+  const { flow, plan } = await goingFlow(tx, t);
+  const gates = await prodGates(tx, flow);
+  if (!mayRelease(plan, gates)) {
+    const missing = PROD_GATES.filter(
+      (k) => !gates[k] && !(k === 'main_merged' && mergesToo(plan)),
+    );
+    throw new ApiFailure(409, 'delivery.prod_gates_open', {
+      ...gates,
+      missing: missing.map((k) => tr(`delivery.gate.${k}`)).join(tr('ob.list_sep')),
     });
-    await touchTicket(tx, ctx, t);
-    return { ok: true };
-  });
+  }
+  const gate = await waitingNode(tx, flow.id, (k) => k === 'prod_request');
+  if (!gate) throw new ApiFailure(409, 'delivery.prod_not_ready');
+  assertNotRecalled(t);
+  const c = cfgOf(plan.nodes.find((n) => n.key === 'prod_request'));
+  if (isBundle(plan)) {
+    // the units the clicker may not release wait for someone who may (04 §5 rule 4)
+    const mine = await releasableUnits(tx, userId, t, plan, 'production');
+    if (!mine.length) throw new ApiFailure(403, 'delivery.not_allowed');
+    await needAccount(tx, userId, mine);
+  } else {
+    const target = await targetOf(tx, t.projectId, c.repo_id);
+    if (!(await allowed(tx, userId, deployers(target, 'production'), t, 'core:releases:run')))
+      throw new ApiFailure(403, 'delivery.not_allowed');
+    await needAccount(tx, userId, await providersOf(tx, plan));
+  }
+  const [env] = c.env_id
+    ? await tx.select().from(environments).where(eq(environments.id, c.env_id))
+    : [];
+  return {
+    flow,
+    plan,
+    gate,
+    envId: c.env_id,
+    env: env?.name ?? '',
+    version: await testedVersion(tx, flow.id),
+    merges: mergesToo(plan),
+  };
+}
+const PROD_GATES = ['code_review', 'retest', 'main_merged'] as const;
+
+export async function releaseProdIn(tx: Tx, ctx: ActorCtx, userId: string, t: Ticket) {
+  const { flow, gate, envId } = await prodReady(tx, userId, t);
+  const tasks = await stageTasks(tx, flow.id, envId);
+  // this click asks for the merge back too: the production release starts to exist here
+  if (!tasks.length) await openStageTasks(tx, ctx, t, flow, userId, 'production');
+  for (const task of tasks)
+    await updateRow(tx, ctx, releaseTasks, task.id, { triggeredBy: userId } as never);
+  await stepDone(tx, ctx, t, flow.id, gate.id);
 }
 
 // ---------- 从这一步重试 ----------
 
-export function retryDelivery(
-  db: Db,
-  userId: string,
-  ws: string,
-  ticketId: string,
-  req: RetryDeliveryRequest,
-) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const t = await lockedTicket(tx, ticketId);
-    const flow = await latestFlow(tx, t.id);
-    if (flow?.status !== 'running') throw new ApiFailure(409, 'delivery.not_running');
-    const plan = flow.plan as Plan;
-    const node = plan.nodes.find((n) => n.key === req.node_key);
-    const runs = await tx
-      .select()
-      .from(nodeRuns)
-      .where(and(eq(nodeRuns.flowInstanceId, flow.id), eq(nodeRuns.nodeKey, req.node_key)))
-      .orderBy(desc(nodeRuns.attemptNo));
-    if (!node || runs[0]?.status !== 'failed')
-      throw new ApiFailure(409, 'delivery.nothing_to_retry');
-    const c = cfgOf(node);
-    // the retry runs with the retrier's own account (06 §7.4 item 1)
-    if (node.node_kind === 'plugin_step') {
-      // what the plugin's tool itself needs is decided when it runs, for the person retrying
-      if (!(await allowed(tx, userId, { type: 'anyone' }, t, 'core:releases:run')))
-        throw new ApiFailure(403, 'delivery.not_allowed');
-    } else if (node.node_kind === 'cr_merge') {
-      const policy = mrReviewers(await targetOf(tx, t.projectId, c.repo_id), c.direction);
-      if (!(await allowed(tx, userId, policy, t, 'core:tickets:review')))
-        throw new ApiFailure(403, 'merge.not_reviewer');
-      const [mr] = await tx
-        .select()
-        .from(mergeRequests)
-        .where(
-          and(
-            eq(mergeRequests.flowInstanceId, flow.id),
-            eq(mergeRequests.repoId, c.repo_id),
-            eq(mergeRequests.direction, c.direction!),
-            eq(mergeRequests.state, 'open'),
-          ),
-        );
-      if (c.step === 'merge') {
-        const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
-        await needAccount(tx, userId, [repo?.connectorId ?? null]);
-        if (mr) await updateRow(tx, ctx, mergeRequests, mr.id, { mergedBy: userId } as never);
-      }
-    } else {
-      const policy = deployers(
-        await targetOf(tx, t.projectId, c.repo_id),
-        c.stage === 'production' ? 'production' : 'test',
-      );
-      if (!(await allowed(tx, userId, policy, t, 'core:releases:run')))
-        throw new ApiFailure(403, 'delivery.not_allowed');
-      // publishing a package and upgrading to it are the Bot's own, with no release connector
-      if (node.node_kind === 'release_deploy' && c.slot !== 'build' && c.slot !== 'notify')
-        await needAccount(tx, userId, [(await releaseConfig(tx, c)).providerConnectorId]);
-      // the unit retried (a bundle's units before it stay as they are, those after it have not run)
-      const tasks =
-        c.slot === 'notify'
-          ? await stageTasks(tx, flow.id, c.env_id)
-          : [await stageTask(tx, flow.id, c.env_id, c.repo_id)].filter((x) => !!x);
-      for (const task of tasks)
-        await updateRow(tx, ctx, releaseTasks, task.id, {
-          triggeredBy: userId,
-          // the step takes the serial lock again when it runs (06 §7.3)
-          status: 'waiting_lock',
-          pausedReason: null,
-        } as never);
+/** 停下来的那一步，这个人能不能让它再来一次；没说哪一步就是最近停下的那一步 */
+export async function retryable(tx: Tx, userId: string, t: Ticket, nodeKey?: string) {
+  const { flow, plan } = await goingFlow(tx, t);
+  const all = await tx
+    .select()
+    .from(nodeRuns)
+    .where(eq(nodeRuns.flowInstanceId, flow.id))
+    .orderBy(desc(nodeRuns.attemptNo));
+  const last = plan.nodes.flatMap((n) => all.find((r) => r.nodeKey === n.key) ?? []);
+  const run = last.findLast((r) => r.status === 'failed' && (!nodeKey || r.nodeKey === nodeKey));
+  const node = plan.nodes.find((n) => n.key === run?.nodeKey);
+  if (!node || !run) throw new ApiFailure(409, 'delivery.nothing_to_retry');
+  const c = cfgOf(node);
+  // the retry runs with the retrier's own account (06 §7.4 item 1)
+  if (node.node_kind === 'plugin_step') {
+    // what the plugin's tool itself needs is decided when it runs, for the person retrying
+    if (!(await allowed(tx, userId, { type: 'anyone' }, t, 'core:releases:run')))
+      throw new ApiFailure(403, 'delivery.not_allowed');
+  } else if (node.node_kind === 'cr_merge') {
+    const policy = mrReviewers(await targetOf(tx, t.projectId, c.repo_id), c.direction);
+    if (!(await allowed(tx, userId, policy, t, 'core:tickets:review')))
+      throw new ApiFailure(403, 'merge.not_reviewer');
+    if (c.step === 'merge') {
+      const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
+      await needAccount(tx, userId, [repo?.connectorId ?? null]);
     }
-    await settleTicketNotices(tx, ctx, t.id, { events: ['release_relay'], about: runs[0].id });
-    await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'rework', toNodeKey: node.key });
-    await touchTicket(tx, ctx, t);
-    return { ok: true };
+  } else {
+    const policy = deployers(
+      await targetOf(tx, t.projectId, c.repo_id),
+      c.stage === 'production' ? 'production' : 'test',
+    );
+    if (!(await allowed(tx, userId, policy, t, 'core:releases:run')))
+      throw new ApiFailure(403, 'delivery.not_allowed');
+    // publishing a package and upgrading to it are the Bot's own, with no release connector
+    if (node.node_kind === 'release_deploy' && c.slot !== 'build' && c.slot !== 'notify')
+      await needAccount(tx, userId, [(await releaseConfig(tx, c)).providerConnectorId]);
+  }
+  const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
+  const [env] = c.env_id
+    ? await tx.select().from(environments).where(eq(environments.id, c.env_id))
+    : [];
+  return {
+    flow,
+    node,
+    run,
+    step:
+      node.node_kind === 'plugin_step' ? (node.title ?? '') : tr(`bundle.step.${STEP_OF(node)}`),
+    repo: repo?.path ?? '',
+    env: env?.name ?? null,
+  };
+}
+
+export async function retryIn(tx: Tx, ctx: ActorCtx, userId: string, t: Ticket, nodeKey?: string) {
+  const { flow, node, run } = await retryable(tx, userId, t, nodeKey);
+  const c = cfgOf(node);
+  if (node.node_kind === 'cr_merge' && c.step === 'merge') {
+    const [mr] = await tx
+      .select()
+      .from(mergeRequests)
+      .where(
+        and(
+          eq(mergeRequests.flowInstanceId, flow.id),
+          eq(mergeRequests.repoId, c.repo_id),
+          eq(mergeRequests.direction, c.direction!),
+          eq(mergeRequests.state, 'open'),
+        ),
+      );
+    if (mr) await updateRow(tx, ctx, mergeRequests, mr.id, { mergedBy: userId } as never);
+  } else if (node.node_kind !== 'plugin_step' && node.node_kind !== 'cr_merge') {
+    // the unit retried (a bundle's units before it stay as they are, those after it have not run)
+    const tasks =
+      c.slot === 'notify'
+        ? await stageTasks(tx, flow.id, c.env_id)
+        : [await stageTask(tx, flow.id, c.env_id, c.repo_id)].filter((x) => !!x);
+    for (const task of tasks)
+      await updateRow(tx, ctx, releaseTasks, task.id, {
+        triggeredBy: userId,
+        // the step takes the serial lock again when it runs (06 §7.3)
+        status: 'waiting_lock',
+        pausedReason: null,
+      } as never);
+  }
+  await settleTicketNotices(tx, ctx, t.id, { events: ['release_relay'], about: run.id });
+  await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'rework', toNodeKey: node.key });
+  await touchTicket(tx, ctx, t);
+}
+
+/** 进行中的发布现在停在哪一步，给 AI 同事读；没在发布的是空的 */
+export async function releaseNow(tx: Tx, t: Ticket): Promise<string[]> {
+  const flow = await latestFlow(tx, t.id);
+  if (flow?.status !== 'running') return [];
+  const { nodes } = flow.plan as Plan;
+  const runs = await tx
+    .select()
+    .from(nodeRuns)
+    .where(eq(nodeRuns.flowInstanceId, flow.id))
+    .orderBy(desc(nodeRuns.attemptNo));
+  const version = await testedVersion(tx, flow.id);
+  const lines = nodes.flatMap((n) => {
+    const run = runs.find((r) => r.nodeKey === n.key);
+    const what = `${n.title ?? n.key} (${n.key})`;
+    if (run?.status === 'waiting_human') return [`waits for a person: ${what}`];
+    if (run?.status === 'failed')
+      return [`failed: ${what}${run.errorRaw ? `: ${run.errorRaw.slice(0, 500)}` : ''}`];
+    return run && ['pending', 'running'].includes(run.status) ? [`running: ${what}`] : [];
   });
+  return version ? [...lines, `passed the retest: ${version}`] : lines;
 }
 
 // ---------- cc-sys: opening MRs and notifying (run_node) ----------

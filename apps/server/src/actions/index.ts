@@ -11,6 +11,9 @@ import { sendBack } from './item/send-back.ts';
 import { giveBack, handIn, takeOver } from './item/takeover.ts';
 import { adopt, change, moveProject, retriage } from './item/triage.ts';
 import { undoItem } from './item/undo.ts';
+import { letGo, retest } from './release/decide.ts';
+import { approveMerge, rejectMerge } from './release/merge.ts';
+import { mergeMain, retryStep, toProduction } from './release/production.ts';
 import { toTest } from './release/to-test.ts';
 
 /** 做完能撤回的（level 为 undoable） */
@@ -49,4 +52,11 @@ export const ACTIONS = checkActions([
   recheck,
   sendToPc,
   toTest,
+  approveMerge,
+  rejectMerge,
+  retest,
+  letGo,
+  mergeMain,
+  toProduction,
+  retryStep,
 ]);

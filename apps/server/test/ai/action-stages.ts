@@ -1,19 +1,28 @@
 // 每个操作在演示空间里的两件事：单子怎么到能做这件事的那一步，页面上的按钮怎么点（docs/10 §14.2）。
 // 新登记一个操作，在这里加一行。
 import crypto from 'node:crypto';
-import type { DeliveryCard, SecondReview, TicketDetail } from '@cloudcraft/core-protocol';
+import type {
+  DeliveryCard,
+  DeliveryView,
+  SecondReview,
+  TicketDetail,
+} from '@cloudcraft/core-protocol';
 import { eq } from 'drizzle-orm';
 import type pg from 'pg';
 import { type ActorCtx, type Db, type Tx, withWorkspaceTx } from '../../src/db/client.ts';
 import {
   connectors,
   environments,
+  flowInstances,
   infoRequests,
+  mergeRequests,
+  nodeRuns,
   platformConfirms,
   projects,
   releaseTasks,
   requestFiles,
   reviews,
+  testRecords,
   ticketRequests,
   triageResults,
   verifyRuns,
@@ -21,6 +30,7 @@ import {
 import type { StoredTriageSuggestion } from '../../src/db/schema/triage.ts';
 import { insertRow } from '../../src/db/write.ts';
 import { stopIn, takeOverIn } from '../../src/service/takeover-service.ts';
+import type { Plan, PlanNode } from '../../src/orchestrator/advance.ts';
 import type { Space } from '../fixtures.ts';
 
 export type Args = Record<string, unknown>;
@@ -297,6 +307,100 @@ const FIELDS_NOW = `select jsonb_build_array(t.seq_no, t.project_id, t.kind, t.p
     (select jsonb_agg(a.user_id order by a.user_id) from ticket_assignees a
       where a.ticket_id = t.id and a.deleted_at is null)) as row
   from tickets t where t.workspace_id = $1 order by t.seq_no`;
+
+const HEAD = 'a'.repeat(40);
+/**
+ * 发布真的开始了，前面几步都做完，停在这一步：`waiting_human` 等人，`failed` 失败了等重试。`plan` 把流程改成这个操作
+ * 要的样子
+ */
+const releasing =
+  (
+    at: string,
+    o: { status?: 'waiting_human' | 'failed'; plan?: (nodes: PlanNode[]) => PlanNode[] } = {},
+  ) =>
+  async (x: Ready): Promise<void> => {
+    for (const no of x.items.keys()) await x.press('release.to_test', { item: no });
+    const { rows } = await x.su.query<{
+      id: string;
+      plan: Plan;
+      ticket_id: string;
+      round_id: string;
+    }>(
+      "select id, plan, ticket_id, round_id from flow_instances where kind = 'delivery' and ticket_id = any($1)",
+      [[...x.items.values()]],
+    );
+    await x.su.query('delete from work_items where workspace_id = $1', [x.s.workspaceId]);
+    await inSpace(x, async (tx, ctx) => {
+      for (const f of rows) {
+        const nodes = o.plan?.(f.plan.nodes) ?? f.plan.nodes;
+        await tx.delete(nodeRuns).where(eq(nodeRuns.flowInstanceId, f.id));
+        await tx
+          .update(flowInstances)
+          .set({ plan: { ...f.plan, nodes } })
+          .where(eq(flowInstances.id, f.id));
+        const upTo = nodes.findIndex((n) => n.key === at);
+        const scope = { projectId: x.s.projectId, ticketId: f.ticket_id, roundId: f.round_id };
+        for (const [i, n] of nodes.slice(0, upTo + 1).entries()) {
+          const last = i === upTo;
+          const run = await insertRow(tx, ctx, nodeRuns, {
+            projectId: x.s.projectId,
+            flowInstanceId: f.id,
+            nodeKey: n.key,
+            nodeKind: n.node_kind!,
+            status: last ? (o.status ?? 'waiting_human') : n.skip ? 'skipped' : 'done',
+            errorRaw: last && o.status === 'failed' ? '打包机磁盘满了' : null,
+          });
+          if (last && n.key.endsWith('_mr_review'))
+            await insertRow(tx, ctx, mergeRequests, {
+              ...scope,
+              repoId: x.picked.get('demo/web')!,
+              flowInstanceId: f.id,
+              nodeRunId: run.id,
+              direction: 'to_env',
+              externalIid: '7',
+              sourceBranch: 'fix/main/demo',
+              targetBranch: 'test',
+              headSha: HEAD,
+            });
+        }
+        const tests = await tx
+          .update(releaseTasks)
+          .set({ version: '1.2.0', status: 'effective_pending_retest' })
+          .where(eq(releaseTasks.flowInstanceId, f.id))
+          .returning();
+        const retest = nodes.findIndex((n) => n.key === 'retest');
+        if (upTo >= retest)
+          for (const r of tests)
+            await insertRow(tx, ctx, testRecords, {
+              projectId: x.s.projectId,
+              releaseTaskId: r.id,
+              version: r.version,
+              testerId: x.s.userId,
+              result: upTo > retest ? 'passed' : 'pending',
+            });
+      }
+    });
+  };
+/** 一步等人点的，插在复测后面 */
+const afterRetest =
+  (key: string, title: string, node_kind: string, config: object) => (nodes: PlanNode[]) => {
+    const at = nodes.findIndex((n) => n.key === 'retest') + 1;
+    return [
+      ...nodes.slice(0, at),
+      { key, kind: 'human' as const, node_kind, title, config: { ...config } },
+      ...nodes.slice(at),
+    ];
+  };
+/** 发布的按钮：和打开页面时看到的那次发布 */
+const onRelease =
+  (path: string, body?: (d: DeliveryView, args: Args) => object): Stage['press'] =>
+  async (x) => {
+    const url = `/tickets/${x.id(x.args.item)}/delivery`;
+    const d = await x.get<DeliveryView>(url);
+    return { url: `${url}/${path}`, ...(body ? { body: body(d, without(x.args)) } : {}) };
+  };
+const mergeReview = (decision: string) =>
+  onRelease('merge-review', (_d, args) => ({ decision, expected_head_sha: HEAD, ...args }));
 
 export const STAGES: Record<string, Stage> = {
   'item.send_back': {
@@ -576,6 +680,39 @@ export const STAGES: Record<string, Stage> = {
         ...(args.tester ? { tester_id: picked.get(String(args.tester)) } : {}),
       },
     })),
+  },
+  'release.approve_merge': { ready: releasing('test_mr_review'), press: mergeReview('approve') },
+  'release.reject_merge': { ready: releasing('test_mr_review'), press: mergeReview('reject') },
+  'release.retest': {
+    ready: releasing('retest'),
+    press: onRelease('retest', (d, args) => ({
+      release_task_id: d.release_tasks[0]!.id,
+      ...args,
+    })),
+  },
+  'release.approve': {
+    ready: releasing('gate_lead', {
+      plan: afterRetest('gate_lead', '负责人放行', 'human_gate', {
+        stage: 'approval',
+        step: 'approve',
+        approvers: { type: 'anyone' },
+      }),
+    }),
+    press: onRelease('approval', (_d, args) => args),
+  },
+  'release.merge_main': {
+    ready: releasing('main_request', {
+      plan: (nodes) =>
+        afterRetest('main_request', '合回主分支', 'cr_merge', { stage: 'main', step: 'request' })(
+          nodes.filter((n) => n.key !== 'main_request'),
+        ),
+    }),
+    press: onRelease('main'),
+  },
+  'release.to_production': { ready: releasing('prod_request'), press: onRelease('production') },
+  'release.retry': {
+    ready: releasing('test_build', { status: 'failed' }),
+    press: onRelease('retry', () => ({ node_key: 'test_build' })),
   },
   'item.send_to_pc': { press: onTicket(page('send-to-pc')), anyone: true },
 };

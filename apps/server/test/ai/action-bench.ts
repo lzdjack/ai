@@ -21,7 +21,6 @@ import { connect, type SayOptions, type TurnEvent } from '@cloudcraft/sdk';
 import pg from 'pg';
 import type { Action, ActionCard } from '../../src/actions/define.ts';
 import { ACTIONS } from '../../src/actions/index.ts';
-import { toTest } from '../../src/actions/release/to-test.ts';
 import { cardOf, undoAction } from '../../src/actions/run.ts';
 import type { DriveDeps } from '../../src/ai/drive.ts';
 import type { AiReviewer } from '../../src/ai/guard.ts';
@@ -345,7 +344,7 @@ export async function actionBench(o: BenchOptions = {}) {
     ];
     const picked = new Map<string, string>([['demo/web', repoId]]);
     const approved = own ? new Map([...items].filter(([no]) => stateOf(no) === 'approved')) : items;
-    if (own || settings || ready?.id === toTest.id)
+    if (own || settings || ready?.id.startsWith('release.'))
       await readyToTest(base, { repoId, targetId, items: approved, picked });
     if (stage?.ready)
       await stage.ready({
