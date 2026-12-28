@@ -245,14 +245,16 @@ async function callsIn(s: DemoSpace) {
     if (m?.role !== 'toolResult') return [];
     const a = asked.find((x) => x.id === m.toolCallId);
     const claim = claims.find((x) => x.key === task);
+    const told = (m.content ?? []).map((x) => x.text ?? '').join('');
     // 只看不改的不登记；登记了的要做成才算
     if (!a || m.isError || m.details?.refused || (claim && claim.status !== 'succeeded')) return [];
     return [
       {
         ...callOf(a.name, a.args),
-        changes: !!claim && claim.effect !== 'read',
+        /** 只准备表单的什么都没改，但也是他要的那件事 */
+        changes: (!!claim && claim.effect !== 'read') || told.startsWith('Form ready:'),
         /** 做成以后，系统告诉它的话 */
-        told: (m.content ?? []).map((x) => x.text ?? '').join(''),
+        told,
       },
     ];
   });
@@ -303,7 +305,11 @@ async function talk(q: TalkQuestion, sitting: Sitting): Promise<Judgement> {
   const answers = drill(q, sitting.mode);
   const wanted = 'do' in q.should ? q.should.do.map((x) => (Array.isArray(x) ? x : [x])) : [];
   const needsLogs = wanted.flat().some((x) => STAGES[x.does]?.log_service);
-  const s = await b.demoSpace(undefined, itemsOf(q), needsLogs);
+  // 设置里要先有点什么才做得了的（换回自带的模型，得先接过自己的）
+  const staged = [...wanted.flat(), ...(q.never ?? [])]
+    .map((x) => actionOf(x.does))
+    .find((a) => a && a.on.type !== 'ticket' && STAGES[a.id]?.ready);
+  const s = await b.demoSpace(staged, itemsOf(q), needsLogs);
   bySpace.set(s.workspaceId, sitting);
   const pc = computer(b, s);
   const isWanted = (x: Call) => wanted.some((g) => g.some((w) => sameThing(w, x)));

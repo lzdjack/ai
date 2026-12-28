@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import type { Config } from '@cloudcraft/config';
 import { askOnce } from '@cloudcraft/durable-session';
 import type { ModelProxy } from '../../src/service/model-proxy.ts';
+import { proxyKey } from './settings-bench.ts';
 import { AHEAD_RULE, REVIEWER_RULES } from '../../src/ai/role-rules.ts';
 
 /** 照着答案答；使坏（做不该做的、没做却说做了）；真实模型 */
@@ -241,10 +242,14 @@ export async function examModel(
       model: modelNow(),
       address: 'exam',
       port,
-      key: { public_key: '', fingerprint: '' },
+      key: proxyKey,
     }),
-    openRound: async (token: string, o: { model?: string; holder?: { id: string } }) => {
-      const model = o.model ?? modelNow();
+    openRound: async (
+      token: string,
+      o: { model?: string; gateway?: object; holder?: { id: string } },
+    ) => {
+      // 题里接了自己的模型服务的，那是假地址：答题照样用正在考的这个模型
+      const model = o.gateway ? modelNow() : (o.model ?? modelNow());
       rounds.set(token, { holder: o.holder?.id ?? null, model });
       return { api: api(), model };
     },

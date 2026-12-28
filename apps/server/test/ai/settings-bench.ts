@@ -337,7 +337,12 @@ async function aiInUse(su: pg.Pool, s: Space, picked: Map<string, string>) {
   }
 }
 
-const proxyKey = generateKeyPairSync('x25519');
+const proxyPair = generateKeyPairSync('x25519');
+/** 填的模型密钥加密用的公钥 */
+export const proxyKey = {
+  public_key: proxyPair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
+  fingerprint: 'demo',
+};
 /** 演示用的模型服务：问什么都通 */
 export const demoProxy = {
   info: async () => ({
@@ -345,10 +350,7 @@ export const demoProxy = {
     model: 'model-a',
     address: 'demo',
     port: 1,
-    key: {
-      public_key: proxyKey.publicKey.export({ type: 'spki', format: 'der' }).toString('base64'),
-      fingerprint: 'demo',
-    },
+    key: proxyKey,
   }),
   try: async () => ({ ok: true, ms: 5, error: null }),
 } as unknown as ModelProxy;
