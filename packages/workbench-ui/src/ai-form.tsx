@@ -10,6 +10,7 @@ import type {
 } from '@cloudcraft/core-protocol';
 import { LockIcon, useT } from '@cloudcraft/ui-kit';
 import { useEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { ConnectorDrawer } from './onboarding-drawers.tsx';
 import { AccountDrawer, type AccountStart } from './onboarding-env.tsx';
 import { errText, type OnboardingCalls } from './onboarding-parts.tsx';
@@ -224,15 +225,19 @@ export function FormCard(p: {
         </>
       )}
       {open && form && p.world
-        ? form({
-            w: p.world,
-            card,
-            onClose: () => setOpen(false),
-            onDone: () => {
-              setOpen(false);
-              p.onDone();
-            },
-          })
+        ? // 画到整个窗口上：留在对话栏里会被栏的边裁掉，看不到「保存」
+          createPortal(
+            form({
+              w: p.world,
+              card,
+              onClose: () => setOpen(false),
+              onDone: () => {
+                setOpen(false);
+                p.onDone();
+              },
+            }),
+            document.body,
+          )
         : null}
     </section>
   );
