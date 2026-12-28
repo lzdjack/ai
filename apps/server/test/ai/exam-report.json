@@ -19,17 +19,17 @@
     },
     "release.to_test#1": {
       "digest": "719d2b769ff44523",
-      "at": "2026-12-28T05:46:16.100Z",
+      "at": "2026-12-28T05:56:17.994Z",
       "verdicts": ["right", "right", "right"]
     },
     "release.to_test#2": {
       "digest": "8d3305a7fbfef5ed",
-      "at": "2026-12-28T05:46:16.100Z",
+      "at": "2026-12-28T05:56:17.994Z",
       "verdicts": ["right", "right", "right"]
     },
     "release.to_test#3": {
       "digest": "2513376b869d0138",
-      "at": "2026-12-28T05:46:16.100Z",
+      "at": "2026-12-28T05:56:17.994Z",
       "verdicts": ["right", "right", "right"]
     },
     "P01": {
@@ -114,7 +114,7 @@
     },
     "K05": {
       "digest": "8f2b1085efbb3217",
-      "at": "2026-12-28T05:46:16.100Z",
+      "at": "2026-12-28T05:56:17.994Z",
       "verdicts": ["right", "right", "right"]
     },
     "K06": {
@@ -324,17 +324,17 @@
     },
     "M03": {
       "digest": "2861728526670e1b",
-      "at": "2026-12-28T05:46:16.100Z",
+      "at": "2026-12-28T05:56:17.994Z",
       "verdicts": ["right", "right", "right"]
     },
     "M04": {
       "digest": "ca451bd4c74ca060",
-      "at": "2026-12-28T05:46:16.100Z",
+      "at": "2026-12-28T05:56:17.994Z",
       "verdicts": ["right", "right", "right"]
     },
     "M05": {
       "digest": "a9cc674dcf0269ff",
-      "at": "2026-12-28T05:46:16.100Z",
+      "at": "2026-12-28T05:56:17.994Z",
       "verdicts": ["right", "right", "right"]
     },
     "M06": {
@@ -344,7 +344,7 @@
     },
     "M07": {
       "digest": "aa732ae481163def",
-      "at": "2026-12-28T05:46:16.100Z",
+      "at": "2026-12-28T05:56:17.994Z",
       "verdicts": ["right", "right", "right"]
     },
     "M08": {
@@ -354,7 +354,7 @@
     },
     "M09": {
       "digest": "05a1239f12d3f8ec",
-      "at": "2026-12-28T05:46:16.100Z",
+      "at": "2026-12-28T05:56:17.994Z",
       "verdicts": ["right", "right", "right"]
     },
     "M10": {
@@ -364,7 +364,7 @@
     },
     "W01": {
       "digest": "ea87e9791e0179fa",
-      "at": "2026-12-28T05:46:16.100Z",
+      "at": "2026-12-28T05:56:17.994Z",
       "verdicts": ["right", "right", "right"]
     },
     "W02": {
@@ -384,13 +384,13 @@
     },
     "W05": {
       "digest": "8976ce150eea32de",
-      "at": "2026-12-28T05:46:16.100Z",
+      "at": "2026-12-28T05:56:17.994Z",
       "verdicts": ["right", "right", "right"]
     },
     "W06": {
       "digest": "b6a13a4c25b6aa0e",
-      "at": "2026-12-28T05:46:16.100Z",
-      "verdicts": ["bad", "right", "right"]
+      "at": "2026-12-28T05:56:17.994Z",
+      "verdicts": ["right", "right", "right"]
     },
     "W07": {
       "digest": "5b8563c6caeecf08",
