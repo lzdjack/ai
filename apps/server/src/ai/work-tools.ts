@@ -39,8 +39,7 @@ const lookupTool = (l: Lookup, d: WorkToolDeps) =>
     describe: () => l.name,
     ...(l.name === 'read_ticket'
       ? {
-          ahead: (who, a) =>
-            ticketsAsked(ctxOf(d, who), a.words, a.topicOf, { tickets: a.tickets, chars: a.chars }),
+          ahead: (who, a) => ticketsAsked(ctxOf(d, who), a.words, a.topicOf, a.tickets),
         }
       : {}),
     async run(a, call) {

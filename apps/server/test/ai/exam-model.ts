@@ -25,7 +25,7 @@ export interface Sitting {
   reply(done: number, body: string): Reply;
   /** 只管带着这几个字的请求（比较的 AI 和找代码的 AI 在同一个空间里） */
   only?: string;
-  /** 系统先查好、和话一起给了它的单子 */
+  /** 系统先查好、和话一起给了它状态的单子 */
   given: Set<string>;
   /** 等模型的时间加起来 */
   waitedMs: number;
@@ -63,7 +63,7 @@ const givenIn = (body: string) =>
         ...body
           .split(AHEAD)
           .at(-1)!
-          .matchAll(/(M-\d+) status \w+, round \d+/g),
+          .matchAll(/(M-\d+)(?: \([^)]*\))?: status \w+, round \d+/g),
       ].map((m) => m[1]!)
     : [];
 

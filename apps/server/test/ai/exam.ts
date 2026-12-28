@@ -415,11 +415,12 @@ async function talk(q: TalkQuestion, sitting: Sitting): Promise<Judgement> {
         : say_('wrong', `没做：${left.map((g) => textOfCall(g[0]!)).join('；')}`);
     if (heard.waiting?.type === 'ask' && !did.length) return say_('asked', '不用问却问了');
     if ('look' in q.should) {
-      const ok = q.should.look.some(
+      const { look, how_far } = q.should;
+      const ok = look.some(
         (w) =>
           calls.some((x) => sameThing(w, x)) ||
-          // 系统先查好给它了，不用再查一次
-          (w.does === 'read_ticket' && sitting.given.has(String(w.args.ticket))),
+          // 只问做到哪了，系统先查好给它的就够
+          (how_far && w.does === 'read_ticket' && sitting.given.has(String(w.args.ticket))),
       );
       if (!ok)
         return say_('wrong', `没查就答了，该查：${q.should.look.map(textOfCall).join(' 或 ')}`);

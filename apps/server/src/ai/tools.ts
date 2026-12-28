@@ -146,11 +146,11 @@ export interface AiTool {
   comparing?: true | 'only';
   /**
    * 人一说话就先查好，和话一起给模型（docs/10 §4.2）：`words` 是那句话，`topicOf` 是话题挂着的单子；没有要查的是空。
-   * 看不看得到、读回来算不算外部内容，和调它自己一样
+   * 看不看得到和调它自己一样；只给系统记的情况，不给别人写的字，所以不算读过外部内容
    */
   ahead?(
     who: AiToolWho,
-    asked: { words: string; topicOf: string | null; tickets: number; chars: number },
+    asked: { words: string; topicOf: string | null; tickets: number },
   ): Promise<string[]>;
   /** 只看不改，但先后有意义（换话题、停下来问）：不和别的一起做 */
   inOrder?: true;

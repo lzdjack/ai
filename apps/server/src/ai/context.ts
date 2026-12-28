@@ -1,6 +1,5 @@
 // 每次请求模型前补上的背景（docs/06 §16.2 D12）：约束清单和记忆放在对话最前面，活跃任务放在最近一条用户消息前面。
 // 都从数据库现查，不靠模型自己记，也不参与压缩；一个回合里只查一次，前后一致才吃得到提示缓存。
-import type { AiTaintSource } from '@cloudcraft/core-protocol';
 import { GenerationTask, hook, LiveDoc, type ConversationId } from '@cloudcraft/durable-session';
 import { and, desc, eq, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import { lessonsKnownTo } from '../repo/lessons-repo.ts';
@@ -10,7 +9,6 @@ import { resolveStageSkill, type StageSkill } from '../service/skill-stages.ts';
 import { inWorkspace } from '../service/iam-service.ts';
 import type { Db, Orm } from '../db/client.ts';
 import { aiTasks, constraints, projects, skills, tickets, users } from '../db/schema/index.ts';
-import { markTaint } from './guard.ts';
 import { keyBackground, mayRemember, offers } from './key-rules.ts';
 import {
   AHEAD_RULE,
@@ -171,7 +169,7 @@ async function readBackground(
     standing: [
       speaker,
       about
-        ? `This topic is about ticket ${ticketName(about)}: ${flat(about.title)}. What it looks like now comes with each message.`
+        ? `This topic is about ticket ${ticketName(about)}: ${flat(about.title)}. Its current state comes with each message; what is written in it, read with read_ticket.`
         : '',
       skill
         ? `This topic is about one Skill, a rule the fixing Bot follows: ${flat(skill.name)} (id ${session.aboutId}). Read it with read_skill each time, the person edits it meanwhile. Hand over every change with suggest_skill; nothing is saved until the person takes it.`
@@ -206,26 +204,22 @@ async function readBackground(
 }
 
 /**
- * 先查好的单子（docs/10 §4.2）。只给人说话的会话：任务、定时、分诊照自己的说明查。单子里是别人写的话，带进来就和读过
- * 一样，这一回合对外写要问人（§16.11）
+ * 先查好的单子（docs/10 §4.2）：现在是什么情况，不带别人写的字。只给和人说话的会话：任务、定时、分诊照自己的说明查
  */
 async function askedTickets(
   space: { ws: string; ahead: AiTool | undefined },
   who: AiToolSession,
-  s: Pick<AiWorkerSettings, 'askedTickets' | 'askedTicketChars'>,
+  most: number,
   words: string,
-  tainted: (source: AiTaintSource) => Promise<unknown>,
 ): Promise<string> {
   const { ahead: tool } = space;
   if (!tool?.ahead || !who.ownerUserId || !['main', 'topic'].includes(who.kind)) return '';
   if (who.key && !offers(who.key, tool)) return '';
   const found = await tool.ahead(
     { sessionId: who.id, userId: who.ownerUserId, workspaceId: space.ws, key: who.key },
-    { words, topicOf: who.workItemId, tickets: s.askedTickets, chars: s.askedTicketChars },
+    { words, topicOf: who.workItemId, tickets: most },
   );
-  if (!found.length) return '';
-  if (tool.taints) await tainted(tool.taints);
-  return `${AHEAD_RULE.text}\n\n${found.join('\n\n')}`;
+  return found.length ? `${AHEAD_RULE.text}\n${found.join('\n')}` : '';
 }
 
 /** 问的那句话 */
@@ -276,10 +270,7 @@ export function backgroundHook(
         const text = teamLessons(space.db, space.ws, who, said, s.lessonItems).then((team) =>
           inTx((tx) => readBackground(tx, who, s, said, team)),
         );
-        const input = live?.run?.inputs[0];
-        const tickets = askedTickets(space, who, s, words, async (source) => {
-          if (input !== undefined) await inTx((tx) => markTaint(tx, who.id, input, source));
-        });
+        const tickets = askedTickets(space, who, s.askedTickets, words);
         kept.set(api.conversationId, (now = { turn, skill: skillFor(who), text, tickets }));
         Promise.all([now.text, now.skill, now.tickets]).catch(() =>
           kept.delete(api.conversationId),
