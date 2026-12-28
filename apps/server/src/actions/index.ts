@@ -1,7 +1,52 @@
 // 总清单（docs/10 §3.2）：每个操作在这里列一行。谁能用谁：routes、ai → actions → service，service 不能反过来用这里
 // 的（`cc/boundaries` 管着）。
 import { checkActions } from './define.ts';
+import { answer, resendQuestion, sendQuestion, skipQuestion } from './item/ask.ts';
+import { addAttachment } from './item/attachment.ts';
+import { complete, platformDone, recallDecide } from './item/close.ts';
+import { approve, markDoubt, markSeen, recheck } from './item/review.ts';
+import { reopen, restart, retry, sendToPc, stop } from './item/round.ts';
+import { merge, notSame } from './item/same.ts';
 import { sendBack } from './item/send-back.ts';
+import { giveBack, handIn, takeOver } from './item/takeover.ts';
+import { adopt, change, moveProject, retriage } from './item/triage.ts';
+import { undoItem } from './item/undo.ts';
 import { toTest } from './release/to-test.ts';
 
-export const ACTIONS = checkActions([sendBack, toTest]);
+/** 做完能撤回的（level 为 undoable） */
+const CAN_UNDO = [addAttachment, adopt, change, moveProject, takeOver];
+
+/** 撤回一张单上刚做的事 */
+export const undo = undoItem(CAN_UNDO);
+
+export const ACTIONS = checkActions([
+  sendBack,
+  approve,
+  retry,
+  reopen,
+  stop,
+  restart,
+  takeOver,
+  giveBack,
+  handIn,
+  complete,
+  platformDone,
+  recallDecide,
+  merge,
+  notSame,
+  answer,
+  sendQuestion,
+  skipQuestion,
+  resendQuestion,
+  retriage,
+  adopt,
+  change,
+  moveProject,
+  undo,
+  addAttachment,
+  markSeen,
+  markDoubt,
+  recheck,
+  sendToPc,
+  toTest,
+]);

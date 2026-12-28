@@ -6,8 +6,10 @@ import { ATTACHMENTS_PER_REQUEST, REQUEST_TEXT_MAX } from '@cloudcraft/core-prot
 import { arr, int, obj, opt, str } from '@cloudcraft/durable-session';
 import { LOOKUPS, runLookup, ticketsAsked, type Lookup } from '../service/assistant-tools.ts';
 import { tr } from '../service/i18n.ts';
+import { retry } from '../actions/item/round.ts';
 import { sendBack } from '../actions/item/send-back.ts';
-import { botWayOf, handToBot, ticketName } from '../service/ticket-action.ts';
+import { addSupplement } from '../service/supplement-service.ts';
+import { botWayOf, ticketName } from '../service/ticket-action.ts';
 import { createRequestTx } from '../service/request-service.ts';
 import { NEW_TICKET_TOOL } from './action-names.ts';
 import { actionTools, doAction } from './action-tools.ts';
@@ -78,19 +80,14 @@ const tellBot = (d: WorkToolDeps) =>
           const way = await botWayOf(tx, userId, t);
           if (!way.how) return Refused(way.why);
           if (way.round.roundNo !== a.round) return Refused('bot_instruct.round_changed');
-          if (way.how === 'reject') return null;
-          await handToBot(tx, ctx, userId, {
-            ticketId: t.id,
-            how: way.how,
-            round: way.round,
-            words: a.instruction,
-          });
+          if (way.how !== 'supplement') return way;
+          await addSupplement(tx, ctx, userId, t.id, a.round, a.instruction);
           return { text: `Told the Bot on ${ticketName(t)} (${way.how}).` };
         });
-        return (
-          told ??
-          doAction(d, call, sendBack, { item: t.id, round: a.round, comment: a.instruction })
-        );
+        if ('text' in told) return told;
+        return told.how === 'reject'
+          ? doAction(d, call, sendBack, { item: t.id, round: a.round, comment: a.instruction })
+          : doAction(d, call, retry, { item: t.id, note: a.instruction });
       }),
   });
 

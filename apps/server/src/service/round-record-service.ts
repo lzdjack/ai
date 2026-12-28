@@ -14,7 +14,7 @@ import {
   type TaskDelivery,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
-import { SNAPSHOT_READ, type Db, type Tx } from '../db/client.ts';
+import { SNAPSHOT_READ, type ActorCtx, type Db, type Tx } from '../db/client.ts';
 import {
   environments,
   evidences,
@@ -57,7 +57,7 @@ interface BrowserSide {
   };
 }
 
-async function roundOf(tx: Tx, ticketId: string, no: number) {
+export async function roundOf(tx: Tx, ticketId: string, no: number) {
   const [r] = await tx
     .select({ round: rounds })
     .from(rounds)
@@ -383,32 +383,30 @@ function acceptanceText(output: unknown): string | null {
   });
 }
 
-/** Ticks or unticks something the caller has looked at. */
-export function setReviewMark(
-  db: Db,
+/** Ticks or unticks something the caller has looked at, in the ticket's round `no`. */
+export async function markSeenIn(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
   ticketId: string,
   no: number,
   req: SetReviewMark,
-): Promise<{ seen: boolean }> {
-  return inWorkspace(db, userId, ws, async (tx) => {
-    const round = await roundOf(tx, ticketId, no);
-    await tx
-      .insert(reviewMarks)
-      .values({
-        workspaceId: ws,
-        projectId: round.projectId,
-        roundId: round.id,
-        userId,
-        kind: req.kind,
-        key: req.key,
-        deletedAt: req.seen ? null : new Date(),
-      })
-      .onConflictDoUpdate({
-        target: [reviewMarks.roundId, reviewMarks.userId, reviewMarks.kind, reviewMarks.key],
-        set: { deletedAt: req.seen ? null : new Date(), updatedAt: new Date() },
-      });
-    return { seen: req.seen };
-  });
+): Promise<void> {
+  const round = await roundOf(tx, ticketId, no);
+  const deletedAt = req.seen ? null : new Date();
+  await tx
+    .insert(reviewMarks)
+    .values({
+      workspaceId: ctx.workspaceId,
+      projectId: round.projectId,
+      roundId: round.id,
+      userId,
+      kind: req.kind,
+      key: req.key,
+      deletedAt,
+    })
+    .onConflictDoUpdate({
+      target: [reviewMarks.roundId, reviewMarks.userId, reviewMarks.kind, reviewMarks.key],
+      set: { deletedAt, updatedAt: new Date() },
+    });
 }
