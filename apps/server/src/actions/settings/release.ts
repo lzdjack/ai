@@ -240,7 +240,7 @@ export const releaseSetup = defineAction({
   async card(tx, _userId, p, a, host) {
     const plan = await planned(tx, host, p.id, a);
     return {
-      text: tr('ai.card.release', { project: p.name }),
+      text: tr('ai.card.release_config', { project: p.name }),
       fields: [row('repo', plan.now.name), ...changes(await changesOf(tx, host, plan))],
     };
   },

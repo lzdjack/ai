@@ -534,7 +534,8 @@ describe('连接器、仓库与凭据信封（P3）', () => {
       };
       const noName = await call('POST', url, owner, { ...body, account_name: undefined });
       expect([noName.status, noName.body.code]).toEqual([400, 'env_account.name_required']);
-      expect((await call('POST', url, member, body)).status).toBe(403);
+      // 不在这个项目里，看不到它
+      expect((await call('POST', url, member, body)).status).toBe(404);
       const ok = await call('POST', url, owner, body);
       expect(ok.status).toBe(201);
       account = (ok.body.account as { id: string }).id;

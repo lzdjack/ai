@@ -18,7 +18,7 @@ import {
 import { ApiFailure } from '../../service/errors.ts';
 import { tr } from '../../service/i18n.ts';
 import { collectable, collectNow, deleteTrigger } from '../../service/intake-service.ts';
-import { listsRepos } from '../../service/plugins.ts';
+import { connectorOf, listsRepos } from '../../service/plugins.ts';
 import { namedIn } from '../../service/named.ts';
 import {
   assertCanDisable,
@@ -334,12 +334,17 @@ interface Connect {
   platform: string;
   name?: string;
   config?: Record<string, unknown>;
+  credential?: Record<string, unknown>;
 }
 /** 说的是哪种平台、填了哪几项；本机的代码目录要在那台电脑上选，这里不列 */
 async function platformOf(tx: Tx, host: ActionHost, a: Connect) {
-  const all = [...(await typesIn(tx, host.connectors)).values()].map((x) => x.manifest);
+  const types = await typesIn(tx, host.connectors);
+  const all = [...types.values()].map((x) => x.manifest);
+  // 带着令牌的是页面上点的，给的一定是编号：没找到就是停用了或者还没安装
+  if (a.credential) await assertConnectable(tx, a.platform);
   const said =
     all.find((m) => m.id === a.platform) ??
+    (a.credential ? connectorOf(types, a.platform).manifest : undefined) ??
     namedIn(
       all.filter((m) => m.id !== KERNEL_LOCAL),
       a.platform,
