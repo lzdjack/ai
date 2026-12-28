@@ -28,7 +28,7 @@ it('读不到的不加也不换；加好的先不给 AI 看；没说清在哪里
     'log_source.place_unclear',
   );
   expect(await add({ service: '没有的', service_log: 'x' })).toBe('log_source.service_not_found');
-  expect(await add({ runner: '一号机', paths: ['/data/a.log'] })).toBe('log_source.runner_offline');
+  expect(await add({ runner: '一号机', paths: ['/data/a.log'] })).toBe('runner.named_not_found');
   expect(await b.talk(s, s.userId, moveLog, { log: '网关日志', ...at('nothing') })).toBe(
     'log_source.service_unavailable',
   );

@@ -271,6 +271,13 @@ const editOf = (a: Edit) => ({
   timezone: zoneOf(a.timezone),
 });
 
+/** 加和换都要说清楚在哪里 */
+async function newPlace(tx: Tx, userId: string, a: Edit) {
+  const at = await placeSaid(tx, userId, a);
+  if (!at) throw new ApiFailure(400, 'log_source.place_unclear');
+  return at;
+}
+
 /** 位置先试，读得到才往下走 */
 const tryPlace = async (
   host: ActionHost,
@@ -279,12 +286,14 @@ const tryPlace = async (
   a: Edit,
   timezone: string | null,
 ) => {
+  // 页面上要先点「试一下」；说的话没有那一次，做的时候试
+  if (a.location && !a.checked) throw new ApiFailure(409, 'log_source.not_checked');
   const location = await inWorkspace(host.db, who.userId, who.ws, (tx) =>
-    placeSaid(tx, who.userId, a),
+    newPlace(tx, who.userId, a),
   );
   return host.vault.setting(who, 'log_place', {
     project_id: projectId,
-    location: location!,
+    location,
     timezone,
     checked: a.checked,
   });
@@ -410,10 +419,7 @@ export const addLog = defineAction({
   page_only: ['location', 'checked'],
   level: 'undoable',
   check: (tx, userId, _p, a) =>
-    refusalFrom(async () => {
-      if (a && !(await placeSaid(tx, userId, a)))
-        throw new ApiFailure(400, 'log_source.place_unclear');
-    }),
+    refusalFrom(async () => void (a && (await newPlace(tx, userId, a)))),
   prepare: (host, who, p, a) => tryPlace(host, who, p.id, a, zoneOf(a.timezone) ?? null),
   async run(tx, ctx, _userId, p, a, { prepared }) {
     const at = prepared as TriedPlace;
@@ -431,7 +437,7 @@ export const addLog = defineAction({
     text: tr('ai.card.add_log', { project: p.name, name: a.name }),
     fields: [
       row('env', a.environment),
-      row('log', await placeText(tx, userId, (await placeSaid(tx, userId, a))!)),
+      row('log', await placeText(tx, userId, await newPlace(tx, userId, a))),
       row('after', tr('ai.card.add_log.after')),
     ],
   }),
@@ -524,7 +530,7 @@ export const moveLog = defineAction({
   check: (tx, userId, s, a) =>
     refusalFrom(async () => {
       if (!a) return;
-      if (!(await placeSaid(tx, userId, a))) throw new ApiFailure(400, 'log_source.place_unclear');
+      await newPlace(tx, userId, a);
       await plannedLogEdit(tx, s, editOf(a));
     }),
   prepare: (host, who, s, a) =>
@@ -540,7 +546,7 @@ export const moveLog = defineAction({
       row('project', s.project),
       ...beforeAfter(
         await placeText(tx, userId, locationOf(s)),
-        await placeText(tx, userId, (await placeSaid(tx, userId, a))!),
+        await placeText(tx, userId, await newPlace(tx, userId, a)),
       ),
       ...changeRows(await edited(tx, s, a)).filter(() => !!(a.name || a.environment)),
       row('note', tr(s.enabled ? 'ai.card.move_log.on' : 'ai.card.logs.off', { name: s.name })),

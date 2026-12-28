@@ -31,8 +31,13 @@ export const args = (e: Action['examples'][number]) => e.args as Record<string, 
 
 const PAGE = '页面上的按钮';
 /** 页面上看的那一份里有「大约什么时候轮到」，每次读都不一样 */
+/** 每次都不一样的：时间，和里面带着过期时间的凭据 */
 const noTime = (body: unknown) =>
-  JSON.parse(JSON.stringify(body).replace(/"\d{4}-\d\d-\d\dT[^"]*Z"/g, '"<时间>"')) as unknown;
+  JSON.parse(
+    JSON.stringify(body)
+      .replace(/"\d{4}-\d\d-\d\dT[^"]*Z"/g, '"<时间>"')
+      .replace(/"checked":"[^"]+"/g, '"checked":"<凭据>"'),
+  ) as unknown;
 
 /** 告诉模型的结果 */
 const result = (r: { text: string }) => JSON.parse(r.text.slice(r.text.indexOf('{'))) as object;

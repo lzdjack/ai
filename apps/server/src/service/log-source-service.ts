@@ -411,10 +411,9 @@ export async function plannedLogEdit(tx: Tx, now: LogSource, req: LogEdit) {
   return { next, environment: { now: was.name, after: env.name } };
 }
 
-/** One of a project's logs, to somebody who manages it. */
+/** One of a project's logs, as the caller sees it. */
 export const logIn = (db: Db, userId: string, ws: string, projectId: string, id: string) =>
   inWorkspace(db, userId, ws, async (tx) => {
-    await managed(tx, userId, projectId);
     const [x] = await logSourcesOf(tx, projectId, eq(logSources.id, id));
     if (!x) throw new ApiFailure(404, 'log_source.not_found');
     return x.s;
