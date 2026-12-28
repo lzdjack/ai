@@ -1,5 +1,6 @@
 // pnpm ai:try [2 找 …]：照着「怎样算做成了」（docs/10 §1.5、§14.3）一条一条走；不写就把有的都走一遍。
 // 正式的服务和 AI 工作进程，跑在临时库上，跑完删掉；用假模型，不花钱。需要 PostgreSQL（pnpm dev:up）。
+// 第 1 条：不打开页面，只说话，一个 Bug 从新建走到发正式；修代码、打包这些机器做的当作做完了。
 // 「找」：说一句中文，自带的操作和插件的功能都找得到，找到以后用「做操作」做，和直接叫一样。第 2 条：同一件事从页面按钮、卡上的按钮、和 AI 说话、别的程序用 SDK 各做一遍，改到的数据和留下的记录一样，只有「从哪来」
 // 不同；同一次点击送两遍只做一次。「确认」：先确认的操作没人点就不做，内容变了要重新点，连点两下只做一次；打开
 // 「AI 只能看、不能改」以后 AI 做不了，按钮照常。「钥匙」：三种用途的登录钥匙各说同一句话，看谁来确认；作废以后马上不能用。「命令行」：登录、说一句、
@@ -14,6 +15,7 @@ import { tr } from '../../src/service/i18n.ts';
 import type { AccessKeyList } from '@cloudcraft/core-protocol';
 import { connect } from '@cloudcraft/sdk';
 import { actionBench, besidesCard, differences, VISITS, type ActionBench } from './action-bench.ts';
+import { fromReportToProduction } from './action-walk.ts';
 import { computer, ENTER, type CliOptions } from './cli-bench.ts';
 
 const say = (line = '') => console.log(line);
@@ -239,7 +241,17 @@ async function commandLine(b: ActionBench) {
   }
 }
 
+async function noPage(b: ActionBench) {
+  const { steps, runs } = await fromReportToProduction(b);
+  for (const [i, x] of steps.entries())
+    check(`「${x.say}」→ ${tr(`action.${x.action}.title`)}`, [
+      ...(x.refused ? [x.refused] : []),
+      ...(runs[i]?.client_source === 'ai' && runs[i].words ? [] : ['没记着是照哪句话做的']),
+    ]);
+}
+
 const STEPS: Record<string, { title: string; run(b: ActionBench): Promise<void> }> = {
+  1: { title: '不打开页面，只说话，一个 Bug 从新建走到发正式', run: noPage },
   找: { title: '说一句话找到能做的事', run: findAndDo },
   2: {
     title: '按钮、和 AI 说话、SDK 三种用法一样',

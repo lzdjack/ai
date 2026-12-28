@@ -90,7 +90,7 @@ export const onTicket =
   async (x) =>
     press(await x.get<TicketDetail>(`/tickets/${x.id(x.args.item)}`), x);
 
-const inSpace = (x: Ready, act: (tx: Tx, ctx: ActorCtx) => Promise<void>) =>
+const inSpace = (x: Pick<Ready, 'db' | 's'>, act: (tx: Tx, ctx: ActorCtx) => Promise<void>) =>
   withWorkspaceTx(x.db, x.s, act);
 const roundIds = async (x: Ready) =>
   (
@@ -394,74 +394,82 @@ const HEAD = 'a'.repeat(40);
  * 发布真的开始了，前面几步都做完，停在这一步：`waiting_human` 等人，`failed` 失败了等重试。`plan` 把流程改成这个操作
  * 要的样子
  */
+type At = { status?: 'waiting_human' | 'failed'; plan?: (nodes: PlanNode[]) => PlanNode[] };
 const releasing =
-  (
-    at: string,
-    o: { status?: 'waiting_human' | 'failed'; plan?: (nodes: PlanNode[]) => PlanNode[] } = {},
-  ) =>
+  (at: string, o: At = {}) =>
   async (x: Ready): Promise<void> => {
     for (const no of x.items.keys()) await x.press('release.to_test', { item: no });
-    const { rows } = await x.su.query<{
-      id: string;
-      plan: Plan;
-      ticket_id: string;
-      round_id: string;
-    }>(
-      "select id, plan, ticket_id, round_id from flow_instances where kind = 'delivery' and ticket_id = any($1)",
-      [[...x.items.values()]],
-    );
-    await x.su.query('delete from work_items where workspace_id = $1', [x.s.workspaceId]);
-    await inSpace(x, async (tx, ctx) => {
-      for (const f of rows) {
-        const nodes = o.plan?.(f.plan.nodes) ?? f.plan.nodes;
-        await tx.delete(nodeRuns).where(eq(nodeRuns.flowInstanceId, f.id));
-        await tx
-          .update(flowInstances)
-          .set({ plan: { ...f.plan, nodes } })
-          .where(eq(flowInstances.id, f.id));
-        const upTo = nodes.findIndex((n) => n.key === at);
-        const scope = { projectId: x.s.projectId, ticketId: f.ticket_id, roundId: f.round_id };
-        for (const [i, n] of nodes.slice(0, upTo + 1).entries()) {
-          const last = i === upTo;
-          const run = await insertRow(tx, ctx, nodeRuns, {
-            projectId: x.s.projectId,
-            flowInstanceId: f.id,
-            nodeKey: n.key,
-            nodeKind: n.node_kind!,
-            status: last ? (o.status ?? 'waiting_human') : n.skip ? 'skipped' : 'done',
-            errorRaw: last && o.status === 'failed' ? '打包机磁盘满了' : null,
-          });
-          if (last && n.key.endsWith('_mr_review'))
-            await insertRow(tx, ctx, mergeRequests, {
-              ...scope,
-              repoId: x.picked.get('demo/web')!,
-              flowInstanceId: f.id,
-              nodeRunId: run.id,
-              direction: 'to_env',
-              externalIid: '7',
-              sourceBranch: 'fix/main/demo',
-              targetBranch: 'test',
-              headSha: HEAD,
-            });
-        }
-        const tests = await tx
-          .update(releaseTasks)
-          .set({ version: '1.2.0', status: 'effective_pending_retest' })
-          .where(eq(releaseTasks.flowInstanceId, f.id))
-          .returning();
-        const retest = nodes.findIndex((n) => n.key === 'retest');
-        if (upTo >= retest)
-          for (const r of tests)
-            await insertRow(tx, ctx, testRecords, {
-              projectId: x.s.projectId,
-              releaseTaskId: r.id,
-              version: r.version,
-              testerId: x.s.userId,
-              result: upTo > retest ? 'passed' : 'pending',
-            });
-      }
-    });
+    await releaseAt(x, at, o);
   };
+/** 发布走到了 `at` 这一步：前面几步（执行器打包、合并、部署）都当作做完了 */
+export async function releaseAt(
+  x: Pick<Ready, 's' | 'db' | 'su' | 'items' | 'picked'>,
+  at: string,
+  o: At = {},
+): Promise<void> {
+  const { rows } = await x.su.query<{
+    id: string;
+    plan: Plan;
+    ticket_id: string;
+    round_id: string;
+  }>(
+    "select id, plan, ticket_id, round_id from flow_instances where kind = 'delivery' and ticket_id = any($1)",
+    [[...x.items.values()]],
+  );
+  await x.su.query('delete from work_items where workspace_id = $1', [x.s.workspaceId]);
+  await inSpace(x, async (tx, ctx) => {
+    for (const f of rows) {
+      const nodes = o.plan?.(f.plan.nodes) ?? f.plan.nodes;
+      await tx.delete(nodeRuns).where(eq(nodeRuns.flowInstanceId, f.id));
+      await tx
+        .update(flowInstances)
+        .set({ plan: { ...f.plan, nodes } })
+        .where(eq(flowInstances.id, f.id));
+      const upTo = nodes.findIndex((n) => n.key === at);
+      const scope = { projectId: x.s.projectId, ticketId: f.ticket_id, roundId: f.round_id };
+      for (const [i, n] of nodes.slice(0, upTo + 1).entries()) {
+        const last = i === upTo;
+        const run = await insertRow(tx, ctx, nodeRuns, {
+          projectId: x.s.projectId,
+          flowInstanceId: f.id,
+          nodeKey: n.key,
+          nodeKind: n.node_kind!,
+          status: last ? (o.status ?? 'waiting_human') : n.skip ? 'skipped' : 'done',
+          errorRaw: last && o.status === 'failed' ? '打包机磁盘满了' : null,
+        });
+        if (last && n.key.endsWith('_mr_review'))
+          await insertRow(tx, ctx, mergeRequests, {
+            ...scope,
+            repoId: x.picked.get('demo/web')!,
+            flowInstanceId: f.id,
+            nodeRunId: run.id,
+            direction: n.key.startsWith('main_') ? 'to_main' : 'to_env',
+            externalIid: n.key.startsWith('main_') ? '8' : '7',
+            sourceBranch: 'fix/main/demo',
+            targetBranch: n.key.startsWith('main_') ? 'main' : 'test',
+            headSha: HEAD,
+          });
+      }
+      const tests = await tx
+        .update(releaseTasks)
+        .set({ version: '1.2.0', status: 'effective_pending_retest' })
+        .where(eq(releaseTasks.flowInstanceId, f.id))
+        .returning();
+      const retest = nodes.findIndex((n) => n.key === 'retest');
+      for (const r of tests)
+        await tx.delete(testRecords).where(eq(testRecords.releaseTaskId, r.id));
+      if (upTo >= retest)
+        for (const r of tests)
+          await insertRow(tx, ctx, testRecords, {
+            projectId: x.s.projectId,
+            releaseTaskId: r.id,
+            version: r.version,
+            testerId: x.s.userId,
+            result: upTo > retest ? 'passed' : 'pending',
+          });
+    }
+  });
+}
 /** 一步等人点的，插在复测后面 */
 const afterRetest =
   (key: string, title: string, node_kind: string, config: object) => (nodes: PlanNode[]) => {

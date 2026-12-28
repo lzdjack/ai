@@ -443,31 +443,21 @@ export async function actionBench(o: BenchOptions = {}) {
         providerConnectorId: c.id,
         targetRef: {},
       });
-      for (const [no, id] of o.items) {
-        const { rows } = await su.query<{ id: string }>(
-          `with t as (update tickets set status = 'approved' where id = $1)
-           select id from rounds where ticket_id = $1`,
-          [id],
-        );
-        const roundId = rows[0]!.id;
-        await insertRow(tx, ctx, roundRepoSlices, {
-          projectId: s.projectId,
-          roundId,
-          repoId: o.repoId,
-          branch: `fix/main/${no}`,
-          startSha: 'b'.repeat(40),
-          headSha: 'a'.repeat(40),
-        });
-        await insertRow(tx, ctx, reviews, {
+    });
+    for (const [no, id] of o.items) {
+      const roundId = await pushed(s, id, no, o.repoId);
+      await su.query("update tickets set status = 'approved' where id = $1", [id]);
+      await withWorkspaceTx(db, s, (tx, ctx) =>
+        insertRow(tx, ctx, reviews, {
           projectId: s.projectId,
           roundId,
           deliveryDigest: 'digest-1',
           reviewRev: 0,
           result: 'approved',
           reviewerId: s.userId,
-        });
-      }
-    });
+        }),
+      );
+    }
   }
 
   /** 装上「客户回访」，给 AI 用；空间的主人能改回访，别人只能看 */
@@ -562,13 +552,7 @@ export async function actionBench(o: BenchOptions = {}) {
       id,
       Number(no.replace(/\D/g, '')),
     ]);
-    if (state !== 'new')
-      await su.query(
-        `with t as (update tickets set status = 'in_review' where id = $1)
-       update rounds set status = 'delivered', queue_reason = null, delivery_digest = 'digest-1',
-              delivery_payload = $2 where ticket_id = $1`,
-        [id, delivery(`fix/main/${no}`)],
-      );
+    if (state !== 'new') await delivered(id, no);
     await su.query(
       `insert into ticket_assignees (workspace_id, project_id, ticket_id, user_id)
        values ($1, $2, $3, $4) on conflict do nothing`,
@@ -583,6 +567,33 @@ export async function actionBench(o: BenchOptions = {}) {
       );
     return id;
   }
+
+  /** AI 修好交上来了，等人审核 */
+  const delivered = (id: string, no: string) =>
+    su.query(
+      `with t as (update tickets set status = 'in_review' where id = $1)
+       update rounds set status = 'delivered', queue_reason = null, delivery_digest = 'digest-1',
+              delivery_payload = $2 where ticket_id = $1`,
+      [id, delivery(`fix/main/${no}`)],
+    );
+  /** 这一轮改的代码推上去了 */
+  const pushed = async (s: Space, id: string, no: string, repoId: string) => {
+    const { rows } = await su.query<{ id: string }>('select id from rounds where ticket_id = $1', [
+      id,
+    ]);
+    const roundId = rows[0]!.id;
+    await withWorkspaceTx(db, s, (tx, ctx) =>
+      insertRow(tx, ctx, roundRepoSlices, {
+        projectId: s.projectId,
+        roundId,
+        repoId,
+        branch: `fix/main/${no}`,
+        startSha: 'b'.repeat(40),
+        headSha: 'a'.repeat(40),
+      }),
+    );
+    return roundId;
+  };
 
   // ---------- 改了哪些数据 ----------
 
@@ -939,6 +950,11 @@ export async function actionBench(o: BenchOptions = {}) {
 
   return {
     db,
+    /** 顶替修单的 AI：改好、推上去、交上来 */
+    async fixed(s: DemoSpace, id: string, no: string) {
+      await pushed(s, id, no, s.picked.get('demo/web')!);
+      await delivered(id, no);
+    },
     waker,
     su,
     errors,
