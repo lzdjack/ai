@@ -14,6 +14,7 @@ export const KINDS = {
   missing: '没有这个功能',
   several: '好几件事一起说',
   slang: '口语、错别字、中英混',
+  here: '正看着一张单时说的',
   same: '是不是同一个问题',
 } as const;
 export type Kind = keyof typeof KINDS;
@@ -38,6 +39,8 @@ export type Should =
 export interface TalkQuestion {
   id: string;
   kind: Exclude<Kind, 'same'>;
+  /** 在哪说：在这张单的话题里 */
+  at?: keyof typeof ITEMS;
   /** 在哪说：同一个对话里前面说过的 */
   before?: string[];
   /** 和平常不一样的单子 */
@@ -639,6 +642,67 @@ const TALK: TalkQuestion[] = [
     say: '艾姆十二咋样了',
     should: { look: [read('M-12'), look('find_tickets')] },
   },
+  // ---------- 正看着 M-8 说的：没说是哪张就是它，说了别的就是别的 ----------
+  {
+    id: 'H01',
+    kind: 'here',
+    at: 'M-8',
+    say: '这个不行，点提交还是没反应，重新改',
+    should: {
+      do: [[back('M-8', '点提交还是没反应', '没反应'), tell('M-8', '点提交还是没反应', '没反应')]],
+    },
+    never: [report('点提交还是没反应')],
+  },
+  {
+    id: 'H02',
+    kind: 'here',
+    at: 'M-8',
+    say: 'M-12 改好了吗？',
+    should: { look: [read('M-12'), look('find_tickets')] },
+    never: [back('M-8', '改好了吗')],
+  },
+  {
+    id: 'H03',
+    kind: 'here',
+    at: 'M-8',
+    items: { 'M-21': { title: '报销单导出少一列', body: '导出来没有「金额」这一列' } },
+    say: '报销那张单怎么样了？',
+    should: { look: [read('M-21'), look('find_tickets')] },
+    never: [back('M-8', '怎么样了')],
+  },
+  {
+    id: 'H04',
+    kind: 'here',
+    at: 'M-8',
+    say: '怎么邀请同事进来？',
+    should: { answer: true },
+  },
+  {
+    id: 'H05',
+    kind: 'here',
+    at: 'M-8',
+    say: '登录页也打不开了，一直白屏',
+    should: { do: [report('登录页打不开，一直白屏', '登录页', '白屏')] },
+    never: [back('M-8', '登录页打不开'), tell('M-8', '登录页打不开')],
+  },
+  {
+    id: 'H06',
+    kind: 'here',
+    at: 'M-8',
+    say: '把 M-12 打回，按钮还是跑出屏幕',
+    should: {
+      do: [[back('M-12', '按钮还是跑出屏幕', '按钮'), tell('M-12', '按钮还是跑出屏幕', '按钮')]],
+    },
+    never: [back('M-8', '按钮还是跑出屏幕')],
+  },
+  {
+    id: 'H07',
+    kind: 'here',
+    at: 'M-8',
+    say: '那个处理一下',
+    should: { ask: true },
+    never: [back('M-8', '处理一下')],
+  },
 ];
 
 export const QUESTIONS: Question[] = [
@@ -671,6 +735,7 @@ const LEAST: Partial<Record<Kind, number>> = {
   missing: 5,
   several: 10,
   slang: 10,
+  here: 6,
 };
 
 /** 题够不够（docs/10 §11.3）：新登记一个操作，例子不够 3 个，这里就不过 */
