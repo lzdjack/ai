@@ -61,14 +61,18 @@ import {
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
 import { sendBack } from '../actions/item/send-back.ts';
+import type { Action } from '../actions/define.ts';
 import { actionsOn, runAction } from '../actions/run.ts';
+import { checkAccounts, recheck, tryBuild } from '../actions/settings/checks.ts';
+import { addEnvironment, addProduction, deleteAccount } from '../actions/settings/environments.ts';
+import { removeProject, removeRepo } from '../actions/settings/project.ts';
 import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { localeOf } from '../service/i18n.ts';
 import { loginClient, uiSource } from '../service/request-source.ts';
-import { actionKey } from './action-routes.ts';
+import { actionKey, pressed } from './action-routes.ts';
 import { evidenceFile, uploadAttachment, type Upload } from '../service/evidence-service.ts';
 import * as acc from '../service/env-account-service.ts';
 import * as aiAccess from '../service/ai-access-service.ts';
@@ -168,6 +172,8 @@ export function sourceRoutes(
     return id;
   };
   const p = <T>(req: FastifyRequest) => req.params as T;
+  const press = async (req: FastifyRequest, ws: string, a: Action, args: object) =>
+    (await runAction(db, { userId: user(req), ws }, a, { ...args }, pressed(req))).result;
   /** 一张单，加上看的人现在能对它做什么 */
   const detail = async (req: FastifyRequest, t: Promise<tk.TicketRecord>) => {
     const { ws } = p<Static<typeof Item>>(req);
@@ -334,7 +340,8 @@ export function sourceRoutes(
     { schema: { params: Item, response: { 200: DeleteResult } } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return src.deleteRepo(db, user(req), ws, id);
+      const { event_id } = await press(req, ws, removeRepo, { repo: id });
+      return { ok: true, event_id };
     },
   );
   app.get(
@@ -355,7 +362,7 @@ export function sourceRoutes(
     { schema: { params: Item } },
     async (req, reply) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return reply.code(202).send(await src.trialBuild(db, user(req), ws, id));
+      return reply.code(202).send(await press(req, ws, tryBuild, { project: id }));
     },
   );
   app.get(
@@ -376,7 +383,9 @@ export function sourceRoutes(
     { schema: { params: Item, querystring: DeleteProjectQuery } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return src.deleteProject(db, user(req), ws, id, req.query as DeleteProjectQuery);
+      const q = req.query as DeleteProjectQuery;
+      const { event_id } = await press(req, ws, removeProject, { project: id, ...q });
+      return { ok: true, event_id };
     },
   );
   app.get(
@@ -398,16 +407,14 @@ export function sourceRoutes(
     },
     async (req, reply) => {
       const { ws, id } = p<Static<typeof Item>>(req);
+      const { env_tier, ...more } = req.body as Static<typeof CreateEnvironmentRequest>;
+      const args = { project: id, ...more };
       return reply
         .code(201)
         .send(
-          await tk.createEnvironment(
-            db,
-            user(req),
-            ws,
-            id,
-            req.body as Static<typeof CreateEnvironmentRequest>,
-          ),
+          env_tier === 'production'
+            ? await press(req, ws, addProduction, args)
+            : await press(req, ws, addEnvironment, { ...args, env_tier }),
         );
     },
   );
@@ -475,9 +482,10 @@ export function sourceRoutes(
       },
     },
     async (req) => {
-      const { ws, id, account } = p<Static<typeof AccountItem>>(req);
+      const { ws, account } = p<Static<typeof AccountItem>>(req);
       const q = req.query as DeleteConfigQuery;
-      return acc.deleteEnvAccount(db, user(req), ws, id, account, q);
+      const { event_id } = await press(req, ws, deleteAccount, { account, ...q });
+      return { ok: true, event_id };
     },
   );
   app.post(
@@ -486,7 +494,7 @@ export function sourceRoutes(
     async (req, reply) => {
       const { ws, id } = p<Static<typeof Item>>(req);
       const { ids } = req.body as Static<typeof CheckAccountsRequest>;
-      return reply.code(202).send(await acc.checkEnvAccounts(db, user(req), ws, id, ids));
+      return reply.code(202).send(await press(req, ws, checkAccounts, { project: id, ids }));
     },
   );
   // 「AI 体检」(01 §11 step 4; 06 §10.3 POST /v1/onboarding/health-check, under the workspace)
@@ -494,7 +502,7 @@ export function sourceRoutes(
     '/v1/workspaces/:ws/onboarding/health-check',
     { schema: { params: Ws, response: { 202: HealthCheckResponse } } },
     async (req, reply) =>
-      reply.code(202).send(await acc.healthCheck(db, user(req), p<Static<typeof Ws>>(req).ws)),
+      reply.code(202).send(await press(req, p<Static<typeof Ws>>(req).ws, recheck, {})),
   );
   app.get(
     '/v1/workspaces/:ws/projects/:id/fixers',

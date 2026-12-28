@@ -3,5 +3,38 @@
 import { checkActions } from './define.ts';
 import { sendBack } from './item/send-back.ts';
 import { toTest } from './release/to-test.ts';
+import { checkAccounts, recheck, tryBuild } from './settings/checks.ts';
+import { addEnvironment, addProduction, deleteAccount } from './settings/environments.ts';
+import { deleteLog, logSettings, openLogs } from './settings/logs.ts';
+import {
+  keepEvidence,
+  noOwner,
+  removeProject,
+  removeRepo,
+  toggleSkill,
+} from './settings/project.ts';
+import { activateFlow, editFlow, publishFlow, usePreset } from './settings/workflow.ts';
 
-export const ACTIONS = checkActions([sendBack, toTest]);
+export const ACTIONS = checkActions([
+  sendBack,
+  toTest,
+  // 设置 · 项目
+  recheck,
+  checkAccounts,
+  tryBuild,
+  addEnvironment,
+  addProduction,
+  deleteAccount,
+  logSettings,
+  openLogs,
+  deleteLog,
+  noOwner,
+  toggleSkill,
+  keepEvidence,
+  removeRepo,
+  removeProject,
+  editFlow,
+  usePreset,
+  publishFlow,
+  activateFlow,
+]);

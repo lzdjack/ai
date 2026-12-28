@@ -1,0 +1,307 @@
+// 演示空间里「设置 · 项目」这一块（action-bench.ts 用）：例子里说到的环境账号、日志、技能、流程版本都先备好；页面上每个
+// 按钮送的是什么也写在这里，页面给的都是编号和整张表，不是人说的名字。
+import type {
+  EnvAccountList,
+  EvidenceRetentionView,
+  LogSourceList,
+  ProjectList,
+  ProjectNoOwnerPolicyView,
+  WorkflowGraph,
+  WorkflowTemplateView,
+} from '@cloudcraft/core-protocol';
+import type pg from 'pg';
+import { withWorkspaceTx, type Db } from '../../src/db/client.ts';
+import { environments, logSources, projects, repos } from '../../src/db/schema/index.ts';
+import { insertRow, updateRow } from '../../src/db/write.ts';
+import { createEnvAccount } from '../../src/service/env-account-service.ts';
+import { createSkill } from '../../src/service/skill-service.ts';
+import type { SourceSettings } from '../../src/service/source-service.ts';
+import {
+  editedGraph,
+  publishWorkflow,
+  saveWorkflowDraft,
+  withStepEdits,
+  type StepEdit,
+} from '../../src/service/workflow-service.ts';
+import type { Space } from '../fixtures.ts';
+import type { PageAt, Press } from './action-bench.ts';
+
+type Args = Record<string, unknown>;
+
+/** 环境账号存着的密码：给 AI 看的、留下的记录里都不能有它 */
+export const SECRET = 'pa55-买家-不能给AI看';
+
+/** 备好例子里说到的东西；`picked`：名字 → 编号 */
+export async function settledProject(
+  db: Db,
+  su: pg.Pool,
+  sources: SourceSettings,
+  s: Space,
+  picked: Map<string, string>,
+) {
+  await withWorkspaceTx(db, s, async (tx, ctx) => {
+    if (!picked.has('测试')) {
+      const e = await insertRow(tx, ctx, environments, {
+        projectId: s.projectId,
+        envCode: 'test',
+        name: '测试环境',
+        envTier: 'test_gate',
+        entryUrl: 'http://test.test/',
+      });
+      picked.set('测试', e.id);
+    }
+    const admin = await insertRow(tx, ctx, repos, {
+      sourceType: 'local',
+      path: 'demo/admin',
+      cloneUrl: 'file:///nowhere/admin.git',
+      defaultBranch: 'main',
+    });
+    picked.set('demo/admin', admin.id);
+    for (const [name, enabled] of [
+      ['网关日志', true],
+      ['订单日志', false],
+    ] as const) {
+      const l = await insertRow(tx, ctx, logSources, {
+        projectId: s.projectId,
+        environmentId: picked.get('测试')!,
+        name,
+        kind: 'service',
+        moduleId: 'demo-logs',
+        remoteSource: name,
+        enabled,
+      });
+      picked.set(name, l.id);
+    }
+    await updateRow(tx, ctx, projects, s.projectId, {
+      logSettings: { raw_viewers: 'managers', mask_fields: ['traceId'] },
+      noOwnerPolicy: 'fallback',
+      fallbackOwnerUserId: s.userId,
+    });
+    // 用过三版流程，还有没启用的改动
+    for (const max_attempts of [2, 4, 1]) {
+      const g = withStepEdits(await editedGraph(tx, s.projectId), [
+        { step: 'AI 修复', max_attempts },
+      ]);
+      await saveWorkflowDraft(tx, ctx, s.projectId, g);
+      if (max_attempts > 1) await publishWorkflow(tx, ctx, s.projectId);
+    }
+  });
+  for (const [role_name, account_name] of [
+    ['买家', 'buyer01'],
+    ['客服', 'kefu01'],
+  ] as const) {
+    const { account } = await createEnvAccount(
+      db,
+      sources,
+      s.userId,
+      s.workspaceId,
+      s.projectId,
+      picked.get('测试')!,
+      {
+        role_name,
+        account_name,
+        credential_type: 'password',
+        secret: SECRET,
+        data_permission: 'read_only',
+      },
+    );
+    picked.set(role_name, account.id).set(account_name, account.id);
+  }
+  // 存的时候试过登录了
+  await su.query(
+    "update flow_instances set status = 'succeeded' where workspace_id = $1 and kind = 'env_login'",
+    [s.workspaceId],
+  );
+  for (const name of ['前端规范', '接口约定']) {
+    const x = await createSkill(db, s.userId, s.workspaceId, {
+      name,
+      description: `${name}的用途`,
+      body: `${name} 第一版`,
+      load_mode: 'on_demand',
+      draft: false,
+    });
+    picked.set(name, x.id);
+  }
+  const { rows } = await su.query<{ id: string; no: number }>(
+    'select id, version_no as no from workflow_template_versions where workspace_id = $1',
+    [s.workspaceId],
+  );
+  for (const v of rows) picked.set(`第 ${v.no} 版`, v.id);
+}
+
+export const SETTINGS_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
+  'settings.recheck': () => ({
+    button: '项目页「让 Bot 重新检查」',
+    url: '/onboarding/health-check',
+    body: {},
+  }),
+  'settings.check_accounts': async ({ s, args, id, get }) => {
+    const { items } = await get<EnvAccountList>(`/projects/${s.projectId}/env-accounts`);
+    return {
+      button: '环境账号「重新检查」',
+      url: `/projects/${s.projectId}/env-accounts/check`,
+      body: { ids: args.account ? [id(args.account)] : items.map((x) => x.id) },
+    };
+  },
+  'settings.trial_build': ({ s }) => ({
+    button: '「试构建」',
+    url: `/projects/${s.projectId}/trial-build`,
+    body: {},
+  }),
+  'settings.add_environment': ({ s, args }) => addEnvironment(s, args, args.env_tier),
+  'settings.add_production': ({ s, args }) => addEnvironment(s, args, 'production'),
+  'settings.delete_account': ({ s, args, id }) => ({
+    button: '环境账号「删除」',
+    method: 'DELETE',
+    url: `/projects/${s.projectId}/env-accounts/${id(args.account)}`,
+  }),
+  'settings.logs': logs,
+  'settings.open_logs': logs,
+  'settings.delete_log': async ({ s, args, id, get }) => {
+    const { items } = await get<LogSourceList>(`/projects/${s.projectId}/log-sources`);
+    const { rev } = items.find((x) => x.id === id(args.log))!;
+    return {
+      button: '服务器日志「移除」',
+      method: 'DELETE',
+      url: `/projects/${s.projectId}/log-sources/${id(args.log)}?rev=${rev}`,
+    };
+  },
+  'settings.no_owner': async ({ s, args, id, get }) => {
+    const url = `/projects/${s.projectId}/no-owner-policy`;
+    const { rev } = await get<ProjectNoOwnerPolicyView>(url);
+    return {
+      button: '「没负责人的单」保存',
+      method: 'PUT',
+      url,
+      body: {
+        policy: args.policy,
+        fallback_owner_user_id: args.owner ? id(args.owner) : null,
+        rev,
+      },
+    };
+  },
+  'settings.toggle_skill': ({ s, args, id }) => ({
+    button: '技能开关',
+    method: 'PUT',
+    url: `/projects/${s.projectId}/skills/${id(args.skill)}`,
+    body: { enabled: args.on },
+  }),
+  'settings.keep_evidence': async ({ s, args, get }) => {
+    const url = `/projects/${s.projectId}/evidence-retention`;
+    const now = await get<EvidenceRetentionView>(url);
+    return {
+      button: '「截图和录像」保存',
+      method: 'PUT',
+      url,
+      body: {
+        purge: args.purge ?? true,
+        keep_days: args.keep_days ?? now.keep_days,
+        keep_from: args.keep_from ?? now.keep_from,
+        purge_hour: args.purge_hour ?? now.purge_hour,
+        rev: now.rev,
+      },
+    };
+  },
+  'settings.remove_repo': ({ args, id }) => ({
+    button: '代码仓库「移除」',
+    method: 'DELETE',
+    url: `/repos/${id(args.repo)}`,
+  }),
+  'settings.delete_project': async ({ s, get }) => {
+    const { items } = await get<ProjectList>('/projects');
+    const { rev } = items.find((x) => x.id === s.projectId)!;
+    return {
+      button: '「删除项目」',
+      method: 'DELETE',
+      url: `/projects/${s.projectId}?rev=${rev}`,
+    };
+  },
+  'settings.edit_flow': ({ s, args, get }) =>
+    flow(
+      s,
+      get,
+      '流程画布「保存草稿」',
+      'PUT',
+      () => 'draft',
+      (v) => ({
+        graph: withStepEdits((v.draft ?? v.graph) as WorkflowGraph, args.edits as StepEdit[]),
+      }),
+    ),
+  'settings.flow_preset': ({ s, args, get }) =>
+    flow(
+      s,
+      get,
+      '流程「换模板」',
+      'POST',
+      () => 'preset',
+      () => ({ preset_key: args.preset }),
+    ),
+  'settings.publish_flow': ({ s, get }) =>
+    flow(
+      s,
+      get,
+      '流程「发布」',
+      'POST',
+      () => 'publish',
+      () => ({}),
+    ),
+  'settings.old_flow': ({ s, args, id, get }) =>
+    flow(
+      s,
+      get,
+      '版本「切回这一版」',
+      'POST',
+      () => `versions/${id(`第 ${String(args.version)} 版`)}/activate`,
+      () => ({}),
+    ),
+};
+
+const addEnvironment = (s: Space, args: Args, env_tier: unknown = 'test_gate'): Press => ({
+  button: '「加环境」',
+  url: `/projects/${s.projectId}/environments`,
+  body: {
+    name: args.name,
+    entry_url: args.entry_url,
+    env_code: new URL(String(args.entry_url)).hostname.split('.')[0],
+    env_tier,
+  },
+});
+
+/** 日志那一栏一次送整张表 */
+async function logs({ s, args, id, get }: PageAt): Promise<Press> {
+  const now = await get<LogSourceList>(`/projects/${s.projectId}/log-sources`);
+  const enabled = Object.fromEntries(now.items.map((x) => [x.id, x.enabled]));
+  for (const x of (args.on ?? []) as string[]) enabled[id(x)] = true;
+  for (const x of (args.off ?? []) as string[]) enabled[id(x)] = false;
+  const less = (args.mask_less ?? []) as string[];
+  return {
+    button: '服务器日志「保存」',
+    method: 'PUT',
+    url: `/projects/${s.projectId}/log-settings`,
+    body: {
+      rev: now.rev,
+      raw_viewers: args.raw_viewers ?? now.settings.raw_viewers,
+      mask_fields: [...now.settings.mask_fields, ...((args.mask_more ?? []) as string[])].filter(
+        (f) => !less.includes(f),
+      ),
+      enabled,
+    },
+  };
+}
+
+async function flow(
+  s: Space,
+  get: PageAt['get'],
+  button: string,
+  method: 'POST' | 'PUT',
+  to: () => string,
+  body: (v: WorkflowTemplateView) => object,
+): Promise<Press> {
+  const v = await get<WorkflowTemplateView>(`/projects/${s.projectId}/workflow`);
+  return {
+    button,
+    method,
+    url: `/projects/${s.projectId}/workflow/${to()}`,
+    body: { ...body(v), rev: v.rev },
+  };
+}

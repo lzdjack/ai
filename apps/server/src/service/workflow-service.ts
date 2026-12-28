@@ -3,15 +3,13 @@
 // template at it. New rounds bind the version current when they start; running ones keep theirs.
 // A project without a template gets the standard frontend preset the first time it is needed.
 import {
-  WORKFLOW_PRESETS,
+  canonicalJson,
+  NODE_INSTRUCTIONS_MAX,
   grants,
   pluginStepKey,
+  snakePosition,
   validateWorkflow,
   workflowChain,
-  type ActivateWorkflowVersionRequest,
-  type PublishWorkflowRequest,
-  type SaveWorkflowDraftRequest,
-  type UseWorkflowPresetRequest,
   type WorkflowGraph,
   type WorkflowNode,
   type WorkflowPreset,
@@ -35,9 +33,11 @@ import { tr } from './i18n.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { pluginSteps } from './plugin-call-service.ts';
 import { skillIssues } from './skill-service.ts';
+import { namedIn } from './named.ts';
 import { DEFAULT_PRESET, presetGraph } from './workflow-presets.ts';
 
 const MANAGE = 'core:projects:manage';
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 type Template = typeof workflowTemplates.$inferSelect;
 type Version = typeof workflowTemplateVersions.$inferSelect;
 
@@ -45,7 +45,7 @@ export const workflowIssues = (g: WorkflowGraph, plugins: ReadonlySet<string> = 
   validateWorkflow(g, { plugins });
 
 /** The graph's own issues and the Skills its steps mount (06 §5.9). */
-const draftIssues = async (tx: Tx, projectId: string, g: WorkflowGraph) => [
+export const draftIssues = async (tx: Tx, projectId: string, g: WorkflowGraph) => [
   ...workflowIssues(
     g,
     new Set((await pluginSteps(tx)).map((x) => pluginStepKey(x.plugin_id, x.step_id))),
@@ -117,11 +117,15 @@ export async function versionGraph(tx: Tx | Orm, v: Version): Promise<WorkflowGr
     .from(workflowNodes)
     .where(eq(workflowNodes.versionId, v.id))
     .orderBy(asc(workflowNodes.seqNo));
-  const edges = await tx
-    .select()
-    .from(workflowEdges)
-    .where(eq(workflowEdges.versionId, v.id))
-    .orderBy(asc(workflowEdges.createdAt));
+  const edges = await tx.select().from(workflowEdges).where(eq(workflowEdges.versionId, v.id));
+  // written in one go, so they share one time: the steps' own order keeps two reads the same
+  const at = new Map(nodes.map((n, i) => [n.id, i]));
+  edges.sort(
+    (x, y) =>
+      at.get(x.fromNodeId)! - at.get(y.fromNodeId)! ||
+      at.get(x.toNodeId)! - at.get(y.toNodeId)! ||
+      x.kind.localeCompare(y.kind),
+  );
   const keyOf = new Map(nodes.map((n) => [n.id, n.nodeKey]));
   return {
     nodes: nodes.map((n): WorkflowNode => ({
@@ -237,20 +241,16 @@ async function canEdit(tx: Tx, userId: string) {
   return grants(await permissionsOf(tx, userId), MANAGE);
 }
 
-async function mustEdit(tx: Tx, userId: string) {
-  if (!(await canEdit(tx, userId)))
-    throw new ApiFailure(403, 'auth.forbidden', { permission: MANAGE });
-}
-
 /** Edits carry the rev they were made on; someone else's save in between is a conflict. */
-async function lockedTemplate(tx: Tx, ctx: ActorCtx, projectId: string, rev: number) {
+async function lockedTemplate(tx: Tx, ctx: ActorCtx, projectId: string, rev?: number) {
   const t = await ensureTemplate(tx, ctx, projectId);
   const [locked] = await tx
     .select()
     .from(workflowTemplates)
     .where(eq(workflowTemplates.id, t.id))
     .for('update');
-  if (locked!.rev !== rev) throw new ApiFailure(409, 'workflow.stale', { rev: locked!.rev });
+  if (rev !== undefined && locked!.rev !== rev)
+    throw new ApiFailure(409, 'workflow.stale', { rev: locked!.rev });
   return locked!;
 }
 
@@ -291,67 +291,61 @@ export function workflowTemplate(db: Db, userId: string, ws: string, projectId: 
   });
 }
 
-export function saveWorkflowDraft(
-  db: Db,
-  userId: string,
-  ws: string,
+export async function saveWorkflowDraft(
+  tx: Tx,
+  ctx: ActorCtx,
   projectId: string,
-  req: SaveWorkflowDraftRequest,
-) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await project(tx, projectId);
-    await mustEdit(tx, userId);
-    const t = await lockedTemplate(tx, ctx, projectId, req.rev);
-    await updateRow(tx, ctx, workflowTemplates, t.id, { draft: req.graph } as never);
-    return view(tx, ctx, userId, projectId);
-  });
+  graph: WorkflowGraph,
+  rev?: number,
+): Promise<void> {
+  const t = await lockedTemplate(tx, ctx, projectId, rev);
+  await updateRow(tx, ctx, workflowTemplates, t.id, { draft: graph } as never);
 }
 
 /** 换模板: the preset becomes the draft; nothing changes for rounds until it is published. */
-export function useWorkflowPreset(
-  db: Db,
-  userId: string,
-  ws: string,
+export async function useWorkflowPreset(
+  tx: Tx,
+  ctx: ActorCtx,
   projectId: string,
-  req: UseWorkflowPresetRequest,
-) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await project(tx, projectId);
-    await mustEdit(tx, userId);
-    if (!WORKFLOW_PRESETS.includes(req.preset_key))
-      throw new ApiFailure(400, 'common.invalid_request');
-    const t = await lockedTemplate(tx, ctx, projectId, req.rev);
-    await updateRow(tx, ctx, workflowTemplates, t.id, {
-      draft: presetGraph(req.preset_key),
-      name: tr(`workflow.preset.${req.preset_key}`),
-    } as never);
-    return view(tx, ctx, userId, projectId);
-  });
+  preset: WorkflowPreset,
+  rev?: number,
+): Promise<void> {
+  const t = await lockedTemplate(tx, ctx, projectId, rev);
+  await updateRow(tx, ctx, workflowTemplates, t.id, {
+    draft: presetGraph(preset),
+    name: tr(`workflow.preset.${preset}`),
+  } as never);
 }
 
 /** 发布 vN: the draft becomes a version; the next round of every ticket binds it. */
-export function publishWorkflow(
-  db: Db,
-  userId: string,
-  ws: string,
+/** The draft, when it may be published; its problems otherwise. */
+export async function publishableDraft(tx: Tx, projectId: string): Promise<WorkflowGraph> {
+  const draft = (await findTemplate(tx, projectId))?.draft as WorkflowGraph | null | undefined;
+  if (!draft) throw new ApiFailure(409, 'workflow.no_draft');
+  const issues = await draftIssues(tx, projectId, draft);
+  if (issues.length)
+    throw new ApiFailure(422, 'workflow.invalid', {
+      issues,
+      list: issueTexts(issues).join(tr('ob.list_sep')),
+    });
+  return draft;
+}
+
+export async function publishWorkflow(
+  tx: Tx,
+  ctx: ActorCtx,
   projectId: string,
-  req: PublishWorkflowRequest,
-) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await project(tx, projectId);
-    await mustEdit(tx, userId);
-    const t = await lockedTemplate(tx, ctx, projectId, req.rev);
-    const draft = t.draft as WorkflowGraph | null;
-    if (!draft) throw new ApiFailure(409, 'workflow.no_draft');
-    const issues = await draftIssues(tx, projectId, draft);
-    if (issues.length) throw new ApiFailure(422, 'workflow.invalid', { issues });
-    const v = await writeVersion(tx, ctx, t, draft, { presetKey: null, note: req.note });
-    await updateRow(tx, ctx, workflowTemplates, t.id, {
-      currentVersionId: v.id,
-      draft: null,
-    } as never);
-    return view(tx, ctx, userId, projectId);
-  });
+  note?: string,
+  rev?: number,
+): Promise<number> {
+  const t = await lockedTemplate(tx, ctx, projectId, rev);
+  const draft = await publishableDraft(tx, projectId);
+  const v = await writeVersion(tx, ctx, t, draft, { presetKey: null, note });
+  await updateRow(tx, ctx, workflowTemplates, t.id, {
+    currentVersionId: v.id,
+    draft: null,
+  } as never);
+  return v.versionNo;
 }
 
 export function workflowVersions(
@@ -395,36 +389,137 @@ export function workflowVersion(
   });
 }
 
+/** An older version said by its number (or its id), never the one in use. */
+export async function olderVersion(tx: Tx, projectId: string, said: string): Promise<Version> {
+  const t = await findTemplate(tx, projectId);
+  const no = /\d+/.exec(said)?.[0];
+  const [v] = t
+    ? await tx
+        .select()
+        .from(workflowTemplateVersions)
+        .where(
+          and(
+            eq(workflowTemplateVersions.templateId, t.id),
+            UUID.test(said)
+              ? eq(workflowTemplateVersions.id, said)
+              : eq(workflowTemplateVersions.versionNo, Math.min(Number(no ?? 0), 1e9)),
+          ),
+        )
+    : [];
+  if (!v) throw new ApiFailure(404, 'workflow.version_not_found');
+  if (v.id === t!.currentVersionId) throw new ApiFailure(409, 'workflow.version_is_current');
+  return v;
+}
+
 /**
  * 切回旧版本: the template points at an earlier version again (06 §2.11 version pointer). The draft,
  * if any, stays; rounds already running keep the version they bound.
  */
-export function activateWorkflowVersion(
-  db: Db,
-  userId: string,
-  ws: string,
+export async function activateWorkflowVersion(
+  tx: Tx,
+  ctx: ActorCtx,
   projectId: string,
-  versionId: string,
-  req: ActivateWorkflowVersionRequest,
-) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await project(tx, projectId);
-    await mustEdit(tx, userId);
-    const t = await lockedTemplate(tx, ctx, projectId, req.rev);
-    const [v] = await tx
-      .select()
-      .from(workflowTemplateVersions)
-      .where(
-        and(
-          eq(workflowTemplateVersions.id, versionId),
-          eq(workflowTemplateVersions.templateId, t.id),
-        ),
-      );
-    if (!v) throw new ApiFailure(404, 'workflow.version_not_found');
-    if (v.id === t.currentVersionId) throw new ApiFailure(409, 'workflow.version_is_current');
-    await updateRow(tx, ctx, workflowTemplates, t.id, { currentVersionId: v.id } as never, {
-      action: 'version_switch',
-    });
-    return view(tx, ctx, userId, projectId);
+  v: Version,
+  rev?: number,
+): Promise<void> {
+  const t = await lockedTemplate(tx, ctx, projectId, rev);
+  await updateRow(tx, ctx, workflowTemplates, t.id, { currentVersionId: v.id } as never, {
+    action: 'version_switch',
   });
 }
+
+/** What is being edited: the draft, or the version in use while there is none. */
+export const editedGraph = async (tx: Tx, projectId: string): Promise<WorkflowGraph> =>
+  ((await findTemplate(tx, projectId))?.draft as WorkflowGraph | null | undefined) ??
+  currentGraph(tx, projectId);
+
+export interface StepEdit {
+  /** its name or key */
+  step: string;
+  remove?: boolean;
+  title?: string;
+  description?: string;
+  instructions?: string;
+  /** put after what is there */
+  instructions_more?: string;
+  max_attempts?: number;
+}
+
+/** The graph with steps changed or taken out; what stood around a step taken out is joined up. */
+export function withStepEdits(g: WorkflowGraph, edits: StepEdit[]): WorkflowGraph {
+  const out = structuredClone(g);
+  for (const e of edits) {
+    const { id: key } = namedIn(
+      out.nodes.map((n) => ({ id: n.key, name: n.title })),
+      e.step,
+      'workflow.step',
+    );
+    const n = out.nodes.find((x) => x.key === key)!;
+    if (e.title !== undefined) n.title = e.title;
+    if (e.description !== undefined) n.description = e.description;
+    if (e.instructions !== undefined) n.skill_bindings.node_instructions = e.instructions;
+    if (e.instructions_more !== undefined) {
+      const all = [n.skill_bindings.node_instructions, e.instructions_more]
+        .filter(Boolean)
+        .join('\n');
+      if (all.length > NODE_INSTRUCTIONS_MAX)
+        throw new ApiFailure(422, 'workflow.instructions_too_long', { n: NODE_INSTRUCTIONS_MAX });
+      n.skill_bindings.node_instructions = all;
+    }
+    if (e.max_attempts !== undefined) n.retry_policy.max_attempts = e.max_attempts;
+    if (!e.remove) continue;
+    const before = out.edges.find((x) => x.to === key && x.kind === 'next');
+    const after = out.edges.find((x) => x.from === key && x.kind === 'next');
+    out.edges = out.edges.filter((x) => x.from !== key && x.to !== key);
+    if (before && after)
+      out.edges.push({ from: before.from, to: after.to, kind: 'next', condition: null });
+    out.nodes = out.nodes.filter((x) => x.key !== key);
+    const back = out.retry_routing;
+    for (const k of [
+      'on_gate_fail',
+      'on_review_reject',
+      'on_retest_fail',
+      'on_human_takeover_submit',
+    ] as const)
+      if (back[k] === key) back[k] = null;
+    for (const [i, x] of (workflowChain(out) ?? []).entries()) x.position = snakePosition(i);
+  }
+  return out;
+}
+
+/** What is different between two graphs, a line each; where a step is drawn is no difference. */
+export function graphChanges(from: WorkflowGraph, to: WorkflowGraph): string[] {
+  const bare = (n: WorkflowNode) => canonicalJson({ ...n, position: null });
+  const was = new Map(from.nodes.map((n) => [n.key, n]));
+  const is = new Set(to.nodes.map((n) => n.key));
+  const names = (kind: string, ns: WorkflowNode[]) =>
+    ns.length
+      ? [tr(`workflow.change.${kind}`, { steps: ns.map((n) => n.title).join(tr('ob.list_sep')) })]
+      : [];
+  const lines = [
+    ...names(
+      'added',
+      to.nodes.filter((n) => !was.has(n.key)),
+    ),
+    ...names(
+      'removed',
+      from.nodes.filter((n) => !is.has(n.key)),
+    ),
+    ...names(
+      'changed',
+      to.nodes.filter((n) => was.has(n.key) && bare(was.get(n.key)!) !== bare(n)),
+    ),
+  ];
+  const rest = (g: WorkflowGraph) => canonicalJson({ ...g, nodes: null });
+  if (rest(from) !== rest(to) && from.nodes.length === to.nodes.length && !lines.length)
+    lines.push(tr('workflow.change.order'));
+  return lines;
+}
+
+/** The steps in order, for a card. */
+export const stepNames = (g: WorkflowGraph) =>
+  (workflowChain(g) ?? g.nodes).map((n) => n.title).join(' → ');
+
+export const issueTexts = (issues: { code: string }[]) => [
+  ...new Set(issues.map((x) => tr(`workflow.issue.${x.code}`))),
+];

@@ -1539,35 +1539,63 @@ export function completeTicket(
   }).then(() => ticketDetail(db, userId, ws, ticketId));
 }
 
-export function createEnvironment(
-  db: Db,
-  userId: string,
-  ws: string,
+/** Its code is not taken in the project; a deleted one gives its code back. */
+export async function envCodeFree(tx: Tx, projectId: string, env_code: string) {
+  const [taken] = await tx
+    .select({ id: environments.id })
+    .from(environments)
+    .where(
+      and(
+        eq(environments.projectId, projectId),
+        eq(environments.envCode, env_code),
+        isNull(environments.deletedAt),
+      ),
+    );
+  if (taken) throw new ApiFailure(409, 'environment.code_taken', { env_code });
+}
+
+/** A code nobody gave: the first part of its address, with a number when that one is taken. */
+export async function envCodeFor(tx: Tx, projectId: string, url: string): Promise<string> {
+  const host = URL.canParse(url) ? new URL(url).hostname : '';
+  const first = host
+    .split('.')[0]!
+    .replace(/[^a-z0-9-]/g, '')
+    .slice(0, 28);
+  const base = /^[a-z]/.test(first) ? first : 'env';
+  const taken = new Set(
+    (
+      await tx
+        .select({ code: environments.envCode })
+        .from(environments)
+        .where(and(eq(environments.projectId, projectId), isNull(environments.deletedAt)))
+    ).map((e) => e.code),
+  );
+  for (let n = 1; ; n++) {
+    const code = n === 1 ? base : `${base}-${n}`;
+    if (!taken.has(code)) return code;
+  }
+}
+
+export async function createEnvironment(
+  tx: Tx,
+  ctx: ActorCtx,
   projectId: string,
   req: { env_code: string; name: string; env_tier: string; entry_url: string },
 ) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    if (!grants(await permissionsOf(tx, userId, projectId), 'core:projects:manage'))
-      throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:projects:manage' });
-    const e = await insertRow(tx, ctx, environments, {
-      projectId,
-      envCode: req.env_code,
-      name: req.name,
-      envTier: req.env_tier,
-      entryUrl: req.entry_url,
-    }).catch((err: unknown) => {
-      if (pgCode(err) === '23505')
-        throw new ApiFailure(409, 'environment.code_taken', { env_code: req.env_code });
-      throw err;
-    });
-    return {
-      id: e.id,
-      env_code: e.envCode,
-      env_tier: e.envTier,
-      name: e.name,
-      entry_url: e.entryUrl,
-    };
+  const e = await insertRow(tx, ctx, environments, {
+    projectId,
+    envCode: req.env_code,
+    name: req.name,
+    envTier: req.env_tier,
+    entryUrl: req.entry_url,
   });
+  return {
+    id: e.id,
+    env_code: e.envCode,
+    env_tier: e.envTier,
+    name: e.name,
+    entry_url: e.entryUrl,
+  };
 }
 
 export function listEnvironments(db: Db, userId: string, ws: string, projectId: string) {

@@ -10,7 +10,6 @@ import {
   KERNEL_LOCAL,
   type ConnectorUsage,
   type DeleteConfigQuery,
-  type DeleteProjectQuery,
   type DeleteResult,
   type ProbeNote,
   type ProjectBusyData,
@@ -40,7 +39,7 @@ import {
   secretItems,
 } from '../db/schema/index.ts';
 import { PROJECT_CHILD_TABLES } from '../db/soft-deletable.ts';
-import { insertRow, RevConflictError, softDelete, updateRow } from '../db/write.ts';
+import { insertRow, softDelete, updateRow } from '../db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { queueCodeFetch } from './code-fetch-queue.ts';
@@ -900,36 +899,53 @@ export async function updateRepo(
   return inWorkspace(db, userId, ws, write, undefined, byWay(via));
 }
 
+export type Repo = typeof repos.$inferSelect;
+export type Project = typeof projects.$inferSelect;
+
+/** The names of the projects it is in. */
+export const projectsUsing = async (tx: Tx, repoId: string) =>
+  (
+    await tx
+      .select({ name: projects.name })
+      .from(repoTargets)
+      .innerJoin(projects, eq(projects.id, repoTargets.projectId))
+      .where(
+        and(
+          eq(repoTargets.repoId, repoId),
+          isNull(repoTargets.deletedAt),
+          isNull(projects.deletedAt),
+        ),
+      )
+      .orderBy(projects.name)
+  ).map((p) => p.name);
+
+/** No ticket still open changes it. */
+export async function repoUnused(tx: Tx, id: string) {
+  const tickets = await ticketsChangingRepo(tx, id);
+  if (tickets.length)
+    throw new ApiFailure(409, 'repo.in_use', {
+      tickets,
+      n: tickets.length,
+      list: tickets.map((x) => `#${x}`).join(', '),
+    } satisfies RepoUsage);
+}
+
 /**
  * 移出仓库 (01 §11 step 2 ×): the repository leaves the workspace with its places in projects, in one
  * batch, so 撤销 / 操作记录 bring them back together; its release settings stay and come back with it.
  * Refused with repo.in_use while a ticket not done yet still changes it.
  */
-export function deleteRepo(db: Db, userId: string, ws: string, id: string): Promise<DeleteResult> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:projects:manage');
-    const [repo] = await tx
-      .select()
-      .from(repos)
-      .where(and(eq(repos.id, id), isNull(repos.deletedAt)));
-    if (!repo) throw new ApiFailure(404, 'repo.not_found');
-    const tickets = await ticketsChangingRepo(tx, id);
-    if (tickets.length)
-      throw new ApiFailure(409, 'repo.in_use', {
-        tickets,
-        n: tickets.length,
-        list: tickets.map((x) => `#${x}`).join(', '),
-      } satisfies RepoUsage);
-    const batchId = crypto.randomUUID();
-    for (const t of await tx
-      .select({ id: repoTargets.id })
-      .from(repoTargets)
-      .where(and(eq(repoTargets.repoId, id), isNull(repoTargets.deletedAt))))
-      await softDelete(tx, ctx, repoTargets, t.id, { batchId });
-    await softDelete(tx, ctx, repos, id, { batchId });
-    if (repo.connectorId) forgetRemote(ws, repo.connectorId);
-    return { ok: true as const, event_id: await deleteEventOf(tx, id) };
-  });
+export async function deleteRepo(tx: Tx, ctx: ActorCtx, repo: Repo): Promise<DeleteResult> {
+  const { id } = repo;
+  const batchId = crypto.randomUUID();
+  for (const t of await tx
+    .select({ id: repoTargets.id })
+    .from(repoTargets)
+    .where(and(eq(repoTargets.repoId, id), isNull(repoTargets.deletedAt))))
+    await softDelete(tx, ctx, repoTargets, t.id, { batchId });
+  await softDelete(tx, ctx, repos, id, { batchId });
+  if (repo.connectorId) forgetRemote(ctx.workspaceId, repo.connectorId);
+  return { ok: true as const, event_id: await deleteEventOf(tx, id) };
 }
 
 export function probe(db: Db, s: SourceSettings, userId: string, ws: string, id: string) {
@@ -1062,102 +1078,91 @@ const sqlList = (xs: readonly string[]) =>
     sql`, `,
   );
 
-export function deleteProject(
-  db: Db,
-  userId: string,
-  ws: string,
-  projectId: string,
-  q: DeleteProjectQuery,
-): Promise<DeleteResult> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:projects:manage');
-    const [proj] = await tx
-      .select()
-      .from(projects)
-      .where(and(eq(projects.id, projectId), isNull(projects.deletedAt)))
-      .for('update');
-    if (!proj) throw new ApiFailure(404, 'project.not_found');
-    if (proj.rev !== q.rev) throw new RevConflictError(proj.rev);
-
-    const busy = await tx.execute<{
-      id: string;
-      external_key: string | null;
-      seq_no: number | null;
-    }>(
-      sql`
-        select t.id, t.external_key, t.seq_no
-          from tickets t
-         where t.project_id = ${projectId}
-           and t.deleted_at is null
-           and t.status <> 'done'
-           and (
-             -- approved and not closed yet: its release is to come or under way (06 §17.1 item 11)
-             t.status = 'approved'
-             or exists (
-               select 1 from rounds r
-                where r.ticket_id = t.id
-                  and r.deleted_at is null
-                  and r.status in (${sqlList(ROUND_ACTIVE)})
-             )
-             or exists (
-               select 1 from release_tasks rt
-                where rt.ticket_id = t.id
-                  and rt.deleted_at is null
-                  and rt.status in (${sqlList(RELEASE_UNFINISHED)})
-             )
-             or exists (
-               select 1 from flow_instances f
-                where f.ticket_id = t.id
-                  and f.kind = 'delivery'
-                  and f.status = 'running'
-             )
+/** No ticket of it is being fixed, waits for its release or is being released. */
+export async function projectIdle(tx: Tx, projectId: string) {
+  const busy = await tx.execute<{
+    id: string;
+    external_key: string | null;
+    seq_no: number | null;
+  }>(
+    sql`
+      select t.id, t.external_key, t.seq_no
+        from tickets t
+       where t.project_id = ${projectId}
+         and t.deleted_at is null
+         and t.status <> 'done'
+         and (
+           -- approved and not closed yet: its release is to come or under way (06 §17.1 item 11)
+           t.status = 'approved'
+           or exists (
+             select 1 from rounds r
+              where r.ticket_id = t.id
+                and r.deleted_at is null
+                and r.status in (${sqlList(ROUND_ACTIVE)})
            )
-         order by t.seq_no nulls last, t.created_at`,
-    );
-    if (busy.rows.length) {
-      const tickets = busy.rows.map((r) => ({
-        id: r.id,
-        key: r.external_key ?? (r.seq_no != null ? ticketNo(r.seq_no) : r.id.slice(0, 8)),
-      }));
-      throw new ApiFailure(409, 'project.busy', { tickets } satisfies ProjectBusyData);
-    }
-
-    const batchId = crypto.randomUUID();
-    const reason = q.reason?.trim() || null;
-    for (const table of PROJECT_CHILD_TABLES) {
-      const cols = getTableColumns(table) as unknown as Record<'projectId', PgColumn>;
-      for (const row of await tx
-        .select({ id: table.id })
-        .from(table as PgTable)
-        .where(and(eq(cols.projectId, projectId), isNull(table.deletedAt))))
-        await softDelete(tx, ctx, table, row.id as string, { reason, batchId });
-    }
-    await softDelete(tx, ctx, projects, projectId, { expectedRev: q.rev, reason, batchId });
-    return { ok: true as const, event_id: await deleteEventOf(tx, projectId) };
-  });
+           or exists (
+             select 1 from release_tasks rt
+              where rt.ticket_id = t.id
+                and rt.deleted_at is null
+                and rt.status in (${sqlList(RELEASE_UNFINISHED)})
+           )
+           or exists (
+             select 1 from flow_instances f
+              where f.ticket_id = t.id
+                and f.kind = 'delivery'
+                and f.status = 'running'
+           )
+         )
+       order by t.seq_no nulls last, t.created_at`,
+  );
+  if (busy.rows.length) {
+    const tickets = busy.rows.map((r) => ({
+      id: r.id,
+      key: r.external_key ?? (r.seq_no != null ? ticketNo(r.seq_no) : r.id.slice(0, 8)),
+    }));
+    throw new ApiFailure(409, 'project.busy', { tickets } satisfies ProjectBusyData);
+  }
 }
 
-export function trialBuild(db: Db, userId: string, ws: string, projectId: string) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:projects:manage');
-    const repoSpecs = await projectRepoSpecs(tx, projectId);
-    if (!repoSpecs.length) throw new ApiFailure(409, 'project.no_repos');
-    const plan: Plan = {
-      plan_schema_version: PLAN_SCHEMA_VERSION,
-      repos: repoSpecs,
-      nodes: [
-        {
-          key: 'trial_build',
-          kind: 'auto',
-          node_kind: 'deterministic_verify',
-          config: { action: 'trial_build' },
-        },
-      ],
-    };
-    return {
-      flow_id: await pgOrchestrator.startFlow(tx, ctx, { projectId, kind: 'trial_build', plan }),
-    };
-  });
+export async function deleteProject(
+  tx: Tx,
+  ctx: ActorCtx,
+  proj: Project,
+  q: { rev?: number; reason?: string },
+): Promise<DeleteResult> {
+  const projectId = proj.id;
+  const batchId = crypto.randomUUID();
+  const reason = q.reason?.trim() || null;
+  for (const table of PROJECT_CHILD_TABLES) {
+    const cols = getTableColumns(table) as unknown as Record<'projectId', PgColumn>;
+    for (const row of await tx
+      .select({ id: table.id })
+      .from(table as PgTable)
+      .where(and(eq(cols.projectId, projectId), isNull(table.deletedAt))))
+      await softDelete(tx, ctx, table, row.id as string, { reason, batchId });
+  }
+  await softDelete(tx, ctx, projects, projectId, { expectedRev: q.rev, reason, batchId });
+  return { ok: true as const, event_id: await deleteEventOf(tx, projectId) };
+}
+
+export async function trialBuild(tx: Tx, ctx: ActorCtx, projectId: string) {
+  const repoSpecs = await projectRepoSpecs(tx, projectId);
+  if (!repoSpecs.length) throw new ApiFailure(409, 'project.no_repos');
+  const plan: Plan = {
+    plan_schema_version: PLAN_SCHEMA_VERSION,
+    repos: repoSpecs,
+    nodes: [
+      {
+        key: 'trial_build',
+        kind: 'auto',
+        node_kind: 'deterministic_verify',
+        config: { action: 'trial_build' },
+      },
+    ],
+  };
+  return {
+    flow_id: await pgOrchestrator.startFlow(tx, ctx, { projectId, kind: 'trial_build', plan }),
+  };
 }
 
 export function flowStatus(db: Db, userId: string, ws: string, flowId: string) {

@@ -60,6 +60,7 @@ import { createTestDb } from '../db.ts';
 import { seedSpace, serveTestPlugins, testAccounts, testSources, type Space } from '../fixtures.ts';
 import { newTicket } from '../new-ticket.ts';
 import { asked, scriptedModel, type Script } from './model.ts';
+import { SETTINGS_BUTTONS, settledProject } from './settings-bench.ts';
 
 type Args = Record<string, unknown>;
 export type Example = Action['examples'][number];
@@ -105,6 +106,7 @@ const ticketOf = ({ args, id, get }: PageAt) => get<TicketDetail>(`/tickets/${id
 
 /** 页面上专门的按钮走自己的接口，一起比；没有专门接口的，按卡上的按钮比 */
 const PAGE_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
+  ...SETTINGS_BUTTONS,
   'release.to_test': async (x) => {
     const [t, { args, id }] = [await ticketOf(x), x];
     return {
@@ -389,6 +391,7 @@ export async function actionBench(o: BenchOptions = {}) {
       : items;
     if (own || settings || ready?.id === toTest.id)
       await readyToTest(base, { repoId, targetId, items: approved, picked });
+    if (own || settings) await settledProject(db, su, sources, base, picked);
     await putButtons(base);
     // 主对话第一次打开才建，先都建好，不算在操作改的数据里
     for (const userId of [base.userId, viewer, outsider])

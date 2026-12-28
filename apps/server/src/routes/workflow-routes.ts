@@ -1,5 +1,6 @@
 // /v1 routes of workflow templates (docs/06 §2.4, §5.1a; 01 §12.6 设置 → 项目 → 流程模板).
 import {
+  ActionHeaders,
   ActivateWorkflowVersionRequest,
   PublishWorkflowRequest,
   SaveWorkflowDraftRequest,
@@ -7,10 +8,14 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
+import type { Action } from '../actions/define.ts';
+import { runAction } from '../actions/run.ts';
+import { activateFlow, editFlow, publishFlow, usePreset } from '../actions/settings/workflow.ts';
 import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
+import { pressed } from './action-routes.ts';
 import * as wf from '../service/workflow-service.ts';
 
 const Project = Type.Object({
@@ -32,6 +37,12 @@ export function workflowRoutes(app: FastifyInstance, db: Db, a: AccountSettings)
     return id;
   };
   const p = (req: FastifyRequest) => req.params as P;
+  /** 做完再看一遍这个项目的流程 */
+  const press = async (req: FastifyRequest, a: Action, args: object) => {
+    const { ws, id } = p(req);
+    await runAction(db, { userId: user(req), ws }, a, { project: id, ...args }, pressed(req));
+    return wf.workflowTemplate(db, user(req), ws, id);
+  };
   const base = '/v1/workspaces/:ws/projects/:id/workflow';
 
   app.get(base, { schema: { params: Project } }, async (req) =>
@@ -39,18 +50,21 @@ export function workflowRoutes(app: FastifyInstance, db: Db, a: AccountSettings)
   );
   app.put(
     `${base}/draft`,
-    { schema: { params: Project, body: SaveWorkflowDraftRequest } },
-    async (req) => wf.saveWorkflowDraft(db, user(req), p(req).ws, p(req).id, req.body as never),
+    { schema: { params: Project, headers: ActionHeaders, body: SaveWorkflowDraftRequest } },
+    async (req) => press(req, editFlow, req.body as SaveWorkflowDraftRequest),
   );
   app.post(
     `${base}/preset`,
-    { schema: { params: Project, body: UseWorkflowPresetRequest } },
-    async (req) => wf.useWorkflowPreset(db, user(req), p(req).ws, p(req).id, req.body as never),
+    { schema: { params: Project, headers: ActionHeaders, body: UseWorkflowPresetRequest } },
+    async (req) => {
+      const { preset_key, rev } = req.body as UseWorkflowPresetRequest;
+      return press(req, usePreset, { preset: preset_key, rev });
+    },
   );
   app.post(
     `${base}/publish`,
-    { schema: { params: Project, body: PublishWorkflowRequest } },
-    async (req) => wf.publishWorkflow(db, user(req), p(req).ws, p(req).id, req.body as never),
+    { schema: { params: Project, headers: ActionHeaders, body: PublishWorkflowRequest } },
+    async (req) => press(req, publishFlow, req.body as PublishWorkflowRequest),
   );
   app.get(`${base}/versions`, { schema: { params: Project } }, async (req) =>
     wf.workflowVersions(db, user(req), p(req).ws, p(req).id),
@@ -60,15 +74,11 @@ export function workflowRoutes(app: FastifyInstance, db: Db, a: AccountSettings)
   );
   app.post(
     `${base}/versions/:vid/activate`,
-    { schema: { params: Version, body: ActivateWorkflowVersionRequest } },
+    { schema: { params: Version, headers: ActionHeaders, body: ActivateWorkflowVersionRequest } },
     async (req) =>
-      wf.activateWorkflowVersion(
-        db,
-        user(req),
-        p(req).ws,
-        p(req).id,
-        p(req).vid,
-        req.body as never,
-      ),
+      press(req, activateFlow, {
+        version: p(req).vid,
+        rev: (req.body as ActivateWorkflowVersionRequest).rev,
+      }),
   );
 }

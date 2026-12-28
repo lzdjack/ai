@@ -3,6 +3,7 @@
 // they are and changing them takes core:projects:manage. What was looked for: log-lookup-service.ts.
 import crypto from 'node:crypto';
 import {
+  DEFAULT_LOG_SETTINGS,
   KERNEL_LOGS,
   LOG_SLOTS,
   cutLog,
@@ -14,13 +15,13 @@ import {
   type LogSettings,
   type LogSourceList,
   type LogSourceRow,
-  type SaveLogSettingsRequest,
   type UpdateLogSourceRequest,
 } from '@cloudcraft/core-protocol';
 import { and, eq, isNull } from 'drizzle-orm';
-import type { Db, Tx } from '../db/client.ts';
+import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { environments, logSources, projects, type LastLogCheck } from '../db/schema/index.ts';
 import { insertRow, RevConflictError, softDelete, updateRow } from '../db/write.ts';
+import { namedIn } from './named.ts';
 import {
   lastChangedBy,
   lastLookups,
@@ -377,46 +378,76 @@ export function updateLogSource(
   }).then(() => listLogSources(db, userId, ws, projectId));
 }
 
-export function deleteLogSource(
-  db: Db,
-  userId: string,
-  ws: string,
-  projectId: string,
+export async function deleteLogSource(
+  tx: Tx,
+  ctx: ActorCtx,
   id: string,
-  rev: number,
+  rev?: number,
 ): Promise<DeleteResult> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await managed(tx, userId, projectId);
-    await sourceIn(tx, projectId, id);
-    await saving(tx, 'log_sources', id, () =>
-      softDelete(tx, ctx, logSources, id, { expectedRev: rev }),
-    );
-    return { ok: true as const, event_id: await deleteEventOf(tx, id) };
-  });
+  await saving(tx, 'log_sources', id, () =>
+    softDelete(tx, ctx, logSources, id, { expectedRev: rev }),
+  );
+  return { ok: true as const, event_id: await deleteEventOf(tx, id) };
 }
 
-/** Who may read what is found, what else is masked, and which logs are on: all of it or none. */
-export function saveLogSettings(
-  db: Db,
-  userId: string,
-  ws: string,
+/** What changes: the page sends everything it shows, somebody talking only what is to be different. */
+export interface LogChange {
+  raw_viewers?: LogSettings['raw_viewers'];
+  mask_fields?: string[];
+  mask_more?: string[];
+  mask_less?: string[];
+  /** log id → on or off */
+  enabled?: Record<string, boolean>;
+  /** by name */
+  on?: string[];
+  off?: string[];
+}
+
+/** The settings as they are and as they would be; `opens`: the AI gets to see more than it does now. */
+export async function plannedLogSettings(tx: Tx, p: typeof projects.$inferSelect, c: LogChange) {
+  const now = p.logSettings ?? DEFAULT_LOG_SETTINGS;
+  const all = (await logSourcesOf(tx, p.id)).map((x) => x.s);
+  const less = new Set(c.mask_less);
+  const mask = [...(c.mask_fields ?? now.mask_fields), ...(c.mask_more ?? [])];
+  const enabled = new Map(all.map((s) => [s.id, s.enabled]));
+  for (const [id, on] of Object.entries(c.enabled ?? {})) {
+    if (!enabled.has(id)) throw new ApiFailure(404, 'log_source.not_found');
+    enabled.set(id, on);
+  }
+  for (const [names, on] of [
+    [c.on, true],
+    [c.off, false],
+  ] as const)
+    for (const said of names ?? []) enabled.set(namedIn(all, said, 'log_source.named').id, on);
+  const next: LogSettings = {
+    raw_viewers: c.raw_viewers ?? now.raw_viewers,
+    mask_fields: [...new Set(mask)].filter((f) => !less.has(f)),
+  };
+  const switched = all
+    .filter((s) => enabled.get(s.id) !== s.enabled)
+    .map((s) => ({ id: s.id, name: s.name, on: !s.enabled }));
+  const unmasked = now.mask_fields.filter((f) => !next.mask_fields.includes(f));
+  return { now, next, all, switched, opens: switched.some((x) => x.on) || unmasked.length > 0 };
+}
+
+/** Whether what the page is about to save lets the AI see more. */
+export const opensLogs = (db: Db, userId: string, ws: string, projectId: string, c: LogChange) =>
+  inWorkspace(
+    db,
+    userId,
+    ws,
+    async (tx) => (await plannedLogSettings(tx, await projectOf(tx, projectId), c)).opens,
+  );
+
+export async function saveLogSettings(
+  tx: Tx,
+  ctx: ActorCtx,
   projectId: string,
-  req: SaveLogSettingsRequest,
-): Promise<LogSourceList> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await managed(tx, userId, projectId);
-    const settings: LogSettings = {
-      raw_viewers: req.raw_viewers,
-      mask_fields: [...new Set(req.mask_fields)],
-    };
-    await saving(tx, 'projects', projectId, () =>
-      updateRow(tx, ctx, projects, projectId, { logSettings: settings }, { expectedRev: req.rev }),
-    );
-    const rows = new Map((await logSourcesOf(tx, projectId)).map((x) => [x.s.id, x.s]));
-    for (const [id, enabled] of Object.entries(req.enabled)) {
-      const row = rows.get(id);
-      if (!row) throw new ApiFailure(404, 'log_source.not_found');
-      if (row.enabled !== enabled) await updateRow(tx, ctx, logSources, id, { enabled });
-    }
-  }).then(() => listLogSources(db, userId, ws, projectId));
+  plan: Awaited<ReturnType<typeof plannedLogSettings>>,
+  rev?: number,
+): Promise<void> {
+  await saving(tx, 'projects', projectId, () =>
+    updateRow(tx, ctx, projects, projectId, { logSettings: plan.next }, { expectedRev: rev }),
+  );
+  for (const { id, on } of plan.switched) await updateRow(tx, ctx, logSources, id, { enabled: on });
 }

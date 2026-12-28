@@ -55,6 +55,7 @@ import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { ticketNo } from './ticket-service.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { namedIn } from './named.ts';
 import { needRecentScore } from './engine-route-service.ts';
 import { stagesInUse } from './skill-stages.ts';
 
@@ -1169,48 +1170,91 @@ export function rolloutSkill(
 }
 
 /** 启用到项目: a workspace Skill on or off for one project, optionally pinned to a version. */
-export function setProjectSkill(
-  db: Db,
-  userId: string,
-  ws: string,
+/** A Skill of the workspace said by name, and whether it applies in this project now. */
+export async function skillNamed(tx: Tx, projectId: string, said: string) {
+  if (UUID.test(said)) await skillOf(tx, said);
+  const all = await tx
+    .select({
+      id: skills.id,
+      name: skills.name,
+      defaultOn: skills.defaultOn,
+      on: projectSkills.enabled,
+    })
+    .from(skills)
+    .leftJoin(
+      projectSkills,
+      and(
+        eq(projectSkills.skillId, skills.id),
+        eq(projectSkills.projectId, projectId),
+        isNull(projectSkills.deletedAt),
+      ),
+    )
+    .where(
+      and(
+        isNull(skills.deletedAt),
+        eq(skills.status, 'active'),
+        or(isNull(skills.projectId), eq(skills.projectId, projectId)),
+      ),
+    )
+    .orderBy(skills.name);
+  const s = UUID.test(said)
+    ? (all.find((x) => x.id === said) ?? { ...(await skillOf(tx, said)), on: null })
+    : namedIn(all, said, 'skill.named');
+  return { id: s.id, name: s.name, on: s.on ?? s.defaultOn };
+}
+
+/** Whether it may be turned on or off here. */
+export async function projectSkillSettable(
+  tx: Tx,
   projectId: string,
   skillId: string,
   req: SetProjectSkillRequest,
 ) {
+  const s = await skillOf(tx, skillId);
+  if (s.projectId) throw new ApiFailure(409, 'skill.project_owned');
+  if (req.enabled && s.loadMode === 'always_on' && s.provenance !== 'official') {
+    // only when it starts applying here; pinning another version of one already on does not
+    const [on] = await tx
+      .select({ id: projectSkills.id })
+      .from(projectSkills)
+      .where(
+        and(
+          eq(projectSkills.projectId, projectId),
+          eq(projectSkills.skillId, s.id),
+          eq(projectSkills.enabled, true),
+          isNull(projectSkills.deletedAt),
+        ),
+      );
+    if (!on) await needRecentScore(tx, [projectId]);
+  }
+  if (req.version_id) {
+    const [v] = await tx
+      .select({ id: skillVersions.id })
+      .from(skillVersions)
+      .where(and(eq(skillVersions.id, req.version_id), eq(skillVersions.skillId, s.id)));
+    if (!v) throw new ApiFailure(404, 'skill.version_not_found');
+  }
+}
+
+export const setProjectSkill = (
+  tx: Tx,
+  ctx: ActorCtx,
+  projectId: string,
+  skillId: string,
+  req: SetProjectSkillRequest,
+) =>
+  upsertProjectSkill(tx, ctx, projectId, skillId, {
+    enabled: req.enabled,
+    versionId: req.version_id ?? null,
+  });
+
+/** One Skill as the project has it, after it was turned on or off there. */
+export function projectSkill(db: Db, userId: string, ws: string, projectId: string, id: string) {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await project(tx, projectId);
-    await mustManage(tx, userId, projectId);
-    const s = await skillOf(tx, skillId);
-    if (s.projectId) throw new ApiFailure(409, 'skill.project_owned');
-    if (req.enabled && s.loadMode === 'always_on' && s.provenance !== 'official') {
-      // only when it starts applying here; pinning another version of one already on does not
-      const [on] = await tx
-        .select({ id: projectSkills.id })
-        .from(projectSkills)
-        .where(
-          and(
-            eq(projectSkills.projectId, projectId),
-            eq(projectSkills.skillId, s.id),
-            eq(projectSkills.enabled, true),
-            isNull(projectSkills.deletedAt),
-          ),
-        );
-      if (!on) await needRecentScore(tx, [projectId]);
-    }
-    if (req.version_id) {
-      const [v] = await tx
-        .select({ id: skillVersions.id })
-        .from(skillVersions)
-        .where(and(eq(skillVersions.id, req.version_id), eq(skillVersions.skillId, s.id)));
-      if (!v) throw new ApiFailure(404, 'skill.version_not_found');
-    }
-    await upsertProjectSkill(tx, ctx, projectId, s.id, {
-      enabled: req.enabled,
-      versionId: req.version_id ?? null,
-    });
-    const entry = (await skillPool(tx, ctx, projectId)).find((e) => e.skill.id === s.id)!;
+    const entry = (await skillPool(tx, ctx, projectId)).find((e) => e.skill.id === id)!;
     return {
-      ...skillView(entry.skill, entry.latest, true, (await usesOf(tx, ctx, [s.id]))(s.id)),
+      ...skillView(entry.skill, entry.latest, true, (await usesOf(tx, ctx, [id]))(id)),
       applies: entry.layer !== null,
       pinned_version_id: entry.pinnedVersionId,
       version: versionView(entry.version),

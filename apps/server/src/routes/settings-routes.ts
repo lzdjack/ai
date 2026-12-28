@@ -1,6 +1,7 @@
 // /v1 routes of the settings pages 执行器, 我的账号 and 全局 AI (docs/01 §10; 06 §2.3, §2.4, §5.4), and
 // 项目 → 截图和录像保留 (06 §2.10).
 import {
+  ActionHeaders,
   AiBlockedItem,
   AiBlockedList,
   AiBlockedQuery,
@@ -41,6 +42,8 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
+import { runAction } from '../actions/run.ts';
+import { keepEvidence, noOwner } from '../actions/settings/project.ts';
 import type { AiWaker } from '../ai/wake.ts';
 import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
@@ -59,6 +62,7 @@ import { checkPersonalAccount, removePersonalAccount } from '../service/personal
 import * as admin from '../service/runner-admin-service.ts';
 import * as connect from '../service/runner-connect-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
+import { pressed } from './action-routes.ts';
 
 const uuid = Type.String({ format: 'uuid' });
 const Ws = Type.Object({ ws: uuid });
@@ -348,14 +352,15 @@ export function settingsRoutes(
         req.query as Static<typeof EvidenceRetentionPreviewQuery>,
       ),
   );
-  app.put(ER, { schema: { params: Item, body: SaveEvidenceRetentionRequest } }, async (req) =>
-    retention.saveEvidenceRetention(
-      db,
-      user(req),
-      p(req).ws,
-      p(req).id,
-      req.body as Static<typeof SaveEvidenceRetentionRequest>,
-    ),
+  app.put(
+    ER,
+    { schema: { params: Item, headers: ActionHeaders, body: SaveEvidenceRetentionRequest } },
+    async (req) => {
+      const { ws, id } = p(req);
+      const args = { project: id, ...(req.body as Static<typeof SaveEvidenceRetentionRequest>) };
+      await runAction(db, { userId: user(req), ws }, keepEvidence, args, pressed(req));
+      return retention.evidenceRetention(db, user(req), ws, id);
+    },
   );
 
   // ---------- 项目 → 没负责人的单（06 §16.18.3、§16.18.9） ----------
@@ -370,17 +375,17 @@ export function settingsRoutes(
     {
       schema: {
         params: Item,
+        headers: ActionHeaders,
         body: SaveProjectNoOwnerPolicyRequest,
         response: { 200: ProjectNoOwnerPolicyView },
       },
     },
-    async (req) =>
-      ownerPolicy.saveProjectNoOwnerPolicy(
-        db,
-        user(req),
-        p(req).ws,
-        p(req).id,
-        req.body as SaveProjectNoOwnerPolicyRequest,
-      ),
+    async (req) => {
+      const { ws, id } = p(req);
+      const { policy, fallback_owner_user_id, rev } = req.body as SaveProjectNoOwnerPolicyRequest;
+      const args = { project: id, policy, owner: fallback_owner_user_id ?? undefined, rev };
+      await runAction(db, { userId: user(req), ws }, noOwner, args, pressed(req));
+      return ownerPolicy.getProjectNoOwnerPolicy(db, user(req), ws, id);
+    },
   );
 }

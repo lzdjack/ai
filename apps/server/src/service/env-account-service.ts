@@ -42,6 +42,7 @@ const MANAGE = 'core:projects:manage';
 export const ENV_LOGIN = 'env_login';
 
 type AccountRow = typeof envAccounts.$inferSelect;
+export type EnvAccount = AccountRow;
 
 function rowOf(a: AccountRow, hint: string): EnvAccountRow {
   return {
@@ -268,52 +269,46 @@ export function updateEnvAccount(
   });
 }
 
+/** The project's live accounts, each with the environment it signs in to. */
+export const accountsOf = (tx: Tx, projectId: string) =>
+  tx
+    .select({ a: envAccounts, environment: environments.name })
+    .from(envAccounts)
+    .innerJoin(environments, eq(environments.id, envAccounts.environmentId))
+    .where(and(eq(envAccounts.projectId, projectId), isNull(envAccounts.deletedAt)))
+    .orderBy(asc(environments.sortOrder), asc(envAccounts.sortOrder), asc(envAccounts.createdAt));
+
+/** No release on its environment is under way. */
+export async function accountUnused(tx: Tx, a: EnvAccount) {
+  const releases = await activeUseOf(tx, 'env_accounts', a);
+  if (releases) throw new ApiFailure(409, 'oplog.entity_in_use', { releases });
+}
+
 /**
  * Soft delete (06 §2.11): the account can come back; its secret stays sealed until purged. Refused
  * with oplog.entity_in_use while a release on its environment is under way; with purge_secret (the
  * password leaked) the secret is destroyed now and a restore brings back an account to re-enter.
  */
-export function deleteEnvAccount(
-  db: Db,
-  userId: string,
-  ws: string,
-  projectId: string,
-  id: string,
+export async function deleteEnvAccount(
+  tx: Tx,
+  ctx: ActorCtx,
+  a: EnvAccount,
   q: DeleteConfigQuery = {},
 ): Promise<DeleteResult> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, MANAGE);
-    const [a] = await tx
-      .select()
-      .from(envAccounts)
-      .where(and(eq(envAccounts.id, id), eq(envAccounts.projectId, projectId)));
-    if (!a || a.deletedAt) throw new ApiFailure(404, 'env_account.not_found');
-    const busy = await activeUseOf(tx, 'env_accounts', a);
-    if (busy) throw new ApiFailure(409, 'oplog.entity_in_use', { releases: busy });
-    if (q.purge_secret) await purgeSecret(tx, ctx, a.secretId);
-    await softDelete(tx, ctx, envAccounts, id, { reason: q.reason?.trim() || null });
-    return { ok: true as const, event_id: await deleteEventOf(tx, id) };
-  });
+  if (q.purge_secret) await purgeSecret(tx, ctx, a.secretId);
+  await softDelete(tx, ctx, envAccounts, a.id, { reason: q.reason?.trim() || null });
+  return { ok: true as const, event_id: await deleteEventOf(tx, a.id) };
 }
 
 /** The Bot tries the project's accounts again (all of them, or the given ones). */
-export function checkEnvAccounts(
-  db: Db,
-  userId: string,
-  ws: string,
-  projectId: string,
-  ids?: string[],
-) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, MANAGE);
-    const all = await tx
-      .select({ id: envAccounts.id })
-      .from(envAccounts)
-      .where(and(eq(envAccounts.projectId, projectId), isNull(envAccounts.deletedAt)));
-    const pick = all.map((x) => x.id).filter((x) => !ids || ids.includes(x));
-    if (!pick.length) throw new ApiFailure(409, 'env_account.none');
-    return { flow_id: await startLogin(tx, ctx, projectId, await targetsOf(tx, pick)) };
-  });
+export async function checkEnvAccounts(tx: Tx, ctx: ActorCtx, projectId: string, ids?: string[]) {
+  const all = await tx
+    .select({ id: envAccounts.id })
+    .from(envAccounts)
+    .where(and(eq(envAccounts.projectId, projectId), isNull(envAccounts.deletedAt)));
+  const pick = all.map((x) => x.id).filter((x) => !ids || ids.includes(x));
+  if (!pick.length) throw new ApiFailure(409, 'env_account.none');
+  return { flow_id: await startLogin(tx, ctx, projectId, await targetsOf(tx, pick)) };
 }
 
 /**
@@ -463,59 +458,56 @@ export async function setupFacts(tx: Tx): Promise<HealthCheckResponse['facts']> 
  * 「AI 体检」(01 §11 step 4): what is known without running anything, and per project one flow that
  * signs in with every account (if it has any) and then trial-builds its repos (if they are probed).
  */
-export function healthCheck(db: Db, userId: string, ws: string): Promise<HealthCheckResponse> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, MANAGE);
-    const startedAt = new Date().toISOString();
-    const facts = await setupFacts(tx);
-    const projectIds = (
-      await tx.select({ id: projects.id }).from(projects).where(isNull(projects.deletedAt))
-    ).map((x) => x.id);
-    const flows: HealthCheckResponse['flows'] = [];
-    for (const projectId of projectIds) {
-      const accounts = await tx
-        .select({ id: envAccounts.id })
-        .from(envAccounts)
-        .where(and(eq(envAccounts.projectId, projectId), isNull(envAccounts.deletedAt)));
-      const [hasTarget] = await tx
-        .select({ id: repoTargets.id })
-        .from(repoTargets)
-        .where(and(eq(repoTargets.projectId, projectId), isNull(repoTargets.deletedAt)))
-        .limit(1);
-      const nodes: PlanNode[] = [];
-      if (accounts.length)
-        nodes.push(
-          loginNode(
-            await targetsOf(
-              tx,
-              accounts.map((a) => a.id),
-            ),
+export async function healthCheck(tx: Tx, ctx: ActorCtx): Promise<HealthCheckResponse> {
+  const startedAt = new Date().toISOString();
+  const facts = await setupFacts(tx);
+  const projectIds = (
+    await tx.select({ id: projects.id }).from(projects).where(isNull(projects.deletedAt))
+  ).map((x) => x.id);
+  const flows: HealthCheckResponse['flows'] = [];
+  for (const projectId of projectIds) {
+    const accounts = await tx
+      .select({ id: envAccounts.id })
+      .from(envAccounts)
+      .where(and(eq(envAccounts.projectId, projectId), isNull(envAccounts.deletedAt)));
+    const [hasTarget] = await tx
+      .select({ id: repoTargets.id })
+      .from(repoTargets)
+      .where(and(eq(repoTargets.projectId, projectId), isNull(repoTargets.deletedAt)))
+      .limit(1);
+    const nodes: PlanNode[] = [];
+    if (accounts.length)
+      nodes.push(
+        loginNode(
+          await targetsOf(
+            tx,
+            accounts.map((a) => a.id),
           ),
-        );
-      let repoSpecs: Plan['repos'] = [];
-      if (hasTarget)
-        try {
-          repoSpecs = await projectRepoSpecs(tx, projectId);
-          nodes.push({
-            key: 'trial_build',
-            kind: 'auto',
-            node_kind: 'deterministic_verify',
-            config: { action: 'trial_build' },
-          });
-        } catch {
-          // not probed yet: reported under facts.repos.not_probed, nothing to build
-        }
-      if (!nodes.length) continue;
-      const plan: Plan = { plan_schema_version: PLAN_SCHEMA_VERSION, nodes, repos: repoSpecs };
-      flows.push({
-        project_id: projectId,
-        flow_id: await pgOrchestrator.startFlow(tx, ctx, {
-          projectId,
-          kind: 'health_check',
-          plan,
-        }),
-      });
-    }
-    return { started_at: startedAt, facts, flows };
-  });
+        ),
+      );
+    let repoSpecs: Plan['repos'] = [];
+    if (hasTarget)
+      try {
+        repoSpecs = await projectRepoSpecs(tx, projectId);
+        nodes.push({
+          key: 'trial_build',
+          kind: 'auto',
+          node_kind: 'deterministic_verify',
+          config: { action: 'trial_build' },
+        });
+      } catch {
+        // not probed yet: reported under facts.repos.not_probed, nothing to build
+      }
+    if (!nodes.length) continue;
+    const plan: Plan = { plan_schema_version: PLAN_SCHEMA_VERSION, nodes, repos: repoSpecs };
+    flows.push({
+      project_id: projectId,
+      flow_id: await pgOrchestrator.startFlow(tx, ctx, {
+        projectId,
+        kind: 'health_check',
+        plan,
+      }),
+    });
+  }
+  return { started_at: startedAt, facts, flows };
 }

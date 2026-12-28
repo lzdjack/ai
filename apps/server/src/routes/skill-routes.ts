@@ -1,5 +1,6 @@
 // /v1 routes of Skills (docs/06 §5.9; 01 §12.6 流程模板 → 节点 Skills, §13 Dock「Skills」).
 import {
+  ActionHeaders,
   CreateSkillRequest,
   ImportSkillLinkRequest,
   SaveSkillDraftRequest,
@@ -18,6 +19,8 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
+import { runAction } from '../actions/run.ts';
+import { toggleSkill } from '../actions/settings/project.ts';
 import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
@@ -26,6 +29,7 @@ import { ApiFailure } from '../service/errors.ts';
 import * as assist from '../service/skill-assist-service.ts';
 import * as sk from '../service/skill-service.ts';
 import { localeOf } from '../service/i18n.ts';
+import { pressed } from './action-routes.ts';
 import { listAiRoles } from '../service/ai-roles-service.ts';
 import { listSkillStages, saveStageBody, setSkillStage } from '../service/skill-stages.ts';
 import type { SourceSettings } from '../service/source-service.ts';
@@ -60,9 +64,14 @@ export function skillRoutes(
   );
   app.put(
     '/v1/workspaces/:ws/projects/:id/skills/:sid',
-    { schema: { params: ProjectSkill, body: SetProjectSkillRequest } },
-    async (req) =>
-      sk.setProjectSkill(db, user(req), p(req).ws, p(req).id!, p(req).sid!, req.body as never),
+    { schema: { params: ProjectSkill, headers: ActionHeaders, body: SetProjectSkillRequest } },
+    async (req) => {
+      const { ws, id, sid } = p(req);
+      const { enabled, version_id } = req.body as SetProjectSkillRequest;
+      const args = { project: id, skill: sid, on: enabled, version_id };
+      await runAction(db, { userId: user(req), ws }, toggleSkill, args, pressed(req));
+      return sk.projectSkill(db, user(req), ws, id!, sid!);
+    },
   );
   app.get(
     '/v1/workspaces/:ws/skills',
