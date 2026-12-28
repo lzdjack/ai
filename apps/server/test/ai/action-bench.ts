@@ -88,7 +88,7 @@ export type Changes = Record<string, { before: string[]; after: string[] }>;
 export interface Press {
   /** 页面上叫什么 */
   button: string;
-  method?: 'POST' | 'PUT' | 'DELETE';
+  method?: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   url: string;
   body?: object;
 }
@@ -255,6 +255,7 @@ const SETTINGS = [
   'log_sources',
   'project_skills',
   'workflow_templates',
+  'runners',
 ];
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));

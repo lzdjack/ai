@@ -1,6 +1,6 @@
 // 「设置 · 项目」里操作的对象：项目、整个空间、仓库、环境账号、日志来源。页面给编号，人和 AI 说的是名字；看不见的
 // 项目由数据库的行级权限挡着，这里查不到。
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm';
 import { Type } from 'typebox';
 import type { Tx } from '../../db/client.ts';
 import {
@@ -9,6 +9,7 @@ import {
   logSources,
   projects,
   repos,
+  runners,
   workspaces,
 } from '../../db/schema/index.ts';
 import { ApiFailure } from '../../service/errors.ts';
@@ -65,6 +66,26 @@ export const SPACE: TargetKind<{ id: string; projectId: null }> = {
       .where(eq(workspaces.id, sql`current_setting('app.current_workspace_id')::uuid`));
     if (!w) throw new ApiFailure(404, 'workspace.not_found');
     return { ...w, projectId: null };
+  },
+};
+
+export const RUNNER: TargetKind<typeof runners.$inferSelect & { projectId: null }> = {
+  type: 'runner',
+  async find(tx, ref, lock) {
+    const id = await idOf(ref, 'runner', () =>
+      tx
+        .select({ id: runners.id, name: runners.name })
+        .from(runners)
+        .where(and(isNull(runners.deletedAt), ne(runners.status, 'revoked')))
+        .orderBy(asc(runners.name)),
+    );
+    const q = tx
+      .select()
+      .from(runners)
+      .where(and(eq(runners.id, id), isNull(runners.deletedAt)));
+    const [r] = await (lock ? q.for('update') : q);
+    if (!r) throw new ApiFailure(404, 'runner.not_found');
+    return { ...r, projectId: null };
   },
 };
 

@@ -12,11 +12,10 @@ import type {
   RunnerConnectCheck,
   RunnerConnectError,
   RunnerConnectInfo,
-  SaveRunnerConnectRequest,
 } from '@cloudcraft/core-protocol';
 import { grants } from '@cloudcraft/core-protocol';
 import { eq, sql } from 'drizzle-orm';
-import type { Db, Tx } from '../db/client.ts';
+import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { workspaces } from '../db/schema/index.ts';
 import { recordEvent } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
@@ -61,38 +60,33 @@ export function runnerConnect(
   });
 }
 
-export function saveRunnerConnect(
-  db: Db,
-  deploymentUrl: string | null,
-  userId: string,
-  ws: string,
-  req: SaveRunnerConnectRequest,
-): Promise<RunnerConnectInfo> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    const url = req.url === null ? null : normalizeRunnerUrl(req.url);
-    const [w] = await tx
-      .select({ url: workspaces.runnerServerUrl })
-      .from(workspaces)
-      .where(eq(workspaces.id, ws))
-      .for('update');
-    if ((w?.url ?? null) !== url) {
-      await tx
-        .update(workspaces)
-        .set({ runnerServerUrl: url, rev: sql`rev + 1`, updatedAt: sql`now()` })
-        .where(eq(workspaces.id, ws));
-      await recordEvent(tx, ctx, {
-        category: 'security_audit',
-        action: 'update',
-        entityType: 'workspaces',
-        entityId: ws,
-        before: { runner_server_url: w?.url ?? null },
-        after: { runner_server_url: url },
-        revertMode: 'non_revertible',
-      });
-    }
-    return { url, source: 'workspace', updated_at: null } satisfies RunnerConnectInfo;
-  }).then(() => runnerConnect(db, deploymentUrl, userId, ws));
+/** The address saved in this workspace; null: the deployment's. */
+export async function savedRunnerUrl(tx: Tx, ws: string): Promise<string | null> {
+  const [w] = await tx
+    .select({ url: workspaces.runnerServerUrl })
+    .from(workspaces)
+    .where(eq(workspaces.id, ws));
+  return w?.url ?? null;
+}
+
+export async function saveRunnerConnect(tx: Tx, ctx: ActorCtx, raw: string | null) {
+  const ws = ctx.workspaceId;
+  const url = raw === null ? null : normalizeRunnerUrl(raw);
+  const was = await savedRunnerUrl(tx, ws);
+  if (was === url) return;
+  await tx
+    .update(workspaces)
+    .set({ runnerServerUrl: url, rev: sql`rev + 1`, updatedAt: sql`now()` })
+    .where(eq(workspaces.id, ws));
+  await recordEvent(tx, ctx, {
+    category: 'security_audit',
+    action: 'update',
+    entityType: 'workspaces',
+    entityId: ws,
+    before: { runner_server_url: was },
+    after: { runner_server_url: url },
+    revertMode: 'non_revertible',
+  });
 }
 
 /** a failed connection, as the kind the page explains */

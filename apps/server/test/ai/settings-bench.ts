@@ -4,6 +4,7 @@ import type {
   EnvAccountList,
   EvidenceRetentionView,
   LogSourceList,
+  RunnerList,
   ProjectList,
   ProjectNoOwnerPolicyView,
   WorkflowGraph,
@@ -11,7 +12,7 @@ import type {
 } from '@cloudcraft/core-protocol';
 import type pg from 'pg';
 import { withWorkspaceTx, type Db } from '../../src/db/client.ts';
-import { environments, logSources, projects, repos } from '../../src/db/schema/index.ts';
+import { environments, logSources, projects, repos, runners } from '../../src/db/schema/index.ts';
 import { insertRow, updateRow } from '../../src/db/write.ts';
 import { createEnvAccount } from '../../src/service/env-account-service.ts';
 import { createSkill } from '../../src/service/skill-service.ts';
@@ -77,6 +78,13 @@ export async function settledProject(
       noOwnerPolicy: 'fallback',
       fallbackOwnerUserId: s.userId,
     });
+    for (const [name, drainMode] of [
+      ['一号机', false],
+      ['二号机', true],
+    ] as const) {
+      const x = await insertRow(tx, ctx, runners, { name, drainMode, status: 'online' });
+      picked.set(name, x.id);
+    }
     // 用过三版流程，还有没启用的改动
     for (const max_attempts of [2, 4, 1]) {
       const g = withStepEdits(await editedGraph(tx, s.projectId), [
@@ -107,6 +115,10 @@ export async function settledProject(
     );
     picked.set(role_name, account.id).set(account_name, account.id);
   }
+  await su.query(
+    "update workspaces set runner_server_url = 'https://old.example.com' where id = $1",
+    [s.workspaceId],
+  );
   // 存的时候试过登录了
   await su.query(
     "update flow_instances set status = 'succeeded' where workspace_id = $1 and kind = 'env_login'",
@@ -245,6 +257,21 @@ export const SETTINGS_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Pre
       () => 'publish',
       () => ({}),
     ),
+  'settings.rename_runner': (x) => runner(x, '执行器「改名」', '', { name: x.args.name }, 'PATCH'),
+  'settings.drain_runner': ({ args, id }) => ({
+    button: '执行器「暂停接活」',
+    url: `/runners/${id(args.runner)}/drain`,
+    body: { drain_mode: args.pause },
+  }),
+  'settings.runner_computers': (x) =>
+    runner(x, '执行器「AI 同事电脑」', '/computers', without(x.args, 'runner'), 'PUT'),
+  'settings.revoke_runner': (x) => runner(x, '执行器「解绑」', '/revoke', {}, 'POST'),
+  'settings.runner_address': ({ args }) => ({
+    button: '执行器连接地址「保存」',
+    method: 'PUT',
+    url: '/runners/connect',
+    body: { url: args.url },
+  }),
   'settings.old_flow': ({ s, args, id, get }) =>
     flow(
       s,
@@ -255,6 +282,23 @@ export const SETTINGS_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Pre
       () => ({}),
     ),
 };
+
+const without = (args: Args, ...keys: string[]) =>
+  Object.fromEntries(Object.entries(args).filter(([k]) => !keys.includes(k)));
+
+/** 执行器那一行上的按钮都带着页面看到的是哪一版 */
+async function runner(
+  { args, id, get }: PageAt,
+  button: string,
+  to: string,
+  body: object,
+  method: Press['method'],
+): Promise<Press> {
+  const { items } = await get<RunnerList>('/runners');
+  const at = id(args.runner);
+  const { rev } = items.find((x) => x.id === at)!;
+  return { button, method, url: `/runners/${at}${to}`, body: { ...body, rev } };
+}
 
 const addEnvironment = (s: Space, args: Args, env_tier: unknown = 'test_gate'): Press => ({
   button: '「加环境」',

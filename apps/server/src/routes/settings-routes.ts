@@ -42,8 +42,16 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
+import type { Action } from '../actions/define.ts';
 import { runAction } from '../actions/run.ts';
 import { keepEvidence, noOwner } from '../actions/settings/project.ts';
+import {
+  drainRunner,
+  renameRunnerAction,
+  revokeRunnerAction,
+  runnerAddress,
+  runnerComputers,
+} from '../actions/settings/runners.ts';
 import type { AiWaker } from '../ai/wake.ts';
 import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
@@ -84,6 +92,10 @@ export function settingsRoutes(
     return id;
   };
   const p = (req: FastifyRequest) => req.params as P;
+  /** 人点了按钮：走操作清单里的那一个 */
+  const act = async (req: FastifyRequest, action: Action, args: object) =>
+    (await runAction(db, { userId: user(req), ws: p(req).ws }, action, { ...args }, pressed(req)))
+      .result;
 
   // ---------- 执行器 ----------
   const R = '/v1/workspaces/:ws/runners';
@@ -98,16 +110,17 @@ export function settingsRoutes(
   app.put(
     `${R}/connect`,
     {
-      schema: { params: Ws, body: SaveRunnerConnectRequest, response: { 200: RunnerConnectInfo } },
+      schema: {
+        params: Ws,
+        headers: ActionHeaders,
+        body: SaveRunnerConnectRequest,
+        response: { 200: RunnerConnectInfo },
+      },
     },
-    (req) =>
-      connect.saveRunnerConnect(
-        db,
-        deployment,
-        user(req),
-        p(req).ws,
-        req.body as SaveRunnerConnectRequest,
-      ),
+    async (req) => {
+      await act(req, runnerAddress, req.body as SaveRunnerConnectRequest);
+      return connect.runnerConnect(db, deployment, user(req), p(req).ws);
+    },
   );
   app.post(
     `${R}/connect/check`,
@@ -151,47 +164,64 @@ export function settingsRoutes(
           ),
         ),
   );
+  const Changed = { 200: RunnerSummary };
+  const runnerAfter = async (req: FastifyRequest, action: Action, args: object) => {
+    const { ws, id } = p(req);
+    await act(req, action, { runner: id, ...args });
+    return admin.getRunner(db, user(req), ws, id);
+  };
   app.patch(
     `${R}/:id`,
-    { schema: { params: Item, body: RenameRunnerRequest, response: { 200: RunnerSummary } } },
-    async (req) =>
-      admin.renameRunner(db, user(req), p(req).ws, p(req).id, req.body as RenameRunnerRequest),
+    {
+      schema: {
+        params: Item,
+        headers: ActionHeaders,
+        body: RenameRunnerRequest,
+        response: Changed,
+      },
+    },
+    async (req) => runnerAfter(req, renameRunnerAction, req.body as RenameRunnerRequest),
   );
   app.put(
     `${R}/:id/computers`,
     {
       schema: {
         params: Item,
+        headers: ActionHeaders,
         body: UpdateRunnerComputersRequest,
-        response: { 200: RunnerSummary },
+        response: Changed,
       },
     },
-    async (req) =>
-      admin.updateRunnerComputers(
-        db,
-        user(req),
-        p(req).ws,
-        p(req).id,
-        req.body as UpdateRunnerComputersRequest,
-      ),
+    async (req) => runnerAfter(req, runnerComputers, req.body as UpdateRunnerComputersRequest),
   );
   app.post(
     `${R}/:id/drain`,
-    { schema: { params: Item, body: SetRunnerDrainRequest, response: { 200: RunnerSummary } } },
+    {
+      schema: {
+        params: Item,
+        headers: ActionHeaders,
+        body: SetRunnerDrainRequest,
+        response: Changed,
+      },
+    },
     async (req) =>
-      admin.setRunnerDrain(
-        db,
-        user(req),
-        p(req).ws,
-        p(req).id,
-        (req.body as SetRunnerDrainRequest).drain_mode,
-      ),
+      runnerAfter(req, drainRunner, { pause: (req.body as SetRunnerDrainRequest).drain_mode }),
   );
   app.post(
     `${R}/:id/revoke`,
-    { schema: { params: Item, body: RevokeRunnerRequest, response: { 200: RevokeRunnerResult } } },
-    async (req) =>
-      admin.revokeRunner(db, user(req), p(req).ws, p(req).id, req.body as RevokeRunnerRequest),
+    {
+      schema: {
+        params: Item,
+        headers: ActionHeaders,
+        body: RevokeRunnerRequest,
+        response: { 200: RevokeRunnerResult },
+      },
+    },
+    async (req) => {
+      const args = { runner: p(req).id, ...(req.body as RevokeRunnerRequest) };
+      const { exposed } = await act(req, revokeRunnerAction, args);
+      return { ok: true, exposed };
+    },
   );
   app.get(`${R}/:id/steps`, { schema: { params: Item } }, async (req) =>
     admin.runnerSteps(db, user(req), p(req).ws, p(req).id),
@@ -358,7 +388,7 @@ export function settingsRoutes(
     async (req) => {
       const { ws, id } = p(req);
       const args = { project: id, ...(req.body as Static<typeof SaveEvidenceRetentionRequest>) };
-      await runAction(db, { userId: user(req), ws }, keepEvidence, args, pressed(req));
+      await act(req, keepEvidence, args);
       return retention.evidenceRetention(db, user(req), ws, id);
     },
   );
@@ -384,7 +414,7 @@ export function settingsRoutes(
       const { ws, id } = p(req);
       const { policy, fallback_owner_user_id, rev } = req.body as SaveProjectNoOwnerPolicyRequest;
       const args = { project: id, policy, owner: fallback_owner_user_id ?? undefined, rev };
-      await runAction(db, { userId: user(req), ws }, noOwner, args, pressed(req));
+      await act(req, noOwner, args);
       return ownerPolicy.getProjectNoOwnerPolicy(db, user(req), ws, id);
     },
   );

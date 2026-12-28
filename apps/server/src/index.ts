@@ -15,6 +15,7 @@ export { openSecret } from './service/secrets.ts';
 export { presetKey } from './service/custom-plugins.ts';
 export { syncPresetMarket } from './service/preset-market-service.ts';
 export { listRunners, setRunnerDrain } from './service/runner-admin-service.ts';
+export { inWorkspace } from './service/iam-service.ts';
 export {
   currentSkillsOf,
   readEvalCases,

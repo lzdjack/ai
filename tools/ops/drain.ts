@@ -3,7 +3,7 @@
 // 等到手上没有在跑的步骤，提示可以重启。重启后用 --off 取消排空，执行器接着领活，单子从下一个节点继续。
 // 需要能管理空间的账号；和页面上的操作一样记进操作记录。
 import { databaseUrls } from '@cloudcraft/config';
-import { createDb, listRunners, setRunnerDrain } from '@cloudcraft/server';
+import { createDb, inWorkspace, listRunners, setRunnerDrain } from '@cloudcraft/server';
 import pg from 'pg';
 import { loadConfigOrExit } from '../dev/lib.ts';
 
@@ -59,7 +59,8 @@ try {
     console.error('没有对上的执行器；不带名字运行可以先列出来');
     process.exit(1);
   }
-  for (const r of picked) await setRunnerDrain(db, row.user, row.ws, r.id, !off);
+  for (const r of picked)
+    await inWorkspace(db, row.user, row.ws, (tx, ctx) => setRunnerDrain(tx, ctx, r.id, !off));
   if (off) {
     console.log(`✓ 已取消排空：${picked.map((r) => r.name).join('，')}，接着领活`);
     process.exit(0);

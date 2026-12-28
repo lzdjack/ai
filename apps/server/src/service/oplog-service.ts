@@ -51,6 +51,7 @@ import {
   flowInstances,
   operationReverts,
   projectSkills,
+  runners,
   credentialEnvelopes,
   envAccounts,
   logSources,
@@ -92,6 +93,7 @@ const TABLES: Record<string, TenantTable> = {
   ...SOFT_DELETABLE_TABLES,
   project_skills: projectSkills,
   ai_settings: aiSettings,
+  runners,
 };
 
 /** The permission that edits the target; a restore needs it on top of ops_log:restore. */
@@ -99,6 +101,7 @@ const MANAGE: Record<string, string> = {
   ui_layouts: 'core:layouts:manage',
   connectors: 'core:connectors:manage',
   ai_settings: 'core:workspace:manage',
+  runners: 'core:workspace:manage',
   module_configs: 'core:plugins:manage',
 };
 const manageOf = (type: string) => MANAGE[type] ?? 'core:projects:manage';

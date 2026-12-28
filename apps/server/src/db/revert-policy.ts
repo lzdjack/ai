@@ -55,6 +55,8 @@ export const RESTORE_FIELDS: Readonly<Record<string, readonly string[]>> = {
   ],
   // where a repository is released on its provider
   release_configs: ['target_ref'],
+  // what it may do (roles) and its keys are not rewound
+  runners: ['name', 'drain_mode'],
   // the limits and the model are not rewound: the next change sets them
   ai_settings: ['prompt', 'browser_repro', 'learn_from_feedback', 'join_same'],
   // collect_since is the trigger's cursor: never rewound

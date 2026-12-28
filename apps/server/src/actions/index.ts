@@ -13,6 +13,13 @@ import {
   removeRepo,
   toggleSkill,
 } from './settings/project.ts';
+import {
+  drainRunner,
+  renameRunnerAction,
+  revokeRunnerAction,
+  runnerAddress,
+  runnerComputers,
+} from './settings/runners.ts';
 import { activateFlow, editFlow, publishFlow, usePreset } from './settings/workflow.ts';
 
 export const ACTIONS = checkActions([
@@ -37,4 +44,10 @@ export const ACTIONS = checkActions([
   usePreset,
   publishFlow,
   activateFlow,
+  // 设置 · 执行器
+  renameRunnerAction,
+  drainRunner,
+  runnerComputers,
+  revokeRunnerAction,
+  runnerAddress,
 ]);
