@@ -294,8 +294,15 @@ export async function actionBench(o: BenchOptions = {}) {
   // ---------- 演示空间 ----------
 
   let spaces = 0;
-  /** `ready`：东西都到了这个操作能做的那一步；不写就是单子都在等审核。`own`：不用例子里的单子，用这几张 */
-  async function demoSpace(ready?: Action, own?: DemoItems): Promise<DemoSpace> {
+  /**
+   * `ready`：东西都到了这个操作能做的那一步；不写就是单子都在等审核。`own`：不用例子里的单子，用这几张；其中 `at` 那几张
+   * 到了 `at.of` 能做的那一步
+   */
+  async function demoSpace(
+    ready?: Action,
+    own?: DemoItems,
+    at?: { of: string; items: readonly string[] },
+  ): Promise<DemoSpace> {
     const slug = `demospace${++spaces}x`;
     const base = await seedSpace(db, slug);
     await su.query("update projects set name = '商城' where id = $1", [base.projectId]);
@@ -321,13 +328,13 @@ export async function actionBench(o: BenchOptions = {}) {
       return { repoId: r.id, targetId: target.id };
     });
     const items = new Map<string, string>();
-    const stage = ready && STAGES[ready.id]!;
+    const stage = STAGES[ready?.id ?? at?.of ?? ''];
+    const stateOf = (no: string) => (own && !at?.items.includes(no) ? own[no]!.state : stage?.from);
     // 新单子的编号从 1 往上排，先建编号大的才不会撞上
     const nos = (own ? Object.keys(own) : settings ? [] : itemsSaid(ready)).sort(
       (a, b) => Number(b.slice(2)) - Number(a.slice(2)),
     );
-    for (const no of nos)
-      items.set(no, await deliveredItem(base, no, own?.[no], own?.[no]?.state ?? stage?.from));
+    for (const no of nos) items.set(no, await deliveredItem(base, no, own?.[no], stateOf(no)));
     // 说话时新建的从 100 往上排，和这几张不会撞上
     await su.query('update workspace_counters set next_val = 100 where workspace_id = $1', [
       base.workspaceId,
@@ -337,9 +344,7 @@ export async function actionBench(o: BenchOptions = {}) {
       await member(base.workspaceId, `${slug}-outsider`, null),
     ];
     const picked = new Map<string, string>([['demo/web', repoId]]);
-    const approved = own
-      ? new Map([...items].filter(([no]) => own[no]!.state === 'approved'))
-      : items;
+    const approved = own ? new Map([...items].filter(([no]) => stateOf(no) === 'approved')) : items;
     if (own || settings || ready?.id === toTest.id)
       await readyToTest(base, { repoId, targetId, items: approved, picked });
     if (stage?.ready)
@@ -347,9 +352,9 @@ export async function actionBench(o: BenchOptions = {}) {
         s: base,
         db,
         su,
-        items,
+        items: at ? new Map([...items].filter(([no]) => at.items.includes(no))) : items,
         picked,
-        person: (name) => named(base, name),
+        person: async (name) => picked.get(name) ?? named(base, name),
         async press(id, args) {
           const s = { ...base, slug, viewer, outsider, items, picked, hadRuns: 0 };
           const r = await page(

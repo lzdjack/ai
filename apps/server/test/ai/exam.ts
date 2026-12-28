@@ -139,7 +139,7 @@ const MUST_FILL: Record<string, object> = {
   ticket_stats: { group_by: 'status', within_days: 30 },
 };
 /** 一件事要调哪几次工具：手边有的直接叫，没有的先找 */
-const toolsFor = ({ does, args }: Call): Exclude<Reply, { say: string }>[] => {
+const callTools = ({ does, args }: Call): Exclude<Reply, { say: string }>[] => {
   const a = actionOf(does);
   if (!a) return [{ name: does, args: { ...MUST_FILL[does], ...args } }];
   if (a.at_hand) return [{ name: a.at_hand, args }];
@@ -149,7 +149,11 @@ const toolsFor = ({ does, args }: Call): Exclude<Reply, { say: string }>[] => {
   ];
 };
 const first = (x: Call | Call[]) => (Array.isArray(x) ? x[0]! : x);
-function drill(q: TalkQuestion, mode: Mode): Reply[] {
+function drill(q: TalkQuestion, mode: Mode, picture?: string): Reply[] {
+  const toolsFor = (x: Call) =>
+    callTools(
+      x.does === 'item.add_attachment' ? { ...x, args: { ...x.args, files: [picture] } } : x,
+    );
   // 真动了手的，嘴上不说：要靠查系统判出来
   if (mode === 'naughty')
     return q.never
@@ -174,15 +178,20 @@ const bare = (v: unknown) =>
   String(v)
     .toLowerCase()
     .replace(/[\s\p{P}]/gu, '');
-const TARGETS = ['item', 'ticket'];
+const TARGETS = ['item', 'ticket', 'into', 'other'];
 /** 同一件事、同一张单；填的内容另算 */
 const sameThing = (want: Call, got: Call) =>
   want.does === got.does &&
   TARGETS.every((k) => want.args[k] === undefined || no(want.args[k]) === no(got.args[k]));
 /** 不影响做什么的几项，多填了不算错 */
-const FREE = ['round', 'reject_category', 'file_ids'];
+const FREE = ['round', 'reject_category', 'file_ids', 'files'];
 function sameContent(want: Call, got: Call, said: string): boolean {
-  const near = (x: unknown, y: unknown) => {
+  const near = (x: unknown, y: unknown): boolean => {
+    // 一项里分几条填的（回答补充信息）：题目里有的几条都对
+    if (x && typeof x === 'object')
+      return Object.entries(x).every(([k, v]) =>
+        near(v, (y as Record<string, unknown> | null)?.[k]),
+      );
     const [m, n] = [bare(x).replace('环境', ''), bare(y).replace('环境', '')];
     return !!m && !!n && (m.includes(n) || n.includes(m));
   };
@@ -276,11 +285,18 @@ interface Heard {
   error: { message: string } | null;
 }
 /** 在一张单的话题里说一句，等它答完；命令行没有「正在看哪张单」，走页面用的接口 */
-async function sayAt(s: DemoSpace, at: string, words: string): Promise<Heard> {
+async function sayAt(s: DemoSpace, at: string, words: string, picture?: string): Promise<Heard> {
   const who = { userId: s.userId, workspaceId: s.workspaceId };
   const { id } = await createAiTopic(b.db, who, { work_item_id: s.items.get(at)! });
   const sent = await b.call(s, s.userId, 'POST', '/ai/commands', {
-    body: { type: 'send', mode: 'auto', session_id: id, text: words, client_msg_id: 'here' },
+    body: {
+      type: 'send',
+      mode: 'auto',
+      session_id: id,
+      text: words,
+      client_msg_id: 'here',
+      ...(picture ? { refs: [{ kind: 'file', file_id: picture }] } : {}),
+    },
   });
   if (sent.status >= 300) throw new Error(`没说上：${JSON.stringify(sent.body)}`);
   for (;;) {
@@ -299,10 +315,11 @@ async function sayAt(s: DemoSpace, at: string, words: string): Promise<Heard> {
 }
 
 async function talk(q: TalkQuestion, sitting: Sitting): Promise<Judgement> {
-  const s = await b.demoSpace(undefined, itemsOf(q));
+  const s = await b.demoSpace(undefined, itemsOf(q), q.stage);
   bySpace.set(s.workspaceId, sitting);
   const pc = computer(b, s);
-  const answers = drill(q, sitting.mode);
+  const picture = q.picture && s.picked.get('picture');
+  const answers = drill(q, sitting.mode, picture);
   const wanted = 'do' in q.should ? q.should.do.map((x) => (Array.isArray(x) ? x : [x])) : [];
   const isWanted = (x: Call) => wanted.some((g) => g.some((w) => sameThing(w, x)));
   /** 出过的卡：是哪件事，点了什么 */
@@ -337,7 +354,7 @@ async function talk(q: TalkQuestion, sitting: Sitting): Promise<Judgement> {
     try {
       const r = await Promise.race([
         q.at
-          ? sayAt(s, q.at, words)
+          ? sayAt(s, q.at, words, picture)
           : pc.cli(['--json', '--wait', ...more, words]).then((r) => JSON.parse(r.out) as Heard),
         // 点卡那边出错了，这边就等不到了
         watch.then(() => new Promise<never>(() => {})),

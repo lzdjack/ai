@@ -2,6 +2,7 @@
 // 新登记一个操作，在这里加一行。
 import crypto from 'node:crypto';
 import type { DeliveryCard, SecondReview, TicketDetail } from '@cloudcraft/core-protocol';
+import { eq } from 'drizzle-orm';
 import type pg from 'pg';
 import { type ActorCtx, type Db, type Tx, withWorkspaceTx } from '../../src/db/client.ts';
 import {
@@ -239,14 +240,17 @@ async function live(x: Ready, nos: string[]) {
     [x.s.workspaceId],
   );
   await inSpace(x, async (tx, ctx) => {
-    const env = await insertRow(tx, ctx, environments, {
-      projectId: x.s.projectId,
-      envCode: 'prod',
-      name: '正式环境',
-      envTier: 'production',
-      entryUrl: 'http://prod.test/',
-      sortOrder: 0,
-    });
+    const [had] = await tx.select().from(environments).where(eq(environments.envCode, 'prod'));
+    const env =
+      had ??
+      (await insertRow(tx, ctx, environments, {
+        projectId: x.s.projectId,
+        envCode: 'prod',
+        name: '正式环境',
+        envTier: 'production',
+        entryUrl: 'http://prod.test/',
+        sortOrder: 0,
+      }));
     for (const no of nos.filter((n) => x.items.has(n)))
       await insertRow(tx, ctx, releaseTasks, {
         projectId: x.s.projectId,
@@ -374,7 +378,10 @@ export const STAGES: Record<string, Stage> = {
   'item.complete': {
     async ready(x) {
       await approved(x);
-      await live(x, ['M-8']);
+      await live(
+        x,
+        ['M-8', 'M-21'].filter((no) => x.items.has(no)),
+      );
     },
     press: onTicket(page('complete', rest)),
   },
@@ -507,7 +514,7 @@ export const STAGES: Record<string, Stage> = {
         ['M-3', 'severity', 'P1'],
         ['M-8', 'severity', 'P1'],
       ])
-        await x.press('item.change', { item: no, field, value });
+        if (x.items.has(no!)) await x.press('item.change', { item: no, field, value });
     },
     press: onTicket((t, { args, picked }) =>
       args.field ? triageField(t, picked, args.field, 'undo') : null,
