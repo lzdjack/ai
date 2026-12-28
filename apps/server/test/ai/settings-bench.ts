@@ -17,7 +17,15 @@ import type {
 } from '@cloudcraft/core-protocol';
 import type pg from 'pg';
 import { withWorkspaceTx, type Db } from '../../src/db/client.ts';
-import { environments, logSources, projects, repos, runners } from '../../src/db/schema/index.ts';
+import {
+  connectors,
+  environments,
+  logSources,
+  projects,
+  repos,
+  runners,
+  triggers,
+} from '../../src/db/schema/index.ts';
 import { insertRow, updateRow } from '../../src/db/write.ts';
 import { createEnvAccount } from '../../src/service/env-account-service.ts';
 import { createSkill } from '../../src/service/skill-service.ts';
@@ -89,6 +97,26 @@ export async function settledProject(
     ] as const) {
       const x = await insertRow(tx, ctx, runners, { name, drainMode, status: 'online' });
       picked.set(name, x.id);
+    }
+    for (const name of ['示例工单源', '备用工单源']) {
+      const c = await insertRow(tx, ctx, connectors, {
+        name,
+        pluginId: 'demo-tickets',
+        category: 'ticket_source',
+      });
+      picked.set(name, c.id);
+      if (name === '备用工单源') continue;
+      for (const [rule, projectId] of [
+        ['商城', s.projectId],
+        ['不分项目', null],
+      ] as const) {
+        const t = await insertRow(tx, ctx, triggers, {
+          projectId,
+          connectorId: c.id,
+          condition: {},
+        });
+        picked.set(rule, t.id).set(`${rule} · ${name}`, t.id);
+      }
     }
     // 用过三版流程，还有没启用的改动
     for (const max_attempts of [2, 4, 1]) {
@@ -338,6 +366,20 @@ export const SETTINGS_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Pre
     method: 'PUT',
     url: '/runners/connect',
     body: { url: args.url },
+  }),
+  'settings.collect_now': ({ args, id }) => ({
+    button: '来源采集「立即采集」',
+    url: `/connectors/${id(args.connector)}/collect`,
+  }),
+  'settings.delete_trigger': ({ args, id }) => ({
+    button: '采集规则「删除」',
+    method: 'DELETE',
+    url: `/triggers/${id(args.rule)}`,
+  }),
+  'settings.delete_connector': ({ args, id }) => ({
+    button: '连接器「删除」',
+    method: 'DELETE',
+    url: `/connectors/${id(args.connector)}${args.purge_secret ? '?purge_secret=true' : ''}`,
   }),
   'settings.ai_settings': async ({ args, get }) => {
     const now = await get<AiSettingsView>('/ai-settings');

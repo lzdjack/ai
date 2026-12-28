@@ -63,6 +63,7 @@ import { Type, type Static } from 'typebox';
 import { sendBack } from '../actions/item/send-back.ts';
 import type { Action } from '../actions/define.ts';
 import { actionsOn, runAction } from '../actions/run.ts';
+import { deleteConnectorAction } from '../actions/settings/connectors.ts';
 import { checkAccounts, recheck, tryBuild } from '../actions/settings/checks.ts';
 import { addEnvironment, addProduction, deleteAccount } from '../actions/settings/environments.ts';
 import { removeProject, removeRepo } from '../actions/settings/project.ts';
@@ -249,10 +250,14 @@ export function sourceRoutes(
   );
   app.delete(
     '/v1/workspaces/:ws/connectors/:id',
-    { schema: { params: Item, querystring: DeleteConfigQuery } },
+    { schema: { params: Item, headers: ActionHeaders, querystring: DeleteConfigQuery } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return src.deleteConnector(db, user(req), ws, id, req.query as DeleteConfigQuery);
+      const { event_id } = await press(req, ws, deleteConnectorAction, {
+        connector: id,
+        ...(req.query as DeleteConfigQuery),
+      });
+      return { ok: true, event_id };
     },
   );
   app.get(

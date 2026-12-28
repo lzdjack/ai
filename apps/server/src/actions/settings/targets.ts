@@ -4,12 +4,14 @@ import { and, asc, eq, isNull, ne, sql } from 'drizzle-orm';
 import { Type } from 'typebox';
 import type { Tx } from '../../db/client.ts';
 import {
+  connectors,
   envAccounts,
   environments,
   logSources,
   projects,
   repos,
   runners,
+  triggers,
   workspaces,
 } from '../../db/schema/index.ts';
 import { ApiFailure } from '../../service/errors.ts';
@@ -169,6 +171,57 @@ export const LOG_SOURCE: TargetKind<typeof logSources.$inferSelect & { project: 
     const [x] = await (lock ? q.for('update', { of: logSources }) : q);
     if (!x) throw new ApiFailure(404, 'log_source.not_found');
     return { ...x.s, project: x.project };
+  },
+};
+
+const connectorKind = (
+  category?: string,
+): TargetKind<typeof connectors.$inferSelect & { projectId: null }> => ({
+  type: 'connector',
+  async find(tx, ref, lock) {
+    const shared = and(
+      eq(connectors.scope, 'workspace'),
+      isNull(connectors.deletedAt),
+      category ? eq(connectors.category, category) : undefined,
+    );
+    const id = await idOf(ref, 'connector', () =>
+      tx
+        .select({ id: connectors.id, name: connectors.name })
+        .from(connectors)
+        .where(shared)
+        .orderBy(asc(connectors.name)),
+    );
+    const q = tx
+      .select()
+      .from(connectors)
+      .where(and(eq(connectors.id, id), shared));
+    const [c] = await (lock ? q.for('update') : q);
+    if (!c) throw new ApiFailure(404, 'connector.not_found');
+    return { ...c, projectId: null };
+  },
+});
+export const CONNECTOR = connectorKind();
+/** 能收单的那些 */
+export const TICKET_SOURCE = connectorKind('ticket_source');
+
+export const TRIGGER: TargetKind<typeof triggers.$inferSelect & { name: string }> = {
+  type: 'trigger',
+  async find(tx, ref, lock) {
+    const q = tx
+      .select({ t: triggers, project: projects.name, connector: connectors.name })
+      .from(triggers)
+      .innerJoin(connectors, eq(connectors.id, triggers.connectorId))
+      .leftJoin(projects, eq(projects.id, triggers.projectId))
+      .where(isNull(triggers.deletedAt))
+      .orderBy(asc(triggers.createdAt));
+    const all = (await (lock ? q.for('update', { of: triggers }) : q)).map((x) => ({
+      ...x.t,
+      name: `${x.project ?? tr('ai.card.any_project')} · ${x.connector}`,
+    }));
+    const id = await idOf(ref, 'trigger', async () => all);
+    const t = all.find((x) => x.id === id);
+    if (!t) throw new ApiFailure(404, 'trigger.not_found');
+    return t;
   },
 };
 

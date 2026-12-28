@@ -4684,6 +4684,14 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4786,6 +4794,14 @@
             "schema": {
               "type": "string",
               "format": "uuid"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -17978,11 +17994,11 @@
             }
           },
           {
-            "name": "purge_secret",
-            "in": "query",
+            "name": "idempotency-key",
+            "in": "header",
             "required": false,
             "schema": {
-              "type": "boolean"
+              "type": "string"
             }
           }
         ],

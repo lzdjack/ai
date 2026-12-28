@@ -270,18 +270,14 @@ export async function saveTrigger(
 }
 
 /** Soft delete (06 §2.11); a restore collects from then on, never the reports it missed. */
-export function deleteTrigger(
-  db: Db,
-  userId: string,
-  ws: string,
+export async function deleteTrigger(
+  tx: Tx,
+  ctx: ActorCtx,
   triggerId: string,
-  q: DeleteConfigQuery = {},
+  q: Pick<DeleteConfigQuery, 'reason'> = {},
 ): Promise<DeleteResult> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:projects:manage');
-    await softDelete(tx, ctx, triggers, triggerId, { reason: q.reason?.trim() || null });
-    return { ok: true as const, event_id: await deleteEventOf(tx, triggerId) };
-  });
+  await softDelete(tx, ctx, triggers, triggerId, { reason: q.reason?.trim() || null });
+  return { ok: true as const, event_id: await deleteEventOf(tx, triggerId) };
 }
 
 /** The credential, opened for one call outside any transaction. */
@@ -422,32 +418,37 @@ export async function remoteProjects(
  * 立即采集 / 立即重试: the queued collection becomes due now. One that is running may have read the platform
  * already: it is followed by another at once (`askedMeanwhile`).
  */
-export function collectNow(
-  db: Db,
-  s: SourceSettings,
-  userId: string,
-  ws: string,
-  connectorId: string,
+export async function collectNow(
+  tx: Tx,
+  ctx: ActorCtx,
+  { id: connectorId, name }: { id: string; name: string },
 ) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:connectors:manage');
-    await sourceConnector(tx, s, connectorId);
-    // in one statement: a pull that ends meanwhile has either seen this or queued the next one, moved here
-    await tx
-      .insert(workItems)
-      .values({
-        workspaceId: ctx.workspaceId,
-        kind: INTAKE_COLLECT,
-        singletonKey: singletonOf(connectorId),
-        payload: { connector_id: connectorId },
-      })
-      .onConflictDoUpdate({
-        target: [workItems.workspaceId, workItems.singletonKey],
-        targetWhere: sql`status in ('queued', 'leased')`,
-        set: { runAfter: sql`now()`, updatedAt: sql`now()` },
-      });
-    return { ok: true };
+  // in one statement: a pull that ends meanwhile has either seen this or queued the next one, moved here
+  await tx
+    .insert(workItems)
+    .values({
+      workspaceId: ctx.workspaceId,
+      kind: INTAKE_COLLECT,
+      singletonKey: singletonOf(connectorId),
+      payload: { connector_id: connectorId },
+    })
+    .onConflictDoUpdate({
+      target: [workItems.workspaceId, workItems.singletonKey],
+      targetWhere: sql`status in ('queued', 'leased')`,
+      set: { runAfter: sql`now()`, updatedAt: sql`now()` },
+    });
+  await recordEvent(tx, ctx, {
+    action: 'create',
+    entityType: INTAKE_COLLECT,
+    entityId: connectorId,
+    display: name,
   });
+}
+
+/** Only one that takes reports, and is on, is asked for them. */
+export function collectable(c: Pick<typeof connectors.$inferSelect, 'category' | 'status'>) {
+  if (c.category !== 'ticket_source') throw new ApiFailure(404, 'connector.not_found');
+  if (c.status === 'disabled') throw new ApiFailure(409, 'connector.disabled');
 }
 
 // ---------- reads (设置 → 来源采集) ----------

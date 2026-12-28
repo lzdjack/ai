@@ -353,37 +353,39 @@ export async function updateConnector(
   return out;
 }
 
+/** What goes with a shared connector when it is deleted — people's own accounts under it; refused while in use. */
+export async function removableConnector(tx: Tx, id: string) {
+  const usage = await usageOf(tx, id);
+  if (usage) throw new ApiFailure(409, 'connector.in_use', usage);
+  return tx
+    .select({ id: connectors.id, secretId: connectors.secretId })
+    .from(connectors)
+    .where(and(eq(connectors.parentConnectorId, id), isNull(connectors.deletedAt)));
+}
+
 /**
  * Soft delete (06 §2.11), refused with connector.in_use like disabling; people's own accounts kept
  * under it go with it in one batch, and come back with it. With purge_secret (the credential leaked)
  * the secrets are destroyed now; a restore then brings back a disabled shell to re-enter.
  */
-export function deleteConnector(
-  db: Db,
-  userId: string,
-  ws: string,
+export async function deleteConnector(
+  tx: Tx,
+  ctx: ActorCtx,
   id: string,
   q: DeleteConfigQuery = {},
 ): Promise<DeleteResult> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:connectors:manage');
-    const c = await sharedConnector(tx, id);
-    const usage = await usageOf(tx, id);
-    if (usage) throw new ApiFailure(409, 'connector.in_use', usage);
-    const batchId = crypto.randomUUID();
-    const reason = q.reason?.trim() || null;
-    for (const p of await tx
-      .select({ id: connectors.id, secretId: connectors.secretId })
-      .from(connectors)
-      .where(and(eq(connectors.parentConnectorId, id), isNull(connectors.deletedAt)))) {
-      if (q.purge_secret) await purgeSecret(tx, ctx, p.secretId);
-      await softDelete(tx, ctx, connectors, p.id, { reason, batchId });
-    }
-    if (q.purge_secret) await purgeSecret(tx, ctx, c.secretId);
-    await softDelete(tx, ctx, connectors, id, { reason, batchId });
-    forgetRemote(ws, id);
-    return { ok: true as const, event_id: await deleteEventOf(tx, id) };
-  });
+  const c = await sharedConnector(tx, id);
+  const accounts = await removableConnector(tx, id);
+  const batchId = crypto.randomUUID();
+  const reason = q.reason?.trim() || null;
+  for (const p of accounts) {
+    if (q.purge_secret) await purgeSecret(tx, ctx, p.secretId);
+    await softDelete(tx, ctx, connectors, p.id, { reason, batchId });
+  }
+  if (q.purge_secret) await purgeSecret(tx, ctx, c.secretId);
+  await softDelete(tx, ctx, connectors, id, { reason, batchId });
+  forgetRemote(ctx.workspaceId, id);
+  return { ok: true as const, event_id: await deleteEventOf(tx, id) };
 }
 
 /** A shared connector with its credential opened, whatever kind of plugin it is. */

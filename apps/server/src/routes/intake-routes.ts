@@ -1,6 +1,7 @@
 // /v1 routes of intake (docs/06 §4, §10.3): triggers and their preview, collection state,
 // external identities and identity issues.
 import {
+  ActionHeaders,
   BindIdentityRequest,
   CollectStatusList,
   PreviewTriggerRequest,
@@ -17,8 +18,12 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
+import type { Action } from '../actions/define.ts';
+import { runAction } from '../actions/run.ts';
+import { collectNowAction, deleteTriggerAction } from '../actions/settings/connectors.ts';
 import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
+import { pressed } from './action-routes.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import * as ik from '../service/intake-service.ts';
@@ -31,6 +36,9 @@ const Item = Type.Object({
   id: Type.String({ format: 'uuid' }),
 });
 type ItemP = Static<typeof Item>;
+const DeleteTriggerQuery = Type.Pick(DeleteConfigQuery, ['reason'], {
+  additionalProperties: false,
+});
 
 export function intakeRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s: SourceSettings) {
   const user = (req: FastifyRequest): string => {
@@ -40,6 +48,16 @@ export function intakeRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s
     return id;
   };
   const p = <T>(req: FastifyRequest) => req.params as T;
+  const act = async (req: FastifyRequest, action: Action, args: object) =>
+    (
+      await runAction(
+        db,
+        { userId: user(req), ws: p<{ ws: string }>(req).ws },
+        action,
+        { ...args },
+        pressed(req),
+      )
+    ).result;
 
   // triggers of one ticket-source connector (connector drawer, section 2)
   app.get(
@@ -55,9 +73,14 @@ export function intakeRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s
   );
   app.delete(
     '/v1/workspaces/:ws/triggers/:id',
-    { schema: { params: Item, querystring: DeleteConfigQuery } },
-    async (req) =>
-      ik.deleteTrigger(db, user(req), p<ItemP>(req).ws, p<ItemP>(req).id, req.query as never),
+    { schema: { params: Item, headers: ActionHeaders, querystring: DeleteTriggerQuery } },
+    async (req) => {
+      const { event_id } = await act(req, deleteTriggerAction, {
+        rule: p<ItemP>(req).id,
+        ...(req.query as object),
+      });
+      return { ok: true, event_id };
+    },
   );
   app.post(
     '/v1/workspaces/:ws/connectors/:id/triggers/preview',
@@ -107,8 +130,13 @@ export function intakeRoutes(app: FastifyInstance, db: Db, a: AccountSettings, s
     { schema: { params: Item } },
     async (req) => ik.remoteProjects(db, s, user(req), p<ItemP>(req).ws, p<ItemP>(req).id),
   );
-  app.post('/v1/workspaces/:ws/connectors/:id/collect', { schema: { params: Item } }, async (req) =>
-    ik.collectNow(db, s, user(req), p<ItemP>(req).ws, p<ItemP>(req).id),
+  app.post(
+    '/v1/workspaces/:ws/connectors/:id/collect',
+    { schema: { params: Item, headers: ActionHeaders } },
+    async (req) => {
+      await act(req, collectNowAction, { connector: p<ItemP>(req).id });
+      return { ok: true };
+    },
   );
 
   // 设置 → 来源采集
