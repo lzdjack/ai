@@ -106,7 +106,7 @@ RENDERS = [
     ("v5/pc-ai-stop.html", "", "pages/PC-AI同事-任务已停止"),
     ("v5/pc-ai-cards.html", "", "pages/PC-AI同事-确认卡"),
     ("v5/pc-ai-limits.html", "", "pages/PC-AI同事-发测试确认和停下来"),
-    ("v5/pc-ai-forms.html", "", "pages/PC-AI同事-差一步你来填", 1440, 1000),
+    ("v5/pc-ai-forms.html", "", "pages/PC-AI同事-差一步你来填"),
     ("v5/pc-ai-routine.html", "", "pages/PC-AI同事-定时"),
     ("v5/pc-ai-routine-new.html", "", "pages/PC-AI同事-建定时"),
     ("v5/pc-ai-uis.html", "", "pages/PC-AI同事-结果卡零件"),
