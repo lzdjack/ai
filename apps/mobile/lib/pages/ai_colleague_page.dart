@@ -552,7 +552,7 @@ class _AiTopicsPageState extends ConsumerState<AiTopicsPage> {
                               final n? => l.aicListWorkItem(n),
                               null when s.pendingCards > 0 => l.aicDecideCards(s.pendingCards),
                               null when s.turnState != AiTurnState.idle => l.mAicListRunning,
-                              null => l.aicTopicSub,
+                              null => s.byKey ?? false ? l.aicTopicKeySub : l.aicTopicSub,
                             },
                             subInk: no(s) == null && s.pendingCards > 0 ? c.inkOrange : null,
                             at: shortTime(s.updatedAt, l, now),
@@ -779,7 +779,9 @@ class AiTopicPage extends ConsumerWidget {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        ticket != null ? l.mAicWorkSub(_ticketNo(ticket)) : l.aicTopicSub,
+                        ticket != null
+                            ? l.mAicWorkSub(_ticketNo(ticket))
+                            : (s?.byKey ?? false ? l.aicTopicKeySub : l.aicTopicSub),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 12, color: c.text3),

@@ -644,7 +644,7 @@ Future<void> showAicGone(BuildContext context, AiApprovalOutcome out) {
 }
 
 /// An answered, expired or voided card folded into one line of the conversation (PC AiSettledRow): 已确认 /
-/// 已在手机上确认 / 已取消 / 已过期 / 已作废, what, and who and when · what came of it (a voided one says why not).
+/// 已在手机上确认 / 已用登录钥匙确认 / 已取消 / 已过期 / 已作废, what, and who and when · what came of it (a voided one says why not).
 class AicSettledRow extends StatelessWidget {
   const AicSettledRow(this.card, {super.key});
   final AiSettledCard card;
@@ -657,6 +657,8 @@ class AicSettledRow extends StatelessWidget {
     final ok = x.status == AiSettledCardStatus.approved;
     final state = ok && x.decidedVia == AiSettledCardDecidedVia.mobile
         ? l.aicSettledMobile
+        : ok && x.decidedVia == AiSettledCardDecidedVia.sdk
+        ? l.aicSettledSdk
         : switch (x.status) {
             AiSettledCardStatus.approved => l.aicSettledApproved,
             AiSettledCardStatus.denied => l.aicSettledDenied,
