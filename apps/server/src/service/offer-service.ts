@@ -27,7 +27,7 @@ import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
 import { canManageSkills, createSkillFromLessons } from './skill-service.ts';
-import { updateRepo, type SourceSettings } from './source-service.ts';
+import { need, saveRepoAccess, type SourceSettings } from './source-service.ts';
 
 export interface OfferLimits {
   /** 攒满几件就问要不要告诉全队 */
@@ -108,7 +108,7 @@ async function skillOffers(tx: Tx, userId: string): Promise<AiOffer[]> {
 }
 
 async function togetherOffers(tx: Tx, userId: string): Promise<AiOffer[]> {
-  // 挪仓库要的是整个空间的「管理项目」（updateRepo）
+  // 挪仓库要的是整个空间的「管理项目」（saveRepoAccess）
   if (!(await canManageSkills(tx, userId))) return [];
   const pairs = await reposChangedTogether(tx, TOGETHER.days, TOGETHER.tickets);
   if (!pairs.length) return [];
@@ -186,8 +186,9 @@ export async function answerOffer(
   });
   const { offer, skillId } = done;
   if (offer.kind === 'together' && req.yes)
-    await updateRepo(db, s, who.userId, who.workspaceId, offer.repo.id, {
-      project_id: offer.project.id,
+    await inWorkspace(db, who.userId, who.workspaceId, async (tx, ctx) => {
+      await need(tx, who.userId, 'core:projects:manage');
+      await saveRepoAccess(tx, ctx, offer.repo.id, { project_id: offer.project.id }, null);
     });
   if (offer.kind !== 'skill' || !skillId) return none;
   const topic = await createAiTopic(db, who, { skill_id: skillId.id });

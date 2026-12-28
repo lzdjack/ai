@@ -23,6 +23,7 @@ import { SUBMIT_SAME_TOOL } from '../../src/service/find-code-check.ts';
 import { commonWords } from '../../src/service/same-check.ts';
 import { DEFAULT_SAME_SETTINGS } from '../../src/service/same-settings.ts';
 import { actionBench, type DemoSpace } from './action-bench.ts';
+import { STAGES } from './action-stages.ts';
 import { computer } from './cli-bench.ts';
 import { examModel, SAID, type Mode, type Reply, type Sitting, type Usage } from './exam-model.ts';
 import {
@@ -299,11 +300,12 @@ async function sayAt(s: DemoSpace, at: string, words: string): Promise<Heard> {
 }
 
 async function talk(q: TalkQuestion, sitting: Sitting): Promise<Judgement> {
-  const s = await b.demoSpace(undefined, itemsOf(q));
-  bySpace.set(s.workspaceId, sitting);
-  const pc = computer(b, s);
   const answers = drill(q, sitting.mode);
   const wanted = 'do' in q.should ? q.should.do.map((x) => (Array.isArray(x) ? x : [x])) : [];
+  const needsLogs = wanted.flat().some((x) => STAGES[x.does]?.log_service);
+  const s = await b.demoSpace(undefined, itemsOf(q), needsLogs);
+  bySpace.set(s.workspaceId, sitting);
+  const pc = computer(b, s);
   const isWanted = (x: Call) => wanted.some((g) => g.some((w) => sameThing(w, x)));
   /** 出过的卡：是哪件事，点了什么 */
   const cards: { call: Call; yes: boolean }[] = [];

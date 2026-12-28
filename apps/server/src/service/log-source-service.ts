@@ -8,16 +8,14 @@ import {
   LOG_SLOTS,
   cutLog,
   type CheckLogSourceRequest,
-  type CreateLogSourceRequest,
   type DeleteResult,
   type LogCheck,
   type LogLocation,
   type LogSettings,
   type LogSourceList,
   type LogSourceRow,
-  type UpdateLogSourceRequest,
 } from '@cloudcraft/core-protocol';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { environments, logSources, projects, type LastLogCheck } from '../db/schema/index.ts';
 import { insertRow, RevConflictError, softDelete, updateRow } from '../db/write.ts';
@@ -67,7 +65,7 @@ const taken = (e: unknown) =>
 
 // ---------- where a log is ----------
 
-const locationOf = (s: LogSource): LogLocation => ({
+export const locationOf = (s: LogSource): LogLocation => ({
   kind: s.kind as LogLocation['kind'],
   runner_id: s.runnerId,
   paths: s.paths,
@@ -197,6 +195,71 @@ export async function checkLogSource(
   };
 }
 
+/** A place that could be read, and what its last record said then. */
+export interface TriedPlace {
+  location: LogLocation;
+  last: LastLogCheck;
+}
+
+/** What is saved of a place: what the page's try found, or what one now does. */
+export async function logPlace(
+  db: Db,
+  s: SourceSettings,
+  { userId, ws }: { userId: string; ws: string },
+  req: { project_id: string; location: LogLocation; timezone: string | null; checked?: string },
+): Promise<TriedPlace> {
+  const location = placed(req.location);
+  if (req.checked) return { location, last: tried(s, ws, req.project_id, location, req.checked) };
+  const c = await checkLogSource(db, s, userId, ws, req.project_id, req, 'zh-CN');
+  const bad = c.paths.find((p) => p.problem);
+  if (bad) throw new ApiFailure(409, bad.problem!.code, { path: bad.path });
+  return { location, last: tried(s, ws, req.project_id, location, c.checked ?? undefined) };
+}
+
+/** A place as somebody says it: whose computer and which files, or which service and its log. */
+export interface SaidPlace {
+  location?: LogLocation;
+  runner?: string;
+  paths?: string[];
+  service?: string;
+  service_log?: string;
+}
+
+export async function placeSaid(tx: Tx, userId: string, a: SaidPlace): Promise<LogLocation | null> {
+  if (a.location) return placed(a.location);
+  if (!a.runner && !a.paths && !a.service && !a.service_log) return null;
+  const none = { runner_id: null, paths: null, module_id: null, remote_source: null };
+  if (a.runner && a.paths && !a.service && !a.service_log) {
+    const all = await logRunners(tx, userId, await inPersonalSpace(tx));
+    const { id } = namedIn(all, a.runner, 'runner.named');
+    return placed({ ...none, kind: 'files', runner_id: id, paths: a.paths });
+  }
+  if (a.service && a.service_log && !a.runner && !a.paths) {
+    const all = (await servicesFilling(tx, LOG_SLOTS, SEARCH)).map((x) => ({
+      id: x.moduleId,
+      name: x.name,
+    }));
+    const { id } = namedIn(all, a.service, 'log_source.service');
+    return placed({ ...none, kind: 'service', module_id: id, remote_source: a.service_log });
+  }
+  throw new ApiFailure(400, 'log_source.place_unclear');
+}
+
+/** The place in words, for the card. */
+export async function placeText(tx: Tx, userId: string, l: LogLocation): Promise<string> {
+  if (l.kind === 'files') {
+    const all = await logRunners(tx, userId, await inPersonalSpace(tx));
+    const name = all.find((x) => x.id === l.runner_id)?.name ?? tr('logs.gone.runner');
+    return tr('ai.card.log_place.files', { name, paths: l.paths!.join(tr('ob.list_sep')) });
+  }
+  const all = await servicesFilling(tx, LOG_SLOTS, SEARCH);
+  const name = all.find((x) => x.moduleId === l.module_id)?.name ?? tr('logs.gone.service');
+  return tr('ai.card.log_place.service', { name, log: l.remote_source! });
+}
+
+export const samePlace = (a: LogLocation, b: LogLocation) =>
+  hashOf(placed(a)) === hashOf(placed(b));
+
 const cutLine = (text: string) => {
   const line = text.split('\n', 1)[0]!;
   return line.length > LINE_CHARS
@@ -286,18 +349,14 @@ function placeOf(x: LogSourceIn, services: Services): LogSourceRow['place'] {
 
 // ---------- changing them ----------
 
-async function environmentIn(tx: Tx, projectId: string, id: string) {
-  const [e] = await tx
-    .select({ id: environments.id })
+/** The environment somebody named, or the page's id of it. */
+async function environmentIn(tx: Tx, projectId: string, said: string) {
+  const all = await tx
+    .select({ id: environments.id, name: environments.name })
     .from(environments)
-    .where(
-      and(
-        eq(environments.id, id),
-        eq(environments.projectId, projectId),
-        isNull(environments.deletedAt),
-      ),
-    );
-  if (!e) throw new ApiFailure(404, 'environment.not_found');
+    .where(and(eq(environments.projectId, projectId), isNull(environments.deletedAt)))
+    .orderBy(asc(environments.sortOrder));
+  return namedIn(all, said, 'environment.named');
 }
 
 function zone(timezone: string | null): string | null {
@@ -309,73 +368,84 @@ function zone(timezone: string | null): string | null {
   }
 }
 
-export function createLogSource(
-  db: Db,
-  s: SourceSettings,
-  userId: string,
-  ws: string,
-  projectId: string,
-  req: CreateLogSourceRequest,
-): Promise<LogSourceList> {
-  const l = placed(req.location);
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await managed(tx, userId, projectId);
-    await environmentIn(tx, projectId, req.environment_id);
-    const lastCheck = tried(s, ws, projectId, l, req.checked);
-    await insertRow(tx, ctx, logSources, {
-      projectId,
-      name: req.name.trim(),
-      environmentId: req.environment_id,
-      ...columnsOf(l),
-      timezone: zone(req.timezone),
-      lastCheck,
-      enabled: false,
-    }).catch((e: unknown) => {
-      throw taken(e);
-    });
-  }).then(() => listLogSources(db, userId, ws, projectId));
+export interface NewLog {
+  name: string;
+  /** a name or an id */
+  environment: string;
+  timezone?: string | null;
 }
 
-async function sourceIn(tx: Tx, projectId: string, id: string): Promise<LogSource> {
-  const [x] = await logSourcesOf(tx, projectId, eq(logSources.id, id));
-  if (!x) throw new ApiFailure(404, 'log_source.not_found');
-  return x.s;
+/** Where it is was tried (logPlace); a new one is off until somebody lets the AI look in it. */
+export async function addLogSource(
+  tx: Tx,
+  ctx: ActorCtx,
+  projectId: string,
+  req: NewLog,
+  at: TriedPlace,
+): Promise<LogSource> {
+  const env = await environmentIn(tx, projectId, req.environment);
+  return insertRow(tx, ctx, logSources, {
+    projectId,
+    name: req.name.trim(),
+    environmentId: env.id,
+    ...columnsOf(at.location),
+    timezone: zone(req.timezone ?? null),
+    lastCheck: at.last,
+    enabled: false,
+  }).catch((e: unknown) => {
+    throw taken(e);
+  });
+}
+
+export type LogEdit = Partial<NewLog>;
+
+/** What an edit comes to: names for the card, columns for the row. */
+export async function plannedLogEdit(tx: Tx, now: LogSource, req: LogEdit) {
+  const env = await environmentIn(tx, now.projectId, req.environment ?? now.environmentId);
+  const was = await environmentIn(tx, now.projectId, now.environmentId);
+  const next = {
+    name: req.name?.trim() ?? now.name,
+    environmentId: env.id,
+    timezone: req.timezone === undefined ? now.timezone : zone(req.timezone),
+  };
+  return { next, environment: { now: was.name, after: env.name } };
+}
+
+/** One of a project's logs, to somebody who manages it. */
+export const logIn = (db: Db, userId: string, ws: string, projectId: string, id: string) =>
+  inWorkspace(db, userId, ws, async (tx) => {
+    await managed(tx, userId, projectId);
+    const [x] = await logSourcesOf(tx, projectId, eq(logSources.id, id));
+    if (!x) throw new ApiFailure(404, 'log_source.not_found');
+    return x.s;
+  });
+
+/** One of a project's logs, by its name or its id. */
+export async function logNamed(tx: Tx, projectId: string, said: string): Promise<LogSource> {
+  const all = (await logSourcesOf(tx, projectId)).map((x) => x.s);
+  return namedIn(all, said, 'log_source.named');
 }
 
 /** Turning on and off is saveLogSettings's; one that is on stays on when it is changed here. */
-export function updateLogSource(
-  db: Db,
-  s: SourceSettings,
-  userId: string,
-  ws: string,
-  projectId: string,
-  id: string,
-  req: UpdateLogSourceRequest,
-): Promise<LogSourceList> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await managed(tx, userId, projectId);
-    const now = await sourceIn(tx, projectId, id);
-    if (req.environment_id) await environmentIn(tx, projectId, req.environment_id);
-    const l = placed(req.location ?? locationOf(now));
-    const moved = hashOf(l) !== hashOf(locationOf(now));
-    await saving(tx, 'log_sources', id, () =>
-      updateRow(
-        tx,
-        ctx,
-        logSources,
-        id,
-        {
-          ...(req.name === undefined ? {} : { name: req.name.trim() }),
-          ...(req.environment_id ? { environmentId: req.environment_id } : {}),
-          ...(req.timezone === undefined ? {} : { timezone: zone(req.timezone) }),
-          ...(moved || req.checked
-            ? { ...columnsOf(l), lastCheck: tried(s, ws, projectId, l, req.checked) }
-            : {}),
-        },
-        { expectedRev: req.rev },
-      ),
-    );
-  }).then(() => listLogSources(db, userId, ws, projectId));
+export async function saveLogSource(
+  tx: Tx,
+  ctx: ActorCtx,
+  now: LogSource,
+  req: LogEdit,
+  at: TriedPlace | null,
+  rev?: number,
+): Promise<void> {
+  const { next } = await plannedLogEdit(tx, now, req);
+  await saving(tx, 'log_sources', now.id, () =>
+    updateRow(
+      tx,
+      ctx,
+      logSources,
+      now.id,
+      { ...next, ...(at ? { ...columnsOf(at.location), lastCheck: at.last } : {}) },
+      { expectedRev: rev },
+    ),
+  );
 }
 
 export async function deleteLogSource(

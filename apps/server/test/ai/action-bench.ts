@@ -60,6 +60,7 @@ import { STAGES, type Press } from './action-stages.ts';
 import { seedSpace, serveTestPlugins, testAccounts, testSources, type Space } from '../fixtures.ts';
 import { newTicket } from '../new-ticket.ts';
 import { asked, scriptedModel, type Script } from './model.ts';
+import { demoLogs, withLogs } from './demo-logs.ts';
 import { demoProxy, settledProject } from './settings-bench.ts';
 
 type Args = Record<string, unknown>;
@@ -207,6 +208,8 @@ const SETTINGS = [
   'projects',
   'environments',
   'log_sources',
+  'repos',
+  'repo_targets',
   'project_skills',
   'workflow_templates',
   'runners',
@@ -222,6 +225,7 @@ export async function actionBench(o: BenchOptions = {}) {
   const { settings } = testAccounts();
   const sources = testSources(demoPlatforms());
   const evidenceDir = path.join(os.tmpdir(), t.name);
+  let logs: Awaited<ReturnType<typeof demoLogs>> | null = null;
   const stopPlugins = await serveTestPlugins(db, sources, [visits]);
   const plugins = {
     hostUrl: 'http://127.0.0.1:9/v1/host',
@@ -303,7 +307,11 @@ export async function actionBench(o: BenchOptions = {}) {
 
   let spaces = 0;
   /** `ready`：东西都到了这个操作能做的那一步；不写就是单子都在等审核。`own`：不用例子里的单子，用这几张 */
-  async function demoSpace(ready?: Action, own?: DemoItems): Promise<DemoSpace> {
+  async function demoSpace(
+    ready?: Action,
+    own?: DemoItems,
+    log_service = !!ready && !!STAGES[ready.id]!.log_service,
+  ): Promise<DemoSpace> {
     const slug = `demospace${++spaces}x`;
     const base = await seedSpace(db, slug);
     await su.query("update projects set name = '商城' where id = $1", [base.projectId]);
@@ -322,7 +330,12 @@ export async function actionBench(o: BenchOptions = {}) {
         probeState: 'done',
         autoDetectedMeta: {
           default_branch: 'main',
+          package_manager: 'pnpm',
           build_command: 'pnpm build',
+          test_command: 'pnpm vitest run',
+          typecheck_command: null,
+          dist_dir: 'dist',
+          verify_strategy: 'browser_dist_replace',
           asset_url_patterns: [],
         },
       });
@@ -351,6 +364,10 @@ export async function actionBench(o: BenchOptions = {}) {
     if (own || settings || ready?.id === toTest.id)
       await readyToTest(base, { repoId, targetId, items: approved, picked });
     if (own || settings) await settledProject(db, su, sources, base, picked);
+    if (log_service) {
+      logs ??= await demoLogs();
+      await withLogs(db, su, sources, base, picked, logs.url);
+    }
     if (stage?.ready)
       await stage.ready({
         s: base,
@@ -617,6 +634,7 @@ export async function actionBench(o: BenchOptions = {}) {
     return JSON.stringify(r)
       .replace(UUID, (id) => known.get(id.toLowerCase()) ?? '<编号>')
       .replaceAll(s.slug, '<空间>')
+      .replace(/"own-[0-9a-f]+"/g, '"<插件>"')
       .replace(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d[^"\\]*/g, '<时间>')
       .replace(/\b[0-9a-f]{64}\b/g, '<摘要>');
   }
@@ -983,6 +1001,7 @@ export async function actionBench(o: BenchOptions = {}) {
     async stop() {
       await worker.stop(1000);
       await stopPlugins();
+      await logs?.close();
       await notes.close();
       await app.close();
       await workerDb.close();

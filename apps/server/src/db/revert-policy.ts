@@ -36,7 +36,7 @@ export const RESTORE_FIELDS: Readonly<Record<string, readonly string[]>> = {
     'log_settings',
   ],
   // whether the AI may look in it; where it is was tried before it was saved and is not rewound
-  log_sources: ['enabled'],
+  log_sources: ['enabled', 'name', 'environment_id', 'timezone'],
   // edits not published yet; the published ones go back by version (VERSION_FIELDS)
   workflow_templates: ['name', 'draft'],
   // a plugin's settings (「插件设置」); a secret comes back only while it was not cleared

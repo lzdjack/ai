@@ -35,7 +35,7 @@ import {
   attachRepos,
   createConnector,
   remoteRepos,
-  updateConnector,
+  triedChange,
 } from '../src/service/source-service.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
@@ -337,7 +337,7 @@ describe('本机代码目录（M3k）', () => {
         code: 'local_folder.not_picked',
       });
       await expect(
-        updateConnector(db, sources, me.userId, me.workspaceId, conn.id, { config }),
+        triedChange(db, sources, { userId: me.userId, ws: me.workspaceId }, conn.id, { config }),
       ).rejects.toMatchObject({ code: 'connector.verify_failed' });
     },
   );

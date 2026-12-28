@@ -23,7 +23,15 @@ import {
 import { aiSites, aiVision, releaseAiAction, tryAi } from './settings/ai-reach.ts';
 import { checkAccounts, recheck, tryBuild } from './settings/checks.ts';
 import { addEnvironment, addProduction, deleteAccount } from './settings/environments.ts';
-import { deleteLog, logSettings, openLogs } from './settings/logs.ts';
+import {
+  addLog,
+  checkLog,
+  deleteLog,
+  editLog,
+  logSettings,
+  moveLog,
+  openLogs,
+} from './settings/logs.ts';
 import {
   keepEvidence,
   noOwner,
@@ -39,6 +47,14 @@ import {
   runnerAddress,
   runnerComputers,
 } from './settings/runners.ts';
+import {
+  addRepos,
+  checkCode,
+  codeSource,
+  readRepoSetup,
+  repoAccess,
+  repoSettings,
+} from './settings/repos.ts';
 import { changeTeamAgent } from './settings/team-agent.ts';
 import { activateFlow, editFlow, publishFlow, usePreset } from './settings/workflow.ts';
 
@@ -54,10 +70,20 @@ export const ACTIONS = checkActions([
   deleteAccount,
   logSettings,
   openLogs,
+  checkLog,
+  addLog,
+  editLog,
+  moveLog,
   deleteLog,
   noOwner,
   toggleSkill,
   keepEvidence,
+  addRepos,
+  checkCode,
+  readRepoSetup,
+  repoSettings,
+  repoAccess,
+  codeSource,
   removeRepo,
   removeProject,
   editFlow,

@@ -1,9 +1,11 @@
 // 演示空间里的两个平台，都在内存里：一个提单的，一个放代码的。应答写死，两次问到的一样。
-import type {
-  CodeSourceConnector,
-  SourceFieldDef,
-  TicketSourceConnector,
-  VerifyResult,
+import {
+  KERNEL_GIT,
+  type CodeSourceConnector,
+  type RemoteRepo,
+  type SourceFieldDef,
+  type TicketSourceConnector,
+  type VerifyResult,
 } from '@cloudcraft/core-protocol';
 import { Type } from 'typebox';
 import { kernelConnectors } from '../../src/service/plugins.ts';
@@ -99,11 +101,53 @@ const tickets: TicketSourceConnector = {
   },
 };
 
+const at = (path: string, url: string): RemoteRepo => ({
+  remote_id: path,
+  path,
+  name: path.split('/').pop()!,
+  description: null,
+  default_branch: 'main',
+  clone_url: url,
+  web_url: null,
+});
+const PATHS = ['web/pay', 'web/order', 'web/user'];
+/** 平台上的仓库里都是这一份 package.json */
+const reads = {
+  listBranches: async () => ({
+    items: ['main', 'dev'].map((name) => ({ name, default: name === 'main', protected: false })),
+    has_more: false,
+  }),
+  readFile: async (_c: unknown, _k: unknown, _id: string, file: string) =>
+    file === 'package.json'
+      ? JSON.stringify({
+          name: 'demo',
+          packageManager: 'pnpm@9.0.0',
+          scripts: { build: 'vite build', test: 'vitest run' },
+          devDependencies: { vite: '^6.0.0', vitest: '^3.0.0' },
+        })
+      : null,
+};
 const code = {
   manifest: { id: 'demo-code', name: 'Demo code', category: 'code_source', ...forms },
   listsRepos: true,
   verify,
-  listRepos: async () => ({ items: [], has_more: false }),
+  listRepos: async (_c: unknown, _k: unknown, q: { search?: string }) => ({
+    items: PATHS.filter((x) => x.includes(q.search ?? '')).map((x) =>
+      at(x, `http://code.test/${x}.git`),
+    ),
+    has_more: false,
+  }),
+  getRepo: async (_c: unknown, _k: unknown, id: string) => at(id, `http://code.test/${id}.git`),
+  ...reads,
+} as unknown as CodeSourceConnector;
+
+/** 内置的 Git，不真的联网 */
+const git = {
+  ...(kernelConnectors().get(KERNEL_GIT) as CodeSourceConnector),
+  verify: (c: Record<string, unknown>, k: Record<string, unknown>) =>
+    verify({ base_url: c.url }, k),
+  getRepo: async (c: Record<string, unknown>) => at(String(c.url), String(c.url)),
+  ...reads,
 } as unknown as CodeSourceConnector;
 
 export const demoPlatforms = () =>
@@ -111,4 +155,5 @@ export const demoPlatforms = () =>
     ...kernelConnectors(),
     ['demo-tickets', tickets] as const,
     ['demo-code', code] as const,
+    [KERNEL_GIT, git] as const,
   ]);

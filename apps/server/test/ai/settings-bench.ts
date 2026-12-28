@@ -1,24 +1,26 @@
 // 演示空间里「设置 · 项目」这一块（action-bench.ts 用）：例子里说到的环境账号、日志、技能、流程版本都先备好；页面上每个
 // 按钮送的是什么也写在这里，页面给的都是编号和整张表，不是人说的名字。
-import type {
-  AiAccessGroup,
-  AiEgressView,
-  ConnectorList,
-  TriggerRow,
-  RunnerConnectInfo,
-  AiGuard,
-  AiGuardView,
-  AiSettingsView,
-  EngineRouteList,
-  TeamAgentView,
-  EnvAccountList,
-  EvidenceRetentionView,
-  LogSourceList,
-  RunnerList,
-  ProjectList,
-  ProjectNoOwnerPolicyView,
-  WorkflowGraph,
-  WorkflowTemplateView,
+import {
+  KERNEL_GIT,
+  type AiAccessGroup,
+  type AiEgressView,
+  type ConnectorList,
+  type TriggerRow,
+  type RunnerConnectInfo,
+  type AiGuard,
+  type AiGuardView,
+  type AiSettingsView,
+  type EngineRouteList,
+  type TeamAgentView,
+  type EnvAccountList,
+  type EvidenceRetentionView,
+  type LogSourceList,
+  type RepoList,
+  type RunnerList,
+  type ProjectList,
+  type ProjectNoOwnerPolicyView,
+  type WorkflowGraph,
+  type WorkflowTemplateView,
 } from '@cloudcraft/core-protocol';
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
@@ -28,6 +30,7 @@ import {
   environments,
   logSources,
   projects,
+  repoTargets,
   repos,
   runners,
   secretItems,
@@ -47,6 +50,7 @@ import {
   type StepEdit,
 } from '../../src/service/workflow-service.ts';
 import type { Space } from '../fixtures.ts';
+import { logAt } from './demo-logs.ts';
 import { DEMO_FIELDS } from './demo-platforms.ts';
 import type { Args, PageAt, Press, Stage } from './action-stages.ts';
 
@@ -126,6 +130,29 @@ export async function settledProject(
       aiAccess: { mode: 'groups', groups: [{ path: 'shop', level: 'look' }] },
     });
     picked.set('示例代码库', codeSource.id);
+    const ownGit = await connect('demo/shop', {
+      pluginId: KERNEL_GIT,
+      category: 'code_source',
+      config: { url: 'https://git.old.test/demo/shop.git' },
+    });
+    // 两个从平台上读代码的仓库：一个有自己的 Git 地址和令牌，一个和别的仓库共用连接器
+    const members = await insertRow(tx, ctx, projects, { name: '会员', slug: 'members' });
+    picked.set('会员', members.id);
+    for (const [path, connectorId] of [
+      ['demo/shop', ownGit.id],
+      ['demo/lib', codeSource.id],
+    ] as const) {
+      const r = await insertRow(tx, ctx, repos, {
+        connectorId,
+        remoteRepoId: path,
+        path,
+        cloneUrl: `https://git.old.test/${path}.git`,
+        defaultBranch: 'main',
+        accessMode: 'read_write',
+      });
+      await insertRow(tx, ctx, repoTargets, { projectId: members.id, repoId: r.id });
+      picked.set(path, r.id);
+    }
     for (const name of ['示例工单源', '备用工单源']) {
       const c = await connect(name, {
         ticketFields: DEMO_FIELDS.slice(1).map((f) => ({ ...f, missing: false })),
@@ -362,6 +389,30 @@ const BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
   }),
   'settings.logs': logs,
   'settings.open_logs': logs,
+  'settings.check_log': async ({ s, args, picked, id, get }) => {
+    const { items } = await get<LogSourceList>(`/projects/${s.projectId}/log-sources`);
+    const at = args.log ? items.find((x) => x.id === id(args.log))! : null;
+    return {
+      url: `/projects/${s.projectId}/log-sources/check`,
+      body: {
+        location: at?.location ?? logAt(picked.get('日志平台')!, String(args.service_log)),
+        timezone: at?.timezone ?? null,
+      },
+    };
+  },
+  'settings.add_log': ({ s, args, picked, id }) => ({
+    url: `/projects/${s.projectId}/log-sources`,
+    body: {
+      name: args.name,
+      environment_id: id(args.environment),
+      timezone: null,
+      ...triedLog(picked, args),
+    },
+  }),
+  'settings.edit_log': ({ s, args: { log, ...change }, id, get }) =>
+    editLog(s, id(log), get, change),
+  'settings.move_log': ({ s, args, picked, id, get }) =>
+    editLog(s, id(args.log), get, triedLog(picked, args)),
   'settings.delete_log': async ({ s, args, id, get }) => {
     const { items } = await get<LogSourceList>(`/projects/${s.projectId}/log-sources`);
     const { rev } = items.find((x) => x.id === id(args.log))!;
@@ -403,6 +454,33 @@ const BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
       },
     };
   },
+  'settings.check_code': ({ args, id }) => ({
+    url: `/repos/${id(args.repo)}/code-source/check`,
+  }),
+  'settings.read_repo': ({ args, id }) => ({ url: `/repos/${id(args.repo)}/probe` }),
+  'settings.add_repos': ({ args, id }) => ({
+    url: '/repos/batch-attach',
+    body: { connector_id: id(args.connector), remote_ids: args.repos },
+  }),
+  'settings.repo_settings': ({ args: { repo, reset, ...settings }, id }) => ({
+    method: 'PATCH',
+    url: `/repos/${id(repo)}`,
+    body: { settings, ...(reset ? { reset_overrides: reset } : {}) },
+  }),
+  'settings.repo_access': async ({ s, args: { repo, access_mode, project }, id, get }) => ({
+    method: 'PATCH',
+    url: `/repos/${id(repo)}`,
+    body: {
+      rev: (await get<RepoList>('/repos')).items.find((x) => x.id === id(repo))!.rev,
+      ...(access_mode ? { access_mode } : {}),
+      ...(project ? { project_id: s.projectId } : {}),
+    },
+  }),
+  'settings.code_source': ({ args, id }) => ({
+    method: 'PUT',
+    url: `/repos/${id(args.repo)}/code-source`,
+    body: { kind: 'git', url: args.url },
+  }),
   'settings.remove_repo': ({ args, id }) => ({
     method: 'DELETE',
     url: `/repos/${id(args.repo)}`,
@@ -654,6 +732,10 @@ const BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
 const MORE: Record<string, Partial<Stage>> = {
   'settings.try_ai': { unlogged: true },
   'settings.test_connector': { asks: true },
+  'settings.check_code': { asks: true },
+  'settings.check_log': { asks: true, log_service: true },
+  'settings.add_log': { log_service: true },
+  'settings.move_log': { log_service: true },
   'settings.trial_collect': { asks: true },
   'settings.ticket_fields': {
     now: `select id, ticket_fields, field_unmatched from connectors where workspace_id = $1 order by id`,
@@ -701,6 +783,17 @@ const addEnvironment = (s: Space, args: Args, env_tier: unknown = 'test_gate'): 
     env_tier,
   },
 });
+
+const triedLog = (picked: Map<string, string>, { service_log }: Args) => ({
+  location: logAt(picked.get('日志平台')!, String(service_log)),
+  checked: picked.get(`试过 ${String(service_log)}`),
+});
+
+async function editLog(s: Space, id: string, get: PageAt['get'], change: object): Promise<Press> {
+  const url = `/projects/${s.projectId}/log-sources`;
+  const { rev } = (await get<LogSourceList>(url)).items.find((x) => x.id === id)!;
+  return { method: 'PATCH', url: `${url}/${id}`, body: { rev, ...change } };
+}
 
 /** 日志那一栏一次送整张表 */
 async function logs({ s, args, id, get }: PageAt): Promise<Press> {

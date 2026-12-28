@@ -73,6 +73,14 @@ import {
 import { checkAccounts, recheck, tryBuild } from '../actions/settings/checks.ts';
 import { addEnvironment, addProduction, deleteAccount } from '../actions/settings/environments.ts';
 import { removeProject, removeRepo } from '../actions/settings/project.ts';
+import {
+  addRepos,
+  checkCode,
+  codeSource,
+  readRepoSetup,
+  repoAccess,
+  repoSettings,
+} from '../actions/settings/repos.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
@@ -88,7 +96,7 @@ import { roundRecord, setReviewMark } from '../service/round-record-service.ts';
 import { markFinding, retrySecondReview } from '../service/second-review-service.ts';
 import { decideSourceRecall } from '../service/source-recall-service.ts';
 import * as src from '../service/source-service.ts';
-import * as codeSource from '../service/code-source-service.ts';
+import { listCodeServices } from '../service/code-source-service.ts';
 import * as takeover from '../service/takeover-service.ts';
 import * as tk from '../service/ticket-service.ts';
 import { mergeTicket, notSame } from '../service/same-service.ts';
@@ -322,39 +330,48 @@ export function sourceRoutes(
     },
   );
   app.get('/v1/workspaces/:ws/code-services', { schema: { params: Ws } }, async (req) =>
-    codeSource.listCodeServices(db, user(req), p<Static<typeof Ws>>(req).ws),
+    listCodeServices(db, user(req), p<Static<typeof Ws>>(req).ws),
   );
   app.put(
     '/v1/workspaces/:ws/repos/:id/code-source',
-    { schema: { params: Item, body: SetCodeSourceRequest } },
+    { schema: { params: Item, headers: ActionHeaders, body: SetCodeSourceRequest } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return codeSource.setCodeSource(db, s, user(req), ws, id, req.body as SetCodeSourceRequest);
+      const to = req.body as SetCodeSourceRequest;
+      const place =
+        to.kind === 'service'
+          ? { service: to.module_id, service_repo: to.repo }
+          : { url: to.url, token: to.token, username: to.username };
+      const { normalized_url } = await press(req, ws, codeSource, { repo: id, ...place });
+      const row = await src.readRepo(db, user(req), ws, id);
+      return normalized_url ? { ...row, normalized_url } : row;
     },
   );
   app.post(
     '/v1/workspaces/:ws/repos/:id/code-source/check',
-    { schema: { params: Item } },
+    { schema: { params: Item, headers: ActionHeaders } },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return codeSource.checkCodeSource(db, s, user(req), ws, id);
+      return (await press(req, ws, checkCode, { repo: id })).check;
     },
   );
   app.post(
     '/v1/workspaces/:ws/repos/batch-attach',
-    { schema: { params: Ws, body: AttachReposRequest, response: { 201: AttachReposResponse } } },
-    async (req, reply) =>
-      reply
-        .code(201)
-        .send(
-          await src.attachRepos(
-            db,
-            s,
-            user(req),
-            p<Static<typeof Ws>>(req).ws,
-            req.body as Static<typeof AttachReposRequest>,
-          ),
-        ),
+    {
+      schema: {
+        params: Ws,
+        headers: ActionHeaders,
+        body: AttachReposRequest,
+        response: { 201: AttachReposResponse },
+      },
+    },
+    async (req, reply) => {
+      const { ws } = p<Static<typeof Ws>>(req);
+      const { connector_id, remote_ids } = req.body as Static<typeof AttachReposRequest>;
+      const { ids } = await press(req, ws, addRepos, { connector: connector_id, remote_ids });
+      const { items } = await src.listRepos(db, user(req), ws);
+      return reply.code(201).send({ items: items.filter((r) => (ids as string[]).includes(r.id)) });
+    },
   );
   app.get(
     '/v1/workspaces/:ws/repos',
@@ -363,10 +380,35 @@ export function sourceRoutes(
   );
   app.patch(
     '/v1/workspaces/:ws/repos/:id',
-    { schema: { params: Item, body: UpdateRepoRequest, response: { 200: RepoRow } } },
+    {
+      schema: {
+        params: Item,
+        headers: ActionHeaders,
+        body: UpdateRepoRequest,
+        response: { 200: RepoRow },
+      },
+    },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      return src.updateRepo(db, s, user(req), ws, id, req.body as Static<typeof UpdateRepoRequest>);
+      const { settings, reset_overrides, access_mode, project_id, rev } = req.body as Static<
+        typeof UpdateRepoRequest
+      >;
+      // 改构建设置和允许改代码是两个操作，一次只做一个
+      const tune = !!settings || !!reset_overrides;
+      if (tune && (access_mode || project_id)) throw new ApiFailure(400, 'repo.one_change');
+      await (tune
+        ? press(req, ws, repoSettings, {
+            repo: id,
+            ...settings,
+            ...(reset_overrides ? { reset: reset_overrides } : {}),
+          })
+        : press(req, ws, repoAccess, {
+            repo: id,
+            rev,
+            ...(access_mode ? { access_mode } : {}),
+            ...(project_id ? { project: project_id } : {}),
+          }));
+      return src.readRepo(db, user(req), ws, id);
     },
   );
   app.delete(
@@ -387,10 +429,15 @@ export function sourceRoutes(
       return src.repoBranches(db, s, user(req), ws, id, q);
     },
   );
-  app.post('/v1/workspaces/:ws/repos/:id/probe', { schema: { params: Item } }, async (req) => {
-    const { ws, id } = p<Static<typeof Item>>(req);
-    return src.probe(db, s, user(req), ws, id);
-  });
+  app.post(
+    '/v1/workspaces/:ws/repos/:id/probe',
+    { schema: { params: Item, headers: ActionHeaders } },
+    async (req) => {
+      const { ws, id } = p<Static<typeof Item>>(req);
+      await press(req, ws, readRepoSetup, { repo: id });
+      return src.readRepo(db, user(req), ws, id);
+    },
+  );
   app.post(
     '/v1/workspaces/:ws/projects/:id/trial-build',
     { schema: { params: Item, headers: ActionHeaders } },

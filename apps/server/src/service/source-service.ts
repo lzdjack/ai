@@ -44,7 +44,9 @@ import { PLAN_SCHEMA_VERSION, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { queueCodeFetch } from './code-fetch-queue.ts';
 import { ApiFailure, pgCode } from './errors.ts';
+import { tr } from './i18n.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { namedIn } from './named.ts';
 import { deleteEventOf, purgeSecret } from './oplog-service.ts';
 import {
   codeSourceOf,
@@ -171,7 +173,52 @@ function throwVerifyFailure(check: VerifyResult): never {
   throw new ApiFailure(400, 'connector.verify_failed', { error_raw: check.error_raw });
 }
 
-/** Verifies first; a connector whose credential does not work is not saved. */
+/** A connector that worked when it was tried, its credential sealed: ready to be written. */
+export interface NewConnector {
+  verify: VerifyResult;
+  config: Record<string, unknown>;
+  category: string;
+  sealed: SecretColumns;
+}
+
+/** Verified outside any transaction (network); a connector whose credential does not work is not saved. */
+export async function newConnector(
+  db: Db,
+  s: SourceSettings,
+  { userId, ws }: { userId: string; ws: string },
+  req: VerifyConnectorRequest,
+): Promise<NewConnector> {
+  const verify = await verifyConnector(db, s, userId, ws, req);
+  if (!verify.ok) throwVerifyFailure(verify);
+  return inWorkspace(db, userId, ws, async (tx) => ({
+    verify,
+    config: verify.normalized_url ? { ...req.config, url: verify.normalized_url } : req.config,
+    category: connectorOf(await connectorsIn(tx, s), req.plugin_id).manifest.category,
+    sealed: await secretColumns(tx, s.masterKey, req.credential),
+  }));
+}
+
+export async function insertConnector(
+  tx: Tx,
+  ctx: ActorCtx,
+  { plugin_id, name }: Pick<CreateConnectorRequest, 'plugin_id' | 'name'>,
+  made: NewConnector,
+) {
+  // a plugin's connector type: the plugin it came with must be on
+  await assertConnectable(tx, plugin_id, ctx);
+  // a release provider's credential (upload key) is a workspace secret, never a bot's
+  const credentialClass = made.category === 'release' ? 'workspace_secret' : 'shared_readonly';
+  const secret = await insertRow(tx, ctx, secretItems, { credentialClass, ...made.sealed });
+  return insertRow(tx, ctx, connectors, {
+    name,
+    pluginId: plugin_id,
+    category: made.category,
+    config: made.config,
+    credentialClass,
+    secretId: secret.id,
+  });
+}
+
 export async function createConnector(
   db: Db,
   s: SourceSettings,
@@ -179,33 +226,14 @@ export async function createConnector(
   ws: string,
   req: CreateConnectorRequest,
 ) {
-  const check = await verifyConnector(db, s, userId, ws, req);
-  if (!check.ok) throwVerifyFailure(check);
-  const config = check.normalized_url ? { ...req.config, url: check.normalized_url } : req.config;
+  const made = await newConnector(db, s, { userId, ws }, req);
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const plugin = connectorOf(await connectorsIn(tx, s), req.plugin_id);
-    // a plugin's connector type: the plugin it came with must be on
-    await assertConnectable(tx, plugin.manifest.id, ctx);
-    const sealed = await secretColumns(tx, s.masterKey, req.credential);
-    const secret = await insertRow(tx, ctx, secretItems, {
-      // a release provider's credential (upload key) is a workspace secret, never a bot's
-      credentialClass:
-        plugin.manifest.category === 'release' ? 'workspace_secret' : 'shared_readonly',
-      ...sealed,
-    });
-    const c = await insertRow(tx, ctx, connectors, {
-      name: req.name,
-      pluginId: plugin.manifest.id,
-      category: plugin.manifest.category,
-      config,
-      credentialClass:
-        plugin.manifest.category === 'release' ? 'workspace_secret' : 'shared_readonly',
-      secretId: secret.id,
-    });
+    await need(tx, userId, 'core:connectors:manage');
+    const { normalized_url } = made.verify;
     return {
-      ...connectorRow(c, sealed.hint),
-      verify: check,
-      ...(check.normalized_url ? { normalized_url: check.normalized_url } : {}),
+      ...connectorRow(await insertConnector(tx, ctx, req, made), made.sealed.hint),
+      verify: made.verify,
+      ...(normalized_url ? { normalized_url } : {}),
     };
   });
 }
@@ -311,15 +339,16 @@ export interface ConnectorChange {
 
 /**
  * Verified with what will be stored — a field left out keeps the stored value — outside any transaction
- * (network). A connector whose settings do not work is not changed.
+ * (network). A connector whose settings do not work is not changed. `credential` is the opened one: it
+ * stays in the process that holds the key.
  */
-export async function connectorChange(
+export async function triedChange(
   db: Db,
   s: SourceSettings,
   { userId, ws }: { userId: string; ws: string },
   id: string,
   req: Pick<UpdateConnectorRequest, 'config' | 'credential'>,
-): Promise<ConnectorChange> {
+): Promise<{ change: ConnectorChange; credential: Record<string, unknown> }> {
   const o = await inWorkspace(db, userId, ws, async (tx) => {
     await need(tx, userId, 'core:connectors:manage');
     await sharedConnector(tx, id);
@@ -341,7 +370,7 @@ export async function connectorChange(
   });
   const verify = await o.plugin.verify(o.config, o.credential);
   if (!verify.ok) throwVerifyFailure(verify);
-  return {
+  const change: ConnectorChange = {
     verify,
     config: verify.normalized_url ? { ...o.config, url: verify.normalized_url } : o.config,
     given: req.config !== undefined || !!verify.normalized_url,
@@ -349,6 +378,7 @@ export async function connectorChange(
       ? await inWorkspace(db, userId, ws, (tx) => secretColumns(tx, s.masterKey, o.credential))
       : null,
   };
+  return { change, credential: o.credential };
 }
 
 /** Disabling refuses with connector.in_use while repositories or release settings use it. */
@@ -405,24 +435,6 @@ export function readConnector(db: Db, userId: string, ws: string, id: string) {
       : [];
     return connectorRow(c, sec?.hint ?? '');
   });
-}
-
-/** Settings and credential of a connector the core keeps itself (代码来源): verified, then written. */
-export async function updateConnector(
-  db: Db,
-  s: SourceSettings,
-  userId: string,
-  ws: string,
-  id: string,
-  req: Pick<UpdateConnectorRequest, 'config' | 'credential'>,
-) {
-  const change = await connectorChange(db, s, { userId, ws }, id, req);
-  await inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:connectors:manage');
-    await saveConnector(tx, ctx, id, {}, change);
-  });
-  const { normalized_url } = change.verify;
-  return { id, ...(normalized_url ? { normalized_url } : {}) };
 }
 
 /** What goes with a shared connector when it is deleted — people's own accounts under it; refused while in use. */
@@ -565,10 +577,127 @@ export interface ConnectVia {
 
 const byWay = ({ clientSource }: ConnectVia) => (clientSource ? { clientSource } : {});
 
+const attachedAs = (tx: Tx, connectorId: string, remoteId: string) =>
+  tx
+    .select()
+    .from(repos)
+    .where(
+      and(
+        eq(repos.connectorId, connectorId),
+        eq(repos.remoteRepoId, remoteId),
+        isNull(repos.deletedAt),
+      ),
+    );
+
+/** Repositories to attach, as their platform names them now. */
+export interface RemotePick {
+  connectorId: string;
+  /** folders on a computer (M3k), not a platform's */
+  local: boolean;
+  /** what was asked for; `remote` null: attached already */
+  items: { id: string; remote: RemoteRepo | null }[];
+}
+
 /**
- * New repositories join read-only (06 §10.3: no accidental write access). The platform is asked outside
- * the writing transaction; two at a time for one repository leave one row.
+ * Asks the platform for the repositories to attach: by its ids (a page), or by names somebody said.
+ * Nothing named: refused with the ones there are to choose from.
  */
+export async function askRepos(
+  db: Db,
+  s: SourceSettings,
+  { userId, ws }: { userId: string; ws: string },
+  req: { connector_id: string; remote_ids?: string[]; named?: string[] },
+): Promise<RemotePick> {
+  const { connector_id: connectorId } = req;
+  const { o, attached } = await inWorkspace(db, userId, ws, async (tx) => {
+    await need(tx, userId, 'core:projects:manage');
+    const o = await opened(tx, s, connectorId);
+    const attached = new Set<string>();
+    for (const id of req.remote_ids ?? [])
+      if ((await attachedAs(tx, connectorId, id)).length) attached.add(id);
+    return { o, attached };
+  });
+  const list = async (search?: string) =>
+    (await o.plugin.listRepos(o.config, o.credential, { search, page: 1, perPage: 30 })).items;
+  const items: RemotePick['items'] = [];
+  for (const id of req.remote_ids ?? [])
+    items.push({
+      id,
+      remote: attached.has(id) ? null : await o.plugin.getRepo(o.config, o.credential, id),
+    });
+  for (const said of req.named ?? []) {
+    const found = await list(said.trim());
+    const all = found.length ? found : await list();
+    const { id } = namedIn(
+      all.map((r) => ({ id: r.remote_id, name: r.path })),
+      said,
+      'repo.remote',
+    );
+    items.push({ id, remote: all.find((r) => r.remote_id === id)! });
+  }
+  if (!items.length) {
+    const names = (await list()).map((r) => r.path).join(tr('ob.list_sep'));
+    throw new ApiFailure(409, 'repo.say_which', { names });
+  }
+  return { connectorId, local: o.connector.pluginId === KERNEL_LOCAL, items };
+}
+
+/** New repositories join read-only (06 §10.3: no accidental write access); two at a time for one leave one row. */
+export async function saveRepos(
+  tx: Tx,
+  ctx: ActorCtx,
+  { connectorId, local, items }: RemotePick,
+  via: ConnectVia = {},
+): Promise<string[]> {
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext('cc:attach_repos'), hashtext(${connectorId}))`,
+  );
+  const out: string[] = [];
+  for (const { id, remote: r } of items) {
+    const [existing] = await attachedAs(tx, connectorId, id);
+    const path = r?.path ?? existing?.path;
+    if (path) await via.still?.(tx, { connectorId, path });
+    if (existing) {
+      out.push(existing.id);
+      continue;
+    }
+    // removed from the workspace since it was looked up
+    if (!r) throw new ApiFailure(404, 'repo.not_found');
+    // the same repository under a new remote id (recreated or moved on the platform): known by
+    // its path, so it keeps its project and settings instead of becoming a second row
+    const [samePath] = await tx
+      .select()
+      .from(repos)
+      .where(
+        and(eq(repos.connectorId, connectorId), eq(repos.path, r.path), isNull(repos.deletedAt)),
+      );
+    if (samePath) {
+      await updateRow(tx, ctx, repos, samePath.id, {
+        ...(local ? { localPath: r.remote_id } : {}),
+        remoteRepoId: r.remote_id,
+        cloneUrl: r.clone_url,
+        defaultBranch: r.default_branch,
+      } as never);
+      out.push(samePath.id);
+      continue;
+    }
+    const row = await insertRow(tx, ctx, repos, {
+      // a folder on a computer is known by its path there too (M3k)
+      ...(local ? { sourceType: 'local', localPath: r.remote_id } : {}),
+      connectorId,
+      remoteRepoId: r.remote_id,
+      path: r.path,
+      cloneUrl: r.clone_url,
+      defaultBranch: r.default_branch,
+    });
+    out.push(row.id);
+    // fetched right away, so the first question about its code need not wait
+    if (!local) await queueCodeFetch(tx, ctx, row.id);
+  }
+  return out;
+}
+
+/** 收单时把要改的仓库接进来（find-code-attach.ts）：问平台和写库连着做 */
 export async function attachRepos(
   db: Db,
   s: SourceSettings,
@@ -577,80 +706,10 @@ export async function attachRepos(
   req: { connector_id: string; remote_ids: string[] },
   via: ConnectVia = {},
 ) {
-  const attached = (tx: Tx, id: string) =>
-    tx
-      .select()
-      .from(repos)
-      .where(
-        and(
-          eq(repos.connectorId, req.connector_id),
-          eq(repos.remoteRepoId, id),
-          isNull(repos.deletedAt),
-        ),
-      );
-  const { o, unknown } = await inWorkspace(db, userId, ws, async (tx) => {
-    await need(tx, userId, 'core:projects:manage');
-    const o = await opened(tx, s, req.connector_id);
-    const unknown: string[] = [];
-    for (const id of req.remote_ids) if (!(await attached(tx, id)).length) unknown.push(id);
-    return { o, unknown };
-  });
-  const remote = new Map<string, RemoteRepo>();
-  for (const id of unknown) remote.set(id, await o.plugin.getRepo(o.config, o.credential, id));
+  const pick = await askRepos(db, s, { userId, ws }, req);
   const write = async (tx: Tx, ctx: ActorCtx) => {
     await need(tx, userId, 'core:projects:manage');
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtext('cc:attach_repos'), hashtext(${req.connector_id}))`,
-    );
-    const out: string[] = [];
-    for (const id of req.remote_ids) {
-      const [existing] = await attached(tx, id);
-      const r = remote.get(id);
-      const path = r?.path ?? existing?.path;
-      if (path) await via.still?.(tx, { connectorId: req.connector_id, path });
-      if (existing) {
-        out.push(existing.id);
-        continue;
-      }
-      // removed from the workspace since it was looked up
-      if (!r) throw new ApiFailure(404, 'repo.not_found');
-      // the same repository under a new remote id (recreated or moved on the platform): known by
-      // its path, so it keeps its project and settings instead of becoming a second row
-      const [samePath] = await tx
-        .select()
-        .from(repos)
-        .where(
-          and(
-            eq(repos.connectorId, req.connector_id),
-            eq(repos.path, r.path),
-            isNull(repos.deletedAt),
-          ),
-        );
-      if (samePath) {
-        await updateRow(tx, ctx, repos, samePath.id, {
-          ...(o.connector.pluginId === KERNEL_LOCAL ? { localPath: r.remote_id } : {}),
-          remoteRepoId: r.remote_id,
-          cloneUrl: r.clone_url,
-          defaultBranch: r.default_branch,
-        } as never);
-        out.push(samePath.id);
-        continue;
-      }
-      const local = o.connector.pluginId === KERNEL_LOCAL;
-      const row = await insertRow(tx, ctx, repos, {
-        // a folder on a computer is known by its path there too (M3k)
-        ...(local ? { sourceType: 'local', localPath: r.remote_id } : {}),
-        connectorId: req.connector_id,
-        remoteRepoId: r.remote_id,
-        path: r.path,
-        cloneUrl: r.clone_url,
-        defaultBranch: r.default_branch,
-      });
-      out.push(row.id);
-      // fetched right away, so the first question about its code need not wait
-      if (!local) await queueCodeFetch(tx, ctx, row.id);
-    }
-    return { items: await repoRows(tx, out) };
+    return { items: await repoRows(tx, await saveRepos(tx, ctx, pick, via)) };
   };
   return inWorkspace(db, userId, ws, write, undefined, byWay(via));
 }
@@ -728,21 +787,11 @@ export function listRepos(db: Db, userId: string, ws: string) {
   }));
 }
 
-type ProbeResult =
+export type ProbeResult =
   | { ok: true; settings: RepoSettings; notes: ProbeNote[]; linkDeps: string[]; deps: ProbedDeps }
   | { ok: false; notes: ProbeNote[] };
 
 /** Reads the repo through its connector and guesses its settings and the sibling repos it links to. */
-async function detect(
-  tx: Tx,
-  s: SourceSettings,
-  repo: typeof repos.$inferSelect,
-  packageDir: string,
-): Promise<ProbeResult | null> {
-  if (!repo.connectorId || !repo.remoteRepoId) return null;
-  return detectWith(await opened(tx, s, repo.connectorId), repo, packageDir);
-}
-
 async function detectWith(
   o: Awaited<ReturnType<typeof opened>>,
   repo: typeof repos.$inferSelect,
@@ -812,16 +861,6 @@ async function saveProbe(
   );
 }
 
-async function runProbe(
-  tx: Tx,
-  ctx: ActorCtx,
-  s: SourceSettings,
-  repo: typeof repos.$inferSelect,
-  target: typeof repoTargets.$inferSelect,
-) {
-  await saveProbe(tx, ctx, target, await detect(tx, s, repo, target.packageDir));
-}
-
 /**
  * The project of a writable repo this one is linked with (it links to that repo, or that repo links
  * to it: `link:../<name>`): they only build together, so a repo made writable joins it instead of a
@@ -863,116 +902,165 @@ const slugify = (s: string) =>
     .replace(/^-|-$/g, '')
     .slice(0, 30) || 'project';
 
+const placeOf = async (tx: Tx, repoId: string) =>
+  (
+    await tx
+      .select()
+      .from(repoTargets)
+      .where(and(eq(repoTargets.repoId, repoId), isNull(repoTargets.deletedAt)))
+  )[0];
+
+export async function liveRepo(tx: Tx, id: string) {
+  const [repo] = await tx
+    .select()
+    .from(repos)
+    .where(and(eq(repos.id, id), isNull(repos.deletedAt)));
+  if (!repo) throw new ApiFailure(404, 'repo.not_found');
+  return repo;
+}
+
+/**
+ * What the repository says its settings are, read outside any transaction. null: nothing to read it
+ * through, or (`joining`) it has a project already.
+ */
+export async function readSetup(
+  db: Db,
+  s: SourceSettings,
+  { userId, ws }: { userId: string; ws: string },
+  { id, joining }: { id: string; joining?: boolean },
+): Promise<ProbeResult | null> {
+  const at = await inWorkspace(db, userId, ws, async (tx) => {
+    await need(tx, userId, 'core:projects:manage');
+    const repo = await liveRepo(tx, id);
+    const target = await placeOf(tx, id);
+    if (!repo.connectorId || !repo.remoteRepoId || (joining && target)) return null;
+    return { repo, dir: target?.packageDir ?? '.', o: await opened(tx, s, repo.connectorId) };
+  });
+  return at && detectWith(at.o, at.repo, at.dir);
+}
+
+/** 重新识别: keeps what was read; what a person typed stays over it. */
+export async function saveSetup(tx: Tx, ctx: ActorCtx, repoId: string, r: ProbeResult | null) {
+  const target = await placeOf(tx, repoId);
+  if (!target) throw new ApiFailure(409, 'repo.no_project');
+  if (!r) throw new ApiFailure(409, 'repo.no_connector');
+  await saveProbe(tx, ctx, target, r);
+}
+
+/** Settings change only what was said (manual_overrides); `reset` gives fields back to the probe. */
+export async function saveRepoSettings(
+  tx: Tx,
+  ctx: ActorCtx,
+  repoId: string,
+  { settings, reset }: { settings?: Partial<RepoSettings>; reset?: string[] },
+) {
+  const target = await placeOf(tx, repoId);
+  if (!target) throw new ApiFailure(409, 'repo.no_project');
+  const overrides: Record<string, unknown> = {
+    ...(target.manualOverrides as Record<string, unknown>),
+    ...settings,
+  };
+  for (const k of reset ?? []) delete overrides[k];
+  await updateRow(tx, ctx, repoTargets, target.id, { manualOverrides: overrides } as never);
+}
+
 /**
  * Writable: joins a project (the given one, or a new one named after the repo) and gets probed; a
- * writable repo can move to another project later.
- * Settings change only what the person typed (manual_overrides); reset_overrides gives fields back
- * to the probe. The repository is read outside the writing transaction; made writable twice at once, it
- * still gets one project.
+ * writable repo can move to another project later. Made writable twice at once, it still gets one
+ * project. `probed`: what readSetup read.
  */
-export async function updateRepo(
+export async function saveRepoAccess(
+  tx: Tx,
+  ctx: ActorCtx,
+  id: string,
+  req: Pick<UpdateRepoRequest, 'access_mode' | 'project_id' | 'rev'>,
+  probed: ProbeResult | null,
+  via: ConnectVia = {},
+) {
+  const [repo] = await tx
+    .select()
+    .from(repos)
+    .where(and(eq(repos.id, id), isNull(repos.deletedAt)))
+    .for('no key update');
+  if (!repo) throw new ApiFailure(404, 'repo.not_found');
+  if (repo.connectorId) await via.still?.(tx, { connectorId: repo.connectorId, path: repo.path });
+  let current = repo;
+  if (req.access_mode && req.access_mode !== repo.accessMode)
+    current = await updateRow(tx, ctx, repos, id, { accessMode: req.access_mode } as never, {
+      expectedRev: req.rev,
+    });
+  const target = await placeOf(tx, id);
+  // which projects are seen was settled when this transaction began: the one somebody made for this
+  // repository since is not among them, and a second one must not be made
+  const taken = !target && !req.project_id && !!(await withAllProjects(tx, () => placeOf(tx, id)));
+  if (current.accessMode === 'read_write' && !target && !taken) {
+    let projectId =
+      req.project_id ?? (probed?.ok ? await linkedProject(tx, current, probed.linkDeps) : null);
+    if (!projectId) {
+      // named after the repository; when another project has that name, after its whole path
+      // (demo/demo-web), so pickers such as 新建工单 tell them apart
+      const short = repo.path.split('/').pop()!;
+      const tries = [
+        { name: short, slug: slugify(short) },
+        ...(repo.path === short ? [] : [{ name: repo.path, slug: slugify(repo.path) }]),
+      ];
+      for (const t of tries) {
+        try {
+          // a savepoint: a taken slug must not abort the whole transaction before the retry
+          projectId = (await tx.transaction((sp) => insertRow(sp, ctx, projects, t))).id;
+          break;
+        } catch (e) {
+          if (pgCode(e) !== '23505') throw e;
+        }
+      }
+      projectId ??= (
+        await insertRow(tx, ctx, projects, {
+          name: repo.path,
+          slug: `${slugify(repo.path)}-${id.slice(0, 4)}`,
+        })
+      ).id;
+      // the creator sees the new project for the rest of this transaction (trigger
+      // cc_project_visible_to_creator, functions.sql)
+    }
+    const joined = await insertRow(tx, ctx, repoTargets, {
+      projectId,
+      repoId: id,
+      ...policyPatch((await releaseDefaults(tx)).defaults),
+    });
+    await saveProbe(tx, ctx, joined, probed);
+  }
+  // joining another project of the workspace (1 project, several repos: 06 §10.3 item 4)
+  if (target && req.project_id && req.project_id !== target.projectId)
+    await updateRow(tx, ctx, repoTargets, target.id, {
+      projectId: req.project_id,
+      // it comes after the ones already there: they keep their folder names (repo-dirs.ts)
+      createdAt: sql`now()`,
+    } as never);
+}
+
+/** 收单时把接进来的仓库改成可以改代码（find-code-attach.ts）：读仓库和写库连着做 */
+export async function makeWritable(
   db: Db,
   s: SourceSettings,
   userId: string,
   ws: string,
   id: string,
-  req: UpdateRepoRequest,
-  via: ConnectVia = {},
-) {
-  const placed = (tx: Tx) =>
-    tx
-      .select()
-      .from(repoTargets)
-      .where(and(eq(repoTargets.repoId, id), isNull(repoTargets.deletedAt)));
-  const first = await inWorkspace(db, userId, ws, async (tx) => {
-    await need(tx, userId, 'core:projects:manage');
-    const [repo] = await tx
-      .select()
-      .from(repos)
-      .where(and(eq(repos.id, id), isNull(repos.deletedAt)));
-    if (!repo) throw new ApiFailure(404, 'repo.not_found');
-    const joins =
-      (req.access_mode ?? repo.accessMode) === 'read_write' && !(await placed(tx)).length;
-    return joins && repo.connectorId && repo.remoteRepoId
-      ? { repo, o: await opened(tx, s, repo.connectorId) }
-      : null;
-  });
-  const probed = first && (await detectWith(first.o, first.repo, '.'));
+  via: ConnectVia,
+): Promise<RepoRow> {
+  const probed = await readSetup(db, s, { userId, ws }, { id, joining: true });
   const write = async (tx: Tx, ctx: ActorCtx) => {
     await need(tx, userId, 'core:projects:manage');
-    const [repo] = await tx
-      .select()
-      .from(repos)
-      .where(and(eq(repos.id, id), isNull(repos.deletedAt)))
-      .for('no key update');
-    if (!repo) throw new ApiFailure(404, 'repo.not_found');
-    if (repo.connectorId) await via.still?.(tx, { connectorId: repo.connectorId, path: repo.path });
-    let current = repo;
-    if (req.access_mode && req.access_mode !== repo.accessMode)
-      current = await updateRow(tx, ctx, repos, id, { accessMode: req.access_mode } as never, {
-        expectedRev: req.rev,
-      });
-    let [target] = await placed(tx);
-    // which projects are seen was settled when this transaction began: the one somebody made for this
-    // repository since is not among them, and a second one must not be made
-    const taken =
-      !target && !req.project_id && (await withAllProjects(tx, () => placed(tx))).length > 0;
-    if (current.accessMode === 'read_write' && !target && !taken) {
-      let projectId =
-        req.project_id ?? (probed?.ok ? await linkedProject(tx, current, probed.linkDeps) : null);
-      if (!projectId) {
-        // named after the repository; when another project has that name, after its whole path
-        // (demo/demo-web), so pickers such as 新建工单 tell them apart
-        const short = repo.path.split('/').pop()!;
-        const tries = [
-          { name: short, slug: slugify(short) },
-          ...(repo.path === short ? [] : [{ name: repo.path, slug: slugify(repo.path) }]),
-        ];
-        for (const t of tries) {
-          try {
-            // a savepoint: a taken slug must not abort the whole transaction before the retry
-            projectId = (await tx.transaction((sp) => insertRow(sp, ctx, projects, t))).id;
-            break;
-          } catch (e) {
-            if (pgCode(e) !== '23505') throw e;
-          }
-        }
-        projectId ??= (
-          await insertRow(tx, ctx, projects, {
-            name: repo.path,
-            slug: `${slugify(repo.path)}-${id.slice(0, 4)}`,
-          })
-        ).id;
-        // the creator sees the new project for the rest of this transaction (trigger
-        // cc_project_visible_to_creator, functions.sql)
-      }
-      target = await insertRow(tx, ctx, repoTargets, {
-        projectId,
-        repoId: id,
-        ...policyPatch((await releaseDefaults(tx)).defaults),
-      });
-      await saveProbe(tx, ctx, target, probed);
-    }
-    // joining another project of the workspace (1 project, several repos: 06 §10.3 item 4)
-    if (target && req.project_id && req.project_id !== target.projectId)
-      target = await updateRow(tx, ctx, repoTargets, target.id, {
-        projectId: req.project_id,
-        // it comes after the ones already there: they keep their folder names (repo-dirs.ts)
-        createdAt: sql`now()`,
-      } as never);
-    if (target && (req.settings || req.reset_overrides)) {
-      const [fresh] = await tx.select().from(repoTargets).where(eq(repoTargets.id, target.id));
-      const overrides: Record<string, unknown> = {
-        ...(fresh!.manualOverrides as Record<string, unknown>),
-        ...(req.settings ?? {}),
-      };
-      for (const k of req.reset_overrides ?? []) delete overrides[k];
-      await updateRow(tx, ctx, repoTargets, target.id, { manualOverrides: overrides } as never);
-    }
+    await saveRepoAccess(tx, ctx, id, { access_mode: 'read_write' }, probed, via);
     return (await repoRows(tx, [id]))[0]!;
   };
   return inWorkspace(db, userId, ws, write, undefined, byWay(via));
 }
+
+export const readRepo = (db: Db, userId: string, ws: string, id: string) =>
+  inWorkspace(db, userId, ws, async (tx) => {
+    await liveRepo(tx, id);
+    return (await repoRows(tx, [id]))[0]!;
+  });
 
 export type Repo = typeof repos.$inferSelect;
 export type Project = typeof projects.$inferSelect;
@@ -1021,20 +1109,6 @@ export async function deleteRepo(tx: Tx, ctx: ActorCtx, repo: Repo): Promise<Del
   await softDelete(tx, ctx, repos, id, { batchId });
   if (repo.connectorId) forgetRemote(ctx.workspaceId, repo.connectorId);
   return { ok: true as const, event_id: await deleteEventOf(tx, id) };
-}
-
-export function probe(db: Db, s: SourceSettings, userId: string, ws: string, id: string) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:projects:manage');
-    const [repo] = await tx.select().from(repos).where(eq(repos.id, id));
-    if (!repo) throw new ApiFailure(404, 'repo.not_found');
-    for (const t of await tx
-      .select()
-      .from(repoTargets)
-      .where(and(eq(repoTargets.repoId, id), isNull(repoTargets.deletedAt))))
-      await runProbe(tx, ctx, s, repo, t);
-    return (await repoRows(tx, [id]))[0]!;
-  });
 }
 
 /**

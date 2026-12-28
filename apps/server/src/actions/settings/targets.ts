@@ -203,6 +203,8 @@ const connectorKind = (
 export const CONNECTOR = connectorKind();
 /** 能收单的那些 */
 export const TICKET_SOURCE = connectorKind('ticket_source');
+/** 能接仓库进来的那些 */
+export const CODE_PLATFORM = connectorKind('code_source');
 
 export const TRIGGER: TargetKind<typeof triggers.$inferSelect & { name: string }> = {
   type: 'trigger',

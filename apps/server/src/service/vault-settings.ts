@@ -1,12 +1,26 @@
 // 改设置时要用到主密钥、要连外面平台的那几步，凭据宿主替操作清单做（actions/ 的 prepare）：封存人自己填的密钥、拿存着的
 // 密钥去试连接。都是只读或者只算不存，拿回来的结果由操作在自己的事务里写；密钥的原文不出这里。
-import type { PreviewTriggerRequest, UpdateConnectorRequest } from '@cloudcraft/core-protocol';
+import type {
+  CheckLogSourceRequest,
+  PreviewTriggerRequest,
+  SetCodeSourceRequest,
+  UpdateConnectorRequest,
+} from '@cloudcraft/core-protocol';
 import type { Db } from '../db/client.ts';
 import { inWorkspace } from './iam-service.ts';
+import type { Locale } from './i18n.ts';
+import { checkLogSource, logPlace } from './log-source-service.ts';
 import { secretColumns, type SecretColumns } from './secrets.ts';
 import { previewTrigger } from './intake-service.ts';
 import { askFields } from './source-field-service.ts';
-import { connectorChange, testStored, type SourceSettings } from './source-service.ts';
+import { checkCodeSource, codePlace } from './code-source-service.ts';
+import {
+  askRepos,
+  readSetup,
+  testStored,
+  triedChange,
+  type SourceSettings,
+} from './source-service.ts';
 
 export interface SettingWho {
   userId: string;
@@ -33,7 +47,7 @@ export const SETTING_JOBS = {
     { db, sources }: At,
     who: SettingWho,
     { id, ...req }: { id: string } & Pick<UpdateConnectorRequest, 'config' | 'credential'>,
-  ) => connectorChange(db, sources, who, id, req),
+  ) => triedChange(db, sources, who, id, req).then((x) => x.change),
   /** 平台现在有哪些字段 */
   fields: ({ db, sources }: At, { userId, ws }: SettingWho, id: string) =>
     askFields(db, sources, userId, ws, id),
@@ -43,6 +57,29 @@ export const SETTING_JOBS = {
     { userId, ws }: SettingWho,
     { connector, ...req }: { connector: string } & PreviewTriggerRequest,
   ) => previewTrigger(db, sources, userId, ws, connector, req),
+  /** 平台上有没有这几个仓库 */
+  repos: ({ db, sources }: At, who: SettingWho, ask: Parameters<typeof askRepos>[3]) =>
+    askRepos(db, sources, who, ask),
+  /** 读仓库，猜它怎么装、怎么构建 */
+  setup: ({ db, sources }: At, who: SettingWho, ask: Parameters<typeof readSetup>[3]) =>
+    readSetup(db, sources, who, ask),
+  /** 这个仓库的代码现在读不读得到 */
+  code: ({ db, sources }: At, who: SettingWho, id: string) => checkCodeSource(db, sources, who, id),
+  /** 换一个地方读代码：先连一次，连得上才给回要存的 */
+  code_place: (
+    { db, sources }: At,
+    who: SettingWho,
+    ask: { id: string; to: SetCodeSourceRequest },
+  ) => codePlace(db, sources, who, ask),
+  /** 这个位置的日志现在读不读得到 */
+  log: (
+    { db, sources }: At,
+    { userId, ws }: SettingWho,
+    { project_id, locale, ...req }: CheckLogSourceRequest & { project_id: string; locale: Locale },
+  ) => checkLogSource(db, sources, userId, ws, project_id, req, locale),
+  /** 存一个日志的位置之前：页面上试过的认那一次，没试过就现在试 */
+  log_place: ({ db, sources }: At, who: SettingWho, ask: Parameters<typeof logPlace>[3]) =>
+    logPlace(db, sources, who, ask),
 };
 export type SettingJobs = typeof SETTING_JOBS;
 export type SettingJob = keyof SettingJobs;
