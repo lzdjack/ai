@@ -54,6 +54,9 @@ export interface AiWorkerSettings extends AiLeaseSettings {
   memoryItems: number;
   lessonItems: number;
   activeTasks: number;
+  /** 话里写了单号的、话题挂着的那张，先查好几张、每张最多多少字 */
+  askedTickets: number;
+  askedTicketChars: number;
 }
 
 const MINUTE = 60_000;
@@ -90,4 +93,6 @@ export const AI_WORKER_DEFAULTS: AiWorkerSettings = {
   memoryItems: 30,
   lessonItems: 30,
   activeTasks: 20,
+  askedTickets: 3,
+  askedTicketChars: 8_000,
 };

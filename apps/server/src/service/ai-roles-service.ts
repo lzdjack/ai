@@ -2,6 +2,7 @@
 // 模型的那一份，不另写一遍。改代码和写验收测试的说明在流程画布的节点上，不在这里。
 import type { AiRoleGroup, AiRoleList, AiRoleView } from '@cloudcraft/core-protocol';
 import {
+  AHEAD_RULE,
   COLLEAGUE_RULES,
   FIND_CODE_RULES,
   KEY_RULES,
@@ -60,7 +61,7 @@ const ROLES: {
     groups: (all) => [
       group(
         'colleague',
-        [...COLLEAGUE_RULES, PERSONAL_RULE, TEAM_RULE],
+        [...COLLEAGUE_RULES, AHEAD_RULE, PERSONAL_RULE, TEAM_RULE],
         all.filter((t) => !t.triageOnly && !t.routineOnly),
       ),
       group('key', Object.values(KEY_RULES)),

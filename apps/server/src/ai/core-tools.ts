@@ -11,6 +11,7 @@ import { defineAiTool, type AiTool } from './tools.ts';
 
 const topicTool = defineAiTool({
   name: TOPIC_TOOL,
+  inOrder: true,
   notInTasks: true,
   version: '1',
   description:

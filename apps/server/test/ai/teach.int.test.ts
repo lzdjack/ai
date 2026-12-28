@@ -552,15 +552,17 @@ describe('教一次', () => {
     expect((await call(boss, 'POST', `/lessons/${l.id}/approve`, { rev: l.rev })).status).toBe(200);
     expect((await lessons()).map((x) => x.status)).toEqual(['active']);
 
-    // 没读过外面的、只是没说「以后都这样」：一个字不记，让 AI 只改这一张
+    // 没读过外面的、只是没说「以后都这样」：一个字不记，让 AI 只改这一张。话里写了 M-几 的会先查好带上，就算读过了，
+    // 这里用一个不像单号的编号
     const b = await ticket('通讯录搜不到人');
+    await su.query("update tickets set external_key = '20871' where id = $1", [b.id]);
     const session = (await createAiTopic(db, boss, {})).id;
     const r = await say(boss, session, {
       calls: [
         [
           {
             name: 'teach',
-            args: { ticket: { ref: b.no, project: '考勤' }, lesson: alwaysAttendance('通讯录') },
+            args: { ticket: { ref: '20871', project: '考勤' }, lesson: alwaysAttendance('通讯录') },
           },
         ],
       ],

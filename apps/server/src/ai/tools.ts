@@ -144,6 +144,16 @@ export interface AiTool {
   triageOnly?: true | 'request';
   /** 地方已经知道、只看有没有人提过的回合里（§16.22 第 11 条）：也能用，或者只在那里用 */
   comparing?: true | 'only';
+  /**
+   * 人一说话就先查好，和话一起给模型（docs/10 §4.2）：`words` 是那句话，`topicOf` 是话题挂着的单子；没有要查的是空。
+   * 看不看得到、读回来算不算外部内容，和调它自己一样
+   */
+  ahead?(
+    who: AiToolWho,
+    asked: { words: string; topicOf: string | null; tickets: number; chars: number },
+  ): Promise<string[]>;
+  /** 只看不改，但先后有意义（换话题、停下来问）：不和别的一起做 */
+  inOrder?: true;
   /** 用哪台电脑；出口认领记下它，网关只给认领在那台电脑上的调用下发命令（§16.8） */
   env?(who: AiToolWho): Promise<string | null>;
   /** 一个工具管很多件事的：这次做的是哪件；登录钥匙按件勾（key-rules.ts）。不写就是工具自己 */
@@ -281,12 +291,20 @@ const CARD = 'cc.approval_id';
 /** 这次调用改了什么，做完写进结果给人看 */
 const DID = 'cc.did';
 
+/**
+ * 能不能和同一步里别的查询一起做：只看不改、不用电脑、不看前面查过什么的。同一步里有一个不能，整步就一件一件照顺序做，
+ * 所以改东西的永远不会和别的一起跑
+ */
+const atOnce = (t: AiTool) =>
+  t.effect === 'read' && !t.effectOf && !t.env && !t.needsCalls && !t.triageOnly && !t.inOrder;
+
 export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
   return defineTool<object>({
     name: t.name,
     description: t.description,
     parameters: t.parameters,
     // 不可逆的中断后不重跑；其余用同一个幂等键再来一次（§16.6）
+    executionMode: atOnce(t) ? 'parallel' : 'sequential',
     replay: t.effect === 'irreversible' && !t.effectOf ? 'unsafe' : 'safe',
     async execute(input, api, context) {
       const args = input as object;

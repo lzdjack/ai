@@ -293,6 +293,54 @@ const findTickets = query<typeof FindTickets>({
   },
 });
 
+/** 一张单给 AI 看的样子；`chars` 装不下的整段不带 */
+async function ticketText(
+  c: LookupCtx,
+  tx: Tx,
+  t: typeof tickets.$inferSelect,
+  chars: number,
+): Promise<string> {
+  const [p] = await tx
+    .select({ name: projects.name })
+    .from(projects)
+    .where(eq(projects.id, t.projectId));
+  const [row] = await rowsOf(tx, c.userId, [{ t, project: p?.name ?? null }]);
+  const body = await ticketMaterial(tx, c.evidenceDir, c.ws, t, { chars, prefix: `${row!.no}/` });
+  return `${row!.no} status ${t.status}, round ${t.currentRound}, priority ${t.priority}\n${body}`;
+}
+
+/** 单号的样子：M-8、OKR-412。像单号又查不到的（UTF-8）不算 */
+const TICKET_NO = /(?<![A-Za-z0-9_-])[A-Za-z][A-Za-z0-9_]{0,19}-\d{1,9}(?![A-Za-z0-9_-])/g;
+/** 一句话里最多认几个像单号的 */
+const NAMES_LOOKED = 10;
+
+/**
+ * 话里写了单号的、在哪张单的话题里问的：按这个人的权限先查好，和话一起给 AI（docs/10 §4.2）。话里写的排在前面。
+ * 和 read_ticket 查到的一样，只是每张少带一些；看不到的不提
+ */
+export async function ticketsAsked(
+  c: LookupCtx,
+  words: string,
+  topicOf: string | null,
+  most: { tickets: number; chars: number },
+): Promise<string[]> {
+  const names = [...new Set(words.match(TICKET_NO) ?? [])].slice(0, NAMES_LOOKED);
+  if (!names.length && !topicOf) return [];
+  return inRead(c, async (tx) => {
+    const { found } = await ticketsNamed(tx, names);
+    if (topicOf && !found.some((t) => t.id === topicOf))
+      found.push(
+        ...(await tx
+          .select()
+          .from(tickets)
+          .where(and(eq(tickets.id, topicOf), isNull(tickets.deletedAt)))),
+      );
+    const out: string[] = [];
+    for (const t of found.slice(0, most.tickets)) out.push(await ticketText(c, tx, t, most.chars));
+    return out;
+  });
+}
+
 const readTicket = lookup<typeof ReadTicket>({
   name: 'read_ticket',
   taints: 'ticket',
@@ -304,16 +352,7 @@ const readTicket = lookup<typeof ReadTicket>({
       const { found } = await ticketsNamed(tx, [a.ticket]);
       const t = found[0];
       if (!t) throw new ApiFailure(404, 'ticket.not_found');
-      const [p] = await tx
-        .select({ name: projects.name })
-        .from(projects)
-        .where(eq(projects.id, t.projectId));
-      const [row] = await rowsOf(tx, c.userId, [{ t, project: p?.name ?? null }]);
-      const body = await ticketMaterial(tx, c.evidenceDir, c.ws, t, {
-        chars: TICKET_CHARS,
-        prefix: `${row!.no}/`,
-      });
-      return `${row!.no} status ${t.status}, round ${t.currentRound}, priority ${t.priority}\n${body}`;
+      return ticketText(c, tx, t, TICKET_CHARS);
     }),
 });
 

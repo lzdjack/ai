@@ -250,6 +250,8 @@ export const aiWorkerSettings = (c: Config): AiWorkerSettings => ({
   compactAheadTokens: c.CC_AI_COMPACT_AHEAD_TOKENS,
   memoryItems: c.CC_AI_MEMORY_ITEMS,
   lessonItems: c.CC_AI_LESSON_ITEMS,
+  askedTickets: c.CC_AI_ASKED_TICKETS,
+  askedTicketChars: c.CC_AI_ASKED_TICKET_CHARS,
 });
 
 /** 团队同事收单分诊的系统上限（06 §16.18.13）。 */
