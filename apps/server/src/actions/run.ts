@@ -97,7 +97,7 @@ async function preparedFor(
   who: ActionWho,
   a: Action,
   args: Record<string, unknown>,
-): Promise<{ ok: unknown } | { no: ApiFailure }> {
+): Promise<{ ok: unknown } | { no: unknown }> {
   if (!a.prepare) return { ok: undefined };
   try {
     const target = await inWorkspace(host.db, who.userId, who.ws, async (tx) => {
@@ -107,9 +107,8 @@ async function preparedFor(
       return it;
     });
     return { ok: await a.prepare(host, who, target, args) };
-  } catch (e) {
-    if (e instanceof ApiFailure) return { no: e };
-    throw e;
+  } catch (no) {
+    return { no };
   }
 }
 
