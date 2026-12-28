@@ -16,6 +16,11 @@ export interface Step {
 
 export async function fromReportToProduction(b: ActionBench) {
   const s = await b.demoSpace(undefined, {});
+  // 只有一个项目，提了问题当场就建单；有好几个的要先找代码在哪
+  await b.su.query('update projects set deleted_at = now() where workspace_id = $1 and id <> $2', [
+    s.workspaceId,
+    s.projectId,
+  ]);
   const steps: Step[] = [];
   const now = async () => {
     const { rows } = await b.su.query<{ id: string; no: string; status: string; at: string }>(
