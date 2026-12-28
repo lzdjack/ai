@@ -209,7 +209,8 @@ it('给别人用：只有勾上的几件；要主人点头的先记下来、告�
   expect(asked.at(-1)!.messages.join('\n')).toMatch(
     /Done: release\.to_test .*开始发布，发好了通知.+复测/,
   );
-  expect(await b.runs(s)).toMatchObject([
+  // 放行也是一个操作，记在主人名下
+  expect((await b.runs(s)).filter((x) => x.action === toTest.id)).toMatchObject([
     { key_name: '官网反馈', said_via: 'sdk', confirmed: true, confirmed_via: 'pc' },
   ]);
 }, 60_000);
