@@ -426,14 +426,14 @@ describe('一期验收（06 §16.15）', { timeout: 60_000 }, () => {
       (r) => /\/(workspaces\/:ws|groups\/:org)(\/|$)/.test(r.url) && r.method !== 'HEAD',
     );
     expect(tenant.length).toBeGreaterThan(200);
-    // 其余的接口不收空间编号：按身份令牌、设备或执行器凭据、签名地址各自认，新加一类就要在这里过一眼
+    // 其余的接口不收空间编号：按身份令牌、登录钥匙、设备或执行器凭据、签名地址各自认，新加一类就要在这里过一眼
     const others = routes.filter((r) => !tenant.includes(r) && r.method !== 'HEAD');
     expect(
       others
         .map((r) => r.url)
         .filter(
           (u) =>
-            !/^\/(healthz$|v1\/(bootstrap|me|workspaces|ws|ws-ticket)$|v1\/artifacts\/:ws\/:sha\/:exp\/:mac$|v1\/(auth|me|runner|host|computers|invitations)\/|admin\/api\/|sso\/:slug\/|runner\/install)/.test(
+            !/^\/(healthz$|v1\/(access-key|bootstrap|me|workspaces|ws|ws-ticket)$|v1\/artifacts\/:ws\/:sha\/:exp\/:mac$|v1\/(auth|me|runner|host|computers|invitations)\/|admin\/api\/|sso\/:slug\/|runner\/install)/.test(
               u,
             ),
         )

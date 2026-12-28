@@ -43,9 +43,9 @@ const textOf = (m: Messages[number]) =>
 const JOB = 'Job, as the person confirmed it: ';
 /** 结果卡上点了按钮（refs.ts refLine）：照引用调一次那个工具 */
 const BUTTON = /<reference card_button="[^"]*" run="([^"]+)" args="([^"]*)"/;
-/** 消息里的剧本：用户消息本身（带引用时引用附在后面），点了的按钮，或定时输入里的那一行 */
+/** 消息里的剧本：用户消息本身（引用和文字附件附在后面），点了的按钮，或定时输入里的那一行 */
 function scriptOf(text: string): string | undefined {
-  if (text.startsWith('{"calls"')) return text.split('\n\n<reference ')[0];
+  if (text.startsWith('{"calls"')) return text.split('\n\n')[0];
   const button = BUTTON.exec(text);
   if (button)
     return JSON.stringify({
