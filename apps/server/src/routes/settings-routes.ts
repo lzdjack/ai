@@ -46,6 +46,14 @@ import type { Action } from '../actions/define.ts';
 import { runAction } from '../actions/run.ts';
 import { keepEvidence, noOwner } from '../actions/settings/project.ts';
 import {
+  addAiRoute,
+  changeAiGuard,
+  changeAiSettings,
+  deleteAiRoute,
+  editAiRoute,
+  revokeAiRule,
+} from '../actions/settings/ai.ts';
+import {
   drainRunner,
   renameRunnerAction,
   revokeRunnerAction,
@@ -248,9 +256,13 @@ export function settingsRoutes(
   );
   app.patch(
     AI,
-    { schema: { params: Ws, body: UpdateAiSettingsRequest, response: Ai } },
-    async (req) =>
-      ai.updateAiSettings(db, proxy, user(req), p(req).ws, req.body as UpdateAiSettingsRequest),
+    {
+      schema: { params: Ws, headers: ActionHeaders, body: UpdateAiSettingsRequest, response: Ai },
+    },
+    async (req) => {
+      await act(req, changeAiSettings, req.body as UpdateAiSettingsRequest);
+      return ai.getAiSettings(db, proxy, user(req), p(req).ws);
+    },
   );
   app.put(`${AI}/gateway`, { schema: { params: Ws, body: SetAiGatewayRequest } }, async (req) =>
     ai.setAiGateway(db, proxy, user(req), p(req).ws, req.body as SetAiGatewayRequest),
@@ -296,8 +308,14 @@ export function settingsRoutes(
   app.get(G, { schema: { params: Ws, response: Guard } }, async (req) =>
     guard.getAiGuard(db, user(req), p(req).ws),
   );
-  app.put(G, { schema: { params: Ws, body: UpdateAiGuardRequest, response: Guard } }, async (req) =>
-    guard.updateAiGuard(db, user(req), p(req).ws, req.body as UpdateAiGuardRequest),
+  app.put(
+    G,
+    { schema: { params: Ws, headers: ActionHeaders, body: UpdateAiGuardRequest, response: Guard } },
+    async (req) => {
+      const { rev, guard: g } = req.body as UpdateAiGuardRequest;
+      await act(req, changeAiGuard, { ...g, rev });
+      return guard.getAiGuard(db, user(req), p(req).ws);
+    },
   );
   app.put(
     `${G}/mine`,
@@ -311,8 +329,13 @@ export function settingsRoutes(
     async (req) =>
       guard.setMyCodeHostWrite(db, user(req), p(req).ws, req.body as SetMyCodeHostWriteRequest),
   );
-  app.delete(`${G}/rules/:id`, { schema: { params: Item, response: Guard } }, async (req) =>
-    guard.revokeAiAllowRule(db, user(req), p(req).ws, (req.params as Static<typeof Item>).id),
+  app.delete(
+    `${G}/rules/:id`,
+    { schema: { params: Item, headers: ActionHeaders, response: Guard } },
+    async (req) => {
+      await act(req, revokeAiRule, { rule: p(req).id });
+      return guard.getAiGuard(db, user(req), p(req).ws);
+    },
   );
   app.get(
     `${G}/blocked`,
@@ -341,28 +364,32 @@ export function settingsRoutes(
   app.get(`${RT}/score`, { schema: { params: Ws, querystring: EngineScoreQuery } }, async (req) =>
     routes.compareEngineScores(db, proxy, user(req), p(req).ws, req.query as EngineScoreQuery),
   );
-  app.post(RT, { schema: { params: Ws, body: SaveEngineRouteRequest } }, async (req) =>
-    routes.createEngineRoute(db, proxy, user(req), p(req).ws, req.body as SaveEngineRouteRequest),
+  const routeAfter = async (req: FastifyRequest, action: Action, args: object) => {
+    await act(req, action, args);
+    return routes.listEngineRoutes(db, proxy, user(req), p(req).ws);
+  };
+  const saved = (req: FastifyRequest) => {
+    const { rev, project_id, repo_id, ...r } = req.body as SaveEngineRouteRequest;
+    return { rev, project: project_id, repo: repo_id, ...r };
+  };
+  app.post(
+    RT,
+    { schema: { params: Ws, headers: ActionHeaders, body: SaveEngineRouteRequest } },
+    async (req) => routeAfter(req, addAiRoute, saved(req)),
   );
-  app.put(`${RT}/:id`, { schema: { params: Item, body: SaveEngineRouteRequest } }, async (req) =>
-    routes.updateEngineRoute(
-      db,
-      proxy,
-      user(req),
-      p(req).ws,
-      p(req).id,
-      req.body as SaveEngineRouteRequest,
-    ),
+  app.put(
+    `${RT}/:id`,
+    { schema: { params: Item, headers: ActionHeaders, body: SaveEngineRouteRequest } },
+    async (req) => routeAfter(req, editAiRoute, { route: p(req).id, ...saved(req) }),
   );
-  app.delete(`${RT}/:id`, { schema: { params: Item, querystring: RevQuery } }, async (req) =>
-    routes.deleteEngineRoute(
-      db,
-      proxy,
-      user(req),
-      p(req).ws,
-      p(req).id,
-      (req.query as Static<typeof RevQuery>).rev,
-    ),
+  app.delete(
+    `${RT}/:id`,
+    { schema: { params: Item, headers: ActionHeaders, querystring: RevQuery } },
+    async (req) =>
+      routeAfter(req, deleteAiRoute, {
+        route: p(req).id,
+        rev: (req.query as Static<typeof RevQuery>).rev,
+      }),
   );
 
   // ---------- 项目 → 截图和录像保留 ----------

@@ -14,7 +14,7 @@ import {
   type SaveEngineRouteRequest,
 } from '@cloudcraft/core-protocol';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
-import type { Db, Tx } from '../db/client.ts';
+import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   engineRoutes,
   evalCases,
@@ -23,12 +23,13 @@ import {
   repos,
   workspaces,
 } from '../db/schema/index.ts';
-import { insertRow, RevConflictError, updateRow } from '../db/write.ts';
-import { canEdit, infoOf, mainModel, need, scoreDays } from './ai-settings-service.ts';
+import { insertRow, updateRow } from '../db/write.ts';
+import { canEdit, infoOf, mainModel, scoreDays } from './ai-settings-service.ts';
 import { ApiFailure } from './errors.ts';
 import { latestEvalScores, type EvalRunBrief } from './eval-run-service.ts';
 import { inWorkspace } from './iam-service.ts';
 import type { ModelProxy } from './model-proxy.ts';
+import { namedIn } from './named.ts';
 
 const RUNS_SHOWN = 8;
 const DAY_MS = 86_400_000;
@@ -62,7 +63,7 @@ async function latest(
   return scoreOf(r, days);
 }
 
-async function routeRows(tx: Tx) {
+export async function routeRows(tx: Tx) {
   return tx
     .select({ r: engineRoutes, project: projects.name, repo: repos.path })
     .from(engineRoutes)
@@ -174,8 +175,10 @@ async function projectOf(tx: Tx, id: string) {
   return p;
 }
 
+export type RouteValues = Omit<SaveEngineRouteRequest, 'rev'>;
+
 /** Everything a route must satisfy before it is saved; returns the run that lets it. */
-async function checked(tx: Tx, req: SaveEngineRouteRequest): Promise<string> {
+export async function routeSavable(tx: Tx, req: RouteValues): Promise<string> {
   await projectOf(tx, req.project_id);
   if (req.repo_id) {
     const [t] = await tx
@@ -196,7 +199,7 @@ async function checked(tx: Tx, req: SaveEngineRouteRequest): Promise<string> {
   return s.run_id;
 }
 
-const values = (req: SaveEngineRouteRequest, basisRunId: string) => ({
+const values = (req: RouteValues, basisRunId: string) => ({
   projectId: req.project_id,
   repoId: req.repo_id,
   cause: req.cause,
@@ -205,65 +208,55 @@ const values = (req: SaveEngineRouteRequest, basisRunId: string) => ({
   basisRunId,
 });
 
-export function createEngineRoute(
-  db: Db,
-  proxy: ModelProxy | undefined,
-  userId: string,
-  ws: string,
-  req: SaveEngineRouteRequest,
-): Promise<EngineRouteList> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    const basis = await checked(tx, req);
-    const [m] = await tx
-      .select({ n: sql<number>`coalesce(max(${engineRoutes.position}), 0)::int` })
-      .from(engineRoutes)
-      .where(isNull(engineRoutes.deletedAt));
-    await insertRow(tx, ctx, engineRoutes, { ...values(req, basis), position: (m?.n ?? 0) + 1 });
-  }).then(() => listEngineRoutes(db, proxy, userId, ws));
+export async function createEngineRoute(tx: Tx, ctx: ActorCtx, req: RouteValues): Promise<void> {
+  const basis = await routeSavable(tx, req);
+  const [m] = await tx
+    .select({ n: sql<number>`coalesce(max(${engineRoutes.position}), 0)::int` })
+    .from(engineRoutes)
+    .where(isNull(engineRoutes.deletedAt));
+  await insertRow(tx, ctx, engineRoutes, { ...values(req, basis), position: (m?.n ?? 0) + 1 });
 }
 
-async function locked(tx: Tx, id: string, rev: number) {
-  const [r] = await tx.select().from(engineRoutes).where(eq(engineRoutes.id, id)).for('update');
-  if (!r || r.deletedAt) throw new ApiFailure(404, 'engine_route.not_found');
-  if (r.rev !== rev) throw new RevConflictError(r.rev);
-  return r;
-}
-
-export function updateEngineRoute(
-  db: Db,
-  proxy: ModelProxy | undefined,
-  userId: string,
-  ws: string,
+export async function updateEngineRoute(
+  tx: Tx,
+  ctx: ActorCtx,
   id: string,
-  req: SaveEngineRouteRequest,
-): Promise<EngineRouteList> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    await locked(tx, id, req.rev);
-    const basis = await checked(tx, req);
-    await updateRow(tx, ctx, engineRoutes, id, values(req, basis), { expectedRev: req.rev });
-  }).then(() => listEngineRoutes(db, proxy, userId, ws));
+  req: RouteValues,
+  rev?: number,
+): Promise<void> {
+  const basis = await routeSavable(tx, req);
+  await updateRow(tx, ctx, engineRoutes, id, values(req, basis), { expectedRev: rev });
 }
 
-export function deleteEngineRoute(
-  db: Db,
-  proxy: ModelProxy | undefined,
-  userId: string,
-  ws: string,
+export async function deleteEngineRoute(
+  tx: Tx,
+  ctx: ActorCtx,
   id: string,
-  rev: number,
-): Promise<EngineRouteList> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    await locked(tx, id, rev);
-    // not one of the kinds the recycle list brings back: a route back from there would skip the score
-    await updateRow(tx, ctx, engineRoutes, id, { deletedAt: sql`now()` } as never, {
-      expectedRev: rev,
-      action: 'soft_delete',
-      revertMode: 'non_revertible',
-    });
-  }).then(() => listEngineRoutes(db, proxy, userId, ws));
+  rev?: number,
+): Promise<void> {
+  // not one of the kinds the recycle list brings back: a route back from there would skip the score
+  await updateRow(tx, ctx, engineRoutes, id, { deletedAt: sql`now()` } as never, {
+    expectedRev: rev,
+    action: 'soft_delete',
+    revertMode: 'non_revertible',
+  });
+}
+
+export async function repoPath(tx: Tx, id: string | null): Promise<string | null> {
+  if (!id) return null;
+  const [r] = await tx.select({ path: repos.path }).from(repos).where(eq(repos.id, id));
+  return r?.path ?? null;
+}
+
+/** 项目里的仓库，按人说的名字找 */
+export async function repoInProject(tx: Tx, projectId: string, said: string): Promise<string> {
+  const all = await tx
+    .select({ id: repos.id, name: repos.path })
+    .from(repoTargets)
+    .innerJoin(repos, eq(repos.id, repoTargets.repoId))
+    .where(and(eq(repoTargets.projectId, projectId), isNull(repoTargets.deletedAt)))
+    .orderBy(asc(repos.path));
+  return namedIn(all, said, 'repo.named').id;
 }
 
 /**

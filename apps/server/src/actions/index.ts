@@ -3,6 +3,14 @@
 import { checkActions } from './define.ts';
 import { sendBack } from './item/send-back.ts';
 import { toTest } from './release/to-test.ts';
+import {
+  addAiRoute,
+  changeAiGuard,
+  changeAiSettings,
+  deleteAiRoute,
+  editAiRoute,
+  revokeAiRule,
+} from './settings/ai.ts';
 import { checkAccounts, recheck, tryBuild } from './settings/checks.ts';
 import { addEnvironment, addProduction, deleteAccount } from './settings/environments.ts';
 import { deleteLog, logSettings, openLogs } from './settings/logs.ts';
@@ -20,6 +28,7 @@ import {
   runnerAddress,
   runnerComputers,
 } from './settings/runners.ts';
+import { changeTeamAgent } from './settings/team-agent.ts';
 import { activateFlow, editFlow, publishFlow, usePreset } from './settings/workflow.ts';
 
 export const ACTIONS = checkActions([
@@ -50,4 +59,12 @@ export const ACTIONS = checkActions([
   runnerComputers,
   revokeRunnerAction,
   runnerAddress,
+  // 设置 · 全局 AI
+  changeAiSettings,
+  changeAiGuard,
+  revokeAiRule,
+  addAiRoute,
+  editAiRoute,
+  deleteAiRoute,
+  changeTeamAgent,
 ]);

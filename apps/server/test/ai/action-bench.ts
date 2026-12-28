@@ -8,7 +8,6 @@ import {
   ACTION_KEY_HEADER,
   KERNEL_COMMAND,
   LAYOUT_BUTTON_TOOLS,
-  type AiGuardView,
   type AiSessionDetail,
   type ApiError,
   type CardPressResult,
@@ -860,13 +859,18 @@ export async function actionBench(o: BenchOptions = {}) {
     );
   }
 
-  /** 管理员打开、关掉「AI 只能看、不能改」 */
+  /** 「AI 只能看、不能改」开着还是关着；直接改库，不算做过一次操作 */
   async function lookOnly(s: DemoSpace, on: boolean) {
-    const { rev, guard } = (await call(s, s.userId, 'GET', '/ai-guard')).body as AiGuardView;
-    const r = await call(s, s.userId, 'PUT', '/ai-guard', {
-      body: { rev, guard: { ...guard, read_only: on } },
-    });
-    if (r.status >= 300) throw new Error(`ai-guard: ${JSON.stringify(r.body)}`);
+    const guard = JSON.stringify({ read_only: on });
+    const { rowCount } = await su.query(
+      `update ai_settings set guard = coalesce(guard, '{}') || $2::jsonb where workspace_id = $1`,
+      [s.workspaceId, guard],
+    );
+    if (!rowCount)
+      await su.query('insert into ai_settings (workspace_id, guard) values ($1, $2)', [
+        s.workspaceId,
+        guard,
+      ]);
   }
 
   /** 拿一句话去找，找到的按先后排 */

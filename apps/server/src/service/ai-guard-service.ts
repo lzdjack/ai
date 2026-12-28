@@ -4,6 +4,7 @@
 import {
   AI_CAPABILITIES,
   AI_GUARD_DEFAULTS,
+  type AiGuard,
   type AiAllowRule,
   type AiBlockedItem,
   type AiBlockedList,
@@ -14,10 +15,9 @@ import {
   type AiSettledCard,
   type SetMyAiCapabilitiesRequest,
   type SetMyCodeHostWriteRequest,
-  type UpdateAiGuardRequest,
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, gte, inArray, isNull, sql, type SQL } from 'drizzle-orm';
-import type { Db, Tx } from '../db/client.ts';
+import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   aiAgentProfiles,
   aiAllowRules,
@@ -32,7 +32,7 @@ import { settleLaterNotice } from '../ai/card-notice.ts';
 import { codeHostWriteOn, guardOf, LATER, laterOf, laterWords, READ_ONLY } from '../ai/guard.ts';
 import type { AiWaker } from '../ai/wake.ts';
 import { NotFoundError, recordEvent, updateRow } from '../db/write.ts';
-import { canEdit, need, rowToChange } from './ai-settings-service.ts';
+import { canEdit, rowToChange } from './ai-settings-service.ts';
 import { codeHostsOf } from './egress-proxy.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
@@ -83,27 +83,41 @@ async function view(tx: Tx, userId: string): Promise<AiGuardView> {
   };
 }
 
+/** 只改给了的几项 */
+export type AiGuardChange = Partial<Pick<AiGuard, 'read_only' | 'max_changes'>> & {
+  capabilities?: Partial<AiGuard['capabilities']>;
+  tiers?: Partial<AiGuard['tiers']>;
+  auto_review?: Partial<AiGuard['auto_review']>;
+};
+
+/** 改完是什么样 */
+export function changedGuard(now: AiGuard, c: AiGuardChange): AiGuard {
+  const review = { ...now.auto_review, ...c.auto_review };
+  if (review.stop_in_window > review.stop_window) throw new ApiFailure(400, 'ai.guard_window');
+  return {
+    read_only: c.read_only ?? now.read_only,
+    max_changes: c.max_changes ?? now.max_changes,
+    capabilities: { ...now.capabilities, ...c.capabilities },
+    tiers: { ...now.tiers, ...c.tiers },
+    auto_review: { ...review, model: review.model.trim() },
+  };
+}
+
 export async function updateAiGuard(
-  db: Db,
-  userId: string,
-  ws: string,
-  req: UpdateAiGuardRequest,
-): Promise<AiGuardView> {
-  const a = req.guard.auto_review;
-  if (a.stop_in_window > a.stop_window) throw new ApiFailure(400, 'ai.guard_window');
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    const { s } = await rowToChange(tx, ctx);
-    await updateRow(
-      tx,
-      ctx,
-      aiSettings,
-      s.id,
-      { guard: { ...req.guard, auto_review: { ...a, model: a.model.trim() } } },
-      { expectedRev: req.rev },
-    );
-    return view(tx, userId);
-  });
+  tx: Tx,
+  ctx: ActorCtx,
+  c: AiGuardChange,
+  rev?: number,
+): Promise<void> {
+  const { s } = await rowToChange(tx, ctx);
+  await updateRow(
+    tx,
+    ctx,
+    aiSettings,
+    s.id,
+    { guard: changedGuard(await guardOf(tx), c) },
+    { expectedRev: rev },
+  );
 }
 
 /** 我的账号：给自己再关掉几项；空间关掉的本来就用不了 */
@@ -214,29 +228,36 @@ async function rules(tx: Tx, userId: string, admin: boolean): Promise<AiAllowRul
   }));
 }
 
-/** 收回一条放行规则：本人或能管空间的人 */
-export async function revokeAiAllowRule(
-  db: Db,
-  userId: string,
-  ws: string,
-  id: string,
-): Promise<AiGuardView> {
-  return inWorkspace(db, userId, ws, async (tx) => {
-    const admin = await canEdit(tx, userId);
-    const done = await tx
-      .update(aiAllowRules)
-      .set({ revokedAt: sql`now()`, revokedBy: userId, updatedAt: sql`now()` })
-      .where(
-        and(
-          eq(aiAllowRules.id, id),
-          isNull(aiAllowRules.revokedAt),
-          isNull(aiAllowRules.deletedAt),
-          admin ? undefined : eq(aiAllowRules.ownerUserId, userId),
-        ),
-      )
-      .returning({ id: aiAllowRules.id });
-    if (!done.length) throw new ApiFailure(404, 'ai.rule_not_found');
-    return view(tx, userId);
+/** 他能收回的放行规则：自己的；能管空间的人是全部 */
+export async function revocableRules(tx: Tx, userId: string, lock = false) {
+  const q = tx
+    .select()
+    .from(aiAllowRules)
+    .where(
+      and(
+        isNull(aiAllowRules.revokedAt),
+        isNull(aiAllowRules.deletedAt),
+        (await canEdit(tx, userId)) ? undefined : eq(aiAllowRules.ownerUserId, userId),
+      ),
+    )
+    .orderBy(desc(aiAllowRules.createdAt));
+  return lock ? q.for('update') : q;
+}
+
+/** 收回一条放行规则：以后 AI 再做这个动作照样先问 */
+export async function revokeAiAllowRule(tx: Tx, ctx: ActorCtx, id: string): Promise<void> {
+  const [r] = await tx
+    .update(aiAllowRules)
+    .set({ revokedAt: sql`now()`, revokedBy: ctx.actorUserId, updatedAt: sql`now()` })
+    .where(eq(aiAllowRules.id, id))
+    .returning();
+  await recordEvent(tx, ctx, {
+    category: 'security_audit',
+    action: 'soft_delete',
+    entityType: 'ai_allow_rules',
+    entityId: id,
+    before: { action: r!.action },
+    after: null,
   });
 }
 

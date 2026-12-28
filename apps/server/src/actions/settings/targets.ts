@@ -178,6 +178,18 @@ export const row = (label: string, value: string) => ({ label: tr(`ai.card.f.${l
 export const beforeAfter = (now: string, after: string) => [row('now', now), row('after', after)];
 export const list = (xs: readonly string[]) => xs.join(tr('ob.list_sep'));
 
+/** 改了的一项：叫什么、改之前、改之后 */
+export type Change = [name: string, now: string, after: string];
+export const changes = (xs: Change[]) =>
+  xs.length
+    ? xs.map(([label, now, after]) => ({ label, value: tr('ai.card.change', { now, after }) }))
+    : [row('changes', tr('ai.card.same'))];
+export const changedNames = (xs: Change[]) =>
+  xs.length ? list(xs.map(([name]) => name)) : tr('ai.card.same');
+export const onOff = (on: boolean) => tr(on ? 'ai.card.on' : 'ai.card.off');
+/** 正在做这件事的人；找对象时只给他看得见的 */
+export const ACTING_USER = sql`select current_setting('app.current_user_id') as id`;
+
 /** 撤回：把这次对这几张表的改动写回去 */
 export const undoOf =
   (...tables: string[]) =>

@@ -40,13 +40,13 @@ import {
   listAiBlocked,
   releaseAiBlocked,
   setMyAiCapabilities,
-  updateAiGuard,
 } from '../../src/service/ai-guard-service.ts';
 import { runPhonePushes } from '../../src/service/device-service.ts';
 import { listNotifications, updateNotifySettings } from '../../src/service/notify-service.ts';
 import type { PushChannelAdapter } from '../../src/service/push-channels.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testSources } from '../fixtures.ts';
+import { saveGuard } from './guard-setting.ts';
 import { asked, scriptedModel, type Script } from './model.ts';
 
 let t: TestDb;
@@ -336,7 +336,7 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
   it('能力开关关了直接拦、不能放行；不能撤回的要验证本人；成员只看自己的被拦记录', async () => {
     let g = await getAiGuard(db, A.userId, A.workspaceId);
     const caps = g.guard.capabilities;
-    g = await updateAiGuard(db, A.userId, A.workspaceId, {
+    g = await saveGuard(db, A.userId, A.workspaceId, {
       rev: g.rev,
       guard: { ...g.guard, capabilities: { ...caps, external_messages: false } },
     });
@@ -352,7 +352,7 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
       status: 409,
     });
 
-    await updateAiGuard(db, A.userId, A.workspaceId, {
+    await saveGuard(db, A.userId, A.workspaceId, {
       rev: g.rev,
       guard: { ...g.guard, capabilities: caps },
     });
@@ -388,7 +388,7 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
       status: 404,
     });
     await expect(
-      updateAiGuard(db, B.userId, B.workspaceId, { rev: 0, guard: g.guard }),
+      saveGuard(db, B.userId, B.workspaceId, { rev: 0, guard: g.guard }),
     ).rejects.toMatchObject({ status: 403 });
 
     const week = (await getAiGuard(db, A.userId, A.workspaceId)).week;
@@ -522,7 +522,7 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
   it('一次回答改满了上限就停下来问人，只看的不算；说「接着做」重新算', async () => {
     const g = await getAiGuard(db, A.userId, A.workspaceId);
     expect(g.guard).toMatchObject({ read_only: false, max_changes: 20 });
-    await updateAiGuard(db, A.userId, A.workspaceId, {
+    await saveGuard(db, A.userId, A.workspaceId, {
       rev: g.rev,
       guard: { ...g.guard, max_changes: 2 },
     });
@@ -552,7 +552,7 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
   it('「AI 只能看、不能改」：能看，什么都改不了，放行规则和「只放这一次」都不算；只有管理员能开关', async () => {
     const g = await getAiGuard(db, A.userId, A.workspaceId);
     const turnOn = (read_only: boolean, who: Who, rev: number) =>
-      updateAiGuard(db, who.userId, who.workspaceId, { rev, guard: { ...g.guard, read_only } });
+      saveGuard(db, who.userId, who.workspaceId, { rev, guard: { ...g.guard, read_only } });
     await expect(turnOn(true, B, g.rev)).rejects.toMatchObject({ status: 403 });
 
     // 先留一条能「只放这一次」的

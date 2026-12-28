@@ -1,6 +1,11 @@
 // 演示空间里「设置 · 项目」这一块（action-bench.ts 用）：例子里说到的环境账号、日志、技能、流程版本都先备好；页面上每个
 // 按钮送的是什么也写在这里，页面给的都是编号和整张表，不是人说的名字。
 import type {
+  AiGuard,
+  AiGuardView,
+  AiSettingsView,
+  EngineRouteList,
+  TeamAgentView,
   EnvAccountList,
   EvidenceRetentionView,
   LogSourceList,
@@ -134,11 +139,73 @@ export async function settledProject(
     });
     picked.set(name, x.id);
   }
+  await aiInUse(su, s, picked);
   const { rows } = await su.query<{ id: string; no: number }>(
     'select id, version_no as no from workflow_template_versions where workspace_id = $1',
     [s.workspaceId],
   );
   for (const v of rows) picked.set(`第 ${v.no} 版`, v.id);
+}
+
+/** 全局 AI：两个模型都有最近的跑分，已经有两条模型分配、两条放行规则；团队同事开过页面 */
+async function aiInUse(su: pg.Pool, s: Space, picked: Map<string, string>) {
+  const c = await su.connect();
+  try {
+    await c.query('begin');
+    // 跑分要挂在真的单子和轮次上，这里只要分数
+    await c.query('set local session_replication_role = replica');
+    const one = async (q: string, v: unknown[]) =>
+      (await c.query<{ id: string }>(q, v)).rows[0]!.id;
+    const at = [s.workspaceId, s.projectId];
+    const caseId = await one(
+      `insert into eval_cases (workspace_id, project_id, ticket_id, round_id, round_no, label,
+         ticket_snapshot, repos, repro)
+       values ($1, $2, gen_random_uuid(), gen_random_uuid(), 1, 'approved', '{}', '[]', '{}')
+       returning id`,
+      at,
+    );
+    let last = '';
+    for (const model of ['model-a', 'model-b']) {
+      last = await one(
+        `insert into eval_runs (workspace_id, name, config, status, finished_at)
+         values ($1, $2, jsonb_build_object('model', $2::text, 'lessons', 'on'), 'done', now())
+         returning id`,
+        [s.workspaceId, model],
+      );
+      await c.query(
+        `insert into eval_results (workspace_id, project_id, run_id, case_id, stage, ms)
+         values ($1, $2, $3, $4, 'done', 1000)`,
+        [...at, last, caseId],
+      );
+    }
+    const route = await one(
+      `insert into engine_routes (workspace_id, project_id, cause, model, thinking, position, basis_run_id)
+       values ($1, $2, 'new', 'model-a', 'default', 1, $3) returning id`,
+      [...at, last],
+    );
+    picked.set(
+      'model-b',
+      await one(
+        `insert into engine_routes (workspace_id, project_id, cause, model, thinking, position, basis_run_id)
+         values ($1, $2, 'any', 'model-b', 'default', 2, $3) returning id`,
+        [...at, last],
+      ),
+    );
+    for (const name of ['商城 · 全部仓库 · 首次修', '首次修 · model-a', 'model-a'])
+      picked.set(name, route);
+    for (const action of ['推送修复分支', '给王敏发通知'])
+      picked.set(
+        action,
+        await one(
+          `insert into ai_allow_rules (workspace_id, owner_user_id, tool_name, action_digest, action, approval_id)
+           values ($1, $2, 'demo', $3, $3, gen_random_uuid()) returning id`,
+          [s.workspaceId, s.userId, action],
+        ),
+      );
+    await c.query('commit');
+  } finally {
+    c.release();
+  }
 }
 
 export const SETTINGS_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
@@ -272,6 +339,85 @@ export const SETTINGS_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Pre
     url: '/runners/connect',
     body: { url: args.url },
   }),
+  'settings.ai_settings': async ({ args, get }) => {
+    const now = await get<AiSettingsView>('/ai-settings');
+    return {
+      button: '全局 AI「保存」',
+      method: 'PATCH',
+      url: '/ai-settings',
+      body: {
+        ...args,
+        rev: now.rev,
+        ...(args.limits ? { limits: { ...now.limits, ...args.limits } } : {}),
+      },
+    };
+  },
+  'settings.ai_guard': async ({ args, get }) => {
+    const { rev, guard } = await get<AiGuardView>('/ai-guard');
+    const a = args as Partial<AiGuard>;
+    return {
+      button: '「AI 同事能做什么」保存',
+      method: 'PUT',
+      url: '/ai-guard',
+      body: {
+        rev,
+        guard: {
+          ...guard,
+          ...a,
+          capabilities: { ...guard.capabilities, ...a.capabilities },
+          tiers: { ...guard.tiers, ...a.tiers },
+        },
+      },
+    };
+  },
+  'settings.revoke_ai_rule': ({ args, id }) => ({
+    button: '放行规则「收回」',
+    method: 'DELETE',
+    url: `/ai-guard/rules/${id(args.rule)}`,
+  }),
+  'settings.add_ai_route': ({ s, args, id }) => ({
+    button: '按单选模型「加一条」',
+    url: '/engine-routes',
+    body: {
+      rev: 0,
+      project_id: s.projectId,
+      repo_id: args.repo ? id(args.repo) : null,
+      cause: args.cause ?? 'any',
+      model: args.model,
+      thinking: args.thinking ?? 'default',
+    },
+  }),
+  'settings.edit_ai_route': async ({ args, id, get }) => {
+    const r = await modelRoute(id(args.route), get);
+    return {
+      button: '按单选模型「改」',
+      method: 'PUT',
+      url: `/engine-routes/${r.id}`,
+      body: {
+        rev: r.rev,
+        project_id: r.project.id,
+        repo_id: r.repo?.id ?? null,
+        cause: r.cause,
+        model: r.model,
+        thinking: r.thinking,
+        ...without(args, 'route'),
+      },
+    };
+  },
+  'settings.delete_ai_route': async ({ args, id, get }) => {
+    const r = await modelRoute(id(args.route), get);
+    return {
+      button: '按单选模型「删」',
+      method: 'DELETE',
+      url: `/engine-routes/${r.id}?rev=${r.rev}`,
+    };
+  },
+  'settings.team_agent': async ({ args, get }) => ({
+    button: '团队同事「保存」',
+    method: 'PATCH',
+    url: '/team-agent',
+    body: { ...args, rev: (await get<TeamAgentView>('/team-agent')).rev },
+  }),
   'settings.old_flow': ({ s, args, id, get }) =>
     flow(
       s,
@@ -282,6 +428,9 @@ export const SETTINGS_BUTTONS: Record<string, (x: PageAt) => Press | Promise<Pre
       () => ({}),
     ),
 };
+
+const modelRoute = async (id: string, get: PageAt['get']) =>
+  (await get<EngineRouteList>('/engine-routes')).items.find((x) => x.id === id)!;
 
 const without = (args: Args, ...keys: string[]) =>
   Object.fromEntries(Object.entries(args).filter(([k]) => !keys.includes(k)));

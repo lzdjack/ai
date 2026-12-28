@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import {
   AI_LIMIT_DEFAULTS,
   grants,
+  type AiLimits,
   type AiSettingsView,
   type AiTryResult,
   type AiVisionResult,
@@ -206,35 +207,46 @@ export async function getAiSettings(
   return inWorkspace(db, userId, ws, (tx) => view(tx, userId, info));
 }
 
+/** 现在用的说明、开关和上限；没改过的空间是默认的 */
+export async function aiSettingsNow(tx: Tx) {
+  const s = (await rowOf(tx))?.s;
+  return {
+    prompt: s?.prompt ?? '',
+    browser_repro: s?.browserRepro ?? true,
+    learn_from_feedback: s?.learnFromFeedback ?? true,
+    join_same: s?.joinSame ?? true,
+    limits: { ...AI_LIMIT_DEFAULTS, ...s?.limits },
+  };
+}
+
+/** 只改给了的几项 */
+export type AiSettingsChange = Omit<UpdateAiSettingsRequest, 'rev' | 'limits'> & {
+  rev?: number;
+  limits?: Partial<AiLimits>;
+};
+
 export async function updateAiSettings(
-  db: Db,
-  proxy: ModelProxy | undefined,
-  userId: string,
-  ws: string,
-  req: UpdateAiSettingsRequest,
-): Promise<AiSettingsView> {
-  const info = await infoOf(proxy);
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    const { s } = await rowToChange(tx, ctx);
-    await updateRow(
-      tx,
-      ctx,
-      aiSettings,
-      s.id,
-      {
-        ...(req.prompt !== undefined ? { prompt: req.prompt.trim() } : {}),
-        ...(req.browser_repro !== undefined ? { browserRepro: req.browser_repro } : {}),
-        ...(req.join_same !== undefined ? { joinSame: req.join_same } : {}),
-        ...(req.learn_from_feedback !== undefined
-          ? { learnFromFeedback: req.learn_from_feedback }
-          : {}),
-        ...(req.limits ? { limits: { ...AI_LIMIT_DEFAULTS, ...s.limits, ...req.limits } } : {}),
-      },
-      { expectedRev: req.rev },
-    );
-    return view(tx, userId, info);
-  });
+  tx: Tx,
+  ctx: ActorCtx,
+  req: AiSettingsChange,
+): Promise<void> {
+  const { s } = await rowToChange(tx, ctx);
+  await updateRow(
+    tx,
+    ctx,
+    aiSettings,
+    s.id,
+    {
+      ...(req.prompt !== undefined ? { prompt: req.prompt.trim() } : {}),
+      ...(req.browser_repro !== undefined ? { browserRepro: req.browser_repro } : {}),
+      ...(req.join_same !== undefined ? { joinSame: req.join_same } : {}),
+      ...(req.learn_from_feedback !== undefined
+        ? { learnFromFeedback: req.learn_from_feedback }
+        : {}),
+      ...(req.limits ? { limits: { ...AI_LIMIT_DEFAULTS, ...s.limits, ...req.limits } } : {}),
+    },
+    { expectedRev: req.rev },
+  );
 }
 
 /**
