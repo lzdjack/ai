@@ -24,6 +24,11 @@ export function useBench(): () => ActionBench {
 
 export const args = (e: Action['examples'][number]) => e.args as Record<string, unknown>;
 
+const PAGE = '页面上的按钮';
+/** 页面上看的那一份里有「大约什么时候轮到」，每次读都不一样 */
+const noTime = (body: unknown) =>
+  JSON.parse(JSON.stringify(body).replace(/"\d{4}-\d\d-\d\dT[^"]*Z"/g, '"<时间>"')) as unknown;
+
 /** 告诉模型的结果 */
 const result = (r: { text: string }) => JSON.parse(r.text.slice(r.text.indexOf('{'))) as object;
 /** 找不到的：页面给的是编号，人说的是名字，话不一样，是同一个意思 */
@@ -43,11 +48,16 @@ export const checkActions = (actions: readonly Action[]) =>
       '按钮、说话、SDK 改的一样：%s',
       async (_say, e) => {
         const talked = await b.demoSpace(a);
-        const byTalk = await b.watching(talked, () => b.talk(talked, talked.userId, a, args(e)));
-        expect(byTalk.refused).toBeNull();
-        expect(Object.keys(byTalk.changes)).toEqual(
-          expect.arrayContaining(['action_runs', 'events']),
+        const byTalk = await b.watching(talked, () =>
+          b.talk(talked, talked.userId, a, b.argsOf(talked, a, e)),
         );
+        expect(byTalk.refused).toBeNull();
+        const logs = !b.unlogged(a);
+        expect(Object.keys(byTalk.changes)).toEqual(
+          expect.arrayContaining(['action_runs', ...(logs ? ['events'] : [])]),
+        );
+        // 不只是记了一笔：真的改了东西
+        expect(Object.keys(byTalk.changes).length).toBeGreaterThan(1);
         expect(await b.runs(talked)).toMatchObject([
           {
             action: a.id,
@@ -55,14 +65,15 @@ export const checkActions = (actions: readonly Action[]) =>
             said_via: 'pc',
             words: true,
             confirmed: a.level === 'confirm',
-            logged: ['ai'],
+            logged: logs ? ['ai'] : null,
           },
         ]);
         for (const { name, press } of b.waysToPress(a)) {
           const s = await b.demoSpace(a);
+          if (name === PAGE && !(await b.onPage(s, a, b.argsOf(s, a, e)))) continue;
           const client = name === '卡上的按钮' ? 'mobile' : 'pc';
           const pressed = await b.watching(s, async () =>
-            b.refusal(await press(s, s.userId, a, args(e), { client })),
+            b.refusal(await press(s, s.userId, a, b.argsOf(s, a, e), { client })),
           );
           expect(pressed.refused, name).toBeNull();
           expect(besidesCard(differences(byTalk.changes, pressed.changes)), name).toEqual([]);
@@ -73,7 +84,7 @@ export const checkActions = (actions: readonly Action[]) =>
               said_via: null,
               words: false,
               confirmed: false,
-              logged: [client === 'mobile' ? 'mobile_ui' : 'pc_ui'],
+              logged: logs ? [client === 'mobile' ? 'mobile_ui' : 'pc_ui'] : null,
             },
           ]);
         }
@@ -81,7 +92,7 @@ export const checkActions = (actions: readonly Action[]) =>
         const { key } = await b.newKey(s, s.userId);
         let events: TurnEvent[] = [];
         const bySdk = await b.watching(s, async () => {
-          const r = await b.sdk(key, a, args(e));
+          const r = await b.sdk(key, a, b.argsOf(s, a, e));
           events = r.events;
           return r.refused;
         });
@@ -96,7 +107,7 @@ export const checkActions = (actions: readonly Action[]) =>
             words: true,
             confirmed: a.level === 'confirm',
             confirmed_via: a.level === 'confirm' ? 'sdk' : null,
-            logged: ['ai'],
+            logged: logs ? ['ai'] : null,
           },
         ]);
         expect(events.at(-1)).toEqual({
@@ -113,11 +124,11 @@ export const checkActions = (actions: readonly Action[]) =>
       const [first, ...others] = b.waysToTalk(a);
       const one = await b.demoSpace(a);
       const direct = await b.watching(one, () =>
-        b.talk(one, one.userId, a, args(e), { as: first }),
+        b.talk(one, one.userId, a, b.argsOf(one, a, e), { as: first }),
       );
       for (const as of others) {
         const s = await b.demoSpace(a);
-        const found = await b.watching(s, () => b.talk(s, s.userId, a, args(e), { as }));
+        const found = await b.watching(s, () => b.talk(s, s.userId, a, b.argsOf(s, a, e), { as }));
         expect(found.refused).toBeNull();
         expect(differences(found.changes, direct.changes)).toEqual([]);
       }
@@ -130,12 +141,12 @@ export const checkActions = (actions: readonly Action[]) =>
     it('没说过的先出确认卡，点了才做；改的一样，记着是谁点的', async () => {
       const [s, plain] = [await b.demoSpace(a), await b.demoSpace(a)];
       const asked = await b.watching(s, () =>
-        b.talk(s, s.userId, a, args(e), {
+        b.talk(s, s.userId, a, b.argsOf(s, a, e), {
           unasked: {
             by: 'mobile',
             card: async (said) => {
               expect(await b.runs(s)).toEqual([]);
-              expect(said).toEqual(await b.cardFor(s, a, args(e)));
+              expect(said).toEqual(await b.cardFor(s, a, b.argsOf(s, a, e)));
             },
           },
         }),
@@ -144,7 +155,9 @@ export const checkActions = (actions: readonly Action[]) =>
       expect(await b.runs(s)).toMatchObject([
         { client_source: 'ai', said_via: 'pc', confirmed: true, confirmed_via: 'mobile' },
       ]);
-      const direct = await b.watching(plain, () => b.talk(plain, plain.userId, a, args(e)));
+      const direct = await b.watching(plain, () =>
+        b.talk(plain, plain.userId, a, b.argsOf(plain, a, e)),
+      );
       expect(direct.refused).toBeNull();
       expect(besidesCard(differences(asked.changes, direct.changes))).toEqual([]);
     }, 60_000);
@@ -152,14 +165,14 @@ export const checkActions = (actions: readonly Action[]) =>
     if (a.level === 'confirm')
       it('AI 不能自己确认：没有人点过的卡，或者点过以后内容变了，都不做', async () => {
         const s = await b.demoSpace(a);
-        const card = await b.cardFor(s, a, args(e));
+        const card = await b.cardFor(s, a, b.argsOf(s, a, e));
         for (const as of b.waysToTalk(a))
           for (const [given, no] of [
             [null, 'action.not_confirmed'],
             [{ ...card, text: `${card.text}！` }, 'action.card_changed'],
           ] as const) {
             const outcome = await b.watching(s, async () => {
-              const r = await b.rerun(s, a, args(e), crypto.randomUUID(), as, given);
+              const r = await b.rerun(s, a, b.argsOf(s, a, e), crypto.randomUUID(), as, given);
               return /^Not done: ([a-z0-9_.]+)\./.exec(r.text)?.[1] ?? r.text;
             });
             expect(outcome).toEqual({ refused: no, changes: {} });
@@ -169,33 +182,33 @@ export const checkActions = (actions: readonly Action[]) =>
     it('管理员打开「AI 只能看、不能改」：说话做不了，点按钮照常；等确认的时候打开的，点了也不做', async () => {
       const s = await b.demoSpace(a);
       const late = await b.watching(s, () =>
-        b.talk(s, s.userId, a, args(e), {
+        b.talk(s, s.userId, a, b.argsOf(s, a, e), {
           unasked: { by: 'pc', card: () => b.lookOnly(s, true) },
         }),
       );
       expect(late.refused).toBe('ai.read_only');
       for (const as of b.waysToTalk(a))
-        expect(await b.talk(s, s.userId, a, args(e), { as }), as).toBe('ai.read_only');
+        expect(await b.talk(s, s.userId, a, b.argsOf(s, a, e), { as }), as).toBe('ai.read_only');
       expect(await b.runs(s)).toEqual([]);
       const { press } = b.waysToPress(a)[0]!;
-      expect(b.refusal(await press(s, s.userId, a, args(e)))).toBeNull();
+      expect(b.refusal(await press(s, s.userId, a, b.argsOf(s, a, e)))).toBeNull();
       expect(await b.runs(s)).toHaveLength(1);
     }, 60_000);
 
     if (a.level === 'undoable')
       it.each(a.examples.map((x) => [x.say, x] as const))(
-        '做完能撤回，设置和原来一样；别人撤不了，撤过的不能再撤：%s',
+        '做完能撤回，改的东西和原来一样；别人撤不了，撤过的不能再撤：%s',
         async (_say, x) => {
           const s = await b.demoSpace(a);
-          const was = await b.settingsNow(s);
-          expect(await b.talk(s, s.userId, a, args(x))).toBeNull();
+          const was = await b.nowOf(s, a);
+          expect(await b.talk(s, s.userId, a, b.argsOf(s, a, x))).toBeNull();
           const [run] = await b.runs(s);
-          expect(await b.settingsNow(s)).not.toEqual(was);
+          expect(await b.nowOf(s, a)).not.toEqual(was);
           expect(await b.undo(s, s.viewer, run!.id)).toBe('action.run_not_found');
           await b.lookOnly(s, true);
           expect(await b.undo(s, s.userId, run!.id, 'ai')).toBe('ai.read_only');
           expect(await b.undo(s, s.userId, run!.id)).toBeNull();
-          expect(await b.settingsNow(s)).toEqual(was);
+          expect(await b.nowOf(s, a)).toEqual(was);
           expect(await b.undo(s, s.userId, run!.id)).toBe('action.undone');
         },
         60_000,
@@ -207,19 +220,19 @@ export const checkActions = (actions: readonly Action[]) =>
 
     it('没权限的、看不见的，按钮、说话、SDK 都做不了，原因一样，数据没变', async () => {
       const s = await b.demoSpace(a);
-      for (const who of [s.viewer, s.outsider]) {
-        const talked = await b.watching(s, () => b.talk(s, who, a, args(e)));
+      for (const who of b.anyone(a) ? [s.outsider] : [s.viewer, s.outsider]) {
+        const talked = await b.watching(s, () => b.talk(s, who, a, b.argsOf(s, a, e)));
         expect(talked).toEqual({ refused: expect.any(String), changes: {} });
         for (const as of b.waysToTalk(a))
-          expect(await b.talk(s, who, a, args(e), { as }), as).toBe(talked.refused);
+          expect(await b.talk(s, who, a, b.argsOf(s, a, e), { as }), as).toBe(talked.refused);
         for (const { name, press } of b.waysToPress(a)) {
-          const body = await press(s, who, a, args(e));
+          const body = await press(s, who, a, b.argsOf(s, a, e));
           expect(sameNo(b.refusal(body)), name).toBe(sameNo(talked.refused));
         }
         const { key } = await b.newKey(s, who);
         const nothing = await b.watching(s, async () => {
-          expect((await b.sdk(key, a, args(e))).refused).toBe(talked.refused);
-          for (const { press } of b.waysToPress(a)) await press(s, who, a, args(e));
+          expect((await b.sdk(key, a, b.argsOf(s, a, e))).refused).toBe(talked.refused);
+          for (const { press } of b.waysToPress(a)) await press(s, who, a, b.argsOf(s, a, e));
           return null;
         });
         expect(nothing.changes).toEqual({});
@@ -246,16 +259,18 @@ export const checkActions = (actions: readonly Action[]) =>
       for (const { name, press } of b.waysToPress(a)) {
         const s = await b.demoSpace(a);
         const key = crypto.randomUUID();
-        const both = await Promise.all([1, 2].map(() => press(s, s.userId, a, args(e), { key })));
+        const both = await Promise.all(
+          [1, 2].map(() => press(s, s.userId, a, b.argsOf(s, a, e), { key })),
+        );
         expect(both.map(b.refusal), name).toEqual([null, null]);
-        expect(both[0]!.body, name).toEqual(both[1]!.body);
+        expect(noTime(both[0]!.body), name).toEqual(noTime(both[1]!.body));
         const later = await b.watching(s, async () =>
-          b.refusal(await press(s, s.userId, a, args(e), { key })),
+          b.refusal(await press(s, s.userId, a, b.argsOf(s, a, e), { key })),
         );
         expect(later, name).toEqual({ refused: null, changes: {} });
         expect(await b.runs(s), name).toHaveLength(1);
-        const other = args(a.examples[1]!);
-        if (JSON.stringify(other) !== JSON.stringify(args(e)))
+        const other = b.argsOf(s, a, a.examples[1]!);
+        if (JSON.stringify(other) !== JSON.stringify(b.argsOf(s, a, e)))
           expect(b.refusal(await press(s, s.userId, a, other, { key })), name).toBe(
             'action.key_reused',
           );
@@ -264,11 +279,13 @@ export const checkActions = (actions: readonly Action[]) =>
       for (const as of b.waysToTalk(a)) {
         const s = await b.demoSpace(a);
         const key = crypto.randomUUID();
-        const card = a.level === 'confirm' ? await b.cardFor(s, a, args(e)) : null;
-        const first = await b.rerun(s, a, args(e), key, as, card);
+        const card = a.level === 'confirm' ? await b.cardFor(s, a, b.argsOf(s, a, e)) : null;
+        const first = await b.rerun(s, a, b.argsOf(s, a, e), key, as, card);
         expect(first.text, as).toContain(`Done: ${a.id}`);
         const again = await b.watching(s, async () => {
-          expect(result(await b.rerun(s, a, args(e), key, as, card))).toEqual(result(first));
+          expect(result(await b.rerun(s, a, b.argsOf(s, a, e), key, as, card))).toEqual(
+            result(first),
+          );
           return null;
         });
         expect(again.changes, as).toEqual({});
