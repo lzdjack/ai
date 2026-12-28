@@ -198,6 +198,25 @@ export const LayoutDraftCard = Type.Object({
   can_save: Type.Boolean(),
 });
 export type LayoutDraftCard = Static<typeof LayoutDraftCard>;
+
+/** 「差一步，你来填」（docs/10 §6.6）：AI 准备好的内容，打开页面上现成的表单，剩下的由本人填 */
+export const AiFormCard = Type.Object({
+  /** 点保存时的操作编号：填好以后这张卡就算做完，再点也只做一次 */
+  id: Type.String(),
+  /** 哪个操作，也就是打开哪个表单 */
+  action: Type.String(),
+  /** 要做什么，一句话 */
+  text: Type.String(),
+  /** 已经准备好的，一行一项 */
+  fields: Type.Array(Type.Object({ label: Type.String(), value: Type.String() })),
+  /** 还要本人做的那一步 */
+  left: Type.String(),
+  /** 先填进表单里的，对象都是编号；没有密码和密钥 */
+  values: Type.Record(Type.String(), Type.Unknown()),
+  /** 已经填好、保存了；每次读对话时看 */
+  done: Type.Boolean(),
+});
+export type AiFormCard = Static<typeof AiFormCard>;
 export const AiItem = Type.Object({
   /** 条目编号；重答、分叉、换版本都指着用户那一条 */
   id: Type.Integer(),
@@ -225,6 +244,7 @@ export const AiItem = Type.Object({
   ),
   /** tool：它交出来给人看的卡 */
   layout_draft: Type.Optional(LayoutDraftCard),
+  form: Type.Optional(AiFormCard),
   suggestion: Type.Optional(AiSuggestion),
   explanation: Type.Optional(AiExplanation),
   /** brief：任务单 */

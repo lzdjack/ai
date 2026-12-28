@@ -18418,7 +18418,8 @@
             "enum": [
               "direct",
               "undoable",
-              "confirm"
+              "confirm",
+              "person"
             ],
             "type": "string"
           },
@@ -19956,6 +19957,45 @@
           }
         }
       },
+      "AiFormCard": {
+        "type": "object",
+        "required": [
+          "id",
+          "action",
+          "text",
+          "fields",
+          "left",
+          "values",
+          "done"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiCardField"
+            }
+          },
+          "left": {
+            "type": "string"
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "done": {
+            "type": "boolean"
+          }
+        }
+      },
       "AiGatewayView": {
         "type": "object",
         "required": [
@@ -20276,6 +20316,9 @@
           },
           "layout_draft": {
             "$ref": "#/components/schemas/LayoutDraftCard"
+          },
+          "form": {
+            "$ref": "#/components/schemas/AiFormCard"
           },
           "suggestion": {
             "$ref": "#/components/schemas/AiSuggestion"
