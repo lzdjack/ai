@@ -50,6 +50,7 @@ import {
   aiSettings,
   flowInstances,
   operationReverts,
+  orgUnits,
   projectSkills,
   runners,
   credentialEnvelopes,
@@ -66,6 +67,7 @@ import { restore, softDelete, updateRow, type TenantTable } from '../db/write.ts
 import type { Lesson } from '../repo/lessons-repo.ts';
 import { pluginSlot } from './layout-plugins.ts';
 import { ApiFailure, pgCode } from './errors.ts';
+import { publishUnit, unitFits } from './org-service.ts';
 import { assertConnectable } from './workspace-connectors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { canDecide, restoredLesson } from './lesson-service.ts';
@@ -93,6 +95,7 @@ const TABLES: Record<string, TenantTable> = {
   ...SOFT_DELETABLE_TABLES,
   project_skills: projectSkills,
   ai_settings: aiSettings,
+  org_units: orgUnits,
   runners,
 };
 
@@ -101,6 +104,7 @@ const MANAGE: Record<string, string> = {
   ui_layouts: 'core:layouts:manage',
   connectors: 'core:connectors:manage',
   ai_settings: 'core:workspace:manage',
+  org_units: 'core:members:manage',
   runners: 'core:workspace:manage',
   module_configs: 'core:plugins:manage',
 };
@@ -553,11 +557,15 @@ async function apply(tx: Tx, ctx: ActorCtx, p: Plan): Promise<number> {
   // a field a rule has started to use since is not taken away by going back (06 §4.8)
   if (ev.entityType === 'connectors' && patch.ticketFields)
     await assertNotInUse(tx, await lockConnector(tx, ev.entityId), patch.ticketFields as never);
-  await updateRow(tx, ctx, table, ev.entityId, patch as never, {
+  // the tree moved on meanwhile: not under its own child, not under one that is gone
+  if (ev.entityType === 'org_units')
+    await unitFits(tx, ev.entityId, Object.fromEntries(fieldsOf(ev).map((f) => [f, before[f]])));
+  const after = await updateRow(tx, ctx, table, ev.entityId, patch as never, {
     action: ev.revertMode === 'version_pointer' ? 'version_switch' : 'revert_patch',
     revertMode: 'non_revertible',
     revertOf: ev.id,
   });
+  if (ev.entityType === 'org_units') await publishUnit(tx, ctx, after as never);
   return 0;
 }
 
@@ -866,6 +874,13 @@ async function markReverted(tx: Tx, ctx: ActorCtx, ev: Ev, key: string): Promise
 
 /** What still hangs on a row this operation created: taking it back would pull the rug from under it. */
 async function usedSince(tx: Tx, type: string, id: string): Promise<boolean> {
+  if (type === 'org_units') {
+    const { rows } = await tx.execute(sql`
+      select 1 from org_units where parent_id = ${id} and deleted_at is null
+      union all select 1 from org_unit_members where org_unit_id = ${id} and deleted_at is null
+      limit 1`);
+    return rows.length > 0;
+  }
   if (type !== 'environments') return false;
   for (const t of [envAccounts, logSources]) {
     const [r] = await tx

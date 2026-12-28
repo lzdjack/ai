@@ -30,7 +30,7 @@ export const ProjectRef = said('哪个项目，用人说的名字；人没说、
 export const Rev = Type.Optional(Type.Integer({ minimum: 0 }));
 
 /** 说的是编号就用它，说的是名字就在这些里找 */
-async function idOf(
+export async function idOf(
   ref: string,
   code: string,
   all: () => Promise<{ id: string; name: string }[]>,

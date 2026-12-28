@@ -1518,16 +1518,20 @@ export function listIdentities(db: Db, userId: string, ws: string) {
   });
 }
 
-/**
- * Binds an external person to a member (06 §4.4 way out ①). Every open issue about that person is
- * settled with it: the member becomes a fixer of those tickets and gets 「接到新单」.
- */
-async function bind(tx: Tx, ctx: ActorCtx, req: BindIdentityRequest) {
-  const [member] = await tx
-    .select()
+const activePerson = async (tx: Tx, userId: string) => {
+  const [m] = await tx
+    .select({ id: workspaceMembers.id })
     .from(workspaceMembers)
-    .where(and(eq(workspaceMembers.userId, req.user_id), eq(workspaceMembers.status, 'active')));
-  if (!member) throw new ApiFailure(404, 'member.not_found');
+    .where(and(eq(workspaceMembers.userId, userId), eq(workspaceMembers.status, 'active')));
+  if (!m) throw new ApiFailure(404, 'member.not_found');
+};
+
+/** Whether the external person may be bound to the member; the binding, when it is there already. */
+export async function bindable(
+  tx: Tx,
+  req: Omit<BindIdentityRequest, 'external_display'>,
+): Promise<typeof identities.$inferSelect | undefined> {
+  await activePerson(tx, req.user_id);
   const [c] = await tx
     .select()
     .from(connectors)
@@ -1541,6 +1545,15 @@ async function bind(tx: Tx, ctx: ActorCtx, req: BindIdentityRequest) {
     );
   if (taken && taken.userId !== req.user_id)
     throw new ApiFailure(409, 'identity.taken', { user_id: taken.userId });
+  return taken;
+}
+
+/**
+ * Binds an external person to a member (06 §4.4 way out ①). Every open issue about that person is
+ * settled with it: the member becomes a fixer of those tickets and gets 「接到新单」.
+ */
+export async function bindIdentity(tx: Tx, ctx: ActorCtx, req: BindIdentityRequest) {
+  const taken = await bindable(tx, req);
   const row =
     taken ??
     (await insertRow(tx, ctx, identities, {
@@ -1563,28 +1576,26 @@ async function bind(tx: Tx, ctx: ActorCtx, req: BindIdentityRequest) {
   return identityRow(row);
 }
 
-export function bindIdentity(db: Db, userId: string, ws: string, req: BindIdentityRequest) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:members:manage');
-    return bind(tx, ctx, req);
+/** Unbinding takes effect at once; the event keeps what it was (06 §2.11: identities have no deleted_at). */
+export async function unbindIdentity(tx: Tx, ctx: ActorCtx, id: string) {
+  const [row] = await tx.delete(identities).where(eq(identities.id, id)).returning();
+  if (!row) throw new ApiFailure(404, 'identity.not_found');
+  await recordEvent(tx, ctx, {
+    action: 'bind_change',
+    entityType: 'identities',
+    entityId: row.id,
+    display: row.externalDisplay,
+    before: identityRow(row) as unknown as Record<string, unknown>,
+    after: null,
   });
 }
 
-/** Unbinding takes effect at once; the event keeps what it was (06 §2.11: identities have no deleted_at). */
-export function unbindIdentity(db: Db, userId: string, ws: string, id: string) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:members:manage');
-    const [row] = await tx.delete(identities).where(eq(identities.id, id)).returning();
+/** One binding as the settings page shows it. */
+export function readIdentity(db: Db, userId: string, ws: string, id: string) {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const [row] = await tx.select().from(identities).where(eq(identities.id, id));
     if (!row) throw new ApiFailure(404, 'identity.not_found');
-    await recordEvent(tx, ctx, {
-      action: 'bind_change',
-      entityType: 'identities',
-      entityId: row.id,
-      display: row.externalDisplay,
-      before: identityRow(row) as unknown as Record<string, unknown>,
-      after: null,
-    });
-    return { ok: true };
+    return identityRow(row);
   });
 }
 
@@ -1662,61 +1673,77 @@ export function listIdentityIssues(db: Db, userId: string, ws: string) {
   });
 }
 
-/** The three ways out of an identity issue (06 §4.4). */
-export function resolveIdentityIssue(
-  db: Db,
+export function readIdentityIssue(db: Db, userId: string, ws: string, id: string) {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const [row] = await issueRows(tx, eq(identityIssues.id, id));
+    if (!row) throw new ApiFailure(404, 'identity_issue.not_found');
+    return row;
+  });
+}
+
+type Issue = typeof identityIssues.$inferSelect;
+/** Each way out of an identity issue has its own permission; `req` null: any of them will do. */
+export async function issueSettleable(
+  tx: Tx,
   userId: string,
-  ws: string,
-  id: string,
+  issue: Issue,
+  req: ResolveIdentityIssueRequest | null,
+) {
+  if (issue.deletedAt) throw new ApiFailure(404, 'identity_issue.not_found');
+  if (issue.status !== 'open') throw new ApiFailure(409, 'identity_issue.closed');
+  if (!req) return;
+  const key = {
+    bind: 'core:members:manage',
+    temp_override: 'core:tickets:assign',
+    cancel: 'core:tickets:cancel',
+  }[req.action];
+  // giving this ticket somebody counts inside the project; the other two are the workspace's
+  const at = req.action === 'temp_override' ? issue.projectId : undefined;
+  if (!grants(await permissionsOf(tx, userId, at), key))
+    throw new ApiFailure(403, 'auth.forbidden', { permission: key });
+  if (req.action === 'temp_override') await activePerson(tx, req.user_id);
+  if (req.action !== 'bind') return;
+  if (!issue.externalId) throw new ApiFailure(409, 'identity_issue.nobody_to_bind');
+  await bindable(tx, {
+    user_id: req.user_id,
+    connector_id: issue.connectorId,
+    external_id: issue.externalId,
+  });
+}
+
+/** The three ways out of an identity issue (06 §4.4). */
+export async function resolveIdentityIssue(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  issue: Issue,
   req: ResolveIdentityIssueRequest,
 ) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const [issue] = await tx
+  if (req.action === 'bind')
+    await bindIdentity(tx, ctx, {
+      user_id: req.user_id,
+      connector_id: issue.connectorId,
+      external_id: issue.externalId!,
+      external_display: issue.externalDisplay ?? issue.externalId!,
+    });
+  else if (req.action === 'temp_override')
+    await settle(tx, ctx, issue, req.user_id, 'temp_override', 'temp_override');
+  else {
+    const [t] = await tx.select().from(tickets).where(eq(tickets.id, issue.ticketId));
+    if (t!.status !== 'done')
+      await cancelTicket(tx, ctx, t!, {
+        said: { by: userId, reason: masked(req.reason?.trim() ?? '') || null },
+      });
+    // every open issue of the ticket goes with it
+    const all = await tx
       .select()
       .from(identityIssues)
-      .where(eq(identityIssues.id, id))
-      .for('update');
-    if (!issue || issue.deletedAt) throw new ApiFailure(404, 'identity_issue.not_found');
-    if (issue.status !== 'open') throw new ApiFailure(409, 'identity_issue.closed');
-    if (req.action === 'bind') {
-      await need(tx, userId, 'core:members:manage');
-      if (!issue.externalId) throw new ApiFailure(409, 'identity_issue.nobody_to_bind');
-      await bind(tx, ctx, {
-        user_id: req.user_id,
-        connector_id: issue.connectorId,
-        external_id: issue.externalId,
-        external_display: issue.externalDisplay ?? issue.externalId,
-      });
-    } else if (req.action === 'temp_override') {
-      if (!grants(await permissionsOf(tx, userId, issue.projectId), 'core:tickets:assign'))
-        throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:tickets:assign' });
-      const [member] = await tx
-        .select()
-        .from(workspaceMembers)
-        .where(
-          and(eq(workspaceMembers.userId, req.user_id), eq(workspaceMembers.status, 'active')),
-        );
-      if (!member) throw new ApiFailure(404, 'member.not_found');
-      await settle(tx, ctx, issue, req.user_id, 'temp_override', 'temp_override');
-    } else {
-      await need(tx, userId, 'core:tickets:cancel');
-      const [t] = await tx.select().from(tickets).where(eq(tickets.id, issue.ticketId));
-      if (t!.status !== 'done')
-        await cancelTicket(tx, ctx, t!, {
-          said: { by: userId, reason: masked(req.reason?.trim() ?? '') || null },
-        });
-      // every open issue of the ticket goes with it
-      const all = await tx
-        .select()
-        .from(identityIssues)
-        .where(and(eq(identityIssues.ticketId, issue.ticketId), eq(identityIssues.status, 'open')));
-      for (const i of all)
-        await updateRow(tx, ctx, identityIssues, i.id, {
-          status: 'cancelled',
-          resolution: 'cancelled',
-          resolvedBy: userId,
-        } as never);
-    }
-    return (await issueRows(tx, eq(identityIssues.id, id)))[0]!;
-  });
+      .where(and(eq(identityIssues.ticketId, issue.ticketId), eq(identityIssues.status, 'open')));
+    for (const i of all)
+      await updateRow(tx, ctx, identityIssues, i.id, {
+        status: 'cancelled',
+        resolution: 'cancelled',
+        resolvedBy: userId,
+      } as never);
+  }
 }

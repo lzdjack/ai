@@ -9,6 +9,7 @@ import type {
 import type { Static, TObject } from 'typebox';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import type { LoginClient } from '../db/events.ts';
+import type { AccountSettings } from '../service/account-service.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { hasText } from '../service/i18n.ts';
 import type { ConnectorRegistry } from '../service/plugins.ts';
@@ -45,6 +46,8 @@ export interface ActionHost {
   proxy?: ModelProxy;
   /** 合到一起的几个上限（CC_AI_SAME_*）；不传用推荐默认值 */
   find?: { same: SameSettings };
+  /** 账号这一套的设置；只有页面接口给，AI 那边没有，生成重置密码的链接要用 */
+  accounts?: AccountSettings;
 }
 
 /** 做的时候另外给的 */

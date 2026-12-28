@@ -32,7 +32,7 @@ import {
 import { recordEvent, updateRow } from '../db/write.ts';
 import { endRefreshTokens } from '../repo/account-repo.ts';
 import type { Plan } from '../orchestrator/advance.ts';
-import { createResetLink, resetLinksAllowed, type AccountSettings } from './account-service.ts';
+import { createResetLink, type AccountSettings } from './account-service.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
@@ -195,7 +195,7 @@ function handedProjects(h: Held) {
  * The checks of a deactivation: core:members:manage, and every project in view since the hand-over
  * spans all of them (02 「停用交接」); not oneself; an active member holding nothing the actor lacks.
  */
-async function target(tx: Tx, actorId: string, userId: string) {
+export async function deactivatable(tx: Tx, actorId: string, userId: string) {
   const perms = await actorPerms(tx, actorId, 'core:members:manage');
   if (!grants(perms, 'core:projects:view_all'))
     throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:projects:view_all' });
@@ -210,117 +210,119 @@ async function target(tx: Tx, actorId: string, userId: string) {
  * 生成重置链接 (06 §10.1, 01 PC-私有部署-账号状态): self-hosted without mail only; never for oneself
  * or for someone holding a key the admin lacks. Written to the security log, the link is not.
  */
-export function memberResetLink(
-  db: Db,
+export async function memberResetLink(
+  tx: Tx,
+  ctx: ActorCtx,
   s: AccountSettings,
-  actorId: string,
-  wsId: string,
   userId: string,
+  token: string,
 ): Promise<ResetLink> {
-  if (!resetLinksAllowed(s)) throw new ApiFailure(403, 'auth.reset_link_forbidden');
-  return inWorkspace(db, actorId, wsId, async (tx, ctx) => {
-    const perms = await actorPerms(tx, actorId, 'core:members:reset_password');
-    if (userId === actorId) throw new ApiFailure(400, 'member.self_reset');
-    if (!(await activeMember(tx, userId))) throw new ApiFailure(404, 'member.not_found');
-    within(perms, await permissionsOf(tx, userId), 'member.too_high');
-    const link = await createResetLink(tx, s, userId);
-    await recordEvent(tx, ctx, {
-      category: 'security_audit',
-      action: 'create',
-      entityType: 'password_reset_links',
-      entityId: userId,
-      after: { user_id: userId, expires_at: link.expires_at },
-    });
-    return link;
+  const link = await createResetLink(tx, s, userId, token);
+  await recordEvent(tx, ctx, {
+    category: 'security_audit',
+    action: 'create',
+    entityType: 'password_reset_links',
+    entityId: userId,
+    after: { user_id: userId, expires_at: link.expires_at },
   });
+  return link;
 }
+export async function resettable(tx: Tx, actorId: string, userId: string) {
+  if (userId === actorId) throw new ApiFailure(400, 'member.self_reset');
+  within(await permissionsOf(tx, actorId), await permissionsOf(tx, userId), 'member.too_high');
+}
+
+export const heldBy = async (tx: Tx, userId: string) => toWire(userId, await collect(tx, userId));
 
 export function handoverPreview(db: Db, actorId: string, wsId: string, userId: string) {
   return inWorkspace(db, actorId, wsId, async (tx) => {
-    await target(tx, actorId, userId);
-    return toWire(userId, await collect(tx, userId));
+    await deactivatable(tx, actorId, userId);
+    return heldBy(tx, userId);
   });
 }
 
-export function deactivateMember(
-  db: Db,
+/** What moves to the successor, who must be able to take every item. */
+export async function handoverTo(tx: Tx, userId: string, to: string) {
+  if (to === userId || !(await activeMember(tx, to)))
+    throw new ApiFailure(400, 'member.successor_invalid');
+  const held = await collect(tx, userId);
+  const sees = (await tx.execute<{ ids: string[] }>(sql`select app_visible_to(${to}::uuid) as ids`))
+    .rows[0]!.ids;
+  const unseen = [...handedProjects(held)].filter((p) => !sees.includes(p));
+  if (unseen.length)
+    throw new ApiFailure(409, 'member.successor_no_access', { project_ids: unseen });
+  // a retest by another tester cannot go to who reported the ticket or works on it
+  for (const f of held.flows) {
+    const retest = (f.plan as Plan).nodes.find((n) => isRetestOf(n, userId));
+    if (!retest?.config?.other_tester || !f.ticketId) continue;
+    const [done] = await tx
+      .select({ id: nodeRuns.id })
+      .from(nodeRuns)
+      .where(
+        and(
+          eq(nodeRuns.flowInstanceId, f.id),
+          eq(nodeRuns.nodeKey, retest.key),
+          eq(nodeRuns.status, 'done'),
+        ),
+      );
+    if (done) continue;
+    const [t] = await tx.select().from(tickets).where(eq(tickets.id, f.ticketId));
+    if (t && (await ownPeople(tx, t)).includes(to))
+      throw new ApiFailure(409, 'member.successor_own_retest', { title: t.title });
+  }
+  return held;
+}
+
+export async function deactivateMember(
+  tx: Tx,
+  ctx: ActorCtx,
   actorId: string,
-  wsId: string,
   userId: string,
   req: DeactivateMemberRequest,
 ): Promise<MemberHandover> {
-  return inWorkspace(db, actorId, wsId, async (tx, ctx) => {
-    await lockRoles(tx, ctx);
-    const member = await target(tx, actorId, userId);
-    const to = req.successor_user_id;
-    if (to === userId || !(await activeMember(tx, to)))
-      throw new ApiFailure(400, 'member.successor_invalid');
-    const held = await collect(tx, userId);
-    const sees = (
-      await tx.execute<{ ids: string[] }>(sql`select app_visible_to(${to}::uuid) as ids`)
-    ).rows[0]!.ids;
-    const unseen = [...handedProjects(held)].filter((p) => !sees.includes(p));
-    if (unseen.length)
-      throw new ApiFailure(409, 'member.successor_no_access', { project_ids: unseen });
-    // a retest by another tester cannot go to who reported the ticket or works on it
-    for (const f of held.flows) {
-      const retest = (f.plan as Plan).nodes.find((n) => isRetestOf(n, userId));
-      if (!retest?.config?.other_tester || !f.ticketId) continue;
-      const [done] = await tx
-        .select({ id: nodeRuns.id })
-        .from(nodeRuns)
-        .where(
-          and(
-            eq(nodeRuns.flowInstanceId, f.id),
-            eq(nodeRuns.nodeKey, retest.key),
-            eq(nodeRuns.status, 'done'),
-          ),
-        );
-      if (done) continue;
-      const [t] = await tx.select().from(tickets).where(eq(tickets.id, f.ticketId));
-      if (t && (await ownPeople(tx, t)).includes(to))
-        throw new ApiFailure(409, 'member.successor_own_retest', { title: t.title });
-    }
-    await handOver(tx, ctx, userId, to, held);
+  await lockRoles(tx, ctx);
+  const member = await deactivatable(tx, actorId, userId);
+  const to = req.successor_user_id;
+  const held = await handoverTo(tx, userId, to);
+  await handOver(tx, ctx, userId, to, held);
 
-    const after = await updateRow(tx, ctx, workspaceMembers, member.id, {
-      status: 'disabled',
-      authzEpoch: sql`${workspaceMembers.authzEpoch} + 1`,
-    } as never);
-    await assertOwnerLeft(tx);
-    await publish(tx, ctx, {
-      entity: 'member',
-      entityId: userId,
-      op: 'upsert',
-      rev: after.rev,
-      row: { user_id: userId, status: 'disabled', authz_epoch: after.authzEpoch },
-    });
-    // sessions: WebSocket tickets of this workspace; refresh tokens are global (06 §2.3, 02)
-    await tx
-      .update(wsTickets)
-      .set({ usedAt: sql`now()` })
-      .where(
-        and(
-          eq(wsTickets.userId, userId),
-          eq(wsTickets.workspaceId, wsId),
-          isNull(wsTickets.usedAt),
-        ),
-      );
-    await tx
-      .update(adminSessions)
-      .set({ revokedAt: sql`now()` })
-      .where(
-        and(
-          eq(adminSessions.userId, userId),
-          eq(adminSessions.workspaceId, wsId),
-          isNull(adminSessions.revokedAt),
-        ),
-      );
-    await endRefreshTokens(tx, userId);
-    for (const r of held.personal)
-      await updateRow(tx, ctx, runners, r.id, { status: 'revoked' } as never);
-    return toWire(userId, held);
+  const after = await updateRow(tx, ctx, workspaceMembers, member.id, {
+    status: 'disabled',
+    authzEpoch: sql`${workspaceMembers.authzEpoch} + 1`,
+  } as never);
+  await assertOwnerLeft(tx);
+  await publish(tx, ctx, {
+    entity: 'member',
+    entityId: userId,
+    op: 'upsert',
+    rev: after.rev,
+    row: { user_id: userId, status: 'disabled', authz_epoch: after.authzEpoch },
   });
+  // sessions: WebSocket tickets of this workspace; refresh tokens are global (06 §2.3, 02)
+  await tx
+    .update(wsTickets)
+    .set({ usedAt: sql`now()` })
+    .where(
+      and(
+        eq(wsTickets.userId, userId),
+        eq(wsTickets.workspaceId, ctx.workspaceId),
+        isNull(wsTickets.usedAt),
+      ),
+    );
+  await tx
+    .update(adminSessions)
+    .set({ revokedAt: sql`now()` })
+    .where(
+      and(
+        eq(adminSessions.userId, userId),
+        eq(adminSessions.workspaceId, ctx.workspaceId),
+        isNull(adminSessions.revokedAt),
+      ),
+    );
+  await endRefreshTokens(tx, userId);
+  for (const r of held.personal)
+    await updateRow(tx, ctx, runners, r.id, { status: 'revoked' } as never);
+  return toWire(userId, held);
 }
 
 /** Moves each held item to `to`; the hand-over is not undone from the operation log. */

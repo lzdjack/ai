@@ -546,6 +546,9 @@ export function resetLinksAllowed(s: AccountSettings) {
   return s.deployMode === 'self_hosted' && !s.smtpEnabled;
 }
 
+export const resetUrl = (s: AccountSettings, token: string) =>
+  `${s.publicUrl.replace(/\/$/, '')}/reset/${token}`;
+
 /**
  * A one-time reset link for a member, made by an admin (permission and membership are checked by
  * the caller): earlier links of the account are revoked; 30 minutes, works once.
@@ -554,11 +557,11 @@ export async function createResetLink(
   tx: Tx,
   s: AccountSettings,
   userId: string,
+  token = randomToken(32),
 ): Promise<ResetLink> {
   if (!resetLinksAllowed(s)) throw new ApiFailure(403, 'auth.reset_link_forbidden');
   const [u] = await tx.select().from(users).where(eq(users.id, userId));
   if (!u || u.status !== 'active') throw new ApiFailure(404, 'member.not_found');
-  const token = randomToken(32);
   const eHmac = emailHmac(s, u.email);
   await tx
     .update(userAuthTokens)
@@ -583,7 +586,7 @@ export async function createResetLink(
     })
     .returning({ expiresAt: userAuthTokens.expiresAt });
   return {
-    url: `${s.publicUrl.replace(/\/$/, '')}/reset/${token}`,
+    url: resetUrl(s, token),
     expires_at: row!.expiresAt.toISOString(),
   };
 }
