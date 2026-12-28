@@ -75,7 +75,7 @@ const badArgs = (a: Action, args: Record<string, unknown>) =>
 
 /** 卡上写的话；`check` 时现在做不成的直接抛出原因，不拿它去问人 */
 export async function cardOf(
-  db: Db,
+  host: ActionHost,
   who: ActionWho,
   a: Action,
   args: Record<string, unknown>,
@@ -83,11 +83,11 @@ export async function cardOf(
 ): Promise<ActionCard> {
   const bad = badArgs(a, args);
   if (bad) throw bad;
-  return inWorkspace(db, who.userId, who.ws, async (tx) => {
+  return inWorkspace(host.db, who.userId, who.ws, async (tx) => {
     const target = await a.on.find(tx, saidOf(a, args), false);
     const no = check && (await refusalOf(tx, who.userId, a, target, args));
     if (no) throw new ApiFailure(no.status, no.code, no.data);
-    return a.card(tx, who.userId, target, args);
+    return a.card(tx, who.userId, target, args, host);
   });
 }
 
@@ -97,16 +97,18 @@ async function preparedFor(
   who: ActionWho,
   a: Action,
   args: Record<string, unknown>,
-): Promise<{ ok: unknown } | { no: ApiFailure }> {
+): Promise<{ ok: unknown } | { no: unknown }> {
   if (!a.prepare) return { ok: undefined };
   try {
-    const target = await inWorkspace(host.db, who.userId, who.ws, (tx) =>
-      a.on.find(tx, saidOf(a, args), false),
-    );
+    const target = await inWorkspace(host.db, who.userId, who.ws, async (tx) => {
+      const it = await a.on.find(tx, saidOf(a, args), false);
+      const no = await refusalOf(tx, who.userId, a, it, args);
+      if (no) throw new ApiFailure(no.status, no.code, no.data);
+      return it;
+    });
     return { ok: await a.prepare(host, who, target, args) };
-  } catch (e) {
-    if (e instanceof ApiFailure) return { no: e };
-    throw e;
+  } catch (no) {
+    return { no };
   }
 }
 
@@ -162,7 +164,7 @@ export async function runAction(
       // 点的是卡上写的那些内容；出卡以后变了（换了环境、换了复测人）就不做，重新问
       if (
         via.confirmed &&
-        canonicalJson(await a.card(tx, who.userId, target, args)) !==
+        canonicalJson(await a.card(tx, who.userId, target, args, host)) !==
           canonicalJson(via.confirmed.card)
       )
         throw new ApiFailure(409, 'action.card_changed');
