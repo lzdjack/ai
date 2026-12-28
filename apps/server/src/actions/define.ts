@@ -12,6 +12,7 @@ import type { LoginClient } from '../db/events.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { hasText } from '../service/i18n.ts';
 import type { ConnectorRegistry } from '../service/plugins.ts';
+import type { ModelProxy } from '../service/model-proxy.ts';
 import type { SameSettings } from '../service/same-settings.ts';
 import type { Vault } from '../service/vault.ts';
 
@@ -40,6 +41,8 @@ export interface ActionHost {
   vault: Vault;
   /** 装了哪些连接器；不传只有自带的几种 */
   connectors?: ConnectorRegistry;
+  /** 模型代理；没有就试不了模型 */
+  proxy?: ModelProxy;
   /** 合到一起的几个上限（CC_AI_SAME_*）；不传用推荐默认值 */
   find?: { same: SameSettings };
 }
@@ -83,8 +86,16 @@ export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown>
   ref: (keyof Static<I> & string) | null;
   /** 现在能不能做；args 为 null 是页面在问按钮要不要变灰。只有这一处判断，执行前再跑一次 */
   check(tx: Tx, userId: string, target: T, args: Static<I> | null): Promise<Refusal | null>;
-  /** 要先问代码平台的，在事务外做完：事务里不做网络调用。抛出的原因和 check 的一样给人看 */
-  prepare?(host: ActionHost, who: { userId: string; ws: string }, target: T): Promise<P>;
+  /**
+   * 要先问代码平台的，在事务外做完：事务里不做网络调用。抛出的原因和 check 的一样给人看。这时权限还没查过，
+   * 用到密钥的在 vault 里自己查一遍
+   */
+  prepare?(
+    host: ActionHost,
+    who: { userId: string; ws: string },
+    target: T,
+    args: Static<I>,
+  ): Promise<P>;
   /** 真正去做，用 service 里的代码；返回的结果会存下来，同一个编号再来就给这一份 */
   run(
     tx: Tx,
