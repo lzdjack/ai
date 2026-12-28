@@ -47,6 +47,8 @@ export interface ActionDone {
   result: Record<string, unknown>;
   /** 早就做过了，这是上次的结果 */
   again: boolean;
+  /** 这次 prepare 读回来的：只给按钮的接口用，不进记录、不给 AI；没读成的没有 */
+  prepared?: unknown;
 }
 
 const mayDo = async (tx: Tx, userId: string, a: Action, projectId: string | null) =>
@@ -138,6 +140,7 @@ export async function runAction(
   const id = crypto.randomUUID();
   const digest = sha256(canonicalJson(withoutSecrets(a, args)));
   const before = await preparedFor(host, who, a, args);
+  const prepared = 'ok' in before ? before.ok : undefined;
   return inWorkspace(
     host.db,
     who.userId,
@@ -154,7 +157,7 @@ export async function runAction(
       if (done) {
         if (done.action !== a.id || done.argsDigest !== digest)
           throw new ApiFailure(409, 'action.key_reused');
-        return { targetId: done.targetId, result: done.result, again: true };
+        return { targetId: done.targetId, result: done.result, again: true, prepared };
       }
       if (via.clientSource === 'ai' && (await guardOf(tx)).read_only)
         throw new ApiFailure(403, 'ai.read_only');
@@ -171,7 +174,7 @@ export async function runAction(
       if ('no' in before) throw before.no;
       const result = await a.run(tx, ctx, who.userId, target, args, {
         host,
-        prepared: before.ok,
+        prepared,
         client: clientOf(via),
       });
       await tx.insert(actionRuns).values({
@@ -198,7 +201,7 @@ export async function runAction(
         result,
         tookMs: Math.round(performance.now() - started),
       });
-      return { targetId: target.id, result, again: false };
+      return { targetId: target.id, result, again: false, prepared };
     },
     undefined,
     { clientSource: via.clientSource, requestId: id },
