@@ -103,12 +103,18 @@ async function preparedFor(
     const target = await inWorkspace(host.db, who.userId, who.ws, (tx) =>
       a.on.find(tx, saidOf(a, args), false),
     );
-    return { ok: await a.prepare(host, who, target) };
+    return { ok: await a.prepare(host, who, target, args) };
   } catch (e) {
     if (e instanceof ApiFailure) return { no: e };
     throw e;
   }
 }
+
+/** 要人自己填的只留「填了」，内容不进记录 */
+const withoutSecrets = (a: Action, args: Record<string, unknown>) =>
+  Object.fromEntries(
+    Object.entries(args).map(([k, v]) => [k, a.by_person?.includes(k) ? true : v]),
+  );
 
 /** 人在哪里点的头：确认卡上点的，不然就是说这句话、点这个按钮的地方 */
 const clientOf = (via: ActionVia): LoginClient =>
@@ -128,7 +134,7 @@ export async function runAction(
   if (a.level === 'confirm' && via.clientSource === 'ai' && !via.confirmed)
     throw new ApiFailure(409, 'action.not_confirmed');
   const id = crypto.randomUUID();
-  const digest = sha256(canonicalJson(args));
+  const digest = sha256(canonicalJson(withoutSecrets(a, args)));
   const before = await preparedFor(host, who, a, args);
   return inWorkspace(
     host.db,

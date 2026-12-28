@@ -77,7 +77,9 @@ async function cannot(
 const parametersOf = (a: Action): TObject =>
   Type.Object(
     Object.fromEntries(
-      Object.entries(a.input.properties).filter(([k]) => !a.page_only?.includes(k)),
+      Object.entries(a.input.properties).filter(
+        ([k]) => !a.page_only?.includes(k) && !a.by_person?.includes(k),
+      ),
     ),
     { additionalProperties: false },
   );
