@@ -30,6 +30,9 @@ export function actionKey(req: FastifyRequest): string {
   return key;
 }
 
+/** 人在页面上点的 */
+export const pressed = (req: FastifyRequest) => ({ key: actionKey(req), clientSource: uiSource() });
+
 export function actionRoutes(
   app: FastifyInstance,
   a: AccountSettings,

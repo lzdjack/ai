@@ -18,7 +18,7 @@ export interface TargetRow {
 }
 export interface TargetKind<T extends TargetRow> {
   type: string;
-  /** 按编号或人说的名字找；找不到、看不见的抛 404。lock：接着要改它 */
+  /** 按编号或人说的名字找，没说的是空的；找不到、看不见的抛 404。lock：接着要改它 */
   find(tx: Tx, ref: string, lock: boolean): Promise<T>;
 }
 
@@ -53,9 +53,11 @@ export interface ActionSpec<I extends TObject, T extends TargetRow> {
   repeat?: ActionRepeat;
   /** 要哪项权限；不看权限项的写 null，在 check 里判断 */
   permission: CorePermission | null;
+  /** 要的是整个空间的权限，只在这个项目里有的不算 */
+  whole_space?: true;
   on: TargetKind<T>;
-  /** 哪一项说的是对象 */
-  ref: keyof Static<I> & string;
+  /** 哪一项说的是对象；整个空间的没有，写 null */
+  ref: (keyof Static<I> & string) | null;
   /** 现在能不能做；args 为 null 是页面在问按钮要不要变灰。只有这一处判断，执行前再跑一次 */
   check(tx: Tx, userId: string, target: T, args: Static<I> | null): Promise<Refusal | null>;
   /** 真正去做，用 service 里的代码；返回的结果会存下来，同一个编号再来就给这一份 */
@@ -66,10 +68,16 @@ export interface ActionSpec<I extends TObject, T extends TargetRow> {
     target: T,
     args: Static<I>,
   ): Promise<Record<string, unknown>>;
-  /** level 为 undoable 时必填 */
-  undo?(tx: Tx, ctx: ActorCtx, userId: string, result: Record<string, unknown>): Promise<void>;
+  /** level 为 undoable 时必填；多数用 service 里的 undoWrites：照这次留下的操作记录写回去 */
+  undo?(tx: Tx, ctx: ActorCtx, run: ActionRun): Promise<void>;
   /** 要问人时确认卡上写的话：做什么、对谁做、现在和做完各是什么样；没说的写明用了哪个默认 */
   card(tx: Tx, userId: string, target: T, args: Static<I>): Promise<ActionCard>;
+}
+/** 做过的一次操作 */
+export interface ActionRun {
+  id: string;
+  targetId: string;
+  result: Record<string, unknown>;
 }
 export interface ActionCard {
   text: string;
@@ -90,6 +98,10 @@ export async function refusalFrom(fn: () => Promise<unknown>): Promise<Refusal |
 
 export const defineAction = <I extends TObject, T extends TargetRow>(a: ActionSpec<I, T>): Action =>
   a as unknown as Action;
+
+/** 说的是哪一个；没说就是空的 */
+export const saidOf = (a: Action, args: Record<string, unknown>) =>
+  a.ref ? String(args[a.ref] ?? '') : '';
 
 /** 发给 AI 的说明 */
 export const promptOf = (a: Action) =>
@@ -114,7 +126,7 @@ export function checkActions(list: readonly Action[]): readonly Action[] {
       if (!a[k].trim()) throw bad(`${k} is empty`);
     if (!a.examples.length) throw bad('needs at least one example');
     if (a.level === 'undoable' && !a.undo) throw bad('undoable needs undo');
-    for (const k of [a.ref, ...(a.page_only ?? []), ...(a.by_person ?? [])])
+    for (const k of [...(a.ref ? [a.ref] : []), ...(a.page_only ?? []), ...(a.by_person ?? [])])
       if (!(k in a.input.properties)) throw bad(`${k} is not in input`);
     for (const k of [
       ...['title', 'who', 'done'].map((x) => `action.${a.id}.${x}`),
