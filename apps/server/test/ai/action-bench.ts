@@ -24,16 +24,18 @@ import type { Action, ActionCard } from '../../src/actions/define.ts';
 import { ACTIONS } from '../../src/actions/index.ts';
 import { toTest } from '../../src/actions/release/to-test.ts';
 import { cardOf } from '../../src/actions/run.ts';
+import type { DriveDeps } from '../../src/ai/drive.ts';
+import type { AiReviewer } from '../../src/ai/guard.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { aiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker } from '../../src/ai/worker.ts';
 import { DO_ACTION } from '../../src/ai/action-names.ts';
-import type { CallSource } from '../../src/ai/tools.ts';
+import type { AiTool, CallSource } from '../../src/ai/tools.ts';
 import { memoryTools } from '../../src/ai/memory-tools.ts';
 import { taskTools } from '../../src/ai/task-tools.ts';
 import { workTools } from '../../src/ai/work-tools.ts';
 import { buildApp } from '../../src/app.ts';
-import { createDb, withWorkspaceTx } from '../../src/db/client.ts';
+import { createDb, withWorkspaceTx, type Db } from '../../src/db/client.ts';
 import type { LoginClient } from '../../src/db/events.ts';
 import {
   connectors,
@@ -143,6 +145,24 @@ export const waysToTalk = (a: Action): Talk[] => [
 const onCards = (a: Action) => LAYOUT_BUTTON_TOOLS.some((x) => x === a.at_hand);
 const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
 
+/** 演示空间里的一张单；不写状态就是修好了、等人审核 */
+export interface DemoItem {
+  title: string;
+  body: string;
+  state?: 'in_review' | 'approved' | 'fixing';
+}
+export type DemoItems = Record<string, DemoItem>;
+
+/** 考试时换成真的模型、整套工具；不写就是照剧本答的假模型 */
+export interface BenchOptions {
+  ai?: {
+    tools(deps: Parameters<typeof workTools>[0]): AiTool[];
+    reviewer: AiReviewer;
+    streams(db: Db): DriveDeps['streams'];
+  };
+  app?: Partial<Parameters<typeof buildApp>[0]>;
+}
+
 /** 演示空间里每张单交付的内容 */
 const delivery = (branch: string): DeliveryCard => ({
   round_no: 1,
@@ -212,7 +232,7 @@ export type Talk = 'at_hand' | 'found';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export async function actionBench() {
+export async function actionBench(o: BenchOptions = {}) {
   const t = await createTestDb();
   const db = createDb(t.appUrl, { max: 8 });
   const workerDb = createDb(`${t.appUrl}?application_name=worker`, { max: 10 });
@@ -237,6 +257,7 @@ export async function actionBench() {
     accounts: settings,
     sources,
     plugins,
+    ...o.app,
   });
   const url = await app.listen({ port: 0, host: '127.0.0.1' });
   const notes = notifications(workerDb);
@@ -248,7 +269,7 @@ export async function actionBench() {
     plugins,
     evidenceDir,
   };
-  const tools = [...workTools(deps), ...taskTools(deps), ...memoryTools(deps)];
+  const tools = o.ai?.tools(deps) ?? [...workTools(deps), ...taskTools(deps), ...memoryTools(deps)];
   /** 审查的 AI 认不认这是人自己说的 */
   let saidSo = true;
   const worker = await startAiWorker({
@@ -257,15 +278,17 @@ export async function actionBench() {
     name: 'action-bench',
     notifications: notes,
     tools,
-    reviewer: async () => ({ allow: saidSo, reason: saidSo ? 'asked for' : 'not asked for' }),
-    streams: () => scriptedModel,
+    reviewer:
+      o.ai?.reviewer ??
+      (async () => ({ allow: saidSo, reason: saidSo ? 'asked for' : 'not asked for' })),
+    streams: o.ai?.streams(workerDb) ?? (() => scriptedModel),
     onError: (e) => errors.push(e),
   });
 
   async function call(
     s: DemoSpace,
     userId: string,
-    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     url: string,
     o: { body?: object; key?: string; client?: LoginClient } = {},
   ) {
@@ -293,8 +316,8 @@ export async function actionBench() {
   // ---------- 演示空间 ----------
 
   let spaces = 0;
-  /** `ready`：单子都到了这个操作能做的那一步；不写就都在等审核 */
-  async function demoSpace(ready?: Action): Promise<DemoSpace> {
+  /** `ready`：单子都到了这个操作能做的那一步；不写就都在等审核。`own`：不用例子里的单子，用这几张 */
+  async function demoSpace(ready?: Action, own?: DemoItems): Promise<DemoSpace> {
     const slug = `demospace${++spaces}x`;
     const base = await seedSpace(db, slug);
     const { repoId, targetId } = await withWorkspaceTx(db, base, async (tx, ctx) => {
@@ -318,13 +341,25 @@ export async function actionBench() {
       return { repoId: r.id, targetId: target.id };
     });
     const items = new Map<string, string>();
-    for (const no of itemsSaid()) items.set(no, await deliveredItem(base, no));
+    // 新单子的编号从 1 往上排，先建编号大的才不会撞上
+    const nos = own
+      ? Object.keys(own).sort((a, b) => Number(b.slice(2)) - Number(a.slice(2)))
+      : itemsSaid();
+    for (const no of nos) items.set(no, await deliveredItem(base, no, own?.[no]));
+    // 说话时新建的从 100 往上排，和这几张不会撞上
+    await su.query('update workspace_counters set next_val = 100 where workspace_id = $1', [
+      base.workspaceId,
+    ]);
     const [viewer, outsider] = [
       await member(base.workspaceId, `${slug}-viewer`, base.projectId),
       await member(base.workspaceId, `${slug}-outsider`, null),
     ];
     const picked = new Map<string, string>();
-    if (ready?.id === toTest.id) await readyToTest(base, { repoId, targetId, items, picked });
+    const approved = own
+      ? new Map([...items].filter(([no]) => own[no]!.state === 'approved'))
+      : items;
+    if (own || ready?.id === toTest.id)
+      await readyToTest(base, { repoId, targetId, items: approved, picked });
     await putButtons(base);
     // 主对话第一次打开才建，先都建好，不算在操作改的数据里
     for (const userId of [base.userId, viewer, outsider])
@@ -492,8 +527,9 @@ export async function actionBench() {
   }
 
   /** AI 修完、等人审核的一张单，空间的主人是修复人 */
-  async function deliveredItem(s: Space, no: string) {
-    const { id } = await newTicket(db, s, { title: `示例 ${no}`, body: '点了没反应' });
+  async function deliveredItem(s: Space, no: string, own?: DemoItem) {
+    const { title, body } = own ?? { title: `示例 ${no}`, body: '点了没反应' };
+    const { id } = await newTicket(db, s, { title, body });
     await su.query("update tickets set seq_no = $2, status = 'in_review' where id = $1", [
       id,
       Number(no.replace(/\D/g, '')),
@@ -508,6 +544,13 @@ export async function actionBench() {
        values ($1, $2, $3, $4) on conflict do nothing`,
       [s.workspaceId, s.projectId, id, s.userId],
     );
+    if (own?.state === 'fixing')
+      await su.query(
+        `with t as (update tickets set status = 'fixing' where id = $1)
+         update rounds set status = 'fixing', delivery_digest = null, delivery_payload = null
+          where ticket_id = $1`,
+        [id],
+      );
     return id;
   }
 
@@ -811,6 +854,7 @@ export async function actionBench() {
 
   return {
     db,
+    waker,
     su,
     errors,
     url,

@@ -321,6 +321,11 @@ if (!does('static')) process.exit(0);
 
 await codeStep('英文词典', () => run(bin('tsx'), ['tools/i18n/check.ts']));
 
+await codeStep('AI 同事的成绩单', async () => {
+  const r = await run(bin('tsx'), ['apps/server/test/ai/exam-check.ts']);
+  return { ...r, note: r.ok ? r.out.trim() : undefined };
+});
+
 await step('设计对照表', () => {
   if (ONLY) return { skip: '单独一个任务跑，它要拉设计图' };
   const design = ALL || changed.some((f) => DESIGN.test(f));

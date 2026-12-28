@@ -3,8 +3,11 @@
 // 「找」：说一句中文，自带的操作和插件的功能都找得到，找到以后用「做操作」做，和直接叫一样。第 2 条：同一件事从页面按钮、卡上的按钮、和 AI 说话、别的程序用 SDK 各做一遍，改到的数据和留下的记录一样，只有「从哪来」
 // 不同；同一次点击送两遍只做一次。「确认」：先确认的操作没人点就不做，内容变了要重新点，连点两下只做一次；打开
 // 「AI 只能看、不能改」以后 AI 做不了，按钮照常。「钥匙」：三种用途的登录钥匙各说同一句话，看谁来确认；作废以后马上不能用。「命令行」：登录、说一句、
-// 要确认的、没有人看着、给程序读、退出，终端里显示什么、退出时的数字是几。以后登记进清单的操作自动加进来。有一条不过，退出码是 1。
+// 要确认的、没有人看着、给程序读、退出，终端里显示什么、退出时的数字是几。「考试」：pnpm exam 用假模型考一遍。以后登记进清单的操作自动加进来。有一条不过，退出码是 1。
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
+import { once } from 'node:events';
+import path from 'node:path';
 import type { Action } from '../../src/actions/define.ts';
 import { ACTIONS } from '../../src/actions/index.ts';
 import { tr } from '../../src/service/i18n.ts';
@@ -247,6 +250,18 @@ const STEPS: Record<string, { title: string; run(b: ActionBench): Promise<void> 
   确认: { title: '先确认的要人点；AI 只能看、不能改', run: confirmAndLook },
   钥匙: { title: '三种用途的登录钥匙：谁来确认，作废马上生效', run: threeKeys },
   命令行: { title: '在终端里用：谁来确认，退出时的数字', run: commandLine },
+  考试: {
+    title: '把题库考一遍（假模型）',
+    async run() {
+      const exam = spawn(
+        process.execPath,
+        [...process.execArgv, path.join(import.meta.dirname, 'exam.ts')],
+        { stdio: 'inherit' },
+      );
+      const [code] = (await once(exam, 'close')) as [number | null];
+      check('假模型全过', code === 0 ? [] : [`退出时的数字是 ${code}`]);
+    },
+  },
 };
 
 const wanted = process.argv.slice(2);
