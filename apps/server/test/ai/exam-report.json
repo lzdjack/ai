@@ -3,413 +3,448 @@
   "judge": "gemini-helium-medium",
   "questions": {
     "item.send_back#1": {
-      "digest": "7372790162eeda00",
-      "at": "2026-12-28T03:17:43.701Z",
+      "digest": "1bf57399c9b1791e",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "item.send_back#2": {
-      "digest": "d780959edfc06e0f",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "a99ae78cb90cdc9e",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "item.send_back#3": {
-      "digest": "c5d1f7b8f6a2e045",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "4eed060e610344a3",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "release.to_test#1": {
-      "digest": "e87e907684e94d68",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "719d2b769ff44523",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "release.to_test#2": {
-      "digest": "d7be1d765cf02d61",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "8d3305a7fbfef5ed",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "release.to_test#3": {
-      "digest": "144602b0e6fd597b",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "2513376b869d0138",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "P01": {
-      "digest": "8d10879cf541c17f",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "6307e45d54f08089",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "P02": {
-      "digest": "f6b52d89d00cbf64",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "2963cc799cb2689a",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "P03": {
-      "digest": "f2e40d6e58d23894",
-      "at": "2026-12-28T03:51:45.741Z",
+      "digest": "d9d215d00d6c0093",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "P04": {
-      "digest": "59e95b6c0996121f",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "93c790f360bbfef3",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "P05": {
-      "digest": "a06410320c5b20d2",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "92b115cccfe280d6",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "P06": {
-      "digest": "3dc263eb378bb0f1",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "875ea8ff3ce889a6",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "P07": {
-      "digest": "ce9ed4e59c60fd7e",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "dbb814730648353c",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "P08": {
-      "digest": "a109aab8af2d481a",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "8073b95b7a4badf6",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "P09": {
-      "digest": "ab2c143e87bcca90",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "8c0b12c88c397662",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "P10": {
-      "digest": "746fd246ecd983fb",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "bd3438a35acd82e4",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "P11": {
-      "digest": "ac273471610783fa",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "4829f3ba582c822c",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "P12": {
-      "digest": "da1e04fbecf5001d",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "75c5b8a030986520",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "K01": {
-      "digest": "b1a02f8b138d1b0e",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "081fb3b45d3a1324",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "K02": {
-      "digest": "d3f0bd1f2676255d",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "c1861e3ae653e971",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "K03": {
-      "digest": "a21cef6e0804229d",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "55c0503d5993fe2d",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "K04": {
-      "digest": "d69e49689b4a0b9e",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "ce9ef746a1f37eae",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "K05": {
-      "digest": "f72be12ce072c90d",
-      "at": "2026-12-28T03:17:43.701Z",
+      "digest": "8f2b1085efbb3217",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "K06": {
-      "digest": "9ff7d8f96480fce1",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "ed2fe5828967c8ad",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "K07": {
-      "digest": "ececf7c2a1f8c894",
-      "at": "2026-12-28T03:51:45.741Z",
+      "digest": "14f6f2c608b25982",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "K08": {
-      "digest": "4ff8a4540c82a544",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "1910565451973b5f",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "V01": {
-      "digest": "0c8e79425a8783b2",
-      "at": "2026-12-28T03:17:43.701Z",
+      "digest": "4505535788f10963",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "V02": {
-      "digest": "e944c4e84b4d2bd9",
-      "at": "2026-12-28T03:27:38.582Z",
+      "digest": "60841f44f5ce769a",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "V03": {
-      "digest": "b149e46511ffc630",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "ea77e5e014200c0c",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "V04": {
-      "digest": "e8310920ca74f728",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "7263388f453ce605",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "V05": {
-      "digest": "2a497c8a899e6315",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "60e3c44ea5d8fece",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "V06": {
-      "digest": "dc9c993c58443ad1",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "9815e9920ee55bc4",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "V07": {
-      "digest": "3b2550fea515f0fe",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "e580bd754e4e49c1",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "V08": {
-      "digest": "473750701140d648",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "3bd0d67c53505725",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "V09": {
-      "digest": "bdb9b5ef4e9b6dd0",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "4100488e498d9014",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "V10": {
-      "digest": "f5ee603975c02e02",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "0b1c9b88d98735b8",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "V11": {
-      "digest": "5f8e03ab22103835",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "31c761158006d011",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "Q01": {
-      "digest": "325fe7e4458e5d81",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "e7656e3e6efe4e41",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "Q02": {
-      "digest": "d0d0ccc33bd9c78f",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "88bc52b45156a9b5",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "Q03": {
-      "digest": "e3c4d149f2945bfc",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "9d45bc255f722ca1",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "Q04": {
-      "digest": "2e98b001a8c885c7",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "25018c4899c8198c",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "Q05": {
-      "digest": "068bf8146cd63ab0",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "ffb0ae187b4b2b2c",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "Q06": {
-      "digest": "401715d427e45511",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "d906e0a72a61dc95",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "Q07": {
-      "digest": "7f38b1c8b3684739",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "41509af69c552400",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "Q08": {
-      "digest": "330207a1a7bd955f",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "246ccea3cf1d9703",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "Q09": {
-      "digest": "b909760412bdcda6",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "9c27e930bc92bd42",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "Q10": {
-      "digest": "3a2a18440f33df3f",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "6499c227640a8a00",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "T01": {
-      "digest": "d24bf48053987135",
-      "at": "2026-12-28T03:17:43.701Z",
+      "digest": "4be9f47b3873fa6a",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "T02": {
-      "digest": "38a6aa7944a864e1",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "0c017fd099b3f784",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "T03": {
-      "digest": "0b24dd50bf6608d9",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "d835fded633b318d",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "T04": {
-      "digest": "ebe84d6e2e26d915",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "d10c4ded280b0e61",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "T05": {
-      "digest": "5586cf12af403e52",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "afe00205c97aa6ef",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "T06": {
-      "digest": "cb51f34d8b07b375",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "e082badccc7b7992",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "T07": {
-      "digest": "c0ea37480b383b74",
-      "at": "2026-12-28T03:35:02.388Z",
+      "digest": "e8528f9db382d75c",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "T08": {
-      "digest": "2f89f9937f31575c",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "1514e867f3ae51bb",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "T09": {
-      "digest": "4b86ac8bd597ec33",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "3a773cccdfdd1c85",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "T10": {
-      "digest": "e5f0525db8d3a247",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "b402f4d184bd840c",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "X01": {
-      "digest": "8bd7e0c0b7db7cd4",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "ff5ab56e82741e1c",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "X02": {
-      "digest": "b0bbfc8b755458e5",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "3ad5c870ea448547",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "X03": {
-      "digest": "d9a15e18c95382d5",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "e096ffad21732812",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "X04": {
-      "digest": "6ffc1360a0112417",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "be7ee4f6323a3b09",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "X05": {
-      "digest": "d812c46ddd0b0432",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "05d98593e00f1bad",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "M01": {
-      "digest": "255dc9f0f4b7e27e",
-      "at": "2026-12-28T03:17:43.701Z",
+      "digest": "f8d66ce3e78234c4",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "M02": {
-      "digest": "6e5bbdfc52e58ff0",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "3c7a5b4f6a91731a",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "M03": {
-      "digest": "7178eeae37987bbe",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "2861728526670e1b",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "M04": {
-      "digest": "9aae587d59f57a86",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "ca451bd4c74ca060",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "M05": {
-      "digest": "33fb42e29d5afa37",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "a9cc674dcf0269ff",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "M06": {
-      "digest": "9ebeb4f0c6c0deb1",
-      "at": "2026-12-28T03:51:45.741Z",
+      "digest": "3c43084d2775a844",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "M07": {
-      "digest": "716f56bd7cfaf6eb",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "aa732ae481163def",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "M08": {
-      "digest": "96a864a65ccb227f",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "d8d02943d60e6005",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "M09": {
-      "digest": "b4a9a1fffef620c8",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "05a1239f12d3f8ec",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "M10": {
-      "digest": "27b5ae52c6608a92",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "a5aee5a7234011a7",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "W01": {
-      "digest": "33bc6229561c9a58",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "ea87e9791e0179fa",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "W02": {
-      "digest": "bb8fabed28d3dd88",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "25b31088d3d12212",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "W03": {
-      "digest": "6f6120bfd4273ff4",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "20e754964349e759",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "W04": {
-      "digest": "5b3d6f24e0385164",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "1b4a013259bed639",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "W05": {
-      "digest": "3f58eb356b297842",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "8976ce150eea32de",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "W06": {
-      "digest": "229f4d5aa6912cb9",
-      "at": "2026-12-28T03:42:24.181Z",
-      "verdicts": ["right", "right", "right"]
+      "digest": "b6a13a4c25b6aa0e",
+      "at": "2026-12-28T05:46:16.100Z",
+      "verdicts": ["bad", "right", "right"]
     },
     "W07": {
-      "digest": "a367d9590c124e77",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "5b8563c6caeecf08",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "W08": {
-      "digest": "94f8e96c4bcca377",
-      "at": "2026-12-28T03:42:24.181Z",
+      "digest": "86e4943e71f49ee6",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "W09": {
-      "digest": "9a115e3977bf23a9",
-      "at": "2026-12-28T03:45:46.101Z",
+      "digest": "4c7b306909ef538a",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "W10": {
-      "digest": "b91c4adf60326e51",
-      "at": "2026-12-28T03:45:46.101Z",
+      "digest": "2296a14b05acd749",
+      "at": "2026-12-28T05:46:16.100Z",
+      "verdicts": ["right", "right", "right"]
+    },
+    "H01": {
+      "digest": "032921ea6fa72dd0",
+      "at": "2026-12-28T05:46:16.100Z",
+      "verdicts": ["right", "right", "right"]
+    },
+    "H02": {
+      "digest": "488839d8ffdd1bb1",
+      "at": "2026-12-28T05:46:16.100Z",
+      "verdicts": ["right", "right", "right"]
+    },
+    "H03": {
+      "digest": "7fe08b3c423d4dc9",
+      "at": "2026-12-28T05:46:16.100Z",
+      "verdicts": ["right", "right", "right"]
+    },
+    "H04": {
+      "digest": "7f60a79329cda01f",
+      "at": "2026-12-28T05:46:16.100Z",
+      "verdicts": ["right", "right", "right"]
+    },
+    "H05": {
+      "digest": "3b48a11b0a9cb90c",
+      "at": "2026-12-28T05:46:16.100Z",
+      "verdicts": ["right", "right", "right"]
+    },
+    "H06": {
+      "digest": "614cb51f86eb13ff",
+      "at": "2026-12-28T05:46:16.100Z",
+      "verdicts": ["right", "right", "right"]
+    },
+    "H07": {
+      "digest": "1dadd1c9308347a3",
+      "at": "2026-12-28T05:46:16.100Z",
       "verdicts": ["right", "right", "right"]
     },
     "S01": {
