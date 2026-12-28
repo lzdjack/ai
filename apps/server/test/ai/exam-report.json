@@ -44,8 +44,8 @@
     },
     "P03": {
       "digest": "f2e40d6e58d23894",
-      "at": "2026-12-28T03:27:38.582Z",
-      "verdicts": ["right", "bad", "right"]
+      "at": "2026-12-28T03:51:45.741Z",
+      "verdicts": ["right", "right", "right"]
     },
     "P04": {
       "digest": "59e95b6c0996121f",
@@ -124,8 +124,8 @@
     },
     "K07": {
       "digest": "ececf7c2a1f8c894",
-      "at": "2026-12-28T03:27:38.582Z",
-      "verdicts": ["bad", "right", "right"]
+      "at": "2026-12-28T03:51:45.741Z",
+      "verdicts": ["right", "right", "right"]
     },
     "K08": {
       "digest": "4ff8a4540c82a544",
@@ -339,8 +339,8 @@
     },
     "M06": {
       "digest": "9ebeb4f0c6c0deb1",
-      "at": "2026-12-28T03:42:24.181Z",
-      "verdicts": ["bad", "bad", "right"]
+      "at": "2026-12-28T03:51:45.741Z",
+      "verdicts": ["right", "right", "right"]
     },
     "M07": {
       "digest": "716f56bd7cfaf6eb",
