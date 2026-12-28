@@ -1,14 +1,13 @@
-// 工单、发布的操作各过一遍共用的检查（action-checks.ts），再加上清单本身：列得全、找得到。
+// 清单本身：列得全、找得到；还有「发测试」和撤回才有的几条。每个操作都有的在 action-checks.ts，按页面分到几个文件里。
 import type { ActionList } from '@cloudcraft/core-protocol';
 import { expect, it } from 'vitest';
 import { ACTIONS } from '../../src/actions/index.ts';
+import { change } from '../../src/actions/item/triage.ts';
 import { toTest } from '../../src/actions/release/to-test.ts';
 import { VISITS } from './action-bench.ts';
-import { args, checkActions, useBench } from './action-checks.ts';
+import { args, useBench } from './action-checks.ts';
 
 const bench = useBench();
-
-checkActions(ACTIONS.filter((a) => a.on.type === 'ticket'));
 
 it('发测试：点确认之前情况变了，再查一遍，不发；点两下只发一次', async () => {
   const b = bench();
@@ -55,6 +54,21 @@ it('发测试：点确认之前情况变了，再查一遍，不发；点两下�
     expect(await b.talk(s, s.userId, toTest, { item: 'M-3', ...more })).toBe(no);
 }, 60_000);
 
+it('撤回：同一项后来又改过，撤前一次就不动；撤后一次照旧能撤', async () => {
+  const b = bench();
+  const s = await b.demoSpace(change);
+  const sev = async (value: string) =>
+    expect(await b.talk(s, s.userId, change, { item: 'M-8', field: 'severity', value })).toBeNull();
+  await sev('P1');
+  await sev('P0');
+  const [first, second] = (await b.runs(s)).map((r) => r.id) as [string, string];
+  const now = await b.nowOf(s, change);
+  expect(await b.undo(s, s.userId, first)).toBe('action.changed_since');
+  expect(await b.nowOf(s, change)).toEqual(now);
+  expect(await b.undo(s, s.userId, second)).toBeNull();
+  expect(await b.nowOf(s, change)).not.toEqual(now);
+}, 60_000);
+
 it('「能做的操作」照登记的原样列出来；别的空间的人看不到', async () => {
   const b = bench();
   const [s, other] = [await b.demoSpace(), await b.demoSpace()];
@@ -77,7 +91,9 @@ it('说中文一句话，自带的操作和插件的功能都找得到；不能�
   const s = await b.demoSpace();
   const first = async (text: string) => (await b.find(s, s.userId, text))[0];
   // 没装插件时没有这个功能
-  expect(await b.find(s, s.userId, '约王总下周回访')).toEqual([]);
+  expect((await b.find(s, s.userId, '约王总下周回访')).filter((x) => x.startsWith(VISITS))).toEqual(
+    [],
+  );
   await b.installVisits(s);
   for (const [text, id] of [
     ['这张单没修好，退回去再修一遍', 'item.send_back'],

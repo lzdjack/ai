@@ -8,10 +8,10 @@ import {
   planDelivery,
   startDelivery,
   testEnvironmentNamed,
-  testerNamed,
 } from '../../service/delivery-service.ts';
 import { ApiFailure } from '../../service/errors.ts';
 import { tr } from '../../service/i18n.ts';
+import { personNamed } from '../../service/named.ts';
 import { ticketNo } from '../../service/ticket-service.ts';
 import { defineAction, refusalFrom } from '../define.ts';
 import { ItemRef, TICKET } from '../item/ticket.ts';
@@ -36,8 +36,7 @@ async function planned(tx: Tx, userId: string, t: Ticket, a: Args | null) {
       : {}),
     ...(a?.tester
       ? {
-          tester_id:
-            a.tester.trim() === '我' ? userId : await testerNamed(tx, t.projectId, a.tester),
+          tester_id: await personNamed(tx, userId, t.projectId, a.tester, 'delivery.tester'),
         }
       : {}),
   });

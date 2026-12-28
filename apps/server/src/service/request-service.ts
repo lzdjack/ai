@@ -6,12 +6,8 @@
 import {
   grants,
   SECRET_MASK,
-  type AnswerRequest,
-  type AttachRequestRepo,
   type CreateRequest,
-  type DeleteResult,
   type IntakeItem,
-  type NotHere,
   type RequestFields,
   type RequestList,
   type RequestListQuery,
@@ -65,6 +61,7 @@ import { inWorkspace, membersWith, permissionsOf } from './iam-service.ts';
 import { hintsOf, publishRequest } from './intake-service.ts';
 import { canDecide, learnPlace } from './lesson-service.ts';
 import { notify, settleRequestNotices } from './notify-service.ts';
+import { namedIn, projectNamed } from './named.ts';
 import { deleteEventOf } from './oplog-service.ts';
 import { assertMayRequest, mayCreateIn, onlyPlace } from './request-places.ts';
 import {
@@ -76,7 +73,7 @@ import {
   ticketFor,
 } from './request-ticket.ts';
 import { isUsable } from './round-notice.ts';
-import { handOnTo, splitTx } from './same-service.ts';
+import { handOnTo, splitsFrom, splitTx } from './same-service.ts';
 import { ticketSummary } from './ticket-service.ts';
 import { canChangeProjectTx, moveTicketProjectTx } from './triage-service.ts';
 import { compareFirst, type SameGate } from './same-judge.ts';
@@ -106,23 +103,20 @@ async function requestRow(tx: Tx, userId: string, id: string): Promise<Row> {
   return r;
 }
 
+/** 现在能不能提：写了什么、能在哪提 */
+export async function requestable(tx: Tx, userId: string, req: CreateRequest) {
+  const text = masked((req.text ?? '').trim());
+  if (!text && !req.file_ids?.length) throw new ApiFailure(422, 'request.empty');
+  await assertMayRequest(tx, userId);
+  const asked = req.fields?.project_id;
+  if (asked) await placeIn(tx, userId, asked);
+  return text;
+}
+
 /**
  * A request, kept once however often it is sent under the same id. With a place it is a ticket within the
  * same transaction; without one its code is looked for.
  */
-export function createRequest(
-  db: Db,
-  userId: string,
-  ws: string,
-  req: CreateRequest,
-  gate?: SameGate,
-): Promise<RequestView> {
-  return inWorkspace(db, userId, ws, (tx, ctx) =>
-    createRequestTx(tx, ctx, userId, req, 'manual', gate),
-  );
-}
-
-/** The same within a transaction of this person's: for the AI colleague's new_ticket too (第 43 条). */
 export async function createRequestTx(
   tx: Tx,
   ctx: ActorCtx,
@@ -131,18 +125,16 @@ export async function createRequestTx(
   origin: 'manual' | 'chat',
   gate?: SameGate,
 ): Promise<RequestView> {
-  const text = masked((req.text ?? '').trim());
-  if (!text && !req.file_ids?.length) throw new ApiFailure(422, 'request.empty');
   const id = req.id ?? crypto.randomUUID();
   if (req.id) {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('cc:request'), hashtext(${id}))`);
     const [had] = await tx.select().from(ticketRequests).where(eq(ticketRequests.id, id));
     if (had) {
       if (had.createdBy !== userId || had.deletedAt) throw new ApiFailure(404, 'request.not_found');
-      return (await views(tx, userId, [had]))[0]!;
+      return (await requestViews(tx, userId, [had]))[0]!;
     }
   }
-  await assertMayRequest(tx, userId);
+  const text = await requestable(tx, userId, req);
   const { project_id: asked, ...rest } = req.fields ?? {};
   const fields: RequestFields = {
     ...rest,
@@ -150,8 +142,6 @@ export async function createRequestTx(
   };
   let place: (StoredPlace & { project_id: string }) | null = null;
   if (asked) {
-    if (!(await placeable(tx, userId, asked)))
-      throw new ApiFailure(404, 'request.place_unavailable');
     place = { project_id: asked, by: 'person', sure: true };
   } else {
     const only = await onlyPlace(tx, userId);
@@ -173,11 +163,11 @@ export async function createRequestTx(
   if (!place) {
     await queueFind(tx, ctx, row.id);
     await publishRequest(tx, ctx, row);
-    return (await views(tx, userId, [row]))[0]!;
+    return (await requestViews(tx, userId, [row]))[0]!;
   }
   // someone may have said the same already: made a little later then (第 1、3 条)
   const waits = await compareFirst(tx, ctx, row, place, gate);
-  if (waits) return (await views(tx, userId, [waits]))[0]!;
+  if (waits) return (await requestViews(tx, userId, [waits]))[0]!;
   const { ticketId } = await ticketFor(tx, ctx, row, files, place.project_id, {
     named: !!asked,
     by: userId,
@@ -188,17 +178,22 @@ export async function createRequestTx(
     ticketId,
   } as never);
   await publishRequest(tx, ctx, now);
-  return (await views(tx, userId, [now]))[0]!;
+  return (await requestViews(tx, userId, [now]))[0]!;
 }
 
 /** A place this person may send a request to. One they do not see and one that is not there are the same. */
-async function placeable(tx: Tx, userId: string, projectId: string) {
+/** 说的是哪个项目（编号或者名字），而且他能在那里建单 */
+async function placeIn(tx: Tx, userId: string, said: string): Promise<string> {
+  const id = isId(said) ? said : await projectNamed(tx, said, 'triage.project');
   const [p] = await tx
     .select({ id: projects.id })
     .from(projects)
-    .where(and(eq(projects.id, projectId), isNull(projects.deletedAt)));
-  return !!p && (await mayCreateIn(tx, userId, projectId));
+    .where(and(eq(projects.id, id), isNull(projects.deletedAt)));
+  if (!p || !(await mayCreateIn(tx, userId, id)))
+    throw new ApiFailure(404, 'request.place_unavailable');
+  return id;
 }
+export const isId = (x: string) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x);
 
 export function listRequests(
   db: Db,
@@ -229,7 +224,7 @@ export function listRequests(
     const page = rows.slice(0, limit);
     const more = rows.length > limit;
     return {
-      items: await views(tx, userId, page),
+      items: await requestViews(tx, userId, page),
       next_cursor: more ? page.at(-1)!.id : null,
       has_more: more,
     };
@@ -298,60 +293,66 @@ export function getRequest(db: Db, userId: string, ws: string, id: string): Prom
         ),
       );
     const r = own && handedOver(own, userId) ? own : await requestRow(tx, userId, id);
-    return (await views(tx, userId, [r]))[0]!;
+    return (await requestViews(tx, userId, [r]))[0]!;
   });
 }
 
-/** Where its code is, said by a person: the ticket is made there at once; or a few words to look again with. */
-export function answerRequest(
-  db: Db,
-  userId: string,
-  ws: string,
-  id: string,
-  req: AnswerRequest,
-  gate?: SameGate,
-): Promise<RequestView> {
-  const text = masked((req.text ?? '').trim());
+/** what a person says of a request; `rev`: the version they saw */
+interface Said {
+  place?: string;
+  text?: string;
+  rev?: number;
+}
+const wordsOf = (req: Said | null) => masked((req?.text ?? '').trim());
+
+export async function answerable(tx: Tx, userId: string, r: Row, req: Said) {
+  const text = wordsOf(req);
   if (!req.place && !text) throw new ApiFailure(422, 'request.empty');
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const r = await held(tx, userId, id);
-    // two people were asked, the first answer counts
-    if (r.status !== 'waiting' && r.status !== 'asking')
-      throw new ApiFailure(
-        409,
-        r.status === 'joined' || (r.status === 'ticketed' && !r.askedCount)
-          ? 'request.already_ticketed'
-          : 'request.not_asking',
-      );
-    sameRev(r, req.rev);
-    if (!req.place)
-      return (
-        await views(tx, userId, [await findAgain(tx, ctx, r, { text: withWords(r, text) })])
-      )[0]!;
-    if (!(await placeable(tx, userId, req.place)))
-      throw new ApiFailure(404, 'request.place_unavailable');
-    const place = { ...r.place, project_id: req.place, by: 'person' as const, sure: true };
-    const waits = await compareFirst(tx, ctx, r, place, gate, { decidedBy: userId });
-    if (waits) {
-      await learned(tx, ctx, userId, r, req.place, null);
-      return (await views(tx, userId, [waits]))[0]!;
-    }
-    const made = await ticketFor(tx, ctx, r, await filesOf(tx, r.id), req.place, { by: userId });
-    const row = await updateRow(tx, ctx, ticketRequests, r.id, {
-      status: 'ticketed',
-      reason: null,
-      question: null,
-      askedUserId: null,
-      // a report handed over again while an earlier ticket of it was open went on there
-      place: { ...place, project_id: made.projectId },
-      ticketId: made.ticketId,
-      decidedBy: userId,
-    } as never);
-    if (made.projectId === req.place) await learned(tx, ctx, userId, r, req.place, made.ticketId);
-    await settleRequestNotices(tx, ctx, r.id);
-    await publishRequest(tx, ctx, row);
-    return (await views(tx, userId, [row]))[0]!;
-  });
+  await assertMine(tx, userId, r);
+  // two people were asked, the first answer counts
+  if (r.status !== 'waiting' && r.status !== 'asking')
+    throw new ApiFailure(
+      409,
+      r.status === 'joined' || (r.status === 'ticketed' && !r.askedCount)
+        ? 'request.already_ticketed'
+        : 'request.not_asking',
+    );
+  sameRev(r, req.rev);
+  return { text, place: req.place && (await placeIn(tx, userId, req.place)) };
+}
+
+/** Where its code is, said by a person: the ticket is made there at once; or a few words to look again with. */
+export async function answerIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  r: Row,
+  req: Said,
+  gate?: SameGate,
+): Promise<Row> {
+  const { text, place: to } = await answerable(tx, userId, r, req);
+  if (!to) return findAgain(tx, ctx, r, { text: withWords(r, text) });
+  const place = { ...r.place, project_id: to, by: 'person' as const, sure: true };
+  const waits = await compareFirst(tx, ctx, r, place, gate, { decidedBy: userId });
+  if (waits) {
+    await learned(tx, ctx, userId, r, to, null);
+    return waits;
+  }
+  const made = await ticketFor(tx, ctx, r, await filesOf(tx, r.id), to, { by: userId });
+  const row = await updateRow(tx, ctx, ticketRequests, r.id, {
+    status: 'ticketed',
+    reason: null,
+    question: null,
+    askedUserId: null,
+    // a report handed over again while an earlier ticket of it was open went on there
+    place: { ...place, project_id: made.projectId },
+    ticketId: made.ticketId,
+    decidedBy: userId,
+  } as never);
+  if (made.projectId === to) await learned(tx, ctx, userId, r, to, made.ticketId);
+  await settleRequestNotices(tx, ctx, r.id);
+  await publishRequest(tx, ctx, row);
+  return row;
 }
 
 /** 人指了地方：报告里那段话记下来，下次直接去（第 37 条「当场记」） */
@@ -371,25 +372,44 @@ const learned = (
     ticketId,
   });
 
+/** 「不是这里」 now: its ticket, held for the change when `lock` */
+export async function movable(tx: Tx, userId: string, r: Row, req: Said, lock = false) {
+  if (handedOver(r, userId)) throw new ApiFailure(404, 'request.not_found');
+  const q = tx
+    .select()
+    .from(tickets)
+    .where(eq(tickets.id, r.ticketId ?? r.id));
+  const [t] = await (lock ? q.for('update') : q);
+  if (!t) {
+    await requestRow(tx, userId, r.id);
+    throw r.ticketId
+      ? new ApiFailure(404, 'request.not_found')
+      : new ApiFailure(409, 'request.not_asking');
+  }
+  if (r.createdBy !== userId && !(await mayCreateIn(tx, userId, t.projectId)))
+    throw new ApiFailure(404, 'request.not_found');
+  sameRev(r, req.rev);
+  await assertMovable(tx, t);
+  return { t, place: req.place && (await placeIn(tx, userId, req.place)) };
+}
+
 /**
  * 「不是这里」 (第 37 条): with the right place, the ticket goes there — as it is while its fix has not begun,
  * as a new one with the same number once it has; without one it is looked for again, and not there.
  */
-export function notHere(
-  db: Db,
+export async function notHereIn(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
-  id: string,
-  req: NotHere,
-): Promise<RequestView> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const was = await lockRequest(tx, id);
-    const now = await notHereTx(tx, ctx, userId, id, req);
-    // 没指明去哪、本来就在那儿的不记。对话里教的和它的撤销只走 notHereTx，记不记由那边定
-    if (!req.place || now.place?.project_id !== req.place || now.rev === was!.rev) return now;
-    await learned(tx, ctx, userId, was!, req.place, now.ticket!.id);
-    return (await views(tx, userId, [await requestRow(tx, userId, id)]))[0]!;
-  });
+  r: Row,
+  req: Said,
+): Promise<Row> {
+  const { place } = await movable(tx, userId, r, req, true);
+  const now = await moveIn(tx, ctx, userId, r, { ...req, place });
+  // 没指明去哪、本来就在那儿的不记。对话里教的和它的撤销只走 notHereTx，记不记由那边定
+  if (!place || now.place?.project_id !== place || now.rev === r.rev) return now;
+  await learned(tx, ctx, userId, r, place, now.ticketId);
+  return requestRow(tx, userId, r.id);
 }
 
 export async function notHereTx(
@@ -397,29 +417,17 @@ export async function notHereTx(
   ctx: ActorCtx,
   userId: string,
   id: string,
-  req: NotHere,
+  req: Said,
 ): Promise<RequestView> {
-  const text = masked((req.text ?? '').trim());
   const r = await lockRequest(tx, id);
-  if (!r || handedOver(r, userId)) throw new ApiFailure(404, 'request.not_found');
-  const [t] = r.ticketId
-    ? await tx.select().from(tickets).where(eq(tickets.id, r.ticketId)).for('update')
-    : [];
-  if (!t) {
-    await requestRow(tx, userId, id);
-    throw new ApiFailure(
-      r.ticketId ? 404 : 409,
-      r.ticketId ? 'request.not_found' : 'request.not_asking',
-    );
-  }
-  if (r.createdBy !== userId && !(await mayCreateIn(tx, userId, t.projectId)))
-    throw new ApiFailure(404, 'request.not_found');
-  sameRev(r, req.rev);
-  await assertMovable(tx, t);
-  if (req.place && !(await placeable(tx, userId, req.place)))
-    throw new ApiFailure(404, 'request.place_unavailable');
-  const done = async (row: Row) => (await views(tx, userId, [row]))[0]!;
-  if (req.place === t.projectId) return done(r);
+  if (!r) throw new ApiFailure(404, 'request.not_found');
+  return (await requestViews(tx, userId, [await moveIn(tx, ctx, userId, r, req)]))[0]!;
+}
+
+async function moveIn(tx: Tx, ctx: ActorCtx, userId: string, r: Row, req: Said): Promise<Row> {
+  const text = wordsOf(req);
+  const { t, place: to } = await movable(tx, userId, r, req, true);
+  if (to === t.projectId) return r;
   const from = t.projectId;
   const clues = [...(r.leads?.clues ?? []), ...(text ? [text] : [])].slice(-3);
   const phrase = r.leads?.phrase;
@@ -432,42 +440,35 @@ export async function notHereTx(
           ...(phrase ? { phrase } : {}),
         }
       : null;
-  if (req.place && (await canChangeProjectTx(tx, t.id))) {
-    await moveTicketProjectTx(tx, ctx, t, req.place, {
+  if (to && (await canChangeProjectTx(tx, t.id))) {
+    await moveTicketProjectTx(tx, ctx, t, to, {
       actor: userId,
       auto: false,
       allowed: true,
     });
     const row = await updateRow(tx, ctx, ticketRequests, r.id, { leads } as never);
     await publishRequest(tx, ctx, row);
-    return done(row);
+    return row;
   }
   const stopped = await stopMoved(tx, ctx, r, t);
   const place: StoredPlace = {
     ...r.place,
-    project_id: req.place ?? null,
-    by: req.place ? 'person' : null,
-    sure: !!req.place,
-    excluded: [...new Set([...(r.place?.excluded ?? []), from])].filter((p) => p !== req.place),
+    project_id: to ?? null,
+    by: to ? 'person' : null,
+    sure: !!to,
+    excluded: [...new Set([...(r.place?.excluded ?? []), from])].filter((p) => p !== to),
     moved: { by: 'person', at: new Date().toISOString() },
   };
-  if (!req.place)
-    return done(
-      await findAgain(tx, ctx, r, {
-        ...stopped,
-        place,
-        leads,
-        ...(text ? { text: withWords(r, text) } : {}),
-      }),
-    );
-  const made = await ticketFor(
-    tx,
-    ctx,
-    { ...r, ...stopped } as Row,
-    await filesOf(tx, r.id),
-    req.place,
-    { by: userId },
-  );
+  if (!to)
+    return findAgain(tx, ctx, r, {
+      ...stopped,
+      place,
+      leads,
+      ...(text ? { text: withWords(r, text) } : {}),
+    });
+  const made = await ticketFor(tx, ctx, { ...r, ...stopped } as Row, await filesOf(tx, r.id), to, {
+    by: userId,
+  });
   const row = await updateRow(tx, ctx, ticketRequests, r.id, {
     ...stopped,
     status: 'ticketed',
@@ -477,117 +478,106 @@ export async function notHereTx(
     decidedBy: userId,
   } as never);
   await publishRequest(tx, ctx, row);
-  return done(row);
+  return row;
+}
+
+export async function restartable(tx: Tx, userId: string, r: Row, rev?: number) {
+  await assertMine(tx, userId, r);
+  if (!mayRestart(r, userId)) throw new ApiFailure(409, 'request.not_asking');
+  sameRev(r, rev);
 }
 
 /** 重新找, and 找一找 of whoever was asked to look (第 38 条): as that person. */
-export function restartRequest(
-  db: Db,
-  userId: string,
-  ws: string,
-  id: string,
-  rev: number,
-): Promise<RequestView> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const r = await held(tx, userId, id);
-    if (!mayRestart(r, userId)) throw new ApiFailure(409, 'request.not_asking');
-    sameRev(r, rev);
-    // its repository could not be connected: on from the step that failed, not all over
-    const again = r.reason === 'failed' && r.place?.attach ? goOnAttaching : findAgain;
-    return (await views(tx, userId, [await again(tx, ctx, r)]))[0]!;
-  });
+export async function restartIn(tx: Tx, ctx: ActorCtx, userId: string, r: Row, rev?: number) {
+  await restartable(tx, userId, r, rev);
+  // its repository could not be connected: on from the step that failed, not all over
+  const again = r.reason === 'failed' && r.place?.attach ? goOnAttaching : findAgain;
+  return again(tx, ctx, r);
 }
 
-/** 「不是同一个 / 分开 / 还没好 / 单独修我这个」 (06 §16.22 第 20 条): of its author, or whoever may make one there. */
-export function splitRequest(
-  db: Db,
-  userId: string,
-  ws: string,
-  id: string,
-  rev: number,
-): Promise<RequestView> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const r = await lockRequest(tx, id);
-    if (!r || handedOver(r, userId)) throw new ApiFailure(404, 'request.not_found');
-    if (r.createdBy !== userId || r.origin === 'collect') {
-      const ticketId = (await ticketsOf(tx, [r])).id(r);
-      const [t] = ticketId ? await tx.select().from(tickets).where(eq(tickets.id, ticketId)) : [];
-      if (!t || !(await mayCreateIn(tx, userId, t.projectId)))
-        throw new ApiFailure(404, 'request.not_found');
-    }
-    // 「还没好」 clicked twice makes one
-    if (!r.same?.again_id) sameRev(r, rev);
-    return (await views(tx, userId, [await splitTx(tx, ctx, userId, r)]))[0]!;
-  });
+/** its author, or whoever may make one there */
+export async function splittable(tx: Tx, userId: string, r: Row, rev?: number) {
+  if (handedOver(r, userId)) throw new ApiFailure(404, 'request.not_found');
+  if (r.createdBy !== userId || r.origin === 'collect') {
+    const ticketId = (await ticketsOf(tx, [r])).id(r);
+    const [t] = ticketId ? await tx.select().from(tickets).where(eq(tickets.id, ticketId)) : [];
+    if (!t || !(await mayCreateIn(tx, userId, t.projectId)))
+      throw new ApiFailure(404, 'request.not_found');
+  }
+  // 「还没好」 clicked twice makes one
+  if (!r.same?.again_id) sameRev(r, rev);
+  await splitsFrom(tx, r);
+}
+
+/** 「不是同一个 / 分开 / 还没好 / 单独修我这个」 (06 §16.22 第 20 条) */
+export async function splitIn(tx: Tx, ctx: ActorCtx, userId: string, r: Row, rev?: number) {
+  await splittable(tx, userId, r, rev);
+  return splitTx(tx, ctx, userId, r);
+}
+
+export async function attachable(tx: Tx, userId: string, r: Row, rev?: number) {
+  await assertMine(tx, userId, r);
+  // to anyone else there is no such repository (第 38 条)
+  if (r.reason !== 'not_connected' || !(await managesProjects(tx, userId)))
+    throw new ApiFailure(409, 'request.not_asking');
+  sameRev(r, rev);
 }
 
 /** 「加进来，开始修 / 不是这个」 (第 40 条), of whoever manages projects: the first answer counts. */
-export function attachRequestRepo(
-  db: Db,
+export async function attachIn(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
-  id: string,
-  req: AttachRequestRepo,
-): Promise<RequestView> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const r = await held(tx, userId, id);
-    // to anyone else there is no such repository (第 38 条)
-    if (r.reason !== 'not_connected' || !(await managesProjects(tx, userId)))
-      throw new ApiFailure(409, 'request.not_asking');
-    sameRev(r, req.rev);
-    const row = req.accept ? await goOnAttaching(tx, ctx, r, userId) : await notThatOne(tx, ctx, r);
-    return (await views(tx, userId, [row]))[0]!;
-  });
+  r: Row,
+  req: { accept: boolean; rev?: number },
+) {
+  await attachable(tx, userId, r, req.rev);
+  return req.accept ? goOnAttaching(tx, ctx, r, userId) : notThatOne(tx, ctx, r);
 }
 
 const managesProjects = async (tx: Tx, userId: string) =>
   grants(await permissionsOf(tx, userId), PERM_MANAGE);
 
+/** 能不能请人来看，请的是谁 */
+export async function handsOver(tx: Tx, userId: string, r: Row, rev?: number) {
+  await assertMine(tx, userId, r);
+  if (!mayHandOver(r, userId)) throw new ApiFailure(409, 'request.not_asking');
+  sameRev(r, rev);
+  const to = await helperFor(tx, userId);
+  if (!to) throw new ApiFailure(404, 'request.no_helper');
+  return to;
+}
+
 /** 请人来看 (第 38 条): from now on it is looked into as that person; the author hears only how far it is. */
-export function handOverRequest(
-  db: Db,
-  userId: string,
-  ws: string,
-  id: string,
-  rev: number,
-): Promise<RequestView> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const r = await held(tx, userId, id);
-    if (!mayHandOver(r, userId)) throw new ApiFailure(409, 'request.not_asking');
-    sameRev(r, rev);
-    const to = await helperFor(tx, userId);
-    if (!to) throw new ApiFailure(404, 'request.no_helper');
-    await settleRequestNotices(tx, ctx, r.id);
-    const row = await updateRow(tx, ctx, ticketRequests, r.id, {
-      status: 'waiting',
-      reason: 'handed_over',
-      scopeUserId: to.user_id,
-      askedUserId: to.user_id,
-      question: null,
-      leads: null,
-      place: {
-        project_id: null,
-        by: null,
-        sure: false,
-        ...r.place,
-        said: r.text.length,
-      } satisfies StoredPlace,
-    } as never);
-    const [me] = await tx
-      .select({ name: users.displayName })
-      .from(users)
-      .where(eq(users.id, userId));
-    await notify(tx, ctx, to.user_id, {
-      eventType: 'request_handed_over',
-      dedupeKey: `request_handed_over:${r.id}`,
-      refType: 'request',
-      refId: r.id,
-      title: tr('notify.request_handed_over.title', { name: me?.name ?? '' }),
-      body: requestTitle(row, await filesOf(tx, r.id)),
-    });
-    await publishRequest(tx, ctx, row);
-    return (await views(tx, userId, [row]))[0]!;
+export async function handOverIn(tx: Tx, ctx: ActorCtx, userId: string, r: Row, rev?: number) {
+  const to = await handsOver(tx, userId, r, rev);
+  await settleRequestNotices(tx, ctx, r.id);
+  const row = await updateRow(tx, ctx, ticketRequests, r.id, {
+    status: 'waiting',
+    reason: 'handed_over',
+    scopeUserId: to.user_id,
+    askedUserId: to.user_id,
+    question: null,
+    leads: null,
+    place: {
+      project_id: null,
+      by: null,
+      sure: false,
+      ...r.place,
+      said: r.text.length,
+    } satisfies StoredPlace,
+  } as never);
+  const [me] = await tx.select({ name: users.displayName }).from(users).where(eq(users.id, userId));
+  await notify(tx, ctx, to.user_id, {
+    eventType: 'request_handed_over',
+    dedupeKey: `request_handed_over:${r.id}`,
+    refType: 'request',
+    refId: r.id,
+    title: tr('notify.request_handed_over.title', { name: me?.name ?? '' }),
+    body: requestTitle(row, await filesOf(tx, r.id)),
   });
+  await publishRequest(tx, ctx, row);
+  return row;
 }
 
 /** 第 44 条: how often the AI was right at once, and how often a ticket stopped for a person. */
@@ -618,8 +608,8 @@ export function requestStats(
 
 const withWords = (r: Row, text: string) => [r.text, text].filter(Boolean).join('\n');
 
-function sameRev(r: Row, rev: number) {
-  if (r.rev !== rev) throw new RevConflictError(r.rev);
+function sameRev(r: Row, rev: number | undefined) {
+  if (rev !== undefined && r.rev !== rev) throw new RevConflictError(r.rev);
 }
 
 /** Someone else looks into it now (第 38 条): what they find is not its author's to read. */
@@ -658,41 +648,121 @@ async function helperFor(
   return p ?? null;
 }
 
+export async function droppable(tx: Tx, userId: string, r: Row, rev?: number) {
+  await assertMine(tx, userId, r);
+  if (r.status === 'ticketed' || r.status === 'joined')
+    throw new ApiFailure(409, 'request.already_ticketed');
+  sameRev(r, rev);
+}
+
 /** 不修了: off the list, back from 操作记录. */
-export function deleteRequest(
-  db: Db,
-  userId: string,
-  ws: string,
-  id: string,
-  rev: number,
-): Promise<DeleteResult> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const r = await held(tx, userId, id);
-    if (r.status === 'ticketed' || r.status === 'joined')
-      throw new ApiFailure(409, 'request.already_ticketed');
-    if (r.rev !== rev) throw new RevConflictError(r.rev);
-    // others said the same: theirs goes on
-    await handOnTo(tx, ctx, r);
-    const row = await softDelete(tx, ctx, ticketRequests, r.id, {
-      expectedRev: rev,
-      patch: { status: 'archived' },
-    });
-    await settleRequestNotices(tx, ctx, r.id);
-    await publishRequest(tx, ctx, row);
-    return { ok: true as const, event_id: await deleteEventOf(tx, r.id) };
+export async function dropIn(tx: Tx, ctx: ActorCtx, userId: string, r: Row, rev?: number) {
+  await droppable(tx, userId, r, rev);
+  // others said the same: theirs goes on
+  await handOnTo(tx, ctx, r);
+  const row = await softDelete(tx, ctx, ticketRequests, r.id, {
+    expectedRev: r.rev,
+    patch: { status: 'archived' },
+  });
+  await settleRequestNotices(tx, ctx, r.id);
+  await publishRequest(tx, ctx, row);
+  return deleteEventOf(tx, r.id);
+}
+
+/** This person's to change; not its author's once someone else looks into it. */
+async function assertMine(tx: Tx, userId: string, r: Row) {
+  await requestRow(tx, userId, r.id);
+  if (handedOver(r, userId)) throw new ApiFailure(404, 'request.not_found');
+}
+
+/** 对一个问题做完一件事以后给他看的：能不能做，那件事已经查过 */
+export function requestAfter(db: Db, userId: string, ws: string, id: string): Promise<RequestView> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const [r] = await tx.select().from(ticketRequests).where(eq(ticketRequests.id, id));
+    if (!r) throw new ApiFailure(404, 'request.not_found');
+    return (await requestViews(tx, userId, [r]))[0]!;
   });
 }
 
-/** The row, held for a change; not by its author once someone else looks into it. */
-async function held(tx: Tx, userId: string, id: string): Promise<Row> {
-  await requestRow(tx, userId, id);
-  const r = await lockRequest(tx, id);
-  if (!r || handedOver(r, userId)) throw new ApiFailure(404, 'request.not_found');
-  return r;
+/** 还没建成工单的 */
+const OPEN = ['finding', 'asking', 'waiting'] as const;
+
+/** 本人提的、问到他的，还没建成工单，新的在前 */
+export async function requestsOpen(tx: Tx, userId: string, limit: number): Promise<RequestView[]> {
+  const rows = await tx
+    .select()
+    .from(ticketRequests)
+    .where(
+      and(isNull(ticketRequests.deletedAt), ofHis(userId), inArray(ticketRequests.status, OPEN)),
+    )
+    .orderBy(desc(ticketRequests.createdAt), desc(ticketRequests.id))
+    .limit(limit);
+  return requestViews(tx, userId, rows);
 }
 
+const ofHis = (userId: string) =>
+  or(eq(ticketRequests.createdBy, userId), eq(ticketRequests.askedUserId, userId));
+
+/** 一次最多在这么多个里按标题找 */
+const NAMED_AMONG = 200;
+
+/**
+ * 人说的是哪个问题：它建成的那张单（`ticketId`）、标题里的几个字；什么都没说就是本人最近一个到了 `statuses` 这几步的。
+ * 只在本人看得见的里面找
+ */
+export async function requestNamed(
+  tx: Tx,
+  userId: string,
+  said: { ticketId?: string; words?: string },
+  statuses: readonly RequestStatus[],
+): Promise<string> {
+  const one = (rows: Row[]) => {
+    if (!rows[0]) throw new ApiFailure(404, 'request.not_found');
+    return rows[0].id;
+  };
+  if (said.ticketId) {
+    const all = await tx.select().from(ticketRequests).where(ofTicket(said.ticketId));
+    // 几个人说的是同一个问题：先看本人提的那个，再看这张单最早的那个
+    const rank = (r: Row) => (r.createdBy === userId ? 0 : r.ticketId ? 1 : 2);
+    return one(
+      all.sort((a, b) => rank(a) - rank(b) || a.createdAt.getTime() - b.createdAt.getTime()),
+    );
+  }
+  const newest = tx
+    .select()
+    .from(ticketRequests)
+    .where(
+      and(
+        said.words ? await readable(tx, userId) : ofHis(userId),
+        isNull(ticketRequests.deletedAt),
+        inArray(ticketRequests.status, statuses),
+      ),
+    )
+    .orderBy(desc(ticketRequests.createdAt), desc(ticketRequests.id))
+    .limit(said.words ? NAMED_AMONG : 1);
+  if (!said.words) return one(await newest);
+  const views = await requestViews(tx, userId, await newest);
+  return namedIn(
+    views.map((v) => ({ id: v.id, name: v.title || v.text })),
+    said.words,
+    'request.named',
+  ).id;
+}
+
+/** 做完一件事以后告诉人和 AI 的：哪个问题、现在到哪一步、建成了哪张单 */
+export async function requestNow(tx: Tx, userId: string, r: Row) {
+  const [v] = await requestViews(tx, userId, [r]);
+  return seenNow(v!);
+}
+export const seenNow = (v: RequestView) => ({
+  request_id: v.id,
+  title: v.title,
+  status: v.status,
+  ...(v.ticket ? { item: v.ticket.no } : {}),
+});
+
 /** As this reader sees them: no project, ticket or value of a place they do not see. */
-async function views(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]> {
+export async function requestViews(tx: Tx, userId: string, rows: Row[]): Promise<RequestView[]> {
   if (!rows.length) return [];
   const files = await tx
     .select()

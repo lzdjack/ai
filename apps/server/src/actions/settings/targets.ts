@@ -12,7 +12,6 @@ import {
   repos,
   runners,
   triggers,
-  workspaces,
 } from '../../db/schema/index.ts';
 import { ApiFailure } from '../../service/errors.ts';
 import { tr } from '../../service/i18n.ts';
@@ -56,18 +55,6 @@ export const PROJECT: TargetKind<typeof projects.$inferSelect & { projectId: str
     const [p] = await (lock ? q.for('update') : q);
     if (!p) throw new ApiFailure(404, 'project.not_found');
     return { ...p, projectId: p.id };
-  },
-};
-
-export const SPACE: TargetKind<{ id: string; projectId: null }> = {
-  type: 'workspace',
-  async find(tx) {
-    const [w] = await tx
-      .select({ id: workspaces.id })
-      .from(workspaces)
-      .where(eq(workspaces.id, sql`current_setting('app.current_workspace_id')::uuid`));
-    if (!w) throw new ApiFailure(404, 'workspace.not_found');
-    return { ...w, projectId: null };
   },
 };
 

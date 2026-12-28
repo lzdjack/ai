@@ -5,12 +5,10 @@ import {
   grants,
   TICKET_PRIORITIES,
   type IntakeItem,
-  type MergeTicketRequest,
-  type NotSameRequest,
   type SameEvidence,
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm';
-import { withAllProjects, type ActorCtx, type Db, type Tx } from '../db/client.ts';
+import { withAllProjects, type ActorCtx, type Tx } from '../db/client.ts';
 import {
   projects,
   requestFiles,
@@ -24,7 +22,7 @@ import { insertRow, RevConflictError, updateRow } from '../db/write.ts';
 import { joinedTo, primaryOf, type RequestRow } from '../repo/request-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { findAgain } from './find-code-service.ts';
-import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { permissionsOf } from './iam-service.ts';
 import { publishRequest } from './intake-service.ts';
 import { settleRequestNotices } from './notify-service.ts';
 import { mayCreateIn } from './request-places.ts';
@@ -32,7 +30,7 @@ import { filesOf, masked, stopMoved, ticketFor, TITLE_MAX } from './request-tick
 import { isUsable } from './round-notice.ts';
 import { publishTicket } from './supplement-service.ts';
 import { tellJoined, tellSplit } from './same-tell.ts';
-import { releaseFacts, ticketDetail, ticketNo, type TicketRecord } from './ticket-service.ts';
+import { releaseFacts, ticketNo } from './ticket-service.ts';
 import { hasActiveRelease } from './triage-service.ts';
 import { clearRecall } from './source-recall-service.ts';
 
@@ -171,34 +169,44 @@ async function heldTickets(tx: Tx, id: string, other: string) {
   return { t, o };
 }
 
-async function needCancel(tx: Tx, userId: string, projectId: string) {
+export async function needCancel(tx: Tx, userId: string, projectId: string) {
   if (!grants(await permissionsOf(tx, userId, projectId), CANCEL))
     throw new ApiFailure(403, 'auth.forbidden', { permission: CANCEL });
 }
 
-/** 「合到一起」 (第 18 条): this ticket stops, everything it was made of goes on with the other. */
-export function mergeTicket(
-  db: Db,
+/** Whether this one may be put together with another at all, before anybody said which. */
+export async function mergeFrom(tx: Tx, userId: string, t: Ticket) {
+  await needCancel(tx, userId, t.projectId);
+  if (t.status === 'approved' || t.status === 'done' || (await hasActiveRelease(tx, t.id)))
+    throw new ApiFailure(409, 'ticket.merge_approved');
+}
+
+/** 「合到一起」 (第 18 条) can be done now: both tickets held, and what each was first made of. */
+export async function mergeable(tx: Tx, userId: string, id: string, into: string, rev?: number) {
+  const { t, o } = await heldTickets(tx, id, into);
+  await needCancel(tx, userId, t.projectId);
+  if (!(await mayCreateIn(tx, userId, o.projectId))) throw new ApiFailure(404, 'ticket.not_found');
+  if (rev !== undefined && t.rev !== rev) throw new RevConflictError(t.rev);
+  if (t.projectId !== o.projectId) throw new ApiFailure(409, 'ticket.merge_other_project');
+  if (t.status === 'approved' || t.status === 'done' || (await hasActiveRelease(tx, t.id)))
+    throw new ApiFailure(409, 'ticket.merge_approved');
+  const [mine, other] = [await primaryOf(tx, t.id), await primaryOf(tx, o.id)];
+  if (!mine || !other || !(await takesReports(tx, o)))
+    throw new ApiFailure(409, 'ticket.merge_closed');
+  return { t, o, mine, other };
+}
+
+/** This ticket stops, everything it was made of goes on with the other. */
+export async function mergeIn(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
   id: string,
-  req: MergeTicketRequest,
+  req: { into: string; rev?: number },
   tellMax?: number,
-): Promise<TicketRecord> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const { t, o } = await heldTickets(tx, id, req.into);
-    if (!(await mayCreateIn(tx, userId, o.projectId)))
-      throw new ApiFailure(404, 'ticket.not_found');
-    await needCancel(tx, userId, t.projectId);
-    if (t.rev !== req.rev) throw new RevConflictError(t.rev);
-    if (t.projectId !== o.projectId) throw new ApiFailure(409, 'ticket.merge_other_project');
-    if (t.status === 'approved' || t.status === 'done' || (await hasActiveRelease(tx, t.id)))
-      throw new ApiFailure(409, 'ticket.merge_approved');
-    const [mine, into] = [await primaryOf(tx, t.id), await primaryOf(tx, o.id)];
-    if (!mine || !into || !(await takesReports(tx, o)))
-      throw new ApiFailure(409, 'ticket.merge_closed');
-    await mergeTx(tx, ctx, t, mine, into, { by: 'person', userId, evidence: [], tellMax });
-  }).then(() => ticketDetail(db, userId, ws, req.into));
+): Promise<void> {
+  const { t, mine, other } = await mergeable(tx, userId, id, req.into, req.rev);
+  await mergeTx(tx, ctx, t, mine, other, { by: 'person', userId, evidence: [], tellMax });
 }
 
 /** The ticket stops and leaves the list; its requests are put with the other's first one. */
@@ -227,24 +235,28 @@ export async function mergeTx(
   return row;
 }
 
+/** 「不是」 can be said of the two now: neither has been offered the other since. */
+export async function separable(tx: Tx, userId: string, id: string, other: string, rev?: number) {
+  const { t, o } = await heldTickets(tx, id, other);
+  await needCancel(tx, userId, t.projectId);
+  if (rev !== undefined && t.rev !== rev) throw new RevConflictError(t.rev);
+  return { t, o };
+}
+
 /** 「不是」: neither is offered the other again. */
-export function notSame(
-  db: Db,
+export async function notSameIn(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
   id: string,
-  req: NotSameRequest,
-): Promise<TicketRecord> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const { t, o } = await heldTickets(tx, id, req.ticket_id);
-    await needCancel(tx, userId, t.projectId);
-    if (t.rev !== req.rev) throw new RevConflictError(t.rev);
-    const [mine, other] = [await primaryOf(tx, t.id), await primaryOf(tx, o.id)];
-    if (!mine || !other) return;
-    await apart(tx, ctx, mine, other.id, o.id);
-    await apart(tx, ctx, other, mine.id, t.id);
-    await publishTicket(tx, ctx, t);
-  }).then(() => ticketDetail(db, userId, ws, id));
+  req: { ticket_id: string; rev?: number },
+): Promise<void> {
+  const { t, o } = await separable(tx, userId, id, req.ticket_id, req.rev);
+  const [mine, other] = [await primaryOf(tx, t.id), await primaryOf(tx, o.id)];
+  if (!mine || !other) return;
+  await apart(tx, ctx, mine, other.id, o.id);
+  await apart(tx, ctx, other, mine.id, t.id);
+  await publishTicket(tx, ctx, t);
 }
 
 const apart = (tx: Tx, ctx: ActorCtx, r: RequestRow, requestId: string, ticketId: string) =>
@@ -265,6 +277,19 @@ const ticketOf = (tx: Tx, id: string | null): Promise<Ticket | undefined> =>
     async () => id && (await tx.select().from(tickets).where(eq(tickets.id, id)))[0],
   ).then((t) => t || undefined);
 
+/** 现在能不能分开：和别人的合着修的，或者自己那张已经修好、说还没好的 */
+export async function splitsFrom(tx: Tx, r: RequestRow) {
+  if (r.status === 'joined' || (r.status === 'ticketed' && r.same?.again_id)) return;
+  await fixedTicketOf(tx, r);
+}
+
+async function fixedTicketOf(tx: Tx, r: RequestRow): Promise<Ticket> {
+  const t = r.status === 'ticketed' ? await ticketOf(tx, r.ticketId) : undefined;
+  if (!t || !(t.status === 'done' || (await isUsable(tx, t))))
+    throw new ApiFailure(409, 'request.not_joined');
+  return t;
+}
+
 /**
  * 「不是同一个 / 分开 / 还没好 / 单独修我这个」 (第 20、21 条): a ticket of its own, fixed at once, never compared
  * again. Of whoever said it first, once theirs is over: the same words again, as another request.
@@ -275,8 +300,8 @@ export async function splitTx(
   userId: string,
   r: RequestRow,
 ): Promise<RequestRow> {
+  await splitsFrom(tx, r);
   if (r.status === 'ticketed') return sayAgain(tx, ctx, userId, r);
-  if (r.status !== 'joined') throw new ApiFailure(409, 'request.not_joined');
   const [first] = await tx
     .select()
     .from(ticketRequests)
@@ -359,9 +384,7 @@ async function sayAgain(tx: Tx, ctx: ActorCtx, userId: string, r: RequestRow): P
       .where(and(eq(ticketRequests.id, r.same.again_id), isNull(ticketRequests.deletedAt)));
     if (again) return again;
   }
-  const t = await ticketOf(tx, r.ticketId);
-  if (!t || !(t.status === 'done' || (await isUsable(tx, t))))
-    throw new ApiFailure(409, 'request.not_joined');
+  const t = await fixedTicketOf(tx, r);
   const item = r.item as IntakeItem | null;
   const fields = { ...r.fields };
   delete fields.project_id;

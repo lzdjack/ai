@@ -1,5 +1,10 @@
 {
   "apps/server/test/ai/chaos.int.test.ts": 126,
+  "apps/server/test/ai/actions-item-1.int.test.ts": 120,
+  "apps/server/test/ai/actions-item-2.int.test.ts": 120,
+  "apps/server/test/ai/actions-item-3.int.test.ts": 110,
+  "apps/server/test/ai/actions-release.int.test.ts": 80,
+  "apps/server/test/ai/actions-request.int.test.ts": 80,
   "apps/server/test/ai/settings-logs-2.int.test.ts": 70,
   "apps/server/test/tickets.int.test.ts": 64,
   "apps/server/test/delivery.int.test.ts": 58,

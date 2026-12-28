@@ -20,7 +20,6 @@ import { connect, type SayOptions, type TurnEvent } from '@cloudcraft/sdk';
 import pg from 'pg';
 import type { Action, ActionCard } from '../../src/actions/define.ts';
 import { ACTIONS } from '../../src/actions/index.ts';
-import { toTest } from '../../src/actions/release/to-test.ts';
 import { cardOf, runAction, undoAction } from '../../src/actions/run.ts';
 import type { DriveDeps } from '../../src/ai/drive.ts';
 import type { AiReviewer } from '../../src/ai/guard.ts';
@@ -53,6 +52,7 @@ import {
   readAiSession,
 } from '../../src/service/ai-colleague-service.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
+import { ensureBuiltinSkills } from '../../src/service/skill-service.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb } from '../db.ts';
 import { demoPlatforms } from './demo-platforms.ts';
@@ -98,6 +98,7 @@ const WHERE_FROM: Record<string, string[]> = {
   // 同一个密钥每次封出来的都不一样
   secret_items: ['ciphertext', 'wrapped_dek'],
   events: ['client_source', 'seq', 'txid'],
+  ticket_requests: ['origin'],
   action_runs: [
     'client_source',
     'said_via',
@@ -115,6 +116,8 @@ export const waysToTalk = (a: Action): Talk[] => [
   ...(a.at_hand ? ['at_hand' as const] : []),
   'found',
 ];
+/** 说的是单子，或者单子上提的那个问题 */
+export const onItem = (a: Action) => a.on.type === 'ticket' || a.on.type === 'request';
 const onCards = (a: Action) => LAYOUT_BUTTON_TOOLS.some((x) => x === a.at_hand);
 const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
 
@@ -307,16 +310,19 @@ export async function actionBench(o: BenchOptions = {}) {
   // ---------- 演示空间 ----------
 
   let spaces = 0;
-  /** `ready`：东西都到了这个操作能做的那一步；不写就是单子都在等审核。`own`：不用例子里的单子，用这几张 */
+  /**
+   * `ready`：东西都到了这个操作能做的那一步；不写就是单子都在等审核。`own`：不用例子里的单子，用这几张；其中 `at` 那几张
+   * 到了 `at.of` 能做的那一步
+   */
   async function demoSpace(
     ready?: Action,
     own?: DemoItems,
-    log_service = !!ready && !!STAGES[ready.id]!.log_service,
+    at?: { of: string; items: readonly string[] },
   ): Promise<DemoSpace> {
     const slug = `demospace${++spaces}x`;
     const base = await seedSpace(db, slug);
     await su.query("update projects set name = '商城' where id = $1", [base.projectId]);
-    const settings = !!ready && ready.on.type !== 'ticket';
+    const settings = !!ready && !onItem(ready);
     const { repoId, targetId } = await withWorkspaceTx(db, base, async (tx, ctx) => {
       const r = await insertRow(tx, ctx, repos, {
         sourceType: 'local',
@@ -343,13 +349,15 @@ export async function actionBench(o: BenchOptions = {}) {
       return { repoId: r.id, targetId: target.id };
     });
     const items = new Map<string, string>();
-    const stage = ready && STAGES[ready.id]!;
+    const stage = STAGES[ready?.id ?? at?.of ?? ''];
+    // 发布的操作从审核通过了的单子开始
+    const from = stage?.from ?? (own && at?.of.startsWith('release.') ? 'approved' : undefined);
+    const stateOf = (no: string) => (own && !at?.items.includes(no) ? own[no]!.state : from);
     // 新单子的编号从 1 往上排，先建编号大的才不会撞上
     const nos = (own ? Object.keys(own) : settings ? [] : itemsSaid(ready)).sort(
       (a, b) => Number(b.slice(2)) - Number(a.slice(2)),
     );
-    for (const no of nos)
-      items.set(no, await deliveredItem(base, no, own?.[no], own?.[no]?.state ?? stage?.from));
+    for (const no of nos) items.set(no, await deliveredItem(base, no, own?.[no], stateOf(no)));
     // 说话时新建的从 100 往上排，和这几张不会撞上
     await su.query('update workspace_counters set next_val = 100 where workspace_id = $1', [
       base.workspaceId,
@@ -359,13 +367,11 @@ export async function actionBench(o: BenchOptions = {}) {
       await member(base.workspaceId, `${slug}-outsider`, null),
     ];
     const picked = new Map<string, string>([['demo/web', repoId]]);
-    const approved = own
-      ? new Map([...items].filter(([no]) => own[no]!.state === 'approved'))
-      : items;
-    if (own || settings || ready?.id === toTest.id)
+    const approved = own ? new Map([...items].filter(([no]) => stateOf(no) === 'approved')) : items;
+    if (own || settings || ready?.id.startsWith('release.'))
       await readyToTest(base, { repoId, targetId, items: approved, picked });
     if (own || settings) await settledProject(db, su, sources, base, picked);
-    if (log_service) {
+    if (stage?.log_service) {
       logs ??= await demoLogs();
       await withLogs(db, su, sources, base, picked, logs.url);
     }
@@ -374,9 +380,9 @@ export async function actionBench(o: BenchOptions = {}) {
         s: base,
         db,
         su,
-        items,
+        items: at ? new Map([...items].filter(([no]) => at.items.includes(no))) : items,
         picked,
-        person: (name) => named(base, name),
+        person: async (name) => picked.get(name) ?? named(base, name),
         async press(id, args) {
           const s = { ...base, slug, viewer, outsider, items, picked, hadRuns: 0 };
           const r = await page(
@@ -390,6 +396,8 @@ export async function actionBench(o: BenchOptions = {}) {
         },
       });
     await putButtons(base);
+    // 自带的技能第一次用到才放进空间，先放好，不算在操作改的数据里
+    await withWorkspaceTx(db, base, ensureBuiltinSkills);
     // 主对话第一次打开才建，先都建好，不算在操作改的数据里
     for (const userId of [base.userId, viewer, outsider])
       await ensureMain(db, { userId, workspaceId: base.workspaceId });
@@ -458,31 +466,21 @@ export async function actionBench(o: BenchOptions = {}) {
         providerConnectorId: c.id,
         targetRef: {},
       });
-      for (const [no, id] of o.items) {
-        const { rows } = await su.query<{ id: string }>(
-          `with t as (update tickets set status = 'approved' where id = $1)
-           select id from rounds where ticket_id = $1`,
-          [id],
-        );
-        const roundId = rows[0]!.id;
-        await insertRow(tx, ctx, roundRepoSlices, {
-          projectId: s.projectId,
-          roundId,
-          repoId: o.repoId,
-          branch: `fix/main/${no}`,
-          startSha: 'b'.repeat(40),
-          headSha: 'a'.repeat(40),
-        });
-        await insertRow(tx, ctx, reviews, {
+    });
+    for (const [no, id] of o.items) {
+      const roundId = await pushed(s, id, no, o.repoId);
+      await su.query("update tickets set status = 'approved' where id = $1", [id]);
+      await withWorkspaceTx(db, s, (tx, ctx) =>
+        insertRow(tx, ctx, reviews, {
           projectId: s.projectId,
           roundId,
           deliveryDigest: 'digest-1',
           reviewRev: 0,
           result: 'approved',
           reviewerId: s.userId,
-        });
-      }
-    });
+        }),
+      );
+    }
   }
 
   /** 装上「客户回访」，给 AI 用；空间的主人能改回访，别人只能看 */
@@ -538,7 +536,7 @@ export async function actionBench(o: BenchOptions = {}) {
   const itemsSaid = (a?: Action) => [
     ...new Set(
       (a ? [a] : ACTIONS)
-        .filter((x) => x.on.type === 'ticket')
+        .filter(onItem)
         .flatMap((x) => x.examples.flatMap((e) => Object.values(e.args as Args)))
         .filter((v): v is string => typeof v === 'string' && /^M-\d+$/.test(v)),
     ),
@@ -577,13 +575,7 @@ export async function actionBench(o: BenchOptions = {}) {
       id,
       Number(no.replace(/\D/g, '')),
     ]);
-    if (state !== 'new')
-      await su.query(
-        `with t as (update tickets set status = 'in_review' where id = $1)
-       update rounds set status = 'delivered', queue_reason = null, delivery_digest = 'digest-1',
-              delivery_payload = $2 where ticket_id = $1`,
-        [id, delivery(`fix/main/${no}`)],
-      );
+    if (state !== 'new') await delivered(id, no);
     await su.query(
       `insert into ticket_assignees (workspace_id, project_id, ticket_id, user_id)
        values ($1, $2, $3, $4) on conflict do nothing`,
@@ -598,6 +590,33 @@ export async function actionBench(o: BenchOptions = {}) {
       );
     return id;
   }
+
+  /** AI 修好交上来了，等人审核 */
+  const delivered = (id: string, no: string) =>
+    su.query(
+      `with t as (update tickets set status = 'in_review' where id = $1)
+       update rounds set status = 'delivered', queue_reason = null, delivery_digest = 'digest-1',
+              delivery_payload = $2 where ticket_id = $1`,
+      [id, delivery(`fix/main/${no}`)],
+    );
+  /** 这一轮改的代码推上去了 */
+  const pushed = async (s: Space, id: string, no: string, repoId: string) => {
+    const { rows } = await su.query<{ id: string }>('select id from rounds where ticket_id = $1', [
+      id,
+    ]);
+    const roundId = rows[0]!.id;
+    await withWorkspaceTx(db, s, (tx, ctx) =>
+      insertRow(tx, ctx, roundRepoSlices, {
+        projectId: s.projectId,
+        roundId,
+        repoId,
+        branch: `fix/main/${no}`,
+        startSha: 'b'.repeat(40),
+        headSha: 'a'.repeat(40),
+      }),
+    );
+    return roundId;
+  };
 
   // ---------- 改了哪些数据 ----------
 
@@ -626,6 +645,10 @@ export async function actionBench(o: BenchOptions = {}) {
   function plain(s: DemoSpace, table: string, row: string): string {
     const r = JSON.parse(row) as Record<string, unknown>;
     for (const k of WHERE_FROM[table] ?? []) delete r[k];
+    // 记下整行的操作记录里，同样只说明从哪来的几项
+    if (table === 'events')
+      for (const row of [r.before_snapshot, r.after_snapshot] as (Record<string, unknown> | null)[])
+        for (const k of WHERE_FROM[String(r.entity_type)] ?? []) delete row?.[k];
     const known = new Map<string, string>([
       [s.workspaceId, '<空间>'],
       [s.projectId, '<项目>'],
@@ -974,6 +997,11 @@ export async function actionBench(o: BenchOptions = {}) {
 
   return {
     db,
+    /** 顶替修单的 AI：改好、推上去、交上来 */
+    async fixed(s: DemoSpace, id: string, no: string) {
+      await pushed(s, id, no, s.picked.get('demo/web')!);
+      await delivered(id, no);
+    },
     waker,
     su,
     errors,

@@ -42,11 +42,11 @@ import {
   Rev,
   row,
   said,
-  SPACE,
   TICKET_SOURCE,
   TRIGGER,
   type Change,
 } from './targets.ts';
+import { SPACE } from '../space.ts';
 
 const closed = { additionalProperties: false };
 const Reason = Type.Optional(

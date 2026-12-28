@@ -7,6 +7,7 @@ import {
   connectorTypesOf,
   isCodeSource,
   KERNEL_GIT,
+  type ConnectorManifest,
   type PluginManifest,
 } from '@cloudcraft/core-protocol';
 import type { ActorCtx, Tx } from '../db/client.ts';
@@ -28,6 +29,30 @@ export interface ConnectorSources {
   connectorTimeoutMs?: number;
 }
 
+/** The enabled plugins that may bring connector types. */
+async function connectorPlugins(tx: Tx) {
+  const enabled = new Set(
+    (await moduleRows(tx)).filter((m) => m.status === 'enabled').map((m) => m.moduleId),
+  );
+  return (await installedRows(tx)).filter(
+    (r) => r.kind === 'mcp' && enabled.has(r.moduleId) && mcpOf(r).declared,
+  );
+}
+
+/** What each connector type says of itself, for whoever does not call one (no master key needed). */
+export async function connectorManifests(
+  tx: Tx,
+  own: Connectors,
+): Promise<Map<string, Pick<ConnectorManifest, 'capabilities'>>> {
+  const out = new Map<string, Pick<ConnectorManifest, 'capabilities'>>(
+    (await connectorPlugins(tx)).flatMap((r) =>
+      connectorTypesOf(r.manifestJson as PluginManifest).map((t) => [t.id, t] as const),
+    ),
+  );
+  for (const [id, p] of own) out.set(id, p.manifest);
+  return out;
+}
+
 /**
  * This workspace's connectors (the transaction's): a type the deployment has wins over a plugin's of
  * the same id. A plugin's types count only while it is enabled and its manifest is its author's word
@@ -40,12 +65,7 @@ export async function connectorsIn(tx: Tx, s: ConnectorSources): Promise<Connect
   const git = out.get(KERNEL_GIT);
   if (key && git && isCodeSource(git))
     out.set(KERNEL_GIT, sealedGit(git, await keyHolders(tx, key.id)));
-  const enabled = new Set(
-    (await moduleRows(tx)).filter((m) => m.status === 'enabled').map((m) => m.moduleId),
-  );
-  const rows = (await installedRows(tx)).filter(
-    (r) => r.kind === 'mcp' && enabled.has(r.moduleId) && mcpOf(r).declared,
-  );
+  const rows = await connectorPlugins(tx);
   if (!rows.length) return out;
   const ws = await currentWorkspace(tx);
   for (const r of rows) {

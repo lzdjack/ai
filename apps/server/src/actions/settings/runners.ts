@@ -33,7 +33,8 @@ import {
 } from '../../service/runner-connect-service.ts';
 import { newEnrollToken } from '../../service/runner-service.ts';
 import { defineAction, refusalFrom } from '../define.ts';
-import { beforeAfter, list, Rev, row, RUNNER, said, SPACE, undoOf } from './targets.ts';
+import { beforeAfter, list, Rev, row, RUNNER, said, undoOf } from './targets.ts';
+import { SPACE } from '../space.ts';
 
 const closed = { additionalProperties: false };
 const RunnerRef = said('哪台执行器，用人说的名字；人没说、又不止一台就先问');

@@ -4,7 +4,7 @@
 //   others  外面的人：只有勾上的几件，别的连工具都没有；要人点头的不做，记下来等本人看
 import { READ_TICKETS, type AccessKeyUse, type AiShow } from '@cloudcraft/core-protocol';
 import { ASK_PERSON_TOOL } from './task-brief.ts';
-import { DO_ACTION, FIND_ACTION, NEW_TICKET_TOOL } from './action-names.ts';
+import { DO_ACTION, FIND_ACTION } from './action-names.ts';
 import { BLOCKED, type ActionClass } from './guard.ts';
 import { KEY_RULES } from './role-rules.ts';
 import type { AiTool } from './tools.ts';
@@ -38,8 +38,7 @@ export function offers(k: SessionKey, t: Pick<AiTool, 'name' | 'does'>): boolean
   const may = k.allowed ?? [];
   if (TICKET_READS.includes(t.name)) return may.includes(READ_TICKETS);
   // 勾了操作清单里的，才要「找操作」「做操作」
-  if (t.name === FIND_ACTION || t.name === DO_ACTION)
-    return may.some((id) => id !== NEW_TICKET_TOOL && id !== READ_TICKETS);
+  if (t.name === FIND_ACTION || t.name === DO_ACTION) return may.some((id) => id !== READ_TICKETS);
   return may.includes(thingOf(t, {}));
 }
 

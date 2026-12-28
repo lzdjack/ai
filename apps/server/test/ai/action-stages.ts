@@ -1,8 +1,39 @@
-// 每个操作在演示空间里的两件事：东西怎么到能做这件事的那一步，页面上的按钮怎么点（docs/10 §14.2）。
+// 每个操作在演示空间里的两件事：单子怎么到能做这件事的那一步，页面上的按钮怎么点（docs/10 §14.2）。
 // 新登记一个操作，在这里加一行。
-import type { TicketDetail } from '@cloudcraft/core-protocol';
+import crypto from 'node:crypto';
+import type {
+  DeliveryCard,
+  DeliveryView,
+  RequestView,
+  SecondReview,
+  TicketDetail,
+} from '@cloudcraft/core-protocol';
+import { eq } from 'drizzle-orm';
 import type pg from 'pg';
-import type { Db } from '../../src/db/client.ts';
+import { type ActorCtx, type Db, type Tx, withWorkspaceTx } from '../../src/db/client.ts';
+import {
+  connectors,
+  environments,
+  flowInstances,
+  infoRequests,
+  mergeRequests,
+  nodeRuns,
+  platformConfirms,
+  projects,
+  releaseTasks,
+  repos,
+  repoTargets,
+  requestFiles,
+  reviews,
+  testRecords,
+  ticketRequests,
+  triageResults,
+  verifyRuns,
+} from '../../src/db/schema/index.ts';
+import type { StoredTriageSuggestion } from '../../src/db/schema/triage.ts';
+import { insertRow } from '../../src/db/write.ts';
+import { stopIn, takeOverIn } from '../../src/service/takeover-service.ts';
+import type { Plan, PlanNode } from '../../src/orchestrator/advance.ts';
 import type { Space } from '../fixtures.ts';
 import { SETTINGS_STAGES } from './settings-bench.ts';
 
@@ -68,32 +99,781 @@ export const onTicket =
   async (x) =>
     press(await x.get<TicketDetail>(`/tickets/${x.id(x.args.item)}`), x);
 
-/** 审核时页面上看到的是哪一份 */
-export const reviewed = (t: TicketDetail) => {
-  const r = t.rounds.at(-1)!;
-  return {
-    round_no: r.round_no,
-    delivery_digest: r.delivery!.delivery_digest,
-    review_rev: r.review_rev,
+const inSpace = (x: Pick<Ready, 'db' | 's'>, act: (tx: Tx, ctx: ActorCtx) => Promise<void>) =>
+  withWorkspaceTx(x.db, x.s, act);
+const roundIds = async (x: Ready) =>
+  (
+    await x.su.query<{ id: string; ticket_id: string }>(
+      'select id, ticket_id from rounds where ticket_id = any($1)',
+      [[...x.items.values()]],
+    )
+  ).rows;
+const setTickets = (x: Ready, set: string, more: unknown[] = []) =>
+  x.su.query(`update tickets set ${set} where id = any($1)`, [[...x.items.values()], ...more]);
+const lastRound = (t: TicketDetail) => t.rounds.at(-1)!;
+const review = (t: TicketDetail) => ({
+  round_no: lastRound(t).round_no,
+  delivery_digest: lastRound(t).delivery?.delivery_digest ?? '',
+  review_rev: lastRound(t).review_rev,
+});
+
+/** 审核通过了，还没开始发 */
+async function approved(x: Ready) {
+  await setTickets(x, "status = 'approved'");
+  const rounds = await roundIds(x);
+  await inSpace(x, async (tx, ctx) => {
+    for (const r of rounds)
+      await insertRow(tx, ctx, reviews, {
+        projectId: x.s.projectId,
+        roundId: r.id,
+        deliveryDigest: 'digest-1',
+        reviewRev: 0,
+        result: 'approved',
+        reviewerId: x.s.userId,
+      });
+  });
+}
+
+/** 分诊给过建议；`suggest`：每张单建议了什么 */
+const sorted =
+  (suggest?: (no: string, x: Ready) => StoredTriageSuggestion[]) =>
+  async (x: Ready): Promise<void> => {
+    x.picked.set('王敏', await x.person('王敏'));
+    await inSpace(x, async (tx, ctx) => {
+      for (const [i, name] of ['会员中心', '运营后台'].entries()) {
+        const p = await insertRow(tx, ctx, projects, { name, slug: `other-${i}` });
+        const repo = await insertRow(tx, ctx, repos, {
+          sourceType: 'local',
+          path: `demo/other-${i}`,
+          cloneUrl: `file:///nowhere/other-${i}.git`,
+          defaultBranch: 'main',
+        });
+        await insertRow(tx, ctx, repoTargets, {
+          projectId: p.id,
+          repoId: repo.id,
+          probeState: 'done',
+          autoDetectedMeta: {
+            default_branch: 'main',
+            build_command: 'pnpm build',
+            asset_url_patterns: [],
+          },
+        });
+        x.picked.set(name, p.id);
+      }
+      for (const [no, ticketId] of x.items) {
+        const r = await insertRow(tx, ctx, triageResults, {
+          ticketId,
+          runNo: 1,
+          trigger: 'created',
+          status: 'done',
+          suggestions: suggest?.(no, x) ?? [],
+          finishedAt: new Date(),
+        });
+        x.picked.set(`result:${no}`, r.id);
+      }
+    });
   };
+
+/** AI 同事问了提单人两件事，走到哪一步 */
+const question =
+  (status: string, channel: string, keys: string[]) =>
+  async (x: Ready): Promise<void> => {
+    await sorted()(x);
+    await inSpace(x, async (tx, ctx) => {
+      for (const [no, ticketId] of x.items) {
+        const q = await insertRow(tx, ctx, infoRequests, {
+          ticketId,
+          triageResultId: x.picked.get(`result:${no}`)!,
+          keys,
+          channel,
+          status,
+          body: '请补充一下',
+        });
+        x.picked.set(`question:${no}`, q.id);
+      }
+    });
+  };
+
+/** 每张单都是从一个提上来的问题建的 */
+const reported = (x: Ready) =>
+  inSpace(x, async (tx, ctx) => {
+    for (const [no, ticketId] of x.items)
+      await insertRow(tx, ctx, ticketRequests, {
+        origin: 'manual',
+        status: 'ticketed',
+        text: `示例 ${no} 点了没反应`,
+        createdBy: x.s.userId,
+        ticketId,
+      });
+  });
+
+/** 提上来、还没建成单的两个问题：「补卡」是最近提的那个 */
+const open =
+  (row: Pick<typeof ticketRequests.$inferInsert, 'status' | 'reason' | 'place' | 'question'>) =>
+  async (x: Ready) => {
+    for (const [name, text] of [
+      ['导出乱码', '报表导出乱码'],
+      ['补卡', '补卡页点了提交没反应'],
+    ] as const) {
+      const r = await withWorkspaceTx(x.db, x.s, (tx, ctx) =>
+        insertRow(tx, ctx, ticketRequests, {
+          origin: 'manual',
+          text,
+          createdBy: x.s.userId,
+          scopeUserId: x.s.userId,
+          ...row,
+        }),
+      );
+      x.picked.set(`request:${name}`, r.id);
+      x.picked.set('request:', r.id);
+    }
+  };
+const notFound = open({ status: 'waiting', reason: 'not_found' });
+/** 问题卡上的按钮；页面上的项目是从下拉框里选的 */
+const onRequest =
+  (what: string): Stage['press'] =>
+  async (x) => {
+    const { request, project, ...rest } = x.args;
+    const id = x.picked.get(`request:${(request as string | undefined) ?? ''}`)!;
+    const { rev } = await x.get<RequestView>(`/requests/${id}`);
+    return what
+      ? {
+          url: `/requests/${id}/${what}`,
+          body: { ...rest, rev, ...(project ? { place: x.id(project) } : {}) },
+        }
+      : { method: 'DELETE', url: `/requests/${id}?rev=${rev}` };
+  };
+/** 单子上本人提的那个问题。`mine`：是另一个人先提的，本人的合在一起修 */
+const onItsRequest = (joined: (no: string) => boolean) => async (x: Ready) => {
+  const first = await x.person('王敏');
+  for (const [no, ticketId] of x.items)
+    await inSpace(x, async (tx, ctx) => {
+      const add = (row: Partial<typeof ticketRequests.$inferInsert>) =>
+        insertRow(tx, ctx, ticketRequests, {
+          origin: 'manual',
+          status: 'ticketed',
+          text: `示例 ${no} 点了没反应`,
+          createdBy: x.s.userId,
+          ticketId,
+          ...row,
+        });
+      const r = joined(no)
+        ? await add({
+            status: 'joined',
+            ticketId: null,
+            joinedTo: (await add({ createdBy: first })).id,
+            same: { by: 'person', at: '2026-12-01T02:00:00.000Z', user_id: first },
+          })
+        : await add({});
+      x.picked.set(`request:${no}`, r.id);
+    });
 };
+
+/** 单子是从别的平台收来的 */
+async function collected(x: Ready, keys: Record<string, string>) {
+  await inSpace(x, async (tx, ctx) => {
+    const c = await insertRow(tx, ctx, connectors, {
+      name: '示例平台',
+      pluginId: 'demo-source',
+      category: 'ticket_source',
+    });
+    x.picked.set('connector', c.id);
+  });
+  for (const [no, id] of x.items)
+    await x.su.query(
+      `update tickets set source_type = 'connector', connector_id = $2, external_id = $3, external_key = $4 where id = $1`,
+      [id, x.picked.get('connector'), `ext-${no}`, keys[no] ?? `REQ-${no}`],
+    );
+}
+
+/** 另一个模型看过这一轮改动 */
+const secondLook = (second: Omit<SecondReview, 'at'>) => async (x: Ready) => {
+  const rounds = await roundIds(x);
+  await inSpace(x, async (tx, ctx) => {
+    for (const r of rounds)
+      await insertRow(tx, ctx, verifyRuns, {
+        projectId: x.s.projectId,
+        roundId: r.id,
+        verdict: {},
+        passed: true,
+        secondReview: { ...second, at: '2026-12-01T02:00:00.000Z' },
+      });
+  });
+};
+const doubt = (id: string, text: string) => ({
+  id,
+  doubt: text,
+  basis: '看了改动',
+  location: null,
+});
+
+const eachRunning =
+  (act: (tx: Tx, ctx: ActorCtx, x: Ready, id: string) => Promise<unknown>) => (x: Ready) =>
+    inSpace(x, async (tx, ctx) => {
+      for (const id of x.items.values()) await act(tx, ctx, x, id);
+    });
+const takenOver = eachRunning((tx, ctx, x, id) => takeOverIn(tx, ctx, x.s.userId, id, 'fix/mine'));
+
+const PNG = Buffer.concat([
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.alloc(64, 1),
+]);
+/** 人在对话里发过的一张图 */
+async function sentPicture(x: Ready) {
+  await inSpace(x, async (tx, ctx) => {
+    const f = await insertRow(tx, ctx, requestFiles, {
+      uploadedBy: x.s.userId,
+      name: '截图.png',
+      sha256: crypto.createHash('sha256').update(PNG).digest('hex'),
+      contentType: 'image/png',
+      sizeBytes: PNG.length,
+    });
+    x.picked.set('picture', f.id);
+  });
+}
+
+/** 正式环境已经生效的单；别的只发到了测试 */
+async function live(x: Ready, nos: string[]) {
+  const rounds = await roundIds(x);
+  const { rows } = await x.su.query<{ id: string }>(
+    'select id from repos where workspace_id = $1',
+    [x.s.workspaceId],
+  );
+  await inSpace(x, async (tx, ctx) => {
+    const [had] = await tx.select().from(environments).where(eq(environments.envCode, 'prod'));
+    const env =
+      had ??
+      (await insertRow(tx, ctx, environments, {
+        projectId: x.s.projectId,
+        envCode: 'prod',
+        name: '正式环境',
+        envTier: 'production',
+        entryUrl: 'http://prod.test/',
+        sortOrder: 0,
+      }));
+    for (const no of nos.filter((n) => x.items.has(n)))
+      await insertRow(tx, ctx, releaseTasks, {
+        projectId: x.s.projectId,
+        seqNo: Number(no.slice(2)),
+        ticketId: x.items.get(no)!,
+        roundId: rounds.find((r) => r.ticket_id === x.items.get(no))!.id,
+        repoId: rows[0]!.id,
+        environmentId: env.id,
+        sourceBranch: `fix/main/${no}`,
+        status: 'effective',
+      });
+  });
+}
+
+/** 工单页的按钮：地址后半段和要带的内容 */
+const page =
+  (path: string, body?: (t: TicketDetail, args: Args) => object) =>
+  (t: TicketDetail, { args }: PageAt): Press => ({
+    url: `/tickets/${t.id}/${path}`,
+    ...(body ? { body: body(t, args) } : {}),
+  });
+const without = (args: Args, ...keys: string[]) =>
+  Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'item' && !keys.includes(k)));
+const rest = (_t: TicketDetail, args: Args) => without(args);
+const ask =
+  (path: string, body?: (args: Args) => object) =>
+  (t: TicketDetail, { args, picked }: PageAt): Press => ({
+    url: `/tickets/${t.id}/info-requests/${picked.get(`question:${t.no}`)}/${path}`,
+    ...(body ? { body: body(args) } : {}),
+  });
+const triageField = (
+  t: TicketDetail,
+  picked: Map<string, string>,
+  field: unknown,
+  path: string,
+  body?: object,
+): Press => ({
+  url: `/tickets/${t.id}/triage/${picked.get(`result:${t.no}`)}/fields/${String(field)}/${path}`,
+  ...(body ? { body } : {}),
+});
+
+/** 改的几项现在是什么 */
+const FIELDS_NOW = `select jsonb_build_array(t.seq_no, t.project_id, t.kind, t.priority, t.labels,
+    (select jsonb_agg(a.user_id order by a.user_id) from ticket_assignees a
+      where a.ticket_id = t.id and a.deleted_at is null)) as row
+  from tickets t where t.workspace_id = $1 order by t.seq_no`;
+
+const HEAD = 'a'.repeat(40);
+/**
+ * 发布真的开始了，前面几步都做完，停在这一步：`waiting_human` 等人，`failed` 失败了等重试。`plan` 把流程改成这个操作
+ * 要的样子
+ */
+type At = { status?: 'waiting_human' | 'failed'; plan?: (nodes: PlanNode[]) => PlanNode[] };
+const releasing =
+  (at: string, o: At = {}) =>
+  async (x: Ready): Promise<void> => {
+    for (const no of x.items.keys()) await x.press('release.to_test', { item: no });
+    await releaseAt(x, at, o);
+  };
+/** 发布走到了 `at` 这一步：前面几步（执行器打包、合并、部署）都当作做完了 */
+export async function releaseAt(
+  x: Pick<Ready, 's' | 'db' | 'su' | 'items' | 'picked'>,
+  at: string,
+  o: At = {},
+): Promise<void> {
+  const { rows } = await x.su.query<{
+    id: string;
+    plan: Plan;
+    ticket_id: string;
+    round_id: string;
+  }>(
+    "select id, plan, ticket_id, round_id from flow_instances where kind = 'delivery' and ticket_id = any($1)",
+    [[...x.items.values()]],
+  );
+  await x.su.query('delete from work_items where workspace_id = $1', [x.s.workspaceId]);
+  await inSpace(x, async (tx, ctx) => {
+    for (const f of rows) {
+      const nodes = o.plan?.(f.plan.nodes) ?? f.plan.nodes;
+      await tx.delete(nodeRuns).where(eq(nodeRuns.flowInstanceId, f.id));
+      await tx
+        .update(flowInstances)
+        .set({ plan: { ...f.plan, nodes } })
+        .where(eq(flowInstances.id, f.id));
+      const upTo = nodes.findIndex((n) => n.key === at);
+      const scope = { projectId: x.s.projectId, ticketId: f.ticket_id, roundId: f.round_id };
+      for (const [i, n] of nodes.slice(0, upTo + 1).entries()) {
+        const last = i === upTo;
+        const run = await insertRow(tx, ctx, nodeRuns, {
+          projectId: x.s.projectId,
+          flowInstanceId: f.id,
+          nodeKey: n.key,
+          nodeKind: n.node_kind!,
+          status: last ? (o.status ?? 'waiting_human') : n.skip ? 'skipped' : 'done',
+          errorRaw: last && o.status === 'failed' ? '打包机磁盘满了' : null,
+        });
+        if (last && n.key.endsWith('_mr_review'))
+          await insertRow(tx, ctx, mergeRequests, {
+            ...scope,
+            repoId: x.picked.get('demo/web')!,
+            flowInstanceId: f.id,
+            nodeRunId: run.id,
+            direction: n.key.startsWith('main_') ? 'to_main' : 'to_env',
+            externalIid: n.key.startsWith('main_') ? '8' : '7',
+            sourceBranch: 'fix/main/demo',
+            targetBranch: n.key.startsWith('main_') ? 'main' : 'test',
+            headSha: HEAD,
+          });
+      }
+      const tests = await tx
+        .update(releaseTasks)
+        .set({ version: '1.2.0', status: 'effective_pending_retest' })
+        .where(eq(releaseTasks.flowInstanceId, f.id))
+        .returning();
+      const retest = nodes.findIndex((n) => n.key === 'retest');
+      for (const r of tests)
+        await tx.delete(testRecords).where(eq(testRecords.releaseTaskId, r.id));
+      if (upTo >= retest)
+        for (const r of tests)
+          await insertRow(tx, ctx, testRecords, {
+            projectId: x.s.projectId,
+            releaseTaskId: r.id,
+            version: r.version,
+            testerId: x.s.userId,
+            result: upTo > retest ? 'passed' : 'pending',
+          });
+    }
+  });
+}
+/** 一步等人点的，插在复测后面 */
+const afterRetest =
+  (key: string, title: string, node_kind: string, config: object) => (nodes: PlanNode[]) => {
+    const at = nodes.findIndex((n) => n.key === 'retest') + 1;
+    return [
+      ...nodes.slice(0, at),
+      { key, kind: 'human' as const, node_kind, title, config: { ...config } },
+      ...nodes.slice(at),
+    ];
+  };
+/** 发布的按钮：和打开页面时看到的那次发布 */
+const onRelease =
+  (path: string, body?: (d: DeliveryView, args: Args) => object): Stage['press'] =>
+  async (x) => {
+    const url = `/tickets/${x.id(x.args.item)}/delivery`;
+    const d = await x.get<DeliveryView>(url);
+    return { url: `${url}/${path}`, ...(body ? { body: body(d, without(x.args)) } : {}) };
+  };
+const mergeReview = (decision: string) =>
+  onRelease('merge-review', (_d, args) => ({ decision, expected_head_sha: HEAD, ...args }));
 
 export const STAGES: Record<string, Stage> = {
   ...SETTINGS_STAGES,
   'item.send_back': {
-    press: onTicket((t, { args }) => ({
-      url: `/tickets/${t.id}/review`,
-      body: { decision: 'reject', comment: args.comment, ...reviewed(t) },
+    press: onTicket(
+      page('review', (t, args) => ({
+        decision: 'reject',
+        comment: args.comment,
+        ...review(t),
+      })),
+    ),
+  },
+  'item.approve': {
+    async ready(x) {
+      for (const [no, id] of x.items)
+        if (no === 'M-3')
+          await x.su.query(
+            `update rounds set delivery_payload = jsonb_set(delivery_payload, '{checks}', $2)
+              where ticket_id = $1`,
+            [
+              id,
+              JSON.stringify([{ key: 'typecheck', ok: false } as DeliveryCard['checks'][number]]),
+            ],
+          );
+    },
+    press: onTicket(
+      page('review', (t, args) => ({ decision: 'approve', ...without(args), ...review(t) })),
+    ),
+  },
+  'item.retry': {
+    from: 'fixing',
+    async ready(x) {
+      await setTickets(x, "status = 'needs_help'");
+      await x.su.query(
+        "update rounds set status = 'needs_help', help_reason = 'step_failed' where ticket_id = any($1)",
+        [[...x.items.values()]],
+      );
+    },
+    press: onTicket(page('retry', rest)),
+  },
+  'item.reopen': {
+    async ready(x) {
+      await approved(x);
+      // 交付之后项目换过流程：改动不变也能按新的再走一遍
+      await x.su.query(
+        `update rounds set workflow_template_version_id = null where ticket_id = any($1)`,
+        [[...x.items.values()]],
+      );
+      await x.su.query(
+        `insert into node_runs (workspace_id, project_id, flow_instance_id, node_key, node_kind, status)
+         select f.workspace_id, f.project_id, f.id, n ->> 'key', 'ai_agent', 'done'
+           from flow_instances f, jsonb_array_elements(f.plan -> 'nodes') n
+          where f.ticket_id = any($1) and n ->> 'node_kind' = 'ai_agent'`,
+        [[...x.items.values()]],
+      );
+    },
+    press: onTicket(
+      page('reopen', (t, args) => ({ round_no: lastRound(t).round_no, ...without(args) })),
+    ),
+  },
+  'item.stop': { from: 'fixing', press: onTicket(page('stop')) },
+  'item.restart': {
+    from: 'fixing',
+    ready: eachRunning((tx, ctx, x, id) => stopIn(tx, ctx, x.s.userId, id)),
+    press: onTicket(page('restart')),
+  },
+  'item.take_over': {
+    now: `select jsonb_build_array(t.seq_no, t.status, r.taken_over_by) as row
+      from tickets t join rounds r on r.ticket_id = t.id and r.round_no = t.current_round
+     where t.workspace_id = $1 order by t.seq_no`,
+    from: 'fixing',
+    press: onTicket(page('takeover')),
+  },
+  'item.give_back': { from: 'fixing', ready: takenOver, press: onTicket(page('takeover/cancel')) },
+  'item.hand_in': {
+    from: 'fixing',
+    ready: takenOver,
+    press: onTicket(page('self-delivery', rest)),
+  },
+  'item.complete': {
+    async ready(x) {
+      await approved(x);
+      await live(
+        x,
+        ['M-8', 'M-21'].filter((no) => x.items.has(no)),
+      );
+    },
+    press: onTicket(page('complete', rest)),
+  },
+  'item.platform_done': {
+    async ready(x) {
+      await approved(x);
+      await collected(x, { 'M-12': 'OKR-412' });
+      await inSpace(x, async (tx, ctx) => {
+        for (const [no, ticketId] of x.items)
+          await insertRow(tx, ctx, platformConfirms, {
+            projectId: x.s.projectId,
+            ticketId,
+            connectorId: x.picked.get('connector')!,
+            externalId: `ext-${no}`,
+          });
+      });
+    },
+    press: onTicket(
+      page('platform-confirm', (t) => ({
+        external_id: t.platform_confirms[0]!.external_id,
+      })),
+    ),
+  },
+  'item.recall_decide': {
+    async ready(x) {
+      await collected(x, {});
+      await setTickets(x, "source_recalled_at = now(), source_recall_kind = 'recalled'");
+    },
+    press: onTicket(page('source-recall', rest)),
+  },
+  'item.merge': {
+    ready: reported,
+    press: onTicket((t, { args, id }) => ({
+      url: `/tickets/${t.id}/merge`,
+      body: { into: id(args.into), rev: t.rev },
     })),
   },
-  'release.to_test': {
+  'item.not_same': {
+    ready: reported,
     press: onTicket((t, { args, id }) => ({
+      url: `/tickets/${t.id}/not-same`,
+      body: { ticket_id: id(args.other), rev: t.rev },
+    })),
+  },
+  'item.answer': {
+    from: 'new',
+    ready: question('sent', 'in_app', ['account', 'repro_steps', 'expected']),
+    press: onTicket(ask('answer', ({ answers }) => ({ answers }))),
+  },
+  'item.send_question': {
+    from: 'new',
+    ready: question('pending_confirm', 'in_app', ['account', 'expected']),
+    press: onTicket(ask('confirm')),
+  },
+  'item.skip_question': {
+    from: 'new',
+    ready: question('sent', 'in_app', ['account', 'expected']),
+    press: onTicket(ask('skip')),
+  },
+  'item.resend_question': {
+    from: 'new',
+    ready: question('failed', 'source_comment', ['account', 'expected']),
+    press: onTicket(ask('resend')),
+  },
+  'item.retriage': {
+    from: 'new',
+    async ready(x) {
+      await sorted()(x);
+      await x.su.query(
+        `update ai_agent_profiles set settings = settings || '{"enabled": true}'
+          where workspace_id = $1 and kind = 'team'`,
+        [x.s.workspaceId],
+      );
+    },
+    press: onTicket(page('triage/retriage', rest)),
+  },
+  'item.adopt': {
+    now: FIELDS_NOW,
+    from: 'new',
+    async ready(x) {
+      await sorted((_no, y) => [
+        {
+          key: 'assignee',
+          value: y.picked.get('王敏')!,
+          reason: '上次就是王敏修的',
+          confidence: 'high',
+          previous: null,
+        },
+        { key: 'severity', value: 'P1', reason: '影响下单', confidence: 'high', previous: 'P2' },
+      ])(x);
+      // 还没有负责人，才有建议可以采纳
+      await x.su.query('delete from ticket_assignees where ticket_id = any($1)', [
+        [...x.items.values()],
+      ]);
+    },
+    press: onTicket((t, { args, picked }) => triageField(t, picked, args.field, 'adopt')),
+  },
+  'item.change': {
+    now: FIELDS_NOW,
+    from: 'new',
+    ready: sorted(),
+    press: onTicket((t, { args, picked }) =>
+      triageField(t, picked, args.field, 'change', {
+        value: picked.get(String(args.value)) ?? args.value,
+      }),
+    ),
+  },
+  'item.move_project': {
+    now: FIELDS_NOW,
+    from: 'new',
+    async ready(x) {
+      await sorted()(x);
+      // 还在等分诊，没开始修，才能换项目
+      await setTickets(x, "status = 'pending'");
+      await x.su.query(
+        "update rounds set status = 'queued', queue_reason = 'waiting_triage' where ticket_id = any($1)",
+        [[...x.items.values()]],
+      );
+    },
+    press: onTicket((t, { args, picked }) =>
+      triageField(t, picked, 'project', 'change', { value: picked.get(String(args.project)) }),
+    ),
+  },
+  'item.undo': {
+    from: 'new',
+    async ready(x) {
+      await sorted()(x);
+      for (const [no, field, value] of [
+        ['M-12', 'assignee', '王敏'],
+        ['M-3', 'severity', 'P1'],
+        ['M-8', 'severity', 'P1'],
+      ])
+        if (x.items.has(no!)) await x.press('item.change', { item: no, field, value });
+    },
+    press: onTicket((t, { args, picked }) =>
+      args.field ? triageField(t, picked, args.field, 'undo') : null,
+    ),
+  },
+  'item.add_attachment': {
+    now: `select jsonb_build_array(e.round_id, e.name) as row from evidences e
+     where e.workspace_id = $1 and e.kind = 'attachment' and e.deleted_at is null order by 1`,
+    ready: sentPicture,
+    more: (picked) => ({ files: [picked.get('picture')] }),
+    press: onTicket((t) => ({
+      url: `/tickets/${t.id}/attachments`,
+      file: { name: '截图.png', bytes: PNG },
+    })),
+    anyone: true,
+  },
+  'item.mark_seen': {
+    async ready(x) {
+      await x.su.query(
+        `update rounds set delivery_payload = jsonb_set(delivery_payload, '{screenshots}', $2)
+          where ticket_id = any($1)`,
+        [[...x.items.values()], JSON.stringify([{ name: 'after-1.png', sha256: 'c'.repeat(64) }])],
+      );
+    },
+    press: onTicket((t, x) => ({
+      ...page(`rounds/${lastRound(t).round_no}/marks`, rest)(t, x),
+      method: 'PUT',
+    })),
+    anyone: true,
+    unlogged: true,
+  },
+  'item.mark_doubt': {
+    ready: secondLook({
+      status: 'done',
+      model: 'other',
+      error: null,
+      findings: [doubt('d1', '没考虑断网'), doubt('d2', '重复点会提交两次')],
+    }),
+    press: onTicket((t, x) => ({
+      ...page(
+        `rounds/${lastRound(t).round_no}/second-review/findings/${String(x.args.doubt)}`,
+        (_t, a) => ({ mark: a.mark }),
+      )(t, x),
+      method: 'PUT',
+    })),
+    unlogged: true,
+  },
+  'item.recheck': {
+    ready: secondLook({ status: 'failed', model: 'other', error: 'timeout', findings: [] }),
+    press: onTicket((t, x) => page(`rounds/${lastRound(t).round_no}/second-review/retry`)(t, x)),
+    unlogged: true,
+  },
+  'request.new': { press: async ({ args }) => ({ url: '/requests', body: args }) },
+  'request.answer': {
+    ready: async (x) => (await sorted()(x), notFound(x)),
+    press: onRequest('answer'),
+  },
+  'request.attach_repo': {
+    ready: open({
+      status: 'waiting',
+      reason: 'not_connected',
+      place: {
+        project_id: null,
+        by: 'ai',
+        sure: true,
+        attach: {
+          step: 'repo',
+          connector_id: crypto.randomUUID(),
+          remote_id: '7',
+          path: 'demo/api',
+          found: {
+            sure: true,
+            fields: {},
+            session_id: 'demo',
+            turn: null,
+            calls: [],
+            began_at: '2026-12-01T02:00:00.000Z',
+            took_sec: 1,
+          },
+        },
+      },
+    }),
+    press: onRequest('attach-repo'),
+  },
+  'request.not_here': {
+    from: 'fixing',
+    async ready(x) {
+      await sorted()(x);
+      await onItsRequest(() => false)(x);
+    },
+    press: onRequest('not-here'),
+  },
+  'request.restart': { ready: notFound, press: onRequest('restart') },
+  // 一张是和别人说的合在一起修的，一张是修完了还没好
+  'request.split': {
+    async ready(x) {
+      await onItsRequest((no) => no === 'M-8')(x);
+      await x.su.query("update tickets set status = 'done' where id = $1", [x.items.get('M-12')]);
+    },
+    press: onRequest('split'),
+  },
+  'request.hand_over': {
+    async ready(x) {
+      await x.su.query(
+        `insert into role_bindings (workspace_id, user_id, role_id, scope_type)
+         select workspace_id, $2, role_id, scope_type from role_bindings
+          where workspace_id = $1 and user_id = $3 and scope_type = 'workspace' and role_id is not null`,
+        [x.s.workspaceId, await x.person('王敏'), x.s.userId],
+      );
+      await notFound(x);
+    },
+    press: onRequest('hand-over'),
+  },
+  'request.drop': { ready: notFound, press: onRequest('') },
+  'release.to_test': {
+    press: onTicket((t, { args, picked }) => ({
       url: `/tickets/${t.id}/delivery/test`,
       body: {
-        round_no: t.rounds.at(-1)!.round_no,
-        ...(args.environment ? { environment_id: id(args.environment) } : {}),
-        ...(args.tester ? { tester_id: id(args.tester) } : {}),
+        round_no: lastRound(t).round_no,
+        ...(args.environment ? { environment_id: picked.get(String(args.environment)) } : {}),
+        ...(args.tester ? { tester_id: picked.get(String(args.tester)) } : {}),
       },
     })),
   },
+  'release.approve_merge': { ready: releasing('test_mr_review'), press: mergeReview('approve') },
+  'release.reject_merge': { ready: releasing('test_mr_review'), press: mergeReview('reject') },
+  'release.retest': {
+    ready: releasing('retest'),
+    press: onRelease('retest', (d, args) => ({
+      release_task_id: d.release_tasks[0]!.id,
+      ...args,
+    })),
+  },
+  'release.approve': {
+    ready: releasing('gate_lead', {
+      plan: afterRetest('gate_lead', '负责人放行', 'human_gate', {
+        stage: 'approval',
+        step: 'approve',
+        approvers: { type: 'anyone' },
+      }),
+    }),
+    press: onRelease('approval', (_d, args) => args),
+  },
+  'release.merge_main': {
+    ready: releasing('main_request', {
+      plan: (nodes) =>
+        afterRetest('main_request', '合回主分支', 'cr_merge', { stage: 'main', step: 'request' })(
+          nodes.filter((n) => n.key !== 'main_request'),
+        ),
+    }),
+    press: onRelease('main'),
+  },
+  'release.to_production': { ready: releasing('prod_request'), press: onRelease('production') },
+  'release.retry': {
+    ready: releasing('test_build', { status: 'failed' }),
+    press: onRelease('retry', () => ({ node_key: 'test_build' })),
+  },
+  'item.send_to_pc': { press: onTicket(page('send-to-pc')), anyone: true },
 };

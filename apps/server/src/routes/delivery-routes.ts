@@ -19,9 +19,12 @@ import {
   StartedTestRelease,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { Type, type Static } from 'typebox';
-import type { ActionHost } from '../actions/define.ts';
+import { Type, type Static, type TSchema } from 'typebox';
+import type { Action, ActionHost } from '../actions/define.ts';
 import { runAction } from '../actions/run.ts';
+import { letGo, retest } from '../actions/release/decide.ts';
+import { approveMerge, rejectMerge } from '../actions/release/merge.ts';
+import { mergeMain, retryStep, toProduction } from '../actions/release/production.ts';
 import { toTest } from '../actions/release/to-test.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
@@ -98,52 +101,44 @@ export function deliveryRoutes(
       return result as Static<typeof StartedTestRelease>;
     },
   );
-  app.post(
-    `${T}/merge-review`,
-    { schema: { params: Item, body: MergeReviewRequest, response: Done } },
-    async (req) => {
-      const { ws, id } = item(req);
-      return dl.reviewMerge(db, user(req), ws, id, req.body as Static<typeof MergeReviewRequest>);
-    },
-  );
-  app.post(
-    `${T}/retest`,
-    { schema: { params: Item, body: RetestRequest, response: Done } },
-    async (req) => {
-      const { ws, id } = item(req);
-      return dl.retest(db, user(req), ws, id, req.body as Static<typeof RetestRequest>);
-    },
-  );
-  app.post(
-    `${T}/approval`,
-    { schema: { params: Item, body: ApprovalRequest, response: Done } },
-    async (req) => {
-      const { ws, id } = item(req);
-      return dl.approveDelivery(db, user(req), ws, id, req.body as Static<typeof ApprovalRequest>);
-    },
-  );
-  app.post(`${T}/main`, { schema: { params: Item, response: Done } }, async (req) => {
-    const { ws, id } = item(req);
-    return dl.requestMainMerge(db, user(req), ws, id);
+  /** 发布里等人点的几步：和说话做的是同一个操作 */
+  const button = (
+    path: string,
+    body: TSchema | null,
+    pick: (body: Record<string, unknown>) => readonly [Action, Record<string, unknown>],
+  ) =>
+    app.post(
+      `${T}/${path}`,
+      {
+        schema: { params: Item, headers: ActionHeaders, ...(body ? { body } : {}), response: Done },
+      },
+      async (req) => {
+        const { ws, id } = item(req);
+        const [action, args] = pick((req.body ?? {}) as Record<string, unknown>);
+        await runAction(
+          host,
+          { userId: user(req), ws },
+          action,
+          { item: id, ...args },
+          { key: actionKey(req), clientSource: uiSource() },
+        );
+        return { ok: true as const };
+      },
+    );
+  button('merge-review', MergeReviewRequest, (b) => {
+    const { decision, expected_head_sha, comment, restart_from } = b as Static<
+      typeof MergeReviewRequest
+    >;
+    const seen = { head: expected_head_sha };
+    return decision === 'approve'
+      ? [approveMerge, { ...seen, comment }]
+      : [rejectMerge, { ...seen, comment: comment ?? '', restart_from }];
   });
-  app.post(`${T}/production`, { schema: { params: Item, response: Done } }, async (req) => {
-    const { ws, id } = item(req);
-    return dl.releaseProd(db, user(req), ws, id);
-  });
-  app.post(
-    `${T}/retry`,
-    { schema: { params: Item, body: RetryDeliveryRequest, response: Done } },
-    async (req) => {
-      const { ws, id } = item(req);
-      return dl.retryDelivery(
-        db,
-        user(req),
-        ws,
-        id,
-        req.body as Static<typeof RetryDeliveryRequest>,
-      );
-    },
-  );
+  button('retest', RetestRequest, (b) => [retest, b]);
+  button('approval', ApprovalRequest, (b) => [letGo, b]);
+  button('main', null, () => [mergeMain, {}]);
+  button('production', null, () => [toProduction, {}]);
+  button('retry', RetryDeliveryRequest, (b) => [retryStep, b]);
 
   app.get(
     '/v1/workspaces/:ws/me/accounts',

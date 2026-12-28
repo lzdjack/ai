@@ -16,7 +16,6 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
 import { ACTIONS } from '../actions/index.ts';
 import { titleOf } from '../actions/run.ts';
-import { NEW_TICKET_TOOL } from '../ai/action-names.ts';
 import type { AiWaker } from '../ai/wake.ts';
 import type { Db } from '../db/client.ts';
 import * as keys from '../service/access-key-service.ts';
@@ -32,14 +31,8 @@ const Item = Type.Object({
   id: Type.String({ format: 'uuid' }),
 });
 
-/** 新建钥匙时能勾的事：提一个问题、查工单，和操作清单里的每一个 */
+/** 新建钥匙时能勾的事：查工单，和操作清单里的每一个 */
 const keyChoices = (locale: Locale): AccessKeyChoice[] => [
-  {
-    id: NEW_TICKET_TOOL,
-    title: tr('access_key.thing.new_ticket', undefined, locale),
-    confirms: false,
-    reads: false,
-  },
   {
     id: READ_TICKETS,
     title: tr('access_key.thing.read_tickets', undefined, locale),
