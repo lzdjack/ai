@@ -20,10 +20,12 @@ import {
   aiRecordSubmissions,
   aiSessions,
 } from '../db/schema/index.ts';
+import type { Action } from '../actions/define.ts';
 import { ticketsNamed } from '../service/assistant-tools.ts';
 import { tr } from '../service/i18n.ts';
 import { ticketName } from '../service/ticket-action.ts';
 import { actionDigestOf, LATER } from './guard.ts';
+import { DO_ACTION } from './action-names.ts';
 import type { Reader, ToolCards } from './read.ts';
 
 /** 一次给最近几个回合的：两个回合挨着结束时，前一个也收得到 */
@@ -154,6 +156,8 @@ async function whatIn(
       )
       .orderBy(asc(aiRecordEntries.id))
   ).map((x) => x.record as EntryRecord);
+  // 清单里的操作用到的服务又会用到这里，所以用到时再取
+  const { ACTIONS } = await import('../actions/index.ts');
   const args = new Map(
     entries
       .flatMap((e) => (e.model?.[0]?.role === 'assistant' ? e.model[0].content : []))
@@ -166,6 +170,7 @@ async function whatIn(
           {
             callKey: String(e.byTaskId),
             digest: actionDigestOf(m.toolName, args.get(m.toolCallId)),
+            does: actionIn(ACTIONS, m.toolName, args.get(m.toolCallId)),
             details: (m.details ?? {}) as ToolCards,
           },
         ]
@@ -220,14 +225,19 @@ async function whatIn(
         ),
       ),
     );
-  const actions = results.flatMap(({ callKey, digest, details }) => {
+  const actions = results.flatMap(({ callKey, digest, details, does }, i) => {
     const c = claims.find((x) => x.callKey === callKey);
     if (c?.effect === 'read') return [];
     const no =
       blocked.find((x) => x.callKey === callKey) ??
       (c ? undefined : blocked.find((x) => x.kind === LATER.kind && x.digest === digest));
     const what = details.did ?? cards.find((x) => x.callKey === callKey)?.what ?? no?.what;
-    if (!what) return [];
+    // 一开始就做不成的，没出卡也没去做；后来又做了同一件事的，看后来的。
+    // 外面的人不告诉他还有哪些事是他做不了的
+    if (!what)
+      return does && !c && !outside && !results.slice(i + 1).some((x) => x.does === does)
+        ? [{ what: nameOf(ACTIONS, does), outcome: 'not_run' as const }]
+        : [];
     const outcome: AiDoneOutcome =
       no?.kind === LATER.kind
         ? 'later'
@@ -242,6 +252,18 @@ async function whatIn(
   });
   return { actions, cards: outside ? [] : await cardsOf(r, row.workspaceId, results, args) };
 }
+
+/** 调的是不是一件会改东西的事，是哪一件 */
+const actionIn = (
+  all: readonly Action[],
+  tool: string,
+  args: object | undefined,
+): string | undefined =>
+  tool === DO_ACTION
+    ? String((args as { action?: unknown } | undefined)?.action)
+    : all.find((a) => a.at_hand === tool)?.id;
+const nameOf = (all: readonly Action[], id: string) =>
+  all.some((a) => a.id === id) ? tr(`action.${id}.title`) : tr('ai.done.plugin_action');
 
 /** 这个回合里说到的单子、新提的问题，各给一个打开的地址 */
 async function cardsOf(
