@@ -1009,13 +1009,21 @@ class _AicFeedState extends ConsumerState<AicFeed> {
           Icon(
             x.tool?.failed ?? false ? CupertinoIcons.exclamationmark_triangle : CupertinoIcons.checkmark_alt,
             size: 12,
-            color: x.tool?.failed ?? false ? c.inkOrange : c.text3,
+            color: x.tool?.failed ?? false
+                ? c.inkOrange
+                : x.tool?.did != null
+                ? c.inkGreen
+                : c.text3,
           ),
           const SizedBox(width: 6),
           Expanded(
+            // what it changed shows as soon as it is done, before the AI has written its answer
             child: Text(
-              '${aicToolLabel(l, x.tool?.name ?? '', about: x.tool?.about, did: x.tool?.did)}${x.tool?.failed ?? false ? ' · ${l.aicToolFailed}' : ''}',
-              style: small,
+              [
+                aicToolLabel(l, x.tool?.name ?? '', about: x.tool?.about, did: x.tool?.did),
+                if (x.tool?.failed ?? false) l.aicToolFailed else if (x.tool?.did != null) l.aicToolDone,
+              ].join(' · '),
+              style: x.tool?.did != null && !(x.tool?.failed ?? false) ? small.copyWith(color: c.text) : small,
             ),
           ),
         ],
