@@ -205,6 +205,10 @@ it('给别人用：只有勾上的几件；要主人点头的先记下来、告�
   expect((await notes()).rows).toMatchObject([{ read: true }]);
   const did = await all(await cc.say(b.wordsOf(toTest, TEST)));
   expect(doneOf(did).actions).toMatchObject([{ outcome: 'done' }]);
+  // 它知道现在只是开始发、发好了通知谁，不用猜
+  expect(asked.at(-1)!.messages.join('\n')).toMatch(
+    /Done: release\.to_test .*开始发布，发好了通知.+复测/,
+  );
   expect(await b.runs(s)).toMatchObject([
     { key_name: '官网反馈', said_via: 'sdk', confirmed: true, confirmed_via: 'pc' },
   ]);
