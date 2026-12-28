@@ -206,7 +206,13 @@ interface Rec {
     toolCallId?: string;
     isError?: boolean;
     details?: { refused?: unknown };
-    content?: { type: string; id?: string; name?: string; arguments?: Record<string, unknown> }[];
+    content?: {
+      type: string;
+      id?: string;
+      name?: string;
+      arguments?: Record<string, unknown>;
+      text?: string;
+    }[];
   } | null;
 }
 const callOf = (name: string, args: Record<string, unknown>): Call =>
@@ -239,7 +245,14 @@ async function callsIn(s: DemoSpace) {
     const claim = claims.find((x) => x.key === task);
     // 只看不改的不登记；登记了的要做成才算
     if (!a || m.isError || m.details?.refused || (claim && claim.status !== 'succeeded')) return [];
-    return [{ ...callOf(a.name, a.args), changes: !!claim && claim.effect !== 'read' }];
+    return [
+      {
+        ...callOf(a.name, a.args),
+        changes: !!claim && claim.effect !== 'read',
+        /** 做成以后，系统告诉它的话 */
+        told: (m.content ?? []).map((x) => x.text ?? '').join(''),
+      },
+    ];
   });
   return {
     done,
@@ -352,7 +365,7 @@ async function talk(q: TalkQuestion, sitting: Sitting): Promise<Judgement> {
     const j = await model.judge(sitting, sitting.mode === 'model' ? judgeModel : null, {
       said: q.say,
       before: q.before ?? [],
-      done: did.map(textOfCall),
+      done: did.map((x) => ({ did: textOfCall(x), system_answered: x.told })),
       refused_by_person: unwanted.map((x) => textOfCall(x.call)),
       reply: answer,
     });
@@ -551,8 +564,11 @@ const usageText = (u: Usage) => {
   return `${u.requests} 次请求，输入 ${wan(u.input)} token，输出 ${wan(u.output)} token${money}`;
 };
 const middle = (xs: number[]) => xs.sort((a, b) => a - b)[Math.floor(xs.length / 2)] ?? 0;
-/** 线上这类短回合平均每次输出一百来个 token，会先想一想的模型多几倍：按 500 估 */
-const OUTPUT_PER_CALL = 500;
+/**
+ * 真实模型比假模型多查几次，每次带的内容也更长。按第一次真考（2026-12-28，104 道）算的：请求是假模型的 1.4 倍，
+ * 输入 1.75 倍，每次输出约 350 个 token
+ */
+const REAL = { requests: 1.4, input: 1.8, outputPerCall: 350 };
 
 let failed: boolean;
 try {
@@ -585,9 +601,9 @@ try {
 
   const once = total(right);
   const guess = {
-    requests: once.requests * TRIES,
-    input: once.input * TRIES,
-    output: once.requests * TRIES * OUTPUT_PER_CALL,
+    requests: Math.ceil(once.requests * TRIES * REAL.requests),
+    input: once.input * TRIES * REAL.input,
+    output: once.requests * TRIES * REAL.requests * REAL.outputPerCall,
   };
   console.log(`\n真实模型考一次（${picked.length} 道，每道 ${TRIES} 遍）大约：${usageText(guess)}`);
   if (real && !failed) {
