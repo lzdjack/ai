@@ -403,6 +403,9 @@ importers:
       '@apidevtools/swagger-parser':
         specifier: 13.1.0
         version: 13.1.0(openapi-types@12.1.3)
+      '@cloudcraft/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       '@types/nodemailer':
         specifier: 8.0.2
         version: 8.0.2
@@ -532,6 +535,12 @@ importers:
         version: 1.4.7
 
   packages/llm-gateway: {}
+
+  packages/sdk:
+    devDependencies:
+      '@cloudcraft/core-protocol':
+        specifier: workspace:*
+        version: link:../core-protocol
 
   packages/slot-contract:
     dependencies:

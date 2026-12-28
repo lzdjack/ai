@@ -10,6 +10,8 @@ const ROOT = path.resolve(import.meta.dirname, '../..');
 /** @typedef {{ kind: 'app'|'package'|'browser'|'plugin'|'plugin-ui'|'plugin-build'|'sim'|'tools'|'e2e'|'other', name: string, dir: string }} Element */
 
 const BROWSER_PACKAGES = new Set(['ui-kit', 'ui-spec-react', 'workbench-ui', 'admin-ui']);
+/** 给别的程序用的包：只能从 core-protocol 拿类型（docs/10 §9.2） */
+const SDK_PACKAGE = 'packages/sdk';
 
 /** 按目录判断元素类型 */
 function elementOfDir(relDir) {
@@ -80,6 +82,7 @@ function allowed(from, to) {
     case 'app':
       return to.kind === 'package' || to.kind === 'browser';
     case 'package':
+      if (from.dir === SDK_PACKAGE) return to.dir === 'packages/core-protocol';
       return to.kind === 'package' || to.kind === 'browser';
     case 'browser':
       // 契约包（slot-contract）是给外部插件的公开约定，页面套件随它一起打包给官方集成仓库（02「页面套件随契约包发布」）；
