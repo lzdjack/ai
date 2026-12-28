@@ -212,6 +212,7 @@ export function buildApp(o: {
     db: o.db,
     vault: localVault(o.db, o.sources, o.plugins),
     connectors: o.sources.connectors,
+    ...(o.modelProxy ? { proxy: o.modelProxy } : {}),
     ...(o.same ? { find: { same: o.same } } : {}),
   };
   sourceRoutes(app, host, o.accounts, o.sources, evidenceDir, o.modelProxy);
