@@ -38,7 +38,7 @@ export const takeOver = defineAction({
     const branch = await takeOverIn(tx, ctx, userId, t.id, prepared);
     return { item: ticketNo(t.seqNo), branch };
   },
-  undo: (tx, ctx, userId, t) => giveBackIn(tx, ctx, userId, t.id),
+  undo: (tx, ctx, run) => giveBackIn(tx, ctx, ctx.actorUserId!, run.targetId),
   card: async (_tx, _userId, t) => itemCard('item.take_over', t),
 });
 

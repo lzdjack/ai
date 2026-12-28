@@ -13,6 +13,7 @@ import {
   gte,
   inArray,
   isNotNull,
+  isNull,
   lt,
   ne,
   sql,
@@ -51,6 +52,8 @@ import {
   operationReverts,
   projectSkills,
   credentialEnvelopes,
+  envAccounts,
+  logSources,
   secretItems,
   skillVersions,
   tickets,
@@ -58,7 +61,7 @@ import {
   workflowTemplateVersions,
 } from '../db/schema/index.ts';
 import { SOFT_DELETABLE_TABLES } from '../db/soft-deletable.ts';
-import { restore, updateRow, type TenantTable } from '../db/write.ts';
+import { restore, softDelete, updateRow, type TenantTable } from '../db/write.ts';
 import type { Lesson } from '../repo/lessons-repo.ts';
 import { pluginSlot } from './layout-plugins.ts';
 import { ApiFailure, pgCode } from './errors.ts';
@@ -823,33 +826,113 @@ export function restoreOperation(
       if (pgCode(e) === '23505') throw new ApiFailure(409, 'oplog.key_conflict');
       throw e;
     }
-    const [own] = await tx
-      .select({ id: events.id })
-      .from(events)
-      .where(and(eq(events.revertOfEventId, ev.id), eq(events.entityId, ev.entityId)))
-      .orderBy(desc(events.seq))
-      .limit(1);
-    try {
-      await tx.transaction((sp) =>
-        sp.insert(operationReverts).values({
-          workspaceId: ctx.workspaceId,
-          targetEventId: ev.id,
-          revertEventId: own!.id,
-          revertedBy: userId,
-          idempotencyKey: key,
-        }),
-      );
-    } catch (e) {
-      if (pgCode(e) === '23505') throw new ApiFailure(409, 'oplog.already_reverted');
-      throw e;
-    }
+    const own = await markReverted(tx, ctx, ev, key);
     return {
-      event_id: own!.id,
+      event_id: own,
       entity_type: ev.entityType,
       entity_id: ev.entityId,
       restored_children: children,
     };
   });
+}
+
+/** Records that `ev` was taken back by what was just written, and returns that event; only once. */
+async function markReverted(tx: Tx, ctx: ActorCtx, ev: Ev, key: string): Promise<string> {
+  const [own] = await tx
+    .select({ id: events.id })
+    .from(events)
+    .where(and(eq(events.revertOfEventId, ev.id), eq(events.entityId, ev.entityId)))
+    .orderBy(desc(events.seq))
+    .limit(1);
+  try {
+    await tx.transaction((sp) =>
+      sp.insert(operationReverts).values({
+        workspaceId: ctx.workspaceId,
+        targetEventId: ev.id,
+        revertEventId: own!.id,
+        revertedBy: ctx.actorUserId,
+        idempotencyKey: key,
+      }),
+    );
+  } catch (e) {
+    if (pgCode(e) === '23505') throw new ApiFailure(409, 'oplog.already_reverted');
+    throw e;
+  }
+  return own!.id;
+}
+
+/** What still hangs on a row this operation created: taking it back would pull the rug from under it. */
+async function usedSince(tx: Tx, type: string, id: string): Promise<boolean> {
+  if (type !== 'environments') return false;
+  for (const t of [envAccounts, logSources]) {
+    const [r] = await tx
+      .select({ id: t.id })
+      .from(t)
+      .where(and(eq(t.environmentId, id), isNull(t.deletedAt)))
+      .limit(1);
+    if (r) return true;
+  }
+  const r = await tx.execute(
+    sql`select 1 from release_tasks where environment_id = ${id} and deleted_at is null limit 1`,
+  );
+  return r.rows.length > 0;
+}
+
+/**
+ * 撤回一次操作（docs/10 §6.8）里对这几张表的改动：照它留下的操作记录倒着来，改过的写回去，新建的删掉。只管能恢复的设置；它让流程
+ * 接着跑出来的（开始修了、发了通知）不收回。有一样后来又被改过，就一样都不动。
+ */
+export async function undoWrites(
+  tx: Tx,
+  ctx: ActorCtx,
+  run: { id: string },
+  types: readonly string[],
+): Promise<void> {
+  const made = await tx
+    .select()
+    .from(events)
+    .where(eq(events.requestId, run.id))
+    .orderBy(desc(events.seq));
+  const changed = (e: Ev) => e.actionKind !== 'create' && fieldsOf(e).length > 0;
+  // a row made ready first and changed then (a project's first template) stays, as it was made
+  const readied = new Set(made.filter(changed).map((e) => e.entityId));
+  const mine = made.filter(
+    (e) =>
+      types.includes(e.entityType) &&
+      (changed(e) || (e.actionKind === 'create' && !readied.has(e.entityId))),
+  );
+  if (!mine.length) throw new ApiFailure(409, 'action.cannot_undo');
+  for (const ev of mine) if (await reverted(tx, ev.id)) throw new ApiFailure(409, 'action.undone');
+  for (const ev of mine) {
+    const created = ev.actionKind === 'create';
+    const [later] = await tx
+      .select({ id: events.id })
+      .from(events)
+      .where(
+        and(
+          eq(events.entityType, ev.entityType),
+          eq(events.entityId, ev.entityId),
+          gt(events.seq, ev.seq!),
+          sql`${events.requestId} is distinct from ${run.id}`,
+          created ? undefined : arrayOverlaps(events.changedFields, fieldsOf(ev)),
+        ),
+      )
+      .limit(1);
+    if (later || (created && (await usedSince(tx, ev.entityType, ev.entityId))))
+      throw new ApiFailure(409, 'action.changed_since', { name: ev.entityDisplay ?? '' });
+  }
+  for (const ev of mine) {
+    if (ev.actionKind === 'create')
+      await softDelete(tx, ctx, TABLES[ev.entityType]!, ev.entityId, { revertOf: ev.id });
+    else {
+      // just made, so it cannot have run out of days
+      const a = await assess(tx, ev, { ...OPLOG_DEFAULTS, recycleDays: Infinity });
+      if (a.block === 'no_change') continue;
+      if (a.block) throw new ApiFailure(409, 'oplog.not_restorable', { block: a.block });
+      await apply(tx, ctx, { ev, actor: null, a, children: [], secret: null });
+    }
+    await markReverted(tx, ctx, ev, run.id);
+  }
 }
 
 /** The delete just written for `entityId` in this transaction, for the 5-second undo. */

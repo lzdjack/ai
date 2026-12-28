@@ -1,6 +1,6 @@
 // 撤回：本人在一张单上刚做的、登记成「做完能撤回」的那件事。怎么撤写在那个操作自己的 undo 里，这里只找是哪一次。
 import { TRIAGE_FIELD_KEYS } from '@cloudcraft/core-protocol';
-import { and, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, not } from 'drizzle-orm';
 import { Type } from 'typebox';
 import type { Tx } from '../../db/client.ts';
 import { actionRuns } from '../../db/schema/index.ts';
@@ -9,6 +9,7 @@ import { tr } from '../../service/i18n.ts';
 import { ticketNo } from '../../service/ticket-service.ts';
 import { undoable, undoFieldIn } from '../../service/triage-service.ts';
 import { defineAction, refusalFrom, type Action } from '../define.ts';
+import { takeBack, undone } from '../undo.ts';
 import { field, itemCard, ItemRef, RUNNING_TICKET, type Ticket } from './ticket.ts';
 
 const ID = 'item.undo';
@@ -28,9 +29,7 @@ export function undoItem(list: readonly Action[]) {
           eq(actionRuns.targetId, t.id),
           eq(actionRuns.userId, userId),
           inArray(actionRuns.action, [...byId.keys()]),
-          sql`not exists (select 1 from action_runs u
-            where u.target_id = ${t.id} and u.action = ${ID}
-              and u.result ->> 'undoes' = ${actionRuns.id}::text)`,
+          not(undone),
         ),
       )
       .orderBy(desc(actionRuns.createdAt))
@@ -82,7 +81,7 @@ export function undoItem(list: readonly Action[]) {
         return { item, what: tr(`triage.field.${a.field}`) };
       }
       const { run, action } = await last(tx, userId, t);
-      await action.undo!(tx, ctx, userId, t, run.result);
+      await takeBack(tx, ctx, action, run);
       return { item, what: tr(`action.${action.id}.title`), undoes: run.id };
     },
     async card(tx, userId, t, a) {

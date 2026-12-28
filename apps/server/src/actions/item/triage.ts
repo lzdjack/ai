@@ -25,7 +25,7 @@ import {
   undoFieldIn,
   type FieldChanged,
 } from '../../service/triage-service.ts';
-import { defineAction, refusalFrom } from '../define.ts';
+import { defineAction, refusalFrom, type ActionRun } from '../define.ts';
 import { field, itemCard, ItemRef, TICKET, type Ticket } from './ticket.ts';
 
 /** 页面上看的是哪一次分诊；没说就是最新的一次 */
@@ -40,16 +40,19 @@ async function told(tx: Tx, t: Ticket, c: FieldChanged) {
     field_name: tr(`triage.field.${c.field}`),
     to: await fieldName(tx, c.field, c.to),
     result_id: c.resultId,
+    decision_id: c.decisionId,
   };
 }
-const back = async (
-  tx: Tx,
-  ctx: ActorCtx,
-  userId: string,
-  t: Ticket,
-  r: Record<string, unknown>,
-): Promise<void> => {
-  await undoFieldIn(tx, ctx, userId, t, r.field as TriageFieldKey, r.result_id as string);
+const back = async (tx: Tx, ctx: ActorCtx, { targetId, result: r }: ActionRun) => {
+  await undoFieldIn(
+    tx,
+    ctx,
+    ctx.actorUserId!,
+    await TICKET.find(tx, targetId, true),
+    r.field as TriageFieldKey,
+    r.result_id as string,
+    r.decision_id as string,
+  );
 };
 /** 卡上写改之前和改之后 */
 const fromTo = async (tx: Tx, t: Ticket, key: TriageFieldKey, to: unknown) => [

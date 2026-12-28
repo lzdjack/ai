@@ -1,23 +1,16 @@
-// 操作清单里只有它才有的几条检查；每个操作都有的在 action-checks.ts（docs/10 §14.2）。
+// 清单本身：列得全、找得到；还有「发测试」和撤回才有的几条。每个操作都有的在 action-checks.ts，按页面分到几个文件里。
 import type { ActionList } from '@cloudcraft/core-protocol';
-import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
-import type { Action } from '../../src/actions/define.ts';
+import { expect, it } from 'vitest';
 import { ACTIONS } from '../../src/actions/index.ts';
+import { change } from '../../src/actions/item/triage.ts';
 import { toTest } from '../../src/actions/release/to-test.ts';
-import { actionBench, VISITS, type ActionBench } from './action-bench.ts';
+import { VISITS } from './action-bench.ts';
+import { args, useBench } from './action-checks.ts';
 
-let b: ActionBench;
-beforeAll(async () => {
-  b = await actionBench();
-}, 60_000);
-afterEach(() => {
-  expect(b.errors.splice(0).slice(0, 3)).toEqual([]);
-});
-afterAll(() => b?.stop());
-
-const args = (e: Action['examples'][number]) => e.args as Record<string, unknown>;
+const bench = useBench();
 
 it('发测试：点确认之前情况变了，再查一遍，不发；点两下只发一次', async () => {
+  const b = bench();
   const s = await b.demoSpace(toTest);
   const [first, other] = toTest.examples.map(args) as [
     Record<string, unknown>,
@@ -61,7 +54,23 @@ it('发测试：点确认之前情况变了，再查一遍，不发；点两下�
     expect(await b.talk(s, s.userId, toTest, { item: 'M-3', ...more })).toBe(no);
 }, 60_000);
 
+it('撤回：同一项后来又改过，撤前一次就不动；撤后一次照旧能撤', async () => {
+  const b = bench();
+  const s = await b.demoSpace(change);
+  const sev = async (value: string) =>
+    expect(await b.talk(s, s.userId, change, { item: 'M-8', field: 'severity', value })).toBeNull();
+  await sev('P1');
+  await sev('P0');
+  const [first, second] = (await b.runs(s)).map((r) => r.id) as [string, string];
+  const now = await b.nowOf(s, change);
+  expect(await b.undo(s, s.userId, first)).toBe('action.changed_since');
+  expect(await b.nowOf(s, change)).toEqual(now);
+  expect(await b.undo(s, s.userId, second)).toBeNull();
+  expect(await b.nowOf(s, change)).not.toEqual(now);
+}, 60_000);
+
 it('「能做的操作」照登记的原样列出来；别的空间的人看不到', async () => {
+  const b = bench();
   const [s, other] = [await b.demoSpace(), await b.demoSpace()];
   const { body } = await b.call(s, s.viewer, 'GET', '/actions');
   expect((body as ActionList).items).toMatchObject(
@@ -78,6 +87,7 @@ it('「能做的操作」照登记的原样列出来；别的空间的人看不�
 });
 
 it('说中文一句话，自带的操作和插件的功能都找得到；不能用的找不到；插件的也列进「能做的操作」', async () => {
+  const b = bench();
   const s = await b.demoSpace();
   const first = async (text: string) => (await b.find(s, s.userId, text))[0];
   // 没装插件时没有这个功能

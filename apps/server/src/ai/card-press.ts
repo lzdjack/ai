@@ -2,7 +2,7 @@
 // 卡里取。登记进操作清单的直接做，不经过 AI；还缺要人填的几项，或者要先确认的，就打开那张单；清单里没有的照旧交给 AI。
 import type { AiRef, CardPressResult } from '@cloudcraft/core-protocol';
 import { ACTIONS } from '../actions/index.ts';
-import type { ActionHost } from '../actions/define.ts';
+import { saidOf, type ActionHost } from '../actions/define.ts';
 import { missingOf, runAction, type ActionVia } from '../actions/run.ts';
 import { inRead } from '../service/assistant-tools.ts';
 import { tr, type Locale } from '../service/i18n.ts';
@@ -31,9 +31,14 @@ export async function pressCard(
   );
   const missing = missingOf(a, args);
   // 要先确认的，到那张单上点：发到哪、谁复测都写在按钮边上
-  if ((missing.length || a.level === 'confirm') && !missing.includes(a.ref)) {
-    const target = await inRead(c, (tx) => a.on.find(tx, String(args[a.ref]), false));
-    return { outcome: 'fill', action: a.id, text: null, ticket_id: target.id };
+  if ((missing.length || a.level === 'confirm') && (!a.ref || !missing.includes(a.ref))) {
+    const target = await inRead(c, (tx) => a.on.find(tx, saidOf(a, args), false));
+    return {
+      outcome: 'fill',
+      action: a.id,
+      text: null,
+      ticket_id: a.on.type === 'ticket' ? target.id : null,
+    };
   }
   const { result } = await runAction(c, c, a, args, via);
   return {

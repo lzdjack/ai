@@ -1801,8 +1801,12 @@ export async function undoFieldIn(
   ticket: Ticket,
   key?: TriageFieldKey,
   resultId?: string,
+  /** 撤的是哪一次改动；这一项后来又改过，就不动 */
+  decisionId?: string,
 ): Promise<FieldChanged> {
   const { result, last } = await undoable(tx, userId, ticket, key, resultId);
+  if (decisionId && last.id !== decisionId)
+    throw new ApiFailure(409, 'action.changed_since', { name: tr(`triage.field.${last.key}`) });
   const { settings } = await loadTeamAgentSettings(tx, ticket.workspaceId);
   const previous = (last.previous as string | string[] | null) ?? null;
   await applyTriageFieldTx(tx, ctx, ticket, last.key, previous, {
@@ -1812,7 +1816,13 @@ export async function undoFieldIn(
     settings,
     previousOverride: (last.value as string | string[] | null) ?? null,
   });
-  return { field: last.key, from: last.value, to: previous, resultId: result.id };
+  return {
+    field: last.key,
+    from: last.value,
+    to: previous,
+    resultId: result.id,
+    decisionId: last.id,
+  };
 }
 
 /** 改了哪一项，从什么改成什么 */
@@ -1822,6 +1832,8 @@ export type FieldChanged = {
   to: unknown;
   /** 记在哪一次分诊上：撤回时照它找 */
   resultId: string;
+  /** 是哪一次改动 */
+  decisionId: string;
 };
 
 /** 现在是什么值 */
@@ -1878,7 +1890,8 @@ async function applied(
     actorUserId: userId,
     settings,
   });
-  return { field: key, from, to: value, resultId };
+  const decisionId = (await loadLatestDecisions(tx, resultId)).get(key)!.id;
+  return { field: key, from, to: value, resultId, decisionId };
 }
 
 export function isTriageFieldKey(s: string): s is TriageFieldKey {

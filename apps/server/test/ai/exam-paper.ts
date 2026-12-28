@@ -46,6 +46,8 @@ export interface TalkQuestion {
   before?: string[];
   /** 和平常不一样的单子 */
   items?: Partial<Record<keyof typeof ITEMS, Partial<DemoItem>>>;
+  /** 空间里一张单都没有：说的是设置，有在修的单会挡住 */
+  no_items?: true;
   say: string;
   should: Should;
   /** 回答里要说清楚：有一件事这里没有这个功能 */
@@ -71,7 +73,10 @@ export const ITEMS = {
 } satisfies DemoItems;
 export const itemsOf = (q: TalkQuestion): DemoItems =>
   Object.fromEntries(
-    Object.entries(ITEMS).map(([no, x]) => [no, { ...x, ...q.items?.[no as keyof typeof ITEMS] }]),
+    Object.entries(q.no_items ? {} : ITEMS).map(([no, x]) => [
+      no,
+      { ...x, ...q.items?.[no as keyof typeof ITEMS] },
+    ]),
   );
 
 const BACK = 'item.send_back';
@@ -101,12 +106,15 @@ const says = (no: keyof typeof ITEMS, body: string) => ({ [no]: { body } });
 const fromExamples = (a: Action): TalkQuestion[] =>
   a.examples.map((e, i) => {
     const args = e.args as Record<string, unknown>;
-    const item = String(args[a.ref]) as keyof typeof ITEMS;
+    const item = a.ref && a.on.type === 'ticket' ? (args[a.ref] as keyof typeof ITEMS) : null;
+    // 几项的先后别动：成绩单按整道题的内容认它改过没有
     return {
       id: `${a.id}#${i + 1}`,
       kind: 'plain',
-      ...(e.say.includes(item) ? {} : { before: [`看看 ${item}`] }),
-      items: { [item]: { state: a.id === TEST ? 'approved' : 'in_review' } },
+      ...(!item || e.say.includes(item) ? {} : { before: [`看看 ${item}`] }),
+      ...(item
+        ? { items: { [item]: { state: a.id === TEST ? 'approved' : 'in_review' } } }
+        : { no_items: true }),
       say: e.say,
       should: { do: [{ does: a.id, args }] },
     };

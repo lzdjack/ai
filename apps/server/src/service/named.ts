@@ -1,15 +1,15 @@
-// 人说的名字对应哪一个：页面给编号，人和 AI 说名字。重名、对不上的列出来让人选，不替他猜。
+// 人说的名字换成是哪一个：整个一样的优先，再看包含的；找不到、分不清就说出有哪些，不猜。页面给的是编号，也认。
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { Tx } from '../db/client.ts';
 import { projects, users, workspaceMembers } from '../db/schema/index.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 
-/** `what`：词条 `error.<what>_not_found`、`error.<what>_ambiguous` */
+/** `code`：找不到、分不清时的错误码是它加 `_not_found`、`_ambiguous` */
 export function namedIn<T extends { id: string; name: string }>(
   all: T[],
   said: string,
-  what: string,
+  code: string,
 ): T {
   const want = said.trim().toLowerCase();
   const byId = all.find((x) => x.id === want);
@@ -20,20 +20,13 @@ export function namedIn<T extends { id: string; name: string }>(
   const problems = (found.length ? found : all).slice(0, 20).map((x) => x.name);
   throw new ApiFailure(
     found.length ? 409 : 404,
-    `${what}_${found.length ? 'ambiguous' : 'not_found'}`,
+    `${code}_${found.length ? 'ambiguous' : 'not_found'}`,
     { said, names: problems.join(tr('ob.list_sep')), problems },
   );
 }
 
-/** 看得到这个项目的在职成员里的一位；「我」是说话的人 */
-export async function personNamed(
-  tx: Tx,
-  userId: string,
-  projectId: string,
-  said: string,
-  what: string,
-): Promise<string> {
-  if (said.trim() === tr('named.me', undefined, 'zh-CN')) return userId;
+/** 看得见这个项目的在职成员里，叫这个名字的 */
+export async function memberNamed(tx: Tx, projectId: string, said: string, code: string) {
   const all = await tx
     .select({ id: users.id, name: users.displayName })
     .from(workspaceMembers)
@@ -47,15 +40,27 @@ export async function personNamed(
       ),
     )
     .orderBy(asc(users.displayName));
-  return namedIn(all, said, what).id;
+  return namedIn(all, said, code).id;
 }
 
+/** 同上；「我」是说话的人 */
+export const personNamed = async (
+  tx: Tx,
+  userId: string,
+  projectId: string,
+  said: string,
+  code: string,
+): Promise<string> =>
+  said.trim() === tr('named.me', undefined, 'zh-CN')
+    ? userId
+    : memberNamed(tx, projectId, said, code);
+
 /** 本人看得到的一个项目 */
-export async function projectNamed(tx: Tx, said: string, what: string): Promise<string> {
+export async function projectNamed(tx: Tx, said: string, code: string): Promise<string> {
   const all = await tx
     .select({ id: projects.id, name: projects.name })
     .from(projects)
     .where(isNull(projects.deletedAt))
     .orderBy(asc(projects.name));
-  return namedIn(all, said, what).id;
+  return namedIn(all, said, code).id;
 }

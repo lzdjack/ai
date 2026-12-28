@@ -22,7 +22,7 @@ import { insertRow } from '../../src/db/write.ts';
 import { stopIn, takeOverIn } from '../../src/service/takeover-service.ts';
 import type { Space } from '../fixtures.ts';
 
-type Args = Record<string, unknown>;
+export type Args = Record<string, unknown>;
 
 /** 演示空间准备好了，单子也建好了，还没到这个操作能做的那一步 */
 export interface Ready {
@@ -38,8 +38,18 @@ export interface Ready {
   /** 空间的主人先在页面上做一件别的事 */
   press(action: string, args: Args): Promise<void>;
 }
+/** 页面打开着，准备点按钮 */
+export interface PageAt {
+  s: Space;
+  args: Args;
+  picked: Map<string, string>;
+  /** 单号、下拉框里选的那一项 → 编号 */
+  id(name: unknown): string;
+  /** 页面打开时读到的 */
+  get<T>(url: string): Promise<T>;
+}
 export interface Press {
-  method?: 'POST' | 'PUT';
+  method?: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   url: string;
   body?: object;
   file?: { name: string; bytes: Buffer };
@@ -51,17 +61,20 @@ export interface Stage {
   /** 例子里写不死的参数，说话的时候一起给 */
   more?(picked: Map<string, string>): Args;
   /** 页面上的按钮；这个例子页面上没有对应的按钮就是 null */
-  press(
-    t: TicketDetail,
-    args: Args,
-    picked: Map<string, string>,
-    items: Map<string, string>,
-  ): Press | null;
+  press(x: PageAt): Promise<Press | null>;
   /** 看得见单子的人都能做：只有看不见的人做不了 */
   anyone?: true;
   /** 只改本人的标记或者排队的活，没有要记进操作记录的数据 */
   unlogged?: true;
+  /** 做完能撤回的：查它改的东西现在是什么样，$1 是空间；不写就看各项设置 */
+  now?: string;
 }
+
+/** 工单页上的按钮：先看到这张单 */
+export const onTicket =
+  (press: (t: TicketDetail, x: PageAt) => Press | null): Stage['press'] =>
+  async (x) =>
+    press(await x.get<TicketDetail>(`/tickets/${x.id(x.args.item)}`), x);
 
 const inSpace = (x: Ready, act: (tx: Tx, ctx: ActorCtx) => Promise<void>) =>
   withWorkspaceTx(x.db, x.s, act);
@@ -251,7 +264,7 @@ async function live(x: Ready, nos: string[]) {
 /** 工单页的按钮：地址后半段和要带的内容 */
 const page =
   (path: string, body?: (t: TicketDetail, args: Args) => object) =>
-  (t: TicketDetail, args: Args): Press => ({
+  (t: TicketDetail, { args }: PageAt): Press => ({
     url: `/tickets/${t.id}/${path}`,
     ...(body ? { body: body(t, args) } : {}),
   });
@@ -259,8 +272,8 @@ const without = (args: Args, ...keys: string[]) =>
   Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'item' && !keys.includes(k)));
 const rest = (_t: TicketDetail, args: Args) => without(args);
 const ask =
-  (path: string, body?: (args: Args) => object): Stage['press'] =>
-  (t, args, picked) => ({
+  (path: string, body?: (args: Args) => object) =>
+  (t: TicketDetail, { args, picked }: PageAt): Press => ({
     url: `/tickets/${t.id}/info-requests/${picked.get(`question:${t.no}`)}/${path}`,
     ...(body ? { body: body(args) } : {}),
   });
@@ -275,13 +288,21 @@ const triageField = (
   ...(body ? { body } : {}),
 });
 
+/** 改的几项现在是什么 */
+const FIELDS_NOW = `select jsonb_build_array(t.seq_no, t.project_id, t.kind, t.priority, t.labels,
+    (select jsonb_agg(a.user_id order by a.user_id) from ticket_assignees a
+      where a.ticket_id = t.id and a.deleted_at is null)) as row
+  from tickets t where t.workspace_id = $1 order by t.seq_no`;
+
 export const STAGES: Record<string, Stage> = {
   'item.send_back': {
-    press: page('review', (t, args) => ({
-      decision: 'reject',
-      comment: args.comment,
-      ...review(t),
-    })),
+    press: onTicket(
+      page('review', (t, args) => ({
+        decision: 'reject',
+        comment: args.comment,
+        ...review(t),
+      })),
+    ),
   },
   'item.approve': {
     async ready(x) {
@@ -296,7 +317,9 @@ export const STAGES: Record<string, Stage> = {
             ],
           );
     },
-    press: page('review', (t, args) => ({ decision: 'approve', ...without(args), ...review(t) })),
+    press: onTicket(
+      page('review', (t, args) => ({ decision: 'approve', ...without(args), ...review(t) })),
+    ),
   },
   'item.retry': {
     from: 'fixing',
@@ -307,7 +330,7 @@ export const STAGES: Record<string, Stage> = {
         [[...x.items.values()]],
       );
     },
-    press: page('retry', rest),
+    press: onTicket(page('retry', rest)),
   },
   'item.reopen': {
     async ready(x) {
@@ -325,23 +348,35 @@ export const STAGES: Record<string, Stage> = {
         [[...x.items.values()]],
       );
     },
-    press: page('reopen', (t, args) => ({ round_no: lastRound(t).round_no, ...without(args) })),
+    press: onTicket(
+      page('reopen', (t, args) => ({ round_no: lastRound(t).round_no, ...without(args) })),
+    ),
   },
-  'item.stop': { from: 'fixing', press: page('stop') },
+  'item.stop': { from: 'fixing', press: onTicket(page('stop')) },
   'item.restart': {
     from: 'fixing',
     ready: eachRunning((tx, ctx, x, id) => stopIn(tx, ctx, x.s.userId, id)),
-    press: page('restart'),
+    press: onTicket(page('restart')),
   },
-  'item.take_over': { from: 'fixing', press: page('takeover') },
-  'item.give_back': { from: 'fixing', ready: takenOver, press: page('takeover/cancel') },
-  'item.hand_in': { from: 'fixing', ready: takenOver, press: page('self-delivery', rest) },
+  'item.take_over': {
+    now: `select jsonb_build_array(t.seq_no, t.status, r.taken_over_by) as row
+      from tickets t join rounds r on r.ticket_id = t.id and r.round_no = t.current_round
+     where t.workspace_id = $1 order by t.seq_no`,
+    from: 'fixing',
+    press: onTicket(page('takeover')),
+  },
+  'item.give_back': { from: 'fixing', ready: takenOver, press: onTicket(page('takeover/cancel')) },
+  'item.hand_in': {
+    from: 'fixing',
+    ready: takenOver,
+    press: onTicket(page('self-delivery', rest)),
+  },
   'item.complete': {
     async ready(x) {
       await approved(x);
       await live(x, ['M-8']);
     },
-    press: page('complete', rest),
+    press: onTicket(page('complete', rest)),
   },
   'item.platform_done': {
     async ready(x) {
@@ -357,50 +392,52 @@ export const STAGES: Record<string, Stage> = {
           });
       });
     },
-    press: page('platform-confirm', (t) => ({
-      external_id: t.platform_confirms[0]!.external_id,
-    })),
+    press: onTicket(
+      page('platform-confirm', (t) => ({
+        external_id: t.platform_confirms[0]!.external_id,
+      })),
+    ),
   },
   'item.recall_decide': {
     async ready(x) {
       await collected(x, {});
       await setTickets(x, "source_recalled_at = now(), source_recall_kind = 'recalled'");
     },
-    press: page('source-recall', rest),
+    press: onTicket(page('source-recall', rest)),
   },
   'item.merge': {
     ready: reported,
-    press: (t, args, _picked, items) => ({
+    press: onTicket((t, { args, id }) => ({
       url: `/tickets/${t.id}/merge`,
-      body: { into: items.get(String(args.into)), rev: t.rev },
-    }),
+      body: { into: id(args.into), rev: t.rev },
+    })),
   },
   'item.not_same': {
     ready: reported,
-    press: (t, args, _picked, items) => ({
+    press: onTicket((t, { args, id }) => ({
       url: `/tickets/${t.id}/not-same`,
-      body: { ticket_id: items.get(String(args.other)), rev: t.rev },
-    }),
+      body: { ticket_id: id(args.other), rev: t.rev },
+    })),
   },
   'item.answer': {
     from: 'new',
     ready: question('sent', 'in_app', ['account', 'repro_steps', 'expected']),
-    press: ask('answer', ({ answers }) => ({ answers })),
+    press: onTicket(ask('answer', ({ answers }) => ({ answers }))),
   },
   'item.send_question': {
     from: 'new',
     ready: question('pending_confirm', 'in_app', ['account', 'expected']),
-    press: ask('confirm'),
+    press: onTicket(ask('confirm')),
   },
   'item.skip_question': {
     from: 'new',
     ready: question('sent', 'in_app', ['account', 'expected']),
-    press: ask('skip'),
+    press: onTicket(ask('skip')),
   },
   'item.resend_question': {
     from: 'new',
     ready: question('failed', 'source_comment', ['account', 'expected']),
-    press: ask('resend'),
+    press: onTicket(ask('resend')),
   },
   'item.retriage': {
     from: 'new',
@@ -412,9 +449,10 @@ export const STAGES: Record<string, Stage> = {
         [x.s.workspaceId],
       );
     },
-    press: page('triage/retriage', rest),
+    press: onTicket(page('triage/retriage', rest)),
   },
   'item.adopt': {
+    now: FIELDS_NOW,
     from: 'new',
     async ready(x) {
       await sorted((_no, y) => [
@@ -432,17 +470,20 @@ export const STAGES: Record<string, Stage> = {
         [...x.items.values()],
       ]);
     },
-    press: (t, args, picked) => triageField(t, picked, args.field, 'adopt'),
+    press: onTicket((t, { args, picked }) => triageField(t, picked, args.field, 'adopt')),
   },
   'item.change': {
+    now: FIELDS_NOW,
     from: 'new',
     ready: sorted(),
-    press: (t, args, picked) =>
+    press: onTicket((t, { args, picked }) =>
       triageField(t, picked, args.field, 'change', {
         value: picked.get(String(args.value)) ?? args.value,
       }),
+    ),
   },
   'item.move_project': {
+    now: FIELDS_NOW,
     from: 'new',
     async ready(x) {
       await sorted()(x);
@@ -453,8 +494,9 @@ export const STAGES: Record<string, Stage> = {
         [[...x.items.values()]],
       );
     },
-    press: (t, args, picked) =>
+    press: onTicket((t, { args, picked }) =>
       triageField(t, picked, 'project', 'change', { value: picked.get(String(args.project)) }),
+    ),
   },
   'item.undo': {
     from: 'new',
@@ -467,12 +509,19 @@ export const STAGES: Record<string, Stage> = {
       ])
         await x.press('item.change', { item: no, field, value });
     },
-    press: (t, args, picked) => (args.field ? triageField(t, picked, args.field, 'undo') : null),
+    press: onTicket((t, { args, picked }) =>
+      args.field ? triageField(t, picked, args.field, 'undo') : null,
+    ),
   },
   'item.add_attachment': {
+    now: `select jsonb_build_array(e.round_id, e.name) as row from evidences e
+     where e.workspace_id = $1 and e.kind = 'attachment' and e.deleted_at is null order by 1`,
     ready: sentPicture,
     more: (picked) => ({ files: [picked.get('picture')] }),
-    press: (t) => ({ url: `/tickets/${t.id}/attachments`, file: { name: '截图.png', bytes: PNG } }),
+    press: onTicket((t) => ({
+      url: `/tickets/${t.id}/attachments`,
+      file: { name: '截图.png', bytes: PNG },
+    })),
     anyone: true,
   },
   'item.mark_seen': {
@@ -483,10 +532,10 @@ export const STAGES: Record<string, Stage> = {
         [[...x.items.values()], JSON.stringify([{ name: 'after-1.png', sha256: 'c'.repeat(64) }])],
       );
     },
-    press: (t, args) => ({
-      ...page(`rounds/${lastRound(t).round_no}/marks`, rest)(t, args),
+    press: onTicket((t, x) => ({
+      ...page(`rounds/${lastRound(t).round_no}/marks`, rest)(t, x),
       method: 'PUT',
-    }),
+    })),
     anyone: true,
     unlogged: true,
   },
@@ -497,29 +546,29 @@ export const STAGES: Record<string, Stage> = {
       error: null,
       findings: [doubt('d1', '没考虑断网'), doubt('d2', '重复点会提交两次')],
     }),
-    press: (t, args) => ({
+    press: onTicket((t, x) => ({
       ...page(
-        `rounds/${lastRound(t).round_no}/second-review/findings/${String(args.doubt)}`,
+        `rounds/${lastRound(t).round_no}/second-review/findings/${String(x.args.doubt)}`,
         (_t, a) => ({ mark: a.mark }),
-      )(t, args),
+      )(t, x),
       method: 'PUT',
-    }),
+    })),
     unlogged: true,
   },
   'item.recheck': {
     ready: secondLook({ status: 'failed', model: 'other', error: 'timeout', findings: [] }),
-    press: (t, args) => page(`rounds/${lastRound(t).round_no}/second-review/retry`)(t, args),
+    press: onTicket((t, x) => page(`rounds/${lastRound(t).round_no}/second-review/retry`)(t, x)),
     unlogged: true,
   },
   'release.to_test': {
-    press: (t, args, picked) => ({
+    press: onTicket((t, { args, picked }) => ({
       url: `/tickets/${t.id}/delivery/test`,
       body: {
         round_no: lastRound(t).round_no,
         ...(args.environment ? { environment_id: picked.get(String(args.environment)) } : {}),
         ...(args.tester ? { tester_id: picked.get(String(args.tester)) } : {}),
       },
-    }),
+    })),
   },
-  'item.send_to_pc': { press: page('send-to-pc'), anyone: true },
+  'item.send_to_pc': { press: onTicket(page('send-to-pc')), anyone: true },
 };

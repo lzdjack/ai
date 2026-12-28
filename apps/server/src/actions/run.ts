@@ -13,7 +13,15 @@ import { tr, type Locale } from '../service/i18n.ts';
 import { spokenVia } from '../service/request-source.ts';
 import { inWorkspace, permissionsOf } from '../service/iam-service.ts';
 import { ACTIONS } from './index.ts';
-import type { Action, ActionCard, ActionHost, Refusal, TargetRow } from './define.ts';
+import { takeBack, UNDO } from './undo.ts';
+import {
+  saidOf,
+  type Action,
+  type ActionCard,
+  type ActionHost,
+  type Refusal,
+  type TargetRow,
+} from './define.ts';
 
 export interface ActionWho {
   userId: string;
@@ -41,6 +49,10 @@ export interface ActionDone {
   again: boolean;
 }
 
+const mayDo = async (tx: Tx, userId: string, a: Action, projectId: string | null) =>
+  !a.permission ||
+  grants(await permissionsOf(tx, userId, (!a.whole_space && projectId) || undefined), a.permission);
+
 /** 现在能不能做：权限和 check，页面变灰和执行前问的是同一个 */
 async function refusalOf(
   tx: Tx,
@@ -49,10 +61,8 @@ async function refusalOf(
   target: TargetRow,
   args: Record<string, unknown> | null,
 ): Promise<Refusal | null> {
-  if (a.permission) {
-    const perms = await permissionsOf(tx, userId, target.projectId ?? undefined);
-    if (!grants(perms, a.permission)) return { status: 403, code: 'auth.forbidden' };
-  }
+  if (!(await mayDo(tx, userId, a, target.projectId)))
+    return { status: 403, code: 'auth.forbidden' };
   return a.check(tx, userId, target, args);
 }
 
@@ -74,7 +84,7 @@ export async function cardOf(
   const bad = badArgs(a, args);
   if (bad) throw bad;
   return inWorkspace(db, who.userId, who.ws, async (tx) => {
-    const target = await a.on.find(tx, String(args[a.ref]), false);
+    const target = await a.on.find(tx, saidOf(a, args), false);
     const no = check && (await refusalOf(tx, who.userId, a, target, args));
     if (no) throw new ApiFailure(no.status, no.code, no.data);
     return a.card(tx, who.userId, target, args);
@@ -91,7 +101,7 @@ async function preparedFor(
   if (!a.prepare) return { ok: undefined };
   try {
     const target = await inWorkspace(host.db, who.userId, who.ws, (tx) =>
-      a.on.find(tx, String(args[a.ref]), false),
+      a.on.find(tx, saidOf(a, args), false),
     );
     return { ok: await a.prepare(host, who, target) };
   } catch (e) {
@@ -140,7 +150,7 @@ export async function runAction(
       }
       if (via.clientSource === 'ai' && (await guardOf(tx)).read_only)
         throw new ApiFailure(403, 'ai.read_only');
-      const target = await a.on.find(tx, String(args[a.ref]), true);
+      const target = await a.on.find(tx, saidOf(a, args), true);
       const no = await refusalOf(tx, who.userId, a, target, args);
       if (no) throw new ApiFailure(no.status, no.code, no.data);
       // 点的是卡上写的那些内容；出卡以后变了（换了环境、换了复测人）就不做，重新问
@@ -187,6 +197,70 @@ export async function runAction(
   );
 }
 
+/** 一个按钮按填的内容分成两个操作的；网络不好重送时，情况已经变了，还是上次那个 */
+export async function runOneOf(
+  host: ActionHost,
+  who: ActionWho,
+  pick: () => Promise<Action>,
+  args: Record<string, unknown>,
+  via: ActionVia,
+): Promise<ActionDone> {
+  const done = await inWorkspace(host.db, who.userId, who.ws, async (tx) =>
+    tx
+      .select({ action: actionRuns.action })
+      .from(actionRuns)
+      .where(and(eq(actionRuns.userId, who.userId), eq(actionRuns.runKey, via.key))),
+  );
+  const a = ACTIONS.find((x) => x.id === done[0]?.action) ?? (await pick());
+  return runAction(host, who, a, args, via);
+}
+
+/** 撤回自己做过的一次；后来又被改过的不动，整次都不撤（docs/10 §6.8） */
+export async function undoAction(
+  db: Db,
+  who: ActionWho,
+  runId: string,
+  clientSource: ClientSource,
+): Promise<void> {
+  const started = performance.now();
+  const id = crypto.randomUUID();
+  await inWorkspace(
+    db,
+    who.userId,
+    who.ws,
+    async (tx, ctx) => {
+      if (clientSource === 'ai' && (await guardOf(tx)).read_only)
+        throw new ApiFailure(403, 'ai.read_only');
+      const [run] = await tx
+        .select()
+        .from(actionRuns)
+        .where(and(eq(actionRuns.id, runId), eq(actionRuns.userId, who.userId)));
+      if (!run) throw new ApiFailure(404, 'action.run_not_found');
+      const a = ACTIONS.find((x) => x.id === run.action);
+      if (!a?.undo) throw new ApiFailure(409, 'action.cannot_undo');
+      if (!(await mayDo(tx, who.userId, a, run.projectId)))
+        throw new ApiFailure(403, 'auth.forbidden');
+      await takeBack(tx, ctx, a, run);
+      await tx.insert(actionRuns).values({
+        id,
+        workspaceId: who.ws,
+        action: UNDO,
+        runKey: id,
+        argsDigest: sha256(run.id),
+        userId: who.userId,
+        projectId: run.projectId,
+        targetType: run.targetType,
+        targetId: run.targetId,
+        clientSource,
+        result: { undoes: run.id },
+        tookMs: Math.round(performance.now() - started),
+      });
+    },
+    undefined,
+    { clientSource, requestId: id },
+  );
+}
+
 /** 那句话里要填的几项 */
 const textOf = (data: unknown) => data as Record<string, string | number> | undefined;
 
@@ -211,6 +285,6 @@ export function actionsOn(
 
 /** 还要人填的几项（卡上的按钮没带打回的意见） */
 export const missingOf = (a: Action, args: Record<string, unknown>): string[] =>
-  (a.input.required as string[]).filter((k) => args[k] === undefined || args[k] === '');
+  ((a.input.required ?? []) as string[]).filter((k) => args[k] === undefined || args[k] === '');
 
 export const titleOf = (id: string, locale?: Locale) => tr(`action.${id}.title`, undefined, locale);

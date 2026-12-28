@@ -62,12 +62,12 @@ export const addAttachment = defineAction({
     const files = await attachIn(tx, ctx, userId, t.id, await filesOf(tx, userId, a));
     return { item: ticketNo(t.seqNo), files, count: files.length };
   },
-  undo: (tx, ctx, userId, _t, r) =>
+  undo: (tx, ctx, run) =>
     detachIn(
       tx,
       ctx,
-      userId,
-      (r.files as { id: string }[]).map((f) => f.id),
+      ctx.actorUserId!,
+      (run.result.files as { id: string }[]).map((f) => f.id),
     ),
   async card(tx, userId, t, a) {
     const files = await filesOf(tx, userId, a);
