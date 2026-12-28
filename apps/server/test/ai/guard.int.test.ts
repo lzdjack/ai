@@ -497,9 +497,11 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
     expect((await notices(A)).filter((x) => !x.read_at)).toEqual([]);
 
     // 关掉「推送到这台手机」：铃铛里还有，手机不推
-    await updateNotifySettings(db, testSources(), A.userId, A.workspaceId, {
-      kinds: [{ key: 'ai_approval', mobile: false }],
-    });
+    await withWorkspaceTx(db, A, (tx, ctx) =>
+      updateNotifySettings(tx, ctx, testSources().connectors, A.userId, {
+        kinds: [{ key: 'ai_approval', mobile: false }],
+      }),
+    );
     before = await say({ calls: [[mail('quiet@x')]] });
     c = await card();
     expect(await flush()).toEqual([]);

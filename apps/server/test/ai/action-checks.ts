@@ -246,6 +246,17 @@ const checkDone = (actions: readonly Action[]) =>
 
     it('没权限的、看不见的，按钮、说话、SDK 都做不了，原因一样，数据没变', async () => {
       const s = await b.demoSpace(a);
+      if (b.own(a)) {
+        const stranger = (await b.demoSpace(a)).userId;
+        for (const { name, press } of b.waysToPress(a)) {
+          const tried = await b.watching(s, async () =>
+            b.refusal(await press(s, stranger, a, b.argsOf(s, a, e))),
+          );
+          expect(tried, name).toEqual({ refused: expect.any(String), changes: {} });
+        }
+        expect(await b.runs(s)).toEqual([]);
+        return;
+      }
       for (const who of b.anyone(a) ? [s.outsider] : [s.viewer, s.outsider]) {
         const talked = await b.watching(s, () => b.talk(s, who, a, b.argsOf(s, a, e)));
         expect(talked).toEqual({ refused: expect.any(String), changes: {} });

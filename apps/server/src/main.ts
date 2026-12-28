@@ -183,6 +183,7 @@ if (role === 'sys' || role === 'all')
       traceDays: c.CC_TRACE_KEEP_DAYS,
       draftDays: c.CC_LAYOUT_DRAFT_KEEP_DAYS,
       lookupDays: c.CC_OPLOG_KEEP_DAYS,
+      undoDays: c.CC_RECYCLE_KEEP_DAYS,
     },
     domains: {
       dnsServers: accountSettings(c).dnsServers,

@@ -1036,6 +1036,7 @@ export async function actionBench(o: BenchOptions = {}) {
     },
     /** 看得见单子的人就能做，还是要有权限 */
     anyone: (a: Action) => !!STAGES[a.id]!.anyone,
+    own: (a: Action) => !!STAGES[a.id]!.own,
     unlogged: (a: Action) => !!STAGES[a.id]!.unlogged || !!STAGES[a.id]!.asks,
     asks: (a: Action) => !!STAGES[a.id]!.asks,
     held: (a: Action) => !!STAGES[a.id]!.held,

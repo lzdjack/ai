@@ -235,7 +235,7 @@ export function buildApp(o: {
   actionRoutes(app, o.accounts, layoutDeps);
   oplogRoutes(app, o.db, o.accounts, o.oplog);
   opsRoutes(app, o.db, o.accounts, o.ops ?? { ...OPS_DEFAULTS, dataDir: evidenceDir });
-  notifyRoutes(app, o.db, o.accounts, o.sources);
+  notifyRoutes(app, host, o.accounts);
   settingsRoutes(app, host, o.accounts, o.sources, waker, o.modelProxy);
   teamAgentRoutes(app, host, o.accounts);
   rememberedRoutes(app, o.db, o.accounts);

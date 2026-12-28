@@ -1,5 +1,6 @@
 // 总清单（docs/10 §3.2）：每个操作在这里列一行。谁能用谁：routes、ai → actions → service，service 不能反过来用这里
 // 的（`cc/boundaries` 管着）。
+import { notifySettings, readNotice, testNotice } from './me/notify.ts';
 import { checkActions } from './define.ts';
 import { answer, resendQuestion, sendQuestion, skipQuestion } from './item/ask.ts';
 import { addAttachment } from './item/attachment.ts';
@@ -196,4 +197,8 @@ export const ACTIONS = checkActions([
   releaseAiAction,
   aiVision,
   tryAi,
+  // 通知
+  readNotice,
+  testNotice,
+  notifySettings,
 ]);

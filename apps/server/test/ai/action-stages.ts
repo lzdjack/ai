@@ -35,6 +35,7 @@ import { insertRow } from '../../src/db/write.ts';
 import { stopIn, takeOverIn } from '../../src/service/takeover-service.ts';
 import type { Plan, PlanNode } from '../../src/orchestrator/advance.ts';
 import type { Space } from '../fixtures.ts';
+import { ME_STAGES } from './me-bench.ts';
 import { SETTINGS_STAGES } from './settings-bench.ts';
 
 export type Args = Record<string, unknown>;
@@ -79,6 +80,8 @@ export interface Stage {
   press(x: PageAt): Promise<Press | null>;
   /** 看得见单子的人都能做：只有看不见的人做不了 */
   anyone?: true;
+  /** 本人自己的事：空间里的人都能做，只动自己的；不在这个空间的人做不了 */
+  own?: true;
   /** 只改本人的标记或者排队的活，没有要记进操作记录的数据 */
   unlogged?: true;
   /** 要有一个答得上话的日志服务 */
@@ -502,6 +505,7 @@ const mergeReview = (decision: string) =>
 
 export const STAGES: Record<string, Stage> = {
   ...SETTINGS_STAGES,
+  ...ME_STAGES,
   'item.send_back': {
     press: onTicket(
       page('review', (t, args) => ({

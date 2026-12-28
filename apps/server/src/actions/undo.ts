@@ -3,6 +3,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { ActorCtx, Tx } from '../db/client.ts';
 import { actionRuns } from '../db/schema/index.ts';
 import { ApiFailure } from '../service/errors.ts';
+import { keptBy, putBack } from '../repo/own-repo.ts';
 import type { Action, ActionRun } from './define.ts';
 
 /** 撤回也记一笔，写的是这个名字；撤的是哪一次在结果的 `undoes` 里 */
@@ -23,4 +24,12 @@ export async function takeBack(tx: Tx, ctx: ActorCtx, a: Action, run: ActionRun)
     .where(and(eq(actionRuns.id, run.id), undone));
   if (done) throw new ApiFailure(409, 'action.undone');
   await a.undo!(tx, ctx, run);
+}
+
+/** 撤回只有本人读得到的那些数据：做的时候用 `keeping` 包着的。后来又改过的不动 */
+export async function undoOwn(tx: Tx, ctx: ActorCtx, run: ActionRun): Promise<void> {
+  const kept = await keptBy(tx, run.id, ctx.actorUserId!);
+  if (!kept.length) throw new ApiFailure(409, 'action.cannot_undo');
+  if (kept.some((x) => !x.same)) throw new ApiFailure(409, 'action.changed_since', { name: '' });
+  for (const x of kept) await putBack(tx, ctx, x);
 }
