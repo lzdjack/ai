@@ -184,7 +184,7 @@ function refLine(r: AiRef): string {
       return at({
         attached: r.title,
         file_id: r.file_id,
-        note: 'You cannot open it here; hand it over with new_ticket file_ids',
+        note: 'You cannot open it here; hand it over with new_ticket file_ids, or put a picture on a work item with the action item.add_attachment',
       });
     case 'ticket':
       return at({ read_with: 'read_ticket', ticket: r.ticket_no });

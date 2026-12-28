@@ -35,6 +35,7 @@ import { ticketGroups, withinTickets } from '../repo/ticket-repo.ts';
 import { releaseAsksOf, releaseRows } from './release-list-service.ts';
 import { fence, ticketMaterial } from './ticket-material.ts';
 import { ticketNo } from './ticket-service.ts';
+import { waitingText } from './ticket-waiting.ts';
 import type { Vault } from './vault.ts';
 
 const ROWS = 30;
@@ -357,7 +358,7 @@ const readTicket = lookup<typeof ReadTicket>({
         chars: TICKET_CHARS,
         prefix: `${row!.no}/`,
       });
-      return `${row!.no} status ${t.status}, round ${t.currentRound}, priority ${t.priority}\n${body}`;
+      return `${row!.no} status ${t.status}, round ${t.currentRound}, priority ${t.priority}\n${await waitingText(tx, c.userId, t, `${row!.no}/`)}${body}`;
     }),
 });
 

@@ -24,7 +24,7 @@ export const merge = defineAction({
   use_when: '人说两张单重复了、是同一个问题，要合到一起。',
   not_for: '合并代码、合回主分支；两张只是相关但要分别修。',
   examples: [
-    { say: 'M-8 和 M-5 是一回事，合到 M-5 去', args: { item: 'M-8', into: 'M-5' } },
+    { say: 'M-8 和 M-18 是一回事，合到 M-18 去', args: { item: 'M-8', into: 'M-18' } },
     { say: 'M-12 重复了，并到 M-3', args: { item: 'M-12', into: 'M-3' } },
   ],
   input: Type.Object(
@@ -70,7 +70,7 @@ export const notSame = defineAction({
   use_when: '系统提示两张单可能是同一个问题，人说不是。',
   not_for: '已经合到一起的再分开；拒绝或取消工单。',
   examples: [
-    { say: 'M-8 和 M-5 不是一个问题', args: { item: 'M-8', other: 'M-5' } },
+    { say: 'M-8 和 M-18 不是一个问题', args: { item: 'M-8', other: 'M-18' } },
     { say: 'M-12 跟 M-3 没重复，别再提示了', args: { item: 'M-12', other: 'M-3' } },
   ],
   input: Type.Object(
