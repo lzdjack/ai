@@ -8,16 +8,13 @@ import type { RequestRow } from '../../repo/find-code-repo.ts';
 import { ticketsNamed } from '../../service/assistant-tools.ts';
 import { ApiFailure } from '../../service/errors.ts';
 import { lockRequest } from '../../service/find-code-service.ts';
-import { projectNamed } from '../../service/named.ts';
-import { requestNamed } from '../../service/request-service.ts';
+import { isId, requestNamed } from '../../service/request-service.ts';
 import { filesOf, requestTitle } from '../../service/request-ticket.ts';
 import { tr } from '../../service/i18n.ts';
 import type { ActionCard, TargetKind } from '../define.ts';
 import { field } from '../item/ticket.ts';
 
 export type Asked = RequestRow & { projectId: null };
-
-const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export const RequestRef = Type.Optional(
   Type.String({
@@ -42,8 +39,8 @@ export const request = (...statuses: RequestStatus[]): TargetKind<Asked> => ({
   type: 'request',
   async find(tx, ref, lock) {
     const said = ref.trim();
-    const [t] = said && !ID.test(said) ? (await ticketsNamed(tx, [said])).found : [];
-    const id = ID.test(said)
+    const [t] = said && !isId(said) ? (await ticketsNamed(tx, [said])).found : [];
+    const id = isId(said)
       ? said
       : await requestNamed(
           tx,
@@ -76,10 +73,6 @@ export const SPACE: TargetKind<{ id: string; projectId: null }> = {
     return { id: w!.id, projectId: null };
   },
 };
-
-/** 人说的是项目的名字；页面给的是编号，看不看得见由后面一起判断 */
-export const placeOf = async (tx: Tx, said: string | undefined): Promise<string | undefined> =>
-  said && !ID.test(said) ? projectNamed(tx, said, 'triage.project') : said;
 
 export const requestCard = async (
   tx: Tx,

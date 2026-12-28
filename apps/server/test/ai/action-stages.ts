@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import type {
   DeliveryCard,
   DeliveryView,
+  RequestView,
   SecondReview,
   TicketDetail,
 } from '@cloudcraft/core-protocol';
@@ -20,6 +21,8 @@ import {
   platformConfirms,
   projects,
   releaseTasks,
+  repos,
+  repoTargets,
   requestFiles,
   reviews,
   testRecords,
@@ -130,6 +133,22 @@ const sorted =
     await inSpace(x, async (tx, ctx) => {
       for (const [i, name] of ['会员中心', '运营后台'].entries()) {
         const p = await insertRow(tx, ctx, projects, { name, slug: `other-${i}` });
+        const repo = await insertRow(tx, ctx, repos, {
+          sourceType: 'local',
+          path: `demo/other-${i}`,
+          cloneUrl: `file:///nowhere/other-${i}.git`,
+          defaultBranch: 'main',
+        });
+        await insertRow(tx, ctx, repoTargets, {
+          projectId: p.id,
+          repoId: repo.id,
+          probeState: 'done',
+          autoDetectedMeta: {
+            default_branch: 'main',
+            build_command: 'pnpm build',
+            asset_url_patterns: [],
+          },
+        });
         x.picked.set(name, p.id);
       }
       for (const [no, ticketId] of x.items) {
@@ -178,6 +197,68 @@ const reported = (x: Ready) =>
         ticketId,
       });
   });
+
+/** 提上来、还没建成单的两个问题：「补卡」是最近提的那个 */
+const open =
+  (row: Pick<typeof ticketRequests.$inferInsert, 'status' | 'reason' | 'place' | 'question'>) =>
+  async (x: Ready) => {
+    for (const [name, text] of [
+      ['导出乱码', '报表导出乱码'],
+      ['补卡', '补卡页点了提交没反应'],
+    ] as const) {
+      const r = await withWorkspaceTx(x.db, x.s, (tx, ctx) =>
+        insertRow(tx, ctx, ticketRequests, {
+          origin: 'manual',
+          text,
+          createdBy: x.s.userId,
+          scopeUserId: x.s.userId,
+          ...row,
+        }),
+      );
+      x.picked.set(`request:${name}`, r.id);
+      x.picked.set('request:', r.id);
+    }
+  };
+const notFound = open({ status: 'waiting', reason: 'not_found' });
+/** 问题卡上的按钮；页面上的项目是从下拉框里选的 */
+const onRequest =
+  (what: string): Stage['press'] =>
+  async (x) => {
+    const { request, project, ...rest } = x.args;
+    const id = x.picked.get(`request:${(request as string | undefined) ?? ''}`)!;
+    const { rev } = await x.get<RequestView>(`/requests/${id}`);
+    return what
+      ? {
+          url: `/requests/${id}/${what}`,
+          body: { ...rest, rev, ...(project ? { place: x.id(project) } : {}) },
+        }
+      : { method: 'DELETE', url: `/requests/${id}?rev=${rev}` };
+  };
+/** 单子上本人提的那个问题。`mine`：是另一个人先提的，本人的合在一起修 */
+const onItsRequest = (joined: (no: string) => boolean) => async (x: Ready) => {
+  const first = await x.person('王敏');
+  for (const [no, ticketId] of x.items)
+    await inSpace(x, async (tx, ctx) => {
+      const add = (row: Partial<typeof ticketRequests.$inferInsert>) =>
+        insertRow(tx, ctx, ticketRequests, {
+          origin: 'manual',
+          status: 'ticketed',
+          text: `示例 ${no} 点了没反应`,
+          createdBy: x.s.userId,
+          ticketId,
+          ...row,
+        });
+      const r = joined(no)
+        ? await add({
+            status: 'joined',
+            ticketId: null,
+            joinedTo: (await add({ createdBy: first })).id,
+            same: { by: 'person', at: '2026-12-01T02:00:00.000Z', user_id: first },
+          })
+        : await add({});
+      x.picked.set(`request:${no}`, r.id);
+    });
+};
 
 /** 单子是从别的平台收来的 */
 async function collected(x: Ready, keys: Record<string, string>) {
@@ -671,6 +752,68 @@ export const STAGES: Record<string, Stage> = {
     press: onTicket((t, x) => page(`rounds/${lastRound(t).round_no}/second-review/retry`)(t, x)),
     unlogged: true,
   },
+  'request.new': { press: async ({ args }) => ({ url: '/requests', body: args }) },
+  'request.answer': {
+    ready: async (x) => (await sorted()(x), notFound(x)),
+    press: onRequest('answer'),
+  },
+  'request.attach_repo': {
+    ready: open({
+      status: 'waiting',
+      reason: 'not_connected',
+      place: {
+        project_id: null,
+        by: 'ai',
+        sure: true,
+        attach: {
+          step: 'repo',
+          connector_id: crypto.randomUUID(),
+          remote_id: '7',
+          path: 'demo/api',
+          found: {
+            sure: true,
+            fields: {},
+            session_id: 'demo',
+            turn: null,
+            calls: [],
+            began_at: '2026-12-01T02:00:00.000Z',
+            took_sec: 1,
+          },
+        },
+      },
+    }),
+    press: onRequest('attach-repo'),
+  },
+  'request.not_here': {
+    from: 'fixing',
+    async ready(x) {
+      await sorted()(x);
+      await onItsRequest(() => false)(x);
+    },
+    press: onRequest('not-here'),
+  },
+  'request.restart': { ready: notFound, press: onRequest('restart') },
+  // 一张是和别人说的合在一起修的，一张是修完了还没好
+  'request.split': {
+    async ready(x) {
+      await onItsRequest((no) => no === 'M-8')(x);
+      await x.su.query("update tickets set status = 'done' where id = $1", [x.items.get('M-12')]);
+    },
+    press: onRequest('split'),
+  },
+  'request.hand_over': {
+    async ready(x) {
+      await x.su.query(
+        `insert into role_bindings (workspace_id, user_id, role_id, scope_type)
+         select workspace_id, $2, role_id, scope_type from role_bindings
+          where workspace_id = $1 and user_id = $3 and scope_type = 'workspace' and role_id is not null`,
+        [x.s.workspaceId, await x.person('王敏'), x.s.userId],
+      );
+      await notFound(x);
+    },
+    press: onRequest('hand-over'),
+  },
+  'request.drop': { ready: notFound, press: onRequest('') },
   'release.to_test': {
     press: onTicket((t, { args, picked }) => ({
       url: `/tickets/${t.id}/delivery/test`,

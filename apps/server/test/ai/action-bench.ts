@@ -53,6 +53,7 @@ import {
   readAiSession,
 } from '../../src/service/ai-colleague-service.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
+import { ensureBuiltinSkills } from '../../src/service/skill-service.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb } from '../db.ts';
 import { STAGES, type Press } from './action-stages.ts';
@@ -92,6 +93,7 @@ const TALK =
 const WHERE_FROM: Record<string, string[]> = {
   audit_probe: ['txid'],
   events: ['client_source', 'seq', 'txid'],
+  ticket_requests: ['origin'],
   action_runs: [
     'client_source',
     'said_via',
@@ -109,6 +111,8 @@ export const waysToTalk = (a: Action): Talk[] => [
   ...(a.at_hand ? ['at_hand' as const] : []),
   'found',
 ];
+/** 说的是单子，或者单子上提的那个问题 */
+export const onItem = (a: Action) => a.on.type === 'ticket' || a.on.type === 'request';
 const onCards = (a: Action) => LAYOUT_BUTTON_TOOLS.some((x) => x === a.at_hand);
 const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
 
@@ -305,7 +309,7 @@ export async function actionBench(o: BenchOptions = {}) {
     const slug = `demospace${++spaces}x`;
     const base = await seedSpace(db, slug);
     await su.query("update projects set name = '商城' where id = $1", [base.projectId]);
-    const settings = !!ready && ready.on.type !== 'ticket';
+    const settings = !!ready && !onItem(ready);
     const { repoId, targetId } = await withWorkspaceTx(db, base, async (tx, ctx) => {
       const r = await insertRow(tx, ctx, repos, {
         sourceType: 'local',
@@ -328,7 +332,9 @@ export async function actionBench(o: BenchOptions = {}) {
     });
     const items = new Map<string, string>();
     const stage = STAGES[ready?.id ?? at?.of ?? ''];
-    const stateOf = (no: string) => (own && !at?.items.includes(no) ? own[no]!.state : stage?.from);
+    // 发布的操作从审核通过了的单子开始
+    const from = stage?.from ?? (own && at?.of.startsWith('release.') ? 'approved' : undefined);
+    const stateOf = (no: string) => (own && !at?.items.includes(no) ? own[no]!.state : from);
     // 新单子的编号从 1 往上排，先建编号大的才不会撞上
     const nos = (own ? Object.keys(own) : settings ? [] : itemsSaid(ready)).sort(
       (a, b) => Number(b.slice(2)) - Number(a.slice(2)),
@@ -367,6 +373,8 @@ export async function actionBench(o: BenchOptions = {}) {
         },
       });
     await putButtons(base);
+    // 自带的技能第一次用到才放进空间，先放好，不算在操作改的数据里
+    await withWorkspaceTx(db, base, ensureBuiltinSkills);
     // 主对话第一次打开才建，先都建好，不算在操作改的数据里
     for (const userId of [base.userId, viewer, outsider])
       await ensureMain(db, { userId, workspaceId: base.workspaceId });
@@ -515,7 +523,7 @@ export async function actionBench(o: BenchOptions = {}) {
   const itemsSaid = (a?: Action) => [
     ...new Set(
       (a ? [a] : ACTIONS)
-        .filter((x) => x.on.type === 'ticket')
+        .filter(onItem)
         .flatMap((x) => x.examples.flatMap((e) => Object.values(e.args as Args)))
         .filter((v): v is string => typeof v === 'string' && /^M-\d+$/.test(v)),
     ),
@@ -603,6 +611,10 @@ export async function actionBench(o: BenchOptions = {}) {
   function plain(s: DemoSpace, table: string, row: string): string {
     const r = JSON.parse(row) as Record<string, unknown>;
     for (const k of WHERE_FROM[table] ?? []) delete r[k];
+    // 记下整行的操作记录里，同样只说明从哪来的几项
+    if (table === 'events')
+      for (const row of [r.before_snapshot, r.after_snapshot] as (Record<string, unknown> | null)[])
+        for (const k of WHERE_FROM[String(r.entity_type)] ?? []) delete row?.[k];
     const known = new Map<string, string>([
       [s.workspaceId, '<空间>'],
       [s.projectId, '<项目>'],

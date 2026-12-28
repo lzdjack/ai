@@ -91,7 +91,9 @@ it('说中文一句话，自带的操作和插件的功能都找得到；不能�
   const s = await b.demoSpace();
   const first = async (text: string) => (await b.find(s, s.userId, text))[0];
   // 没装插件时没有这个功能
-  expect(await b.find(s, s.userId, '约王总下周回访')).toEqual([]);
+  expect((await b.find(s, s.userId, '约王总下周回访')).filter((x) => x.startsWith(VISITS))).toEqual(
+    [],
+  );
   await b.installVisits(s);
   for (const [text, id] of [
     ['这张单没修好，退回去再修一遍', 'item.send_back'],

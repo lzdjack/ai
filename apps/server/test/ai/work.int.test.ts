@@ -175,7 +175,7 @@ const supplements = async () =>
   ).rows[0]!.s.map((x) => x.text);
 
 describe('AI 同事替人办事', () => {
-  it('说一句报个问题：带着贴的截图建单，不出卡；别人传的附件指不了', async () => {
+  it('说一句报个问题：带着贴的截图建单；别人传的附件指不了', async () => {
     const shot = async (who: Who) => {
       const id = crypto.randomUUID();
       await su.query(
@@ -196,6 +196,8 @@ describe('AI 同事替人办事', () => {
       { calls: [[{ name: 'new_ticket', args: { text: '补卡点了没反应', file_ids: [mine] } }]] },
       [{ kind: 'file', file_id: mine }],
     );
+    // 这里没有审查的 AI，问他一句
+    expect((await approve(A, a.id)).tool_name).toBe('new_ticket');
     const d = await ended(A, a.id, 1);
     expect(d.approvals).toEqual([]);
     expect(lastAsked()).toContain(`file_id="${mine}"`);

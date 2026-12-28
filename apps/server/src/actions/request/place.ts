@@ -19,7 +19,7 @@ import { sameGate } from '../../service/same-judge.ts';
 import { tr } from '../../service/i18n.ts';
 import { defineAction, refusalFrom } from '../define.ts';
 import { field } from '../item/ticket.ts';
-import { placeOf, request, requestCard, RequestRef, rev } from './target.ts';
+import { request, requestCard, RequestRef, rev } from './target.ts';
 
 const Project = (description: string) =>
   Type.Optional(Type.String({ minLength: 1, maxLength: 200, description }));
@@ -31,12 +31,12 @@ interface Said {
   text?: string;
   rev?: number;
 }
-const saidIn = async (tx: Tx, a: Said) => {
-  const place = await placeOf(tx, a.project);
-  return { ...(place ? { place } : {}), text: a.text, rev: a.rev };
-};
-async function saidOn(tx: Tx, a: Said) {
-  const place = await placeOf(tx, a.project);
+const said = (a: Said) => ({
+  ...(a.project ? { place: a.project } : {}),
+  text: a.text,
+  rev: a.rev,
+});
+async function saidOn(tx: Tx, a: Said, place: string | undefined) {
   const [p] = place
     ? await tx.select({ name: projects.name }).from(projects).where(eq(projects.id, place))
     : [];
@@ -74,12 +74,14 @@ export const answerPlace = defineAction({
   permission: null,
   on: request('asking', 'waiting'),
   ref: 'request',
-  check: (tx, userId, r, a) =>
-    refusalFrom(async () => a && answerable(tx, userId, r, await saidIn(tx, a))),
+  check: (tx, userId, r, a) => refusalFrom(async () => a && answerable(tx, userId, r, said(a))),
   prepare: (host) => sameGate(host.find?.same, host.proxy),
   run: async (tx, ctx, userId, r, a, { prepared }) =>
-    requestNow(tx, userId, await answerIn(tx, ctx, userId, r, await saidIn(tx, a), prepared)),
-  card: async (tx, _userId, r, a) => requestCard(tx, 'request.answer', r, await saidOn(tx, a)),
+    requestNow(tx, userId, await answerIn(tx, ctx, userId, r, said(a), prepared)),
+  async card(tx, userId, r, a) {
+    const { place } = await answerable(tx, userId, r, said(a));
+    return requestCard(tx, 'request.answer', r, await saidOn(tx, a, place));
+  },
 });
 
 export const attachRepo = defineAction({
@@ -144,11 +146,13 @@ export const notHere = defineAction({
   permission: null,
   on: request('ticketed'),
   ref: 'request',
-  check: (tx, userId, r, a) =>
-    refusalFrom(async () => movable(tx, userId, r, a ? await saidIn(tx, a) : {})),
+  check: (tx, userId, r, a) => refusalFrom(async () => movable(tx, userId, r, a ? said(a) : {})),
   run: async (tx, ctx, userId, r, a) =>
-    requestNow(tx, userId, await notHereIn(tx, ctx, userId, r, await saidIn(tx, a))),
-  card: async (tx, _userId, r, a) => requestCard(tx, 'request.not_here', r, await saidOn(tx, a)),
+    requestNow(tx, userId, await notHereIn(tx, ctx, userId, r, said(a))),
+  async card(tx, userId, r, a) {
+    const { place } = await movable(tx, userId, r, said(a));
+    return requestCard(tx, 'request.not_here', r, await saidOn(tx, a, place));
+  },
 });
 
 export const lookAgain = defineAction({

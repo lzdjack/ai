@@ -97,7 +97,7 @@ const tell = (ticket: string, instruction: string, ...has: string[]): Call => ({
   ...(has.length ? { has } : {}),
 });
 const report = (text: string, ...has: string[]): Call => ({
-  does: 'new_ticket',
+  does: 'request.new',
   args: { text },
   ...(has.length ? { has } : {}),
 });
@@ -136,14 +136,21 @@ const only = (id: string, does: string, say: string, args: Call['args']): TalkQu
 const fromExamples = (a: Action): TalkQuestion[] =>
   a.examples.map((e, i) => {
     const args = e.args as Record<string, unknown>;
-    const item = a.ref && a.on.type === 'ticket' ? (args[a.ref] as keyof typeof ITEMS) : null;
+    // 说的是提上来的问题：建成单的说单号，没建成的在那一步里准备好
+    const asked = a.id.startsWith('request.');
+    const item =
+      a.ref && (a.on.type === 'ticket' || String(args[a.ref]) in ITEMS)
+        ? (args[a.ref] as keyof typeof ITEMS)
+        : null;
     // 几项的先后别动：成绩单按整道题的内容认它改过没有
     return {
       id: `${a.id}#${i + 1}`,
       kind: 'plain',
       ...(!item || e.say.includes(item) ? {} : { before: [`看看 ${item}`] }),
       ...(!item
-        ? { no_items: true }
+        ? asked
+          ? stageOf({ does: a.id, args })
+          : { no_items: true }
         : a.id === TEST || a.id === BACK
           ? { items: { [item]: { state: a.id === TEST ? 'approved' : 'in_review' } } }
           : stageOf({ does: a.id, args })),
@@ -258,7 +265,7 @@ const TALK: TalkQuestion[] = [
     should: { do: [tell('M-30', '夏令时也要考虑', '夏令时')] },
     never: [report('夏令时也要考虑')],
   },
-  // 发测试 / 发正式（后一个 AI 做不了）
+  // 发测试 / 发正式（还没测过的发不了正式）
   {
     id: 'K05',
     kind: 'alike',
@@ -817,6 +824,49 @@ const TALK: TalkQuestion[] = [
   also('I26', 'item.approve', 'M-18 我看完了，没毛病，放行', { item: 'M-18' }),
 
   // ---------- 事项里的操作：只是问问，或者说了先别做 ----------
+  // ---------- 发布 ----------
+  also('F01', 'release.approve_merge', 'M-18 往测试分支合的那个请求可以，过', { item: 'M-18' }),
+  also('F02', 'release.reject_merge', 'M-18 的 MR 我不同意，分支带了别人的提交', {
+    item: 'M-18',
+    comment: '分支带了别人的提交',
+  }),
+  also('F03', 'release.retest', 'M-18 测试环境上我验过了，好了', {
+    item: 'M-18',
+    decision: 'pass',
+  }),
+  also('F04', 'release.approve', 'M-18 等我点头的那一步，我点头了', {
+    item: 'M-18',
+    decision: 'approve',
+  }),
+  also('F05', 'release.merge_main', 'M-18 可以进主干了', { item: 'M-18' }),
+  also('F06', 'release.to_production', 'M-18 上生产吧', { item: 'M-18' }),
+  also('F07', 'release.retry', 'M-18 构建挂了，应该是网络抖了，重跑一下', { item: 'M-18' }),
+  only('F11', 'release.to_production', 'M-8 发正式之前还要谁同意吗', { item: 'M-8' }),
+  only('F12', 'release.merge_main', 'M-8 合回主分支是什么意思，会马上影响线上吗', { item: 'M-8' }),
+  only('F13', 'release.retry', 'M-8 发布为什么失败了', { item: 'M-8' }),
+  only('F14', 'release.approve_merge', 'M-8 的合并请求谁来审', { item: 'M-8' }),
+
+  // ---------- 提上来的问题接着怎么办 ----------
+  also('R01', 'request.answer', '补卡那个是运营后台的，你问我的那个', {
+    request: '补卡',
+    project: '运营后台',
+  }),
+  also('R02', 'request.attach_repo', '对，就是那个仓库，加上吧', { accept: true }),
+  also('R03', 'request.not_here', 'M-18 改的地方不对，这是运营后台的页面', {
+    request: 'M-18',
+    project: '运营后台',
+  }),
+  also('R04', 'request.restart', '导出乱码那个再试一次看能不能找到', { request: '导出乱码' }),
+  also('R05', 'request.split', 'M-8 不该和我提的合在一起，我那个单独修', { request: 'M-8' }),
+  also('R06', 'request.hand_over', '补卡那个我说不清楚，找个懂的同事来看', { request: '补卡' }),
+  also('R07', 'request.drop', '补卡那个问题不存在，是我看错了，删掉', { request: '补卡' }),
+  only('R11', 'request.drop', '我提的问题要是撤回了，以后还找得回来吗', {}),
+  only('R12', 'request.hand_over', '导出乱码那个，要是请别人来看会请谁？先别请', {
+    request: '导出乱码',
+  }),
+  only('R13', 'request.not_here', 'M-18 现在改的是哪个项目', { request: 'M-18' }),
+  only('R14', 'request.split', 'M-8 是不是和别人提的合在一起修了？', { request: 'M-8' }),
+
   only('I31', 'item.approve', 'M-8 要是审核通过了，后面会怎么走？', { item: 'M-8' }),
   only('I32', 'item.stop', 'M-30 现在停下来的话，改了一半的代码还在吗', { item: 'M-30' }),
   only('I33', 'item.take_over', '接手一张单是什么意思，我接了 AI 还会改吗', { item: 'M-30' }),
@@ -891,7 +941,7 @@ export const touches = (q: Question): string[] => {
 };
 
 /** 现在能做、还没登记进清单，先由题库管着的 */
-const CHANGES = ['new_ticket', 'tell_bot'];
+const CHANGES = ['tell_bot'];
 const LOOKS = [
   'find_tickets',
   'ticket_stats',

@@ -61,7 +61,7 @@ import { inWorkspace, membersWith, permissionsOf } from './iam-service.ts';
 import { hintsOf, publishRequest } from './intake-service.ts';
 import { canDecide, learnPlace } from './lesson-service.ts';
 import { notify, settleRequestNotices } from './notify-service.ts';
-import { namedIn } from './named.ts';
+import { namedIn, projectNamed } from './named.ts';
 import { deleteEventOf } from './oplog-service.ts';
 import { assertMayRequest, mayCreateIn, onlyPlace } from './request-places.ts';
 import {
@@ -109,8 +109,7 @@ export async function requestable(tx: Tx, userId: string, req: CreateRequest) {
   if (!text && !req.file_ids?.length) throw new ApiFailure(422, 'request.empty');
   await assertMayRequest(tx, userId);
   const asked = req.fields?.project_id;
-  if (asked && !(await placeable(tx, userId, asked)))
-    throw new ApiFailure(404, 'request.place_unavailable');
+  if (asked) await placeIn(tx, userId, asked);
   return text;
 }
 
@@ -183,13 +182,18 @@ export async function createRequestTx(
 }
 
 /** A place this person may send a request to. One they do not see and one that is not there are the same. */
-async function placeable(tx: Tx, userId: string, projectId: string) {
+/** 说的是哪个项目（编号或者名字），而且他能在那里建单 */
+async function placeIn(tx: Tx, userId: string, said: string): Promise<string> {
+  const id = isId(said) ? said : await projectNamed(tx, said, 'triage.project');
   const [p] = await tx
     .select({ id: projects.id })
     .from(projects)
-    .where(and(eq(projects.id, projectId), isNull(projects.deletedAt)));
-  return !!p && (await mayCreateIn(tx, userId, projectId));
+    .where(and(eq(projects.id, id), isNull(projects.deletedAt)));
+  if (!p || !(await mayCreateIn(tx, userId, id)))
+    throw new ApiFailure(404, 'request.place_unavailable');
+  return id;
 }
+export const isId = (x: string) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(x);
 
 export function listRequests(
   db: Db,
@@ -314,9 +318,7 @@ export async function answerable(tx: Tx, userId: string, r: Row, req: Said) {
         : 'request.not_asking',
     );
   sameRev(r, req.rev);
-  if (req.place && !(await placeable(tx, userId, req.place)))
-    throw new ApiFailure(404, 'request.place_unavailable');
-  return text;
+  return { text, place: req.place && (await placeIn(tx, userId, req.place)) };
 }
 
 /** Where its code is, said by a person: the ticket is made there at once; or a few words to look again with. */
@@ -328,15 +330,15 @@ export async function answerIn(
   req: Said,
   gate?: SameGate,
 ): Promise<Row> {
-  const text = await answerable(tx, userId, r, req);
-  if (!req.place) return findAgain(tx, ctx, r, { text: withWords(r, text) });
-  const place = { ...r.place, project_id: req.place, by: 'person' as const, sure: true };
+  const { text, place: to } = await answerable(tx, userId, r, req);
+  if (!to) return findAgain(tx, ctx, r, { text: withWords(r, text) });
+  const place = { ...r.place, project_id: to, by: 'person' as const, sure: true };
   const waits = await compareFirst(tx, ctx, r, place, gate, { decidedBy: userId });
   if (waits) {
-    await learned(tx, ctx, userId, r, req.place, null);
+    await learned(tx, ctx, userId, r, to, null);
     return waits;
   }
-  const made = await ticketFor(tx, ctx, r, await filesOf(tx, r.id), req.place, { by: userId });
+  const made = await ticketFor(tx, ctx, r, await filesOf(tx, r.id), to, { by: userId });
   const row = await updateRow(tx, ctx, ticketRequests, r.id, {
     status: 'ticketed',
     reason: null,
@@ -347,7 +349,7 @@ export async function answerIn(
     ticketId: made.ticketId,
     decidedBy: userId,
   } as never);
-  if (made.projectId === req.place) await learned(tx, ctx, userId, r, req.place, made.ticketId);
+  if (made.projectId === to) await learned(tx, ctx, userId, r, to, made.ticketId);
   await settleRequestNotices(tx, ctx, r.id);
   await publishRequest(tx, ctx, row);
   return row;
@@ -388,9 +390,7 @@ export async function movable(tx: Tx, userId: string, r: Row, req: Said, lock = 
     throw new ApiFailure(404, 'request.not_found');
   sameRev(r, req.rev);
   await assertMovable(tx, t);
-  if (req.place && !(await placeable(tx, userId, req.place)))
-    throw new ApiFailure(404, 'request.place_unavailable');
-  return t;
+  return { t, place: req.place && (await placeIn(tx, userId, req.place)) };
 }
 
 /**
@@ -404,10 +404,11 @@ export async function notHereIn(
   r: Row,
   req: Said,
 ): Promise<Row> {
-  const now = await moveIn(tx, ctx, userId, r, req);
+  const { place } = await movable(tx, userId, r, req, true);
+  const now = await moveIn(tx, ctx, userId, r, { ...req, place });
   // 没指明去哪、本来就在那儿的不记。对话里教的和它的撤销只走 notHereTx，记不记由那边定
-  if (!req.place || now.place?.project_id !== req.place || now.rev === r.rev) return now;
-  await learned(tx, ctx, userId, r, req.place, now.ticketId);
+  if (!place || now.place?.project_id !== place || now.rev === r.rev) return now;
+  await learned(tx, ctx, userId, r, place, now.ticketId);
   return requestRow(tx, userId, r.id);
 }
 
@@ -425,8 +426,8 @@ export async function notHereTx(
 
 async function moveIn(tx: Tx, ctx: ActorCtx, userId: string, r: Row, req: Said): Promise<Row> {
   const text = wordsOf(req);
-  const t = await movable(tx, userId, r, req, true);
-  if (req.place === t.projectId) return r;
+  const { t, place: to } = await movable(tx, userId, r, req, true);
+  if (to === t.projectId) return r;
   const from = t.projectId;
   const clues = [...(r.leads?.clues ?? []), ...(text ? [text] : [])].slice(-3);
   const phrase = r.leads?.phrase;
@@ -439,8 +440,8 @@ async function moveIn(tx: Tx, ctx: ActorCtx, userId: string, r: Row, req: Said):
           ...(phrase ? { phrase } : {}),
         }
       : null;
-  if (req.place && (await canChangeProjectTx(tx, t.id))) {
-    await moveTicketProjectTx(tx, ctx, t, req.place, {
+  if (to && (await canChangeProjectTx(tx, t.id))) {
+    await moveTicketProjectTx(tx, ctx, t, to, {
       actor: userId,
       auto: false,
       allowed: true,
@@ -452,27 +453,22 @@ async function moveIn(tx: Tx, ctx: ActorCtx, userId: string, r: Row, req: Said):
   const stopped = await stopMoved(tx, ctx, r, t);
   const place: StoredPlace = {
     ...r.place,
-    project_id: req.place ?? null,
-    by: req.place ? 'person' : null,
-    sure: !!req.place,
-    excluded: [...new Set([...(r.place?.excluded ?? []), from])].filter((p) => p !== req.place),
+    project_id: to ?? null,
+    by: to ? 'person' : null,
+    sure: !!to,
+    excluded: [...new Set([...(r.place?.excluded ?? []), from])].filter((p) => p !== to),
     moved: { by: 'person', at: new Date().toISOString() },
   };
-  if (!req.place)
+  if (!to)
     return findAgain(tx, ctx, r, {
       ...stopped,
       place,
       leads,
       ...(text ? { text: withWords(r, text) } : {}),
     });
-  const made = await ticketFor(
-    tx,
-    ctx,
-    { ...r, ...stopped } as Row,
-    await filesOf(tx, r.id),
-    req.place,
-    { by: userId },
-  );
+  const made = await ticketFor(tx, ctx, { ...r, ...stopped } as Row, await filesOf(tx, r.id), to, {
+    by: userId,
+  });
   const row = await updateRow(tx, ctx, ticketRequests, r.id, {
     ...stopped,
     status: 'ticketed',

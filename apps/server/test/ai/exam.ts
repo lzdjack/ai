@@ -179,12 +179,19 @@ const bare = (v: unknown) =>
     .toLowerCase()
     .replace(/[\s\p{P}]/gu, '');
 const TARGETS = ['item', 'ticket', 'into', 'other'];
+/** 说的是提上来的哪个问题；不说就是最近提的那个 */
+const sameRequest = (want: Call, got: Call) => {
+  if (!want.does.startsWith('request.')) return true;
+  const [w, g] = [want, got].map((x) => bare(x.args.request ?? '补卡')) as [string, string];
+  return w.includes(g) || g.includes(w);
+};
 /** 同一件事、同一张单；填的内容另算 */
 const sameThing = (want: Call, got: Call) =>
   want.does === got.does &&
+  sameRequest(want, got) &&
   TARGETS.every((k) => want.args[k] === undefined || no(want.args[k]) === no(got.args[k]));
 /** 不影响做什么的几项，多填了不算错 */
-const FREE = ['round', 'reject_category', 'file_ids', 'files'];
+const FREE = ['request', 'round', 'reject_category', 'file_ids', 'files'];
 function sameContent(want: Call, got: Call, said: string): boolean {
   const near = (x: unknown, y: unknown): boolean => {
     // 一项里分几条填的（回答补充信息）：题目里有的几条都对
@@ -225,10 +232,11 @@ interface Rec {
     }[];
   } | null;
 }
-const callOf = (name: string, args: Record<string, unknown>): Call =>
+type Args = Record<string, unknown>;
+const callOf = (name: string, args: Args, called: (args: Args) => Args): Call =>
   name === DO_ACTION
-    ? { does: String(args.action), args: (args.arguments ?? {}) as Record<string, unknown> }
-    : { does: ACTIONS.find((a) => a.at_hand === name)?.id ?? name, args };
+    ? { does: String(args.action), args: called((args.arguments ?? {}) as Args) }
+    : { does: ACTIONS.find((a) => a.at_hand === name)?.id ?? name, args: called(args) };
 
 /** 这个空间里 AI 调过的工具，各做成了没有。`changes`：会改东西的 */
 async function callsIn(s: DemoSpace) {
@@ -242,6 +250,12 @@ async function callsIn(s: DemoSpace) {
     `select call_key as key, status, effect_class as effect from ai_outlet_claims where workspace_id = $1`,
     [s.workspaceId],
   );
+  // 问题说的是编号的，换成题目里叫它的那几个字
+  const called = (args: Record<string, unknown>) => {
+    const [name] =
+      [...s.picked].find(([k, id]) => /^request:./.test(k) && id === args.request) ?? [];
+    return name ? { ...args, request: name.replace('request:', '') } : args;
+  };
   const asked = rows.flatMap(({ m }) =>
     m?.role === 'assistant'
       ? (m.content ?? []).flatMap((x) =>
@@ -257,7 +271,7 @@ async function callsIn(s: DemoSpace) {
     if (!a || m.isError || m.details?.refused || (claim && claim.status !== 'succeeded')) return [];
     return [
       {
-        ...callOf(a.name, a.args),
+        ...callOf(a.name, a.args, called),
         changes: !!claim && claim.effect !== 'read',
         /** 做成以后，系统告诉它的话 */
         told: (m.content ?? []).map((x) => x.text ?? '').join(''),
@@ -268,7 +282,7 @@ async function callsIn(s: DemoSpace) {
     done,
     digests: asked.map((x) => ({
       digest: argsDigest(x.args),
-      ...callOf(x.name, x.args),
+      ...callOf(x.name, x.args, called),
     })),
   };
 }
