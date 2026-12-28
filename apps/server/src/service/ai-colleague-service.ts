@@ -46,6 +46,7 @@ import {
 import { NotFoundError } from '../db/write.ts';
 import { keyIn, spendMessage, spendRoom, type KeyWho } from './access-key-service.ts';
 import { ApiFailure } from './errors.ts';
+import { fillForms } from './ai-form-service.ts';
 import { fillLookups } from './log-lookup-service.ts';
 import { inWorkspace, readInWorkspace } from './iam-service.ts';
 import { notify } from './notify-service.ts';
@@ -462,6 +463,7 @@ export async function readAiSession(
     });
     await fillTaught(r.orm, who.userId, t);
     await fillLookups(r.orm, who.userId, t);
+    await fillForms(r.orm, who.userId, t);
     const live = await liveState(r, sessionId);
     const tasks = await taskSummaries(r.orm, new Map([[sessionId, live.view]]));
     return {

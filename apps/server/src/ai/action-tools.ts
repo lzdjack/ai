@@ -7,7 +7,7 @@ import { Type, type TObject } from 'typebox';
 import { Value } from 'typebox/value';
 import { promptOf, type Action, type ActionCard } from '../actions/define.ts';
 import { ACTIONS } from '../actions/index.ts';
-import { cardOf, runAction, titleOf } from '../actions/run.ts';
+import { cardOf, formOf, leftOf, runAction, titleOf } from '../actions/run.ts';
 import { searchActions, type Found } from '../actions/search.ts';
 import {
   planUse,
@@ -17,6 +17,7 @@ import {
   runUse,
 } from '../service/assistant-plugins.ts';
 import { material } from '../service/assistant-tools.ts';
+import { sha256 } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { tr } from '../service/i18n.ts';
 import { needPlugins } from '../service/plugin-call-service.ts';
@@ -41,8 +42,34 @@ export async function doAction(
     ...(s?.confirmed ? { confirmed: s.confirmed } : {}),
     ...(call.key ? { accessKey: call.key } : {}),
   });
-  return { text: `Done: ${a.id} ${JSON.stringify(result)}` };
+  const { request_id } = result;
+  return {
+    text: `Done: ${a.id} ${JSON.stringify(result)}`,
+    // 对着一个问题做的，回答下面跟着那张问题卡
+    ...(typeof request_id === 'string' ? { cards: { request_id } } : {}),
+  };
 }
+
+/** 要人自己填最后一步的：准备好表单交给人，什么都没改。断了重跑还是同一张卡 */
+async function prepareForm(
+  d: WorkToolDeps,
+  call: AiToolCall,
+  a: Action,
+  args: Record<string, unknown>,
+) {
+  const form = await formOf(d, ownerOf(call), a, args);
+  return {
+    text: `Form ready: ${a.id} ${JSON.stringify(form.fields)}\nNothing is saved yet. The person sees a card with this below your answer and opens the form from it; still for them to do: ${form.left}. Say that in one sentence. Never ask them for a password, token or key in the conversation.`,
+    cards: { form: { id: sha256(call.idempotencyKey).slice(0, 32), ...form } },
+  };
+}
+const act = (
+  d: WorkToolDeps,
+  call: AiToolCall,
+  a: Action,
+  args: Record<string, unknown>,
+): ReturnType<AiTool['run']> =>
+  a.level === 'person' ? prepareForm(d, call, a, args) : doAction(d, call, a, args);
 
 /** 卡上和操作记录里写的话；对象已经找不到的只写操作的名字，做的时候自会说为什么做不成 */
 async function saysOf(
@@ -85,13 +112,14 @@ export const parametersOf = (a: Action): TObject =>
   );
 
 /** 重跑带着同一个编号，已经做过的得到上次的结果；动到外面又只能做一次的，断了不自动再来 */
-const effectOf = (a: Action) => (a.repeat === 'once' ? 'irreversible' : 'idempotent');
+const effectOf = (a: Action) =>
+  a.level === 'person' ? 'read' : a.repeat === 'once' ? 'irreversible' : 'idempotent';
 
-/** 人这回合说过就直接做，没说过的先问（§16.20.1 U4）；要确认的每次都问 */
-const classOf = (a: Action): ActionClass => ({
-  tier: 'workspace',
-  ...(a.level === 'confirm' ? { ask: true } : { asked: true }),
-});
+/** 人这回合说过就直接做，没说过的先问（§16.20.1 U4）；要确认的每次都问；只准备表单的什么都没改，不用问 */
+const classOf = (a: Action): ActionClass =>
+  a.level === 'person'
+    ? { tier: 'read' }
+    : { tier: 'workspace', ...(a.level === 'confirm' ? { ask: true } : { asked: true }) };
 
 const toolOf = (d: WorkToolDeps, a: Action, name: string) =>
   defineAiTool({
@@ -107,7 +135,7 @@ const toolOf = (d: WorkToolDeps, a: Action, name: string) =>
     refuse: (args, who) => cannot(d, who, a, args),
     describe: async (args, who) => (await saysOf(d, who, a, args)).text,
     fields: async (args, who) => (await saysOf(d, who, a, args)).fields,
-    run: (args, call) => refusing(() => doAction(d, call, a, args)),
+    run: (args, call) => refusing(() => act(d, call, a, args)),
   });
 
 const inTask = async (d: WorkToolDeps, who: AiToolWho) =>
@@ -120,6 +148,7 @@ const foundOf = (x: Found) =>
         action: x.id,
         about: promptOf(x.own),
         confirms_first: x.own.level === 'confirm',
+        ...(x.own.level === 'person' ? { person_does_the_rest: leftOf(x.id) } : {}),
         arguments: parametersOf(x.own),
       }
     : {
@@ -249,7 +278,7 @@ const doFound = (d: WorkToolDeps) =>
     run: (a, call) =>
       refusing(async () => {
         const own = ownOf(a);
-        if (own) return doAction(d, call, own, a.arguments ?? {});
+        if (own) return act(d, call, own, a.arguments ?? {});
         const c = ctxOf(d, call);
         const p = await usePlugin(d, call, a);
         if (!('use' in p)) return Refused(p.why);
