@@ -8,6 +8,7 @@
 - reference/src/v5/sso-pc.html（1920×900）、sso-error-pc.html（1440×900）、sso-m.html（1880×1000）：单点登录（M3p）
 账号体系（用户 2026-11-24 定）：云匠拥有独立注册与登录（邮箱 + 密码，注册带邮箱验证码；私有部署支持开关开放/仅邀请注册）；
 GitLab / GitHub / Jira / Tita 等外部工具登录后通过「连接器 + 触发器」接入。
+- reference/src/v5/cli-login-pc.html（1440×900）、cli-login-ends-pc.html（1440×900）：命令行登录的同意页和三种结果（AL2b）
 用法：python3 scripts/gen-login.py
 """
 import pathlib
@@ -378,6 +379,40 @@ m_sso = HEAD.format(t="单点登录 · 移动端", css="m.css", style=m_style + 
 <div class="col3">{q3}<div class="lbl">要求必须用单点登录<em>密码登录被拦下</em></div></div>
 <div class="col3">{q4}<div class="lbl">公司登录没有完成<em>身份提供方拒绝或出错</em></div></div>
 </div>""" + TAIL
+# ---------------- 命令行登录（AL2b，10 §9.5） ----------------
+def cli_row(icon, k, v, sub="", right=""):
+    s = f'<span class="f12 t3">{sub}</span>' if sub else ""
+    return f"""<div class="row" style="gap:11px;padding:11px 14px;border-top:1px solid var(--hair)"><i data-i="{icon}" data-s="16" style="color:var(--text-3);flex:none"></i>
+<span class="f13 t2" style="width:64px;flex:none">{k}</span><div class="col grow" style="gap:1px;min-width:0"><span class="f13 w6">{v}</span>{s}</div>{right}</div>"""
+
+
+def cli_can(icon, t):
+    return f'<div class="row f13 t2" style="gap:8px;align-items:flex-start;line-height:1.55"><i data-i="{icon}" data-s="14" style="color:var(--text-3);flex:none;margin-top:4px"></i><span>{t}</span></div>'
+
+
+cli_card = f"""<div class="card glass" style="width:500px;padding:30px 36px 28px;align-items:stretch">
+  {ic_hero("ib-b", "terminal", "让命令行登录云匠？", "有一台电脑在终端里运行了 <span class='mono'>cloudcraft login</span>。<br>同意以后，它就用你的身份和 AI 同事说话。")}
+  <div style="margin-top:18px;border-radius:14px;background:var(--glass-2);border:1px solid var(--stroke);overflow:hidden">
+    <div class="row" style="gap:11px;padding:12px 14px"><i data-i="key" data-s="16" style="color:var(--text-3);flex:none"></i><span class="f13 t2" style="width:64px;flex:none">核对号码</span><span class="mono grow" style="font-size:19px;font-weight:700;letter-spacing:2px">4FA-92C</span><span class="f12 t3">和终端里的一样才同意</span></div>
+    {cli_row("monitor", "电脑", "小林的 MacBook Pro")}
+    {cli_row("user", "账号", "林某", "lin.x@company.com", '<span class="f12 lnk">换个账号</span>')}
+    {cli_row("layers", "空间", '<span class="cc-select cc-select-sm" style="width:100%"><span class="grow">云匠研发</span><i data-i="chevd" data-s="13"></i></span>')}
+  </div>
+  <div class="col" style="gap:6px;margin-top:14px">
+    {cli_can("check", "你能做的事它都能做；要确认的，在终端里按 y 就算同意。")}
+    {cli_can("clock", "90 天后要重新登录。想早点停，在「设置 → 我的账号 → 登录钥匙」里作废。")}
+  </div>
+  <div class="note note-o" style="margin-top:14px"><i data-i="alert" data-s="14" style="color:var(--ink-orange);flex:none;margin-top:2px"></i><span>不是你自己刚运行的，或者号码不一样，就点「取消」。</span></div>
+  <div class="row" style="gap:10px;margin-top:18px"><button class="btnL sec" style="flex:1">取消</button><button class="btnL pri" style="flex:1.4">同意登录</button></div>
+</div>"""
+(OUT / "cli-login-pc.html").write_text(pc_wrap("命令行登录", cli_card, "").replace(pc_style, pc_style + board_style.replace(pc_style, "")).replace(f'<div class="ft"><span class="pill glass">{PLUG}</span></div>', ""), encoding="utf-8")
+c1 = f"""{ic_hero("ib-g", "check", "命令行登录好了", "「云匠研发」· 小林的 MacBook Pro<br>可以关掉这个页面，回到终端。")}"""
+c2 = f"""{ic_hero("ib-b", "x", "没有登录", "你点了「取消」，那台电脑什么都没拿到。<br>要登录就在终端里再运行一次。")}"""
+c3 = f"""{ic_hero("ib-r", "alert", "这次登录没成", "等得太久，或者这个地址用过了。<br>在终端里再运行一次 <span class='mono'>cloudcraft login</span>。")}"""
+(OUT / "cli-login-ends-pc.html").write_text(
+    board("命令行登录 · 结果", col(c1, "同意以后", "终端里也写着登录好了") + col(c2, "点了取消", "不给钥匙") + col(c3, "没成", "过期、用过，或者地址不完整"), 1440)
+    .replace(".scard{", ".scard{justify-content:center;max-height:300px;"), encoding="utf-8")
+
 (OUT / "sso-pc.html").write_text(sso_flow, encoding="utf-8")
 (OUT / "sso-error-pc.html").write_text(sso_err, encoding="utf-8")
 (OUT / "sso-m.html").write_text(m_sso, encoding="utf-8")
