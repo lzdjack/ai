@@ -24,6 +24,10 @@ export const sendBack = defineAction({
       say: '把 M-12 打回去，手机上布局乱了',
       args: { item: 'M-12', comment: '手机上布局乱了' },
     },
+    {
+      say: 'M-3 没改对，保存以后还是空的，让它再改一次',
+      args: { item: 'M-3', comment: '保存以后还是空的' },
+    },
   ],
   input: Type.Object(
     {
