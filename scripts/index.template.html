@@ -755,7 +755,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
     </div>
     <div class="gal" id="pc-gal">
       <!-- 工单与审核：严格按 建单 → 3 → 3a → 3 异常 → 4 查看/打回/通过 → 13 完结；首屏 AI 同事放最前 -->
-      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-亮色.png" alt="AI 同事 · 主对话 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-暗色.png" alt="AI 同事 · 主对话 暗色"><figcaption><b>[首屏 · 全局入口] AI 同事 · 主对话</b> · 打开应用默认落在这里（Dock 第一个图标）：左栏主对话 / 话题 / 任务 / 定时；中间早报、任务卡（写明负责人是谁、AI 同事代办，在独立电脑上跑，可看画面、插话、停止）、任务状态由系统推算（在问你、可能卡住标橙色）、确认卡（15 分钟内有效，只能本人确认）；右栏等你决定、进行中的任务、我的电脑。工作台退到第二层（AC 阶段，06 §16）</figcaption></figure>
+      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-亮色.png" alt="AI 同事 · 主对话 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-暗色.png" alt="AI 同事 · 主对话 暗色"><figcaption><b>[首屏 · 全局入口] AI 同事 · 主对话</b> · 打开应用默认落在这里（Dock 第一个图标）：左栏主对话 / 话题 / 任务 / 定时；中间早报、任务卡（写明负责人是谁、AI 同事代办，在独立电脑上跑，可看画面、插话、停止）、任务状态由系统推算（在问你、可能卡住标橙色）、确认卡（24 小时内有效，只能本人确认）；右栏等你决定、进行中的任务、我的电脑。工作台退到第二层（AC 阶段，06 §16）</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-任务详情-亮色.png" alt="AI 同事 · 任务详情 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-任务详情-暗色.png" alt="AI 同事 · 任务详情 暗色"><figcaption><b>[AC3] AI 同事 · 任务详情</b> · 点左栏任务或任务卡进来，中间是这个任务自己的对话：头部写负责人、AI 同事代办、最后活动和已跑多久（看画面 / 停止），下面一行步骤；对话里有任务单、AI 说明、做过的事（看了几个文件、改了几个文件、跑了几条命令，可展开）、你的插话（标「AI 已读，从下一步开始照做」）；停下来问你时出橙色问题卡，点一个回答从这一步接着做。右栏是来源、代码改动（按仓库）、验收检查（由系统来跑，不由 AI 自己说通过）、这个任务的电脑</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-话题-亮色.png" alt="AI 同事 · 话题 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-话题-暗色.png" alt="AI 同事 · 话题 暗色"><figcaption><b>[AC3] AI 同事 · 话题</b> · 工作项话题：在工单、代码改动页里问 AI 都回到这里，和主对话共用记忆。较早的内容整理过但原文都在；用户的话上挂引用卡（文件、行号、第几轮）；只读的回答能重答、切换版本，动过代码的只能「从这里分叉」；回答进行中再发的话排队、读到前可撤回，话里像密码的一段存之前就遮住、下面写一行提示，输入框有「停下并发送」和停止键；右栏来源工作项、记住的要求（原话、范围、有效期）、引用过的内容</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-AI同事-任务已停止-亮色.png" alt="AI 同事 · 任务已停止 亮色"><img class="img-d" src="reference/images/pages/PC-AI同事-任务已停止-暗色.png" alt="AI 同事 · 任务已停止 暗色"><figcaption><b>[AC3] AI 同事 · 任务已停止</b> · 停止后列出已完成 / 没做 / 不确定三栏，已做的不撤销；停止时待回答的问题作废；按钮换成「接着做」，左栏同一行同步为「已停止」</figcaption></figure>
@@ -1395,7 +1395,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
     [5.4,16.5,'首屏 · AI 同事','打开就是主对话：大标题「AI 同事」，下面三个胶囊是等你决定、进行中、电脑状态，有任务可能卡住时第三个换成橙色的「可能卡住」；右上进话题和任务列表'],
     [32,31,'早报','定时发到主对话：新进几张（团队同事分诊了几张）、等你审核、昨晚修好'],
     [5.4,46,'任务卡','让 AI 办事就开一个任务，在独立的电脑上跑：步骤进度、负责人是谁（AI 同事代办）、看画面、插话、停止；状态由系统推算'],
-    [32,63,'确认卡','要动东西先出确认卡：写清要做什么、15 分钟内有效、只能你本人确认；AI 说明单独标紫色'],
+    [32,63,'确认卡','要动东西先出确认卡：写清要做什么、24 小时内有效、只能你本人确认；AI 说明单独标紫色'],
     [5.4,76,'全局 AI 输入框','蓝紫粉渐变描边，和本单 AI 的紫色标签区分开'],
     [36.3,16.5,'工单 · 大标题加状态','Tab 第 2 个：日期、大标题「工单」、头像；下面是 Bot 在线和 Tita 采集状态'],
     [36.3,32,'数字卡片','等你决定 / Bot 在问你 / 修复中，点一下筛选；当前项用 glass-2 托起'],

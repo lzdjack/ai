@@ -7574,7 +7574,7 @@
   "aeg.m.write_warn": "Can change: the AI colleague can submit, change and delete things at this address.",
   "aeg.m.secret_note": "Computers only get a stand-in, swapped for the real one when sent to this rule's address. Change rules and secrets on the computer.",
   "aeg.m.seg": "{label} {n}",
-  "mk.ai_foot": "Tools that change things or send outside go no higher than \"Ask first\"; when a turn has read outside content, \"Use directly\" also asks first",
+  "mk.ai_foot": "Only tools that just read can be set to \"Use directly\"; those that change things or send outside go no higher than \"Ask first\"",
   "mk.ai_wait": "Waiting for you",
   "mk.ai_wait_what": "v{version} added {tools}",
   "mk.ai_wait_sub": "Tools added by an upgrade start off; choose \"Ask first\" to let the AI use them",

@@ -108,7 +108,7 @@ def p_ai():
     <div class="col g8">
       {ai_line("AI 同事 · 打回要你确认")}
       <div class="card" style="width:660px;padding:14px 16px;border-color:color-mix(in srgb,var(--blue) 35%,var(--stroke))">
-        <div class="row g8"><span class="ic-box" style="width:26px;height:26px;border-radius:8px;background:var(--btn-pri-bg)">{I("undo",13)}</span><span class="f14 w7 grow">打回 TK-20790 · 审批单撤回后状态错乱</span><span class="f12 t3">14:32 · 15 分钟内有效</span></div>
+        <div class="row g8"><span class="ic-box" style="width:26px;height:26px;border-radius:8px;background:var(--btn-pri-bg)">{I("undo",13)}</span><span class="f14 w7 grow">打回 TK-20790 · 审批单撤回后状态错乱</span><span class="f12 t3">14:32 · 24 小时内有效</span></div>
         <div class="f13 t2" style="margin-top:8px;line-height:1.6">打回第 1 轮，Bot 按意见重修。意见：<b style="color:var(--text)">撤回场景没复测，请补一次撤回后再提交的检查</b></div>
         <div class="row g8" style="margin-top:10px"><span class="row g6 f12" style="color:var(--ink-purple)">{I("spark",12)}AI 说明：你在上面说「撤回场景没复测」，意见照这句写</span><span class="grow"></span><button class="cc-btn cc-btn-sm cc-btn-sec">取消</button><button class="cc-btn cc-btn-sm cc-btn-pri">确认打回</button></div>
       </div>
@@ -133,7 +133,7 @@ def p_ai():
         f'''<div class="card" style="padding:12px 14px"><div class="mini row g6">等你决定<span class="tag tg-b" style="height:18px;font-size:10.5px">3</span></div>
   {dec("review","var(--btn-pri-bg)","审核 TK-20871","第 2 轮交付 · 验证 3/4","去审核")}
   <div style="border-top:1px solid var(--hair)"></div>
-  {dec("undo","var(--btn-pri-bg)","确认打回 TK-20790","15 分钟内有效","看卡",True)}
+  {dec("undo","var(--btn-pri-bg)","确认打回 TK-20790","24 小时内有效","看卡",True)}
   <div style="border-top:1px solid var(--hair)"></div>
   {dec("help","var(--btn-warn-bg)","R-112 在问你","导出要不要带附件？","回答",True)}</div>''',
         f'''<div class="card" style="padding:12px 14px"><div class="mini row g6"><span class="grow">进行中的任务</span><span class="f12 lnk" style="font-weight:500">全部 ›</span></div>

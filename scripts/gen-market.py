@@ -215,7 +215,7 @@ def plugin_tools(flow=False):
     {tool("jira.transition", "改单子状态", "会改东西", 1, lock_direct=True)}
     {tool("jira.assign", "改处理人", "会改东西", 0, lock_direct=True, new=True)}
     {tool("jira.delete_attachment", "删附件", "删东西", 0, lock_direct=True)}
-    <div class="row g6 f12 t3" style="padding:9px 0 8px;border-top:1px solid var(--hair)"><span style="display:flex">{I("lock",12)}</span>会改东西、对外发的工具最多到「要确认」；这一轮读过外部内容时，「直接用」的也改成要确认</div>
+    <div class="row g6 f12 t3" style="padding:9px 0 8px;border-top:1px solid var(--hair)"><span style="display:flex">{I("lock",12)}</span>只有只看不改的工具能选「直接用」；会改东西、对外发的，最多选到「要确认」</div>
   </div>'''
     flow_card = f'''<div class="card" style="padding:13px 16px 4px">
     <div class="row" style="margin-bottom:2px"><span class="sec">流程里免确认</span><span class="grow"></span><span class="f12 t3">流程走到这一步时直接做 · 没勾的先请操作人确认</span></div>
