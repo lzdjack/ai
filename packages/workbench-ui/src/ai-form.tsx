@@ -4,6 +4,7 @@ import type {
   AiSettingsView,
   EnvAccountRow,
   EnvironmentRow,
+  PersonalAccountRow,
   PluginInfo,
   RunnerConnectInfo,
   RunnerSummary,
@@ -14,6 +15,8 @@ import { createPortal } from 'react-dom';
 import { ConnectorDrawer } from './onboarding-drawers.tsx';
 import { AccountDrawer, type AccountStart } from './onboarding-env.tsx';
 import { errText, type OnboardingCalls } from './onboarding-parts.tsx';
+import { PasswordDialog, type PasswordCalls } from './password-dialog.tsx';
+import { AccountDialog } from './release-view.tsx';
 import { ConnectDialog } from './runner-connect.tsx';
 import { ModelServiceDialog } from './settings-ai.tsx';
 import type { PlatformCalls } from './settings-parts.tsx';
@@ -21,6 +24,9 @@ import type { PlatformCalls } from './settings-parts.tsx';
 export interface FormWorld {
   calls: OnboardingCalls;
   platform: PlatformCalls;
+  password: PasswordCalls;
+  /** 本人登录用的邮箱 */
+  email: string;
   /** 浏览器打开云匠用的地址 */
   browserUrl: string;
 }
@@ -42,6 +48,16 @@ const FORMS: Record<string, (p: Opened) => ReactNode> = {
   'settings.connect': (p) => <PlatformForm {...p} />,
   'settings.add_runner': (p) => <RunnerForm {...p} />,
   'settings.model_service': (p) => <ModelForm {...p} />,
+  'me.save_account': (p) => <MyAccountForm {...p} />,
+  'me.password': ({ w, card, onClose, onDone }) => (
+    <PasswordDialog
+      calls={w.password}
+      email={w.email}
+      start={{ key: card.id }}
+      onClose={onClose}
+      onDone={onDone}
+    />
+  ),
 };
 
 /** 打开前要读的；读不到就说原因，在读的时候先盖一层 */
@@ -167,6 +183,26 @@ function ModelForm({ w, card, onClose, onDone }: Opened) {
       start={{ ...(card.values as object), key: card.id }}
       onClose={onClose}
       onDone={onDone}
+    />
+  );
+}
+
+function MyAccountForm({ w, card, onClose, onDone }: Opened) {
+  const t = useT();
+  const { connector_id: id } = card.values as { connector_id: string };
+  const { data, error } = useRead<PersonalAccountRow[]>(() => w.platform.accounts());
+  const account = data?.find((a) => a.connector_id === id);
+  if (!account)
+    return <Opening error={error ?? (data && t('error.connector.not_found'))} onClose={onClose} />;
+  return (
+    <AccountDialog
+      account={account}
+      purpose={account.category === 'release' ? 'release' : 'merge'}
+      onClose={onClose}
+      onSave={async (credential) => {
+        await w.platform.saveAccount(id, credential, undefined, card.id);
+        onDone();
+      }}
     />
   );
 }

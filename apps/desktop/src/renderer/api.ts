@@ -454,12 +454,12 @@ export const api = {
   // 同域同事自动加入: withdraw the request waiting for an admin
   withdrawDomainJoin: () => call<DomainJoin>('DELETE', '/v1/me/domain-join'),
   otherSessions: () => call<MySessions>('GET', '/v1/me/sessions').then((r) => r.others),
-  async changePassword(body: ChangePasswordRequest) {
+  async changePassword(body: ChangePasswordRequest, key?: string) {
     // a token about to expire is renewed first: no refresh may overlap the change
     await call('GET', '/v1/me');
     await refreshing;
     const run = async () => {
-      const r = await raw('POST', '/v1/me/password', body);
+      const r = await raw('POST', '/v1/me/password', body, true, withKey(key));
       if (!r.ok) return failure(r, await r.text());
       const t = (await r.json()) as TokenPair;
       save(
@@ -805,10 +805,13 @@ export function platformCalls(ws: string): PlatformCalls {
       call<{ items: RunnerStep[] }>('GET', `${w}/runners/${id}/steps`).then((r) => r.items),
     opsMetrics: () => call<OpsMetrics>('GET', `${w}/ops/metrics`),
     accounts: () => call<Page<PersonalAccountRow>>('GET', `${w}/me/accounts`).then((r) => r.items),
-    saveAccount: async (id, credential, keyIds) =>
-      call<unknown>('PUT', `${w}/me/accounts/${id}`, {
-        credential: await sealedPersonal(ws, id, credential, keyIds),
-      }),
+    saveAccount: async (id, credential, keyIds, key) =>
+      call<unknown>(
+        'PUT',
+        `${w}/me/accounts/${id}`,
+        { credential: await sealedPersonal(ws, id, credential, keyIds) },
+        withKey(key),
+      ),
     accountRunners: (id) =>
       call<ReleaseRunnerKeyList>('GET', `${w}/encryption/release-runners?connector_id=${id}`).then(
         (r) => r.items,

@@ -429,8 +429,14 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   const notices = useMemo(() => notifyCalls(ws), [ws]);
   const platform = useMemo(() => platformCalls(ws), [ws]);
   const forms = useMemo(
-    () => ({ calls: setup, platform, browserUrl: window.location.origin }),
-    [setup, platform],
+    () => ({
+      calls: setup,
+      platform,
+      password,
+      email: me.email,
+      browserUrl: window.location.origin,
+    }),
+    [setup, platform, password, me.email],
   );
   const skills = useMemo(() => skillCalls(ws), [ws]);
   const market = useMemo(() => marketCalls(ws), [ws]);

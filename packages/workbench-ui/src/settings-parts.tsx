@@ -71,6 +71,7 @@ export interface PlatformCalls extends AccessKeyCalls {
     connectorId: string,
     credential: Record<string, unknown>,
     keyIds?: string[],
+    key?: string,
   ): Promise<unknown>;
   /** 数据加密 on: the executors that would use a personal account for this connector */
   accountRunners?(connectorId: string): Promise<ReleaseRunnerKey[]>;
