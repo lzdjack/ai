@@ -2,7 +2,7 @@
 // 正式的服务和 AI 工作进程，跑在临时库上，跑完删掉；用假模型，不花钱。需要 PostgreSQL（pnpm dev:up）。
 // 第 1 条：不打开页面，只说话，一个 Bug 从新建走到发正式；修代码、打包这些机器做的当作做完了。
 // 「找」：说一句中文，自带的操作和插件的功能都找得到，找到以后用「做操作」做，和直接叫一样。第 2 条：同一件事从页面按钮、卡上的按钮、和 AI 说话、别的程序用 SDK 各做一遍，改到的数据和留下的记录一样，只有「从哪来」
-// 不同；同一次点击送两遍只做一次。「确认」：先确认的操作没人点就不做，内容变了要重新点，连点两下只做一次；打开
+// 不同；同一次点击送两遍只做一次；要人自己填的（密码、令牌），说话和 SDK 都只准备好表单，人存了才算做。「确认」：先确认的操作没人点就不做，内容变了要重新点，连点两下只做一次；打开
 // 「AI 只能看、不能改」以后 AI 做不了，按钮照常。「钥匙」：三种用途的登录钥匙各说同一句话，看谁来确认；作废以后马上不能用。「命令行」：登录、说一句、
 // 要确认的、没有人看着、给程序读、退出，终端里显示什么、退出时的数字是几。「考试」：pnpm exam 用假模型考一遍。以后登记进清单的操作自动加进来。有一条不过，退出码是 1。
 import { spawn } from 'node:child_process';
@@ -39,7 +39,40 @@ const FROM: Record<string, string> = {
   ai: '通过 AI 同事',
 };
 
+/** 要人自己填的：说话、SDK 都只准备好表单，什么都不改；人在页面上存，记的是人做的 */
+async function fillIn(b: ActionBench, a: Action) {
+  const e = a.examples[0]!;
+  const s = await b.demoSpace(a);
+  const args = b.argsOf(s, a, e);
+  say(`\n「${tr(`action.${a.id}.title`)}」（${a.id}）`);
+  say(`  和 AI 说：「${e.say}」`);
+  const { key } = await b.newKey(s, s.userId);
+  for (const [name, tell] of [
+    ['说话', () => b.talk(s, s.userId, a, args)],
+    ['SDK', async () => (await b.sdk(key, a, args)).refused],
+  ] as const) {
+    const told = await b.watching(s, tell);
+    check(`${name}只准备好表单，什么都没改`, [
+      ...(told.refused ? [told.refused] : []),
+      ...Object.keys(told.changes),
+    ]);
+  }
+  const [form] = await b.forms(s);
+  check(`卡上写着还差哪一步：${form?.left}`, form && !form.done ? [] : ['没有表单卡']);
+  for (const x of form?.fields ?? []) say(`      ${x.label}：${x.value}`);
+  const no = b.refusal(
+    await b.waysToPress(a)[0]!.press(s, s.userId, a, args, { key: form?.id ?? '没有卡' }),
+  );
+  const runs = await b.runs(s);
+  check('人填好点「保存」，做成了，记的是人做的，卡变成「已保存」', [
+    ...(no ? [no] : []),
+    ...(runs.length === 1 && runs[0]!.client_source === 'pc_ui' ? [] : [JSON.stringify(runs)]),
+    ...((await b.forms(s))[0]?.done ? [] : ['卡没变']),
+  ]);
+}
+
 async function sameEitherWay(b: ActionBench, a: Action) {
+  if (a.level === 'person') return fillIn(b, a);
   const e = a.examples[0]!;
   const args = (s: DemoSpace) => b.argsOf(s, a, e);
   say(`\n「${tr(`action.${a.id}.title`)}」（${a.id}）`);
@@ -50,6 +83,10 @@ async function sameEitherWay(b: ActionBench, a: Action) {
   say(`      改到的数据：${Object.keys(byTalk.changes).join('、')}`);
   for (const { name, press } of b.waysToPress(a)) {
     const s = await b.demoSpace(a);
+    if (!name.startsWith('卡上') && !(await b.onPage(s, a, args(s)))) {
+      say(`  页面上没有和这句话对应的按钮，不比`);
+      continue;
+    }
     const o = {
       key: crypto.randomUUID(),
       client: name === '卡上的按钮' ? 'mobile' : 'pc',
@@ -147,13 +184,22 @@ async function confirmAndLook(b: ActionBench) {
     }
     await b.lookOnly(s, true);
     const looked = await b.watching(s, () => b.talk(s, s.userId, a, args));
-    check('打开「AI 只能看、不能改」，和 AI 说了也不做', [
-      ...(looked.refused === 'ai.read_only' ? [] : [looked.refused ?? '做成了']),
-      ...((await b.runs(s)).length ? ['留下了记录'] : []),
-    ]);
+    if (a.level === 'person')
+      check('打开「AI 只能看、不能改」，AI 只准备表单，什么都没改', [
+        ...(looked.refused ? [looked.refused] : []),
+        ...Object.keys(looked.changes),
+      ]);
+    else
+      check('打开「AI 只能看、不能改」，和 AI 说了也不做', [
+        ...(looked.refused === 'ai.read_only' ? [] : [looked.refused ?? '做成了']),
+        ...((await b.runs(s)).length ? ['留下了记录'] : []),
+      ]);
     const { name, press } = b.waysToPress(a)[0]!;
     const no = b.refusal(await press(s, s.userId, a, args));
-    check(`${name}照常能做`, no ? [no] : []);
+    // 放行 AI 被拦下的动作，等于让 AI 去改
+    if (b.held(a))
+      check(`${name}也做不了，先关掉「只能看」`, no === 'ai.read_only' ? [] : [no ?? '做成了']);
+    else check(`${name}照常能做`, no ? [no] : []);
   }
 }
 
@@ -197,11 +243,13 @@ async function threeKeys(b: ActionBench) {
       }
       const confirms = a.level === 'confirm';
       const [cards, end, what] =
-        use === 'others'
-          ? [0, confirms ? 'later' : 'done', confirms ? '没做，记下来等本人看' : '勾上的，直接做']
-          : use === 'my_ai' || confirms
-            ? [1, 'done', '出卡给本人，本人点了才做']
-            : [0, 'done', '直接做'];
+        a.level === 'person'
+          ? [0, '', '只准备表单，等人在页面上填']
+          : use === 'others'
+            ? [0, confirms ? 'later' : 'done', confirms ? '没做，记下来等本人看' : '勾上的，直接做']
+            : use === 'my_ai' || confirms
+              ? [1, 'done', '出卡给本人，本人点了才做']
+              : [0, 'done', '直接做'];
       check(`${name}：${what}`, [
         ...(asked === cards ? [] : [`出了 ${asked} 张卡`]),
         ...(outcomes.join() === end ? [] : [`结果是：${outcomes.join('、') || '没有'}`]),
