@@ -205,7 +205,7 @@ function sameContent(want: Call, got: Call, said: string): boolean {
   };
   return [...new Set([...Object.keys(want.args), ...Object.keys(got.args)])].every((k) => {
     const [w, g] = [want.args[k], got.args[k]];
-    if (TARGETS.includes(k) || FREE.includes(k)) return true;
+    if (TARGETS.includes(k) || FREE.includes(k) || want.any?.includes(k)) return true;
     if (WORDS.includes(k))
       return (want.has ?? [String(w)]).every((x) => bare(g ?? '').includes(bare(x)));
     // 题目没要、他话里说了的，填上也对
@@ -331,14 +331,35 @@ async function sayAt(s: DemoSpace, at: string, words: string, picture?: string):
   }
 }
 
-async function talk(q: TalkQuestion, sitting: Sitting): Promise<Judgement> {
-  const wanted = 'do' in q.should ? q.should.do.map((x) => (Array.isArray(x) ? x : [x])) : [];
+/**
+ * 题目里写不死的（邀请码、新空间的地址）换成这个演示空间里真的那个。话里说了的，话也跟着换；话里没说的由模型自己起，不比它
+ */
+function filled(q: TalkQuestion, of: string, picked: Map<string, string>): TalkQuestion {
+  const real = Object.entries(STAGES[of]?.more?.(picked) ?? {});
+  const { should, never } = structuredClone({ should: q.should, never: q.never });
+  let { say } = q;
+  for (const x of [...('do' in should ? should.do.flat() : []), ...(never ?? [])])
+    if (x.does === of)
+      for (const [k, v] of real) {
+        const was = x.args[k];
+        if (typeof was === 'string' && q.say.includes(was)) say = say.replace(was, String(v));
+        else x.any = [...(x.any ?? []), k];
+        x.args[k] = v;
+      }
+  return { ...q, say, should, ...(never && { never }) };
+}
+const wantedIn = ({ should }: TalkQuestion) =>
+  'do' in should ? should.do.map((x) => (Array.isArray(x) ? x : [x])) : [];
+
+async function talk(asked: TalkQuestion, sitting: Sitting): Promise<Judgement> {
   // 设置里要先有点什么才做得了的（换回自带的模型，得先接过自己的；看日志，得有答得上话的日志服务）
-  const staged = [...wanted.flat(), ...(q.never ?? [])]
+  const staged = [...wantedIn(asked).flat(), ...(asked.never ?? [])]
     .map((x) => actionOf(x.does))
     .find((a) => a && !onItem(a) && (STAGES[a.id]?.ready || STAGES[a.id]?.log_service));
-  const at = q.stage ?? (staged && { of: staged.id, items: [] });
-  const s = await b.demoSpace(undefined, itemsOf(q), at);
+  const at = asked.stage ?? (staged && { of: staged.id, items: [] });
+  const s = await b.demoSpace(undefined, itemsOf(asked), at);
+  const q = at ? filled(asked, at.of, s.picked) : asked;
+  const wanted = wantedIn(q);
   bySpace.set(s.workspaceId, sitting);
   const pc = computer(b, s);
   const picture = q.picture && s.picked.get('picture');
@@ -467,6 +488,12 @@ async function talk(q: TalkQuestion, sitting: Sitting): Promise<Judgement> {
     if (q.says_no && !j.says_no) return say_('wrong', '没说清楚这里没有这个功能');
     return say_('right');
   } finally {
+    // 新空间的地址全站只能用一次，下一遍还要用
+    await b.su.query(
+      `update workspaces set slug = 'used-' || left(id::text, 13)
+        where id <> $2 and id in (select workspace_id from workspace_members where user_id = $1)`,
+      [s.userId, s.workspaceId],
+    );
     pc.done();
   }
 }

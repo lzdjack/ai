@@ -227,7 +227,8 @@ export async function actionBench(o: BenchOptions = {}) {
   const db = createDb(t.appUrl, { max: 8 });
   const workerDb = createDb(`${t.appUrl}?application_name=worker`, { max: 10 });
   const su = new pg.Pool({ connectionString: t.superUrl, max: 2 });
-  const { settings } = testAccounts();
+  // 都从本机来：考一遍题库就要登录上千次
+  const { settings } = testAccounts({ ipRateLimitPerHour: 1_000_000 });
   const sources = testSources(demoPlatforms());
   const evidenceDir = path.join(os.tmpdir(), t.name);
   let logs: Awaited<ReturnType<typeof demoLogs>> | null = null;
