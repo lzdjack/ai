@@ -22,7 +22,7 @@ import {
   maskSecrets,
 } from '@cloudcraft/core-protocol';
 import { and, countDistinct, eq, getTableColumns, gt, isNull, or, sql } from 'drizzle-orm';
-import { withWorkspaceTx, type Db, type Tx } from '../db/client.ts';
+import { withWorkspaceTx, type ActorCtx, type Db, type Tx } from '../db/client.ts';
 import type { LoginClient } from '../db/events.ts';
 import {
   adminSessions,
@@ -67,7 +67,7 @@ import { ssoEnforcedDomain } from '../repo/sso-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import type { Mailer } from './mailer.ts';
-import { loginClient, uiSource } from './request-source.ts';
+import { loginClient } from './request-source.ts';
 
 export interface AccountSettings extends AuthSecrets {
   /** per hour and per e-mail / account (CC_AUTH_RATE_LIMIT_PER_HOUR) */
@@ -102,6 +102,12 @@ export interface AccountSettings extends AuthSecrets {
   ssoAllowHttp?: boolean;
 }
 
+/** 换空间、改密码这些本人的事要用的几项；AI 进程也有这一份，没有签名用的密钥 */
+export type Joining = Pick<
+  AccountSettings,
+  'smtpEnabled' | 'domainJoin' | 'rateLimitPerHour' | 'ipRateLimitPerHour'
+>;
+
 const RESET_LINK_MINUTES = 30;
 
 const OTP_TTL_MINUTES = 10;
@@ -113,12 +119,7 @@ const loginLocked = (seconds: number) =>
   new ApiFailure(429, 'auth.locked', { minutes: String(Math.ceil(seconds / 60)) }, seconds);
 
 /** Throws 429 once any of the keys (IP, e-mail, account …) went over this hour's budget. */
-export async function limit(
-  db: Db,
-  s: AccountSettings,
-  action: string,
-  keys: (string | undefined)[],
-) {
+export async function limit(db: Db, s: Joining, action: string, keys: (string | undefined)[]) {
   const given = keys.filter((k): k is string => !!k);
   const hashes = (ip: boolean) =>
     given.filter((k) => k.startsWith('ip:') === ip).map((k) => sha256(`${action}:${k}`));
@@ -371,43 +372,47 @@ async function endSessions(tx: Tx, userId: string): Promise<void> {
   await announceSignOut(tx, userId, Date.now());
 }
 
-/** 改密码 while signed in: proves the current one, ends the other sign-ins, opens this one anew. */
-export async function changePassword(
+/** 改密码之前：现在的密码对不对，新密码够不够强。算好的新密码由 `setPassword` 存 */
+export async function provePassword(
   db: Db,
-  s: AccountSettings,
+  s: Joining,
   userId: string,
   req: ChangePasswordRequest,
-  ip: string,
-): Promise<TokenPair> {
-  await limit(db, s, 'password_change', [`ip:${ip}`, `user:${userId}`]);
+): Promise<{ from: string; hash: string }> {
+  await limit(db, s, 'password_change', [`user:${userId}`]);
   const [user] = await db.orm.select().from(users).where(eq(users.id, userId));
   if (!user || user.status !== 'active') throw new ApiFailure(401, 'auth.unauthenticated');
   if (!(await verifyPassword(req.current_password, user.passwordHash)))
     throw new ApiFailure(400, 'auth.password_wrong');
   if (!isStrongPassword(req.password)) throw new ApiFailure(400, 'auth.password_weak');
-  const passwordHash = await hashPassword(req.password);
-  await db.orm.transaction(async (tx) => {
-    // only over the password proven above: a reset that came in between wins
-    const changed = await tx
-      .update(users)
-      .set({
-        passwordHash,
-        systemBootstrapState: null,
-        rev: sql`${users.rev} + 1`,
-        updatedAt: sql`now()`,
-      })
-      .where(
-        and(
-          eq(users.id, userId),
-          eq(users.status, 'active'),
-          sql`${users.passwordHash} = ${user.passwordHash}`,
-        ),
-      )
-      .returning({ id: users.id });
-    if (!changed.length) throw new ApiFailure(400, 'auth.password_wrong');
-    await endSessions(tx, userId);
-  });
-  return issueTokens(db, s, userId);
+  return { from: user.passwordHash!, hash: await hashPassword(req.password) };
+}
+
+/** 存新密码，结束这个账号所有的登录；接着用的新登录由接口另发 */
+export async function setPassword(
+  tx: Tx,
+  userId: string,
+  proved: { from: string; hash: string },
+): Promise<void> {
+  // only over the password proven above: a reset that came in between wins
+  const changed = await tx
+    .update(users)
+    .set({
+      passwordHash: proved.hash,
+      systemBootstrapState: null,
+      rev: sql`${users.rev} + 1`,
+      updatedAt: sql`now()`,
+    })
+    .where(
+      and(
+        eq(users.id, userId),
+        eq(users.status, 'active'),
+        sql`${users.passwordHash} = ${proved.from}`,
+      ),
+    )
+    .returning({ id: users.id });
+  if (!changed.length) throw new ApiFailure(400, 'auth.password_wrong');
+  await endSessions(tx, userId);
 }
 
 /** My sign-ins that are still live, without the one asking (it always holds exactly one). */
@@ -795,33 +800,32 @@ function instructionsOf(raw: string | null): string | null {
   return text;
 }
 
-/** That it changed, never what it says; kept in the person's own space, where no one else looks. */
-async function noteInstructions(db: Db, userId: string) {
+/** 不属于哪个空间的事（语言、密码、换空间）记在哪里：本人的个人空间，没有就第一个；一个都没有是 null */
+export async function homeOf(db: Db, userId: string): Promise<string | null> {
   const spaces = await myWorkspaces(db.orm, userId);
-  const own = spaces.find((w) => w.kind === 'personal') ?? spaces[0];
-  if (!own) return;
-  await withWorkspaceTx(
-    db,
-    { userId, workspaceId: own.id, clientSource: uiSource() },
-    async (tx, ctx) => {
-      await recordEvent(tx, ctx, {
-        action: 'update',
-        entityType: 'users',
-        entityId: userId,
-      });
-    },
-  );
+  return (spaces.find((w) => w.kind === 'personal') ?? spaces[0])?.id ?? null;
+}
+
+export async function preferencesOf(tx: Tx, userId: string) {
+  const [u] = await tx
+    .select({ locale: users.locale, themeId: users.themeId, instructions: users.aiInstructions })
+    .from(users)
+    .where(eq(users.id, userId));
+  return u!;
 }
 
 /** 「我的账号」 language, skin (06 §9.1, §12.2 themes) and 「个性化」; a skin no longer installed falls back on the client */
-export async function setPreferences(db: Db, userId: string, b: UpdatePreferencesRequest) {
+export async function setPreferences(
+  tx: Tx,
+  /** 没有就不记：一个空间都没有的人没地方记 */
+  ctx: ActorCtx | null,
+  userId: string,
+  b: UpdatePreferencesRequest,
+): Promise<void> {
   const instructions =
     b.ai_instructions === undefined ? undefined : instructionsOf(b.ai_instructions);
-  const [before] = await db.orm
-    .select({ instructions: users.aiInstructions })
-    .from(users)
-    .where(eq(users.id, userId));
-  await db.orm
+  const before = await preferencesOf(tx, userId);
+  await tx
     .update(users)
     .set({
       ...(b.locale ? { locale: b.locale } : {}),
@@ -830,9 +834,9 @@ export async function setPreferences(db: Db, userId: string, b: UpdatePreference
       updatedAt: sql`now()`,
     })
     .where(eq(users.id, userId));
-  if (instructions !== undefined && instructions !== (before?.instructions ?? null))
-    await noteInstructions(db, userId);
-  return me(db, userId);
+  // that it changed, never what it says
+  if (ctx && instructions !== undefined && instructions !== before.instructions)
+    await recordEvent(tx, ctx, { action: 'update', entityType: 'users', entityId: userId });
 }
 
 export async function me(db: Db, userId: string): Promise<Me> {

@@ -200,6 +200,7 @@ export async function runAction(
         host,
         prepared,
         client: clientOf(via),
+        confirmedVia: via.confirmed?.via ?? null,
       });
       await tx.insert(actionRuns).values({
         id,

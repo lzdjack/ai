@@ -1,12 +1,15 @@
 // /v1 routes of 操作记录与数据回滚 (docs/06 §2.11 item 3).
-import { OpLogQuery, RestoreRequest } from '@cloudcraft/core-protocol';
+import { OpLogQuery, RestoreRequest, type RestoreResult } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
-import type { Db } from '../db/client.ts';
+import type { ActionHost } from '../actions/define.ts';
+import { restoreRecord } from '../actions/oplog/restore.ts';
+import { runAction } from '../actions/run.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import * as ol from '../service/oplog-service.ts';
+import { uiSource } from '../service/request-source.ts';
 
 const uuid = Type.String({ format: 'uuid' });
 const Workspace = Type.Object({ ws: uuid });
@@ -15,10 +18,11 @@ type P = Static<typeof Entry>;
 
 export function oplogRoutes(
   app: FastifyInstance,
-  db: Db,
+  host: ActionHost,
   a: AccountSettings,
   s: ol.OplogSettings = ol.OPLOG_DEFAULTS,
 ) {
+  const { db } = host;
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -45,7 +49,16 @@ export function oplogRoutes(
       if (typeof key !== 'string' || !key.trim() || key.length > 200)
         throw new ApiFailure(400, 'oplog.idempotency_key_required');
       const { state_digest } = req.body as RestoreRequest;
-      return ol.restoreOperation(db, s, user(req), p(req).ws, p(req).id, state_digest, key);
+      const { result } = await runAction(
+        host,
+        { userId: user(req), ws: p(req).ws },
+        restoreRecord,
+        { record: p(req).id, state_digest },
+        { key, clientSource: uiSource() },
+      );
+      const { event_id, entity_type, entity_id, restored_children } =
+        result as unknown as RestoreResult;
+      return { event_id, entity_type, entity_id, restored_children };
     },
   );
 }

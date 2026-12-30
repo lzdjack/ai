@@ -30,6 +30,7 @@ import {
 import { createWorkspace, insertRow, recordWritten, updateRow } from '../db/write.ts';
 import {
   acceptInvitation as acceptRow,
+  myWorkspaces,
   previewInvitation as previewRow,
 } from '../repo/account-repo.ts';
 import { limit, type AccountSettings } from './account-service.ts';
@@ -189,16 +190,16 @@ function require(perms: Set<string>, key: string) {
   if (!grants(perms, key)) throw new ApiFailure(403, 'auth.forbidden', { permission: key });
 }
 
+/** 建完就在新空间里；接着还要写原来那个空间的，自己 `enter` 回去 */
 export async function createOrgWorkspace(
-  db: Db,
+  tx: Tx,
   userId: string,
   w: { name: string; slug: string },
+  clientSource: ClientSource,
 ) {
   try {
-    return await db.orm.transaction(async (tx) => {
-      const ctx = await createWorkspace(tx, userId, { kind: 'organization', ...w }, uiSource());
-      return { id: ctx.workspaceId };
-    });
+    const ctx = await createWorkspace(tx, userId, { kind: 'organization', ...w }, clientSource);
+    return { id: ctx.workspaceId };
   } catch (e) {
     if (pgCode(e) === '23505') throw new ApiFailure(409, 'workspace.slug_taken');
     throw e;
@@ -406,66 +407,74 @@ export async function previewInvitation(
   };
 }
 
+/** 这份邀请现在能不能用；要进的是哪个空间 */
+export async function invitationFor(tx: Tx, userId: string, input: string) {
+  const r = await previewRow(tx, invitationHash(input));
+  if (!r) throw new ApiFailure(404, 'invitation.not_found');
+  if ((await myWorkspaces(tx, userId)).some((w) => w.id === r.workspace_id))
+    throw new ApiFailure(409, 'invitation.already_member');
+  const [me] = await tx.select({ email: users.email }).from(users).where(eq(users.id, userId));
+  if (r.invited_email && r.invited_email.toLowerCase() !== me!.email.toLowerCase())
+    throw new ApiFailure(403, 'invitation.email_mismatch');
+  return r;
+}
+
 /**
  * Joins the invitation's workspace with its preset role and projects, records what the definer
  * function wrote, and tells the members who manage members.
  */
 export async function acceptInvitation(
-  db: Db,
-  s: AccountSettings,
+  tx: Tx,
   userId: string,
   input: string,
-  ip: string,
-) {
-  await limit(db, s, 'invite', [`ip:${ip}`, `user:${userId}`]);
+  clientSource: ClientSource,
+): Promise<string> {
   try {
-    return await db.orm.transaction(async (tx) => {
-      const wsId = await acceptRow(tx, userId, invitationHash(input));
-      const ctx: ActorCtx = { workspaceId: wsId, actorUserId: userId, clientSource: uiSource() };
-      const [member] = await tx
-        .select()
-        .from(workspaceMembers)
-        .where(eq(workspaceMembers.userId, userId));
-      await recordWritten(tx, ctx, workspaceMembers, member!);
-      for (const b of await tx
-        .select()
-        .from(roleBindings)
-        .where(and(eq(roleBindings.userId, userId), sql`${roleBindings.createdAt} = now()`)))
-        await recordWritten(tx, ctx, roleBindings, b);
-      for (const m of await tx
-        .select()
-        .from(orgUnitMembers)
-        .where(and(eq(orgUnitMembers.userId, userId), sql`${orgUnitMembers.createdAt} = now()`)))
-        await recordWritten(tx, ctx, orgUnitMembers, m);
-      const [inv] = await tx
-        .select()
-        .from(workspaceInvitations)
-        .where(
-          and(
-            eq(workspaceInvitations.acceptedBy, userId),
-            sql`${workspaceInvitations.acceptedAt} = now()`,
-          ),
-        );
-      await recordWritten(tx, ctx, workspaceInvitations, inv!, 'update');
-      const [me] = await tx.select().from(users).where(eq(users.id, userId));
-      await publish(tx, ctx, {
-        entity: 'member',
-        entityId: userId,
-        op: 'upsert',
-        rev: member!.rev,
-        row: { user_id: userId, display_name: me!.displayName },
-      });
-      for (const admin of await managers(tx, userId))
-        await notify(tx, ctx, admin, {
-          eventType: 'member_joined',
-          dedupeKey: `member_joined:${userId}`,
-          refType: 'user',
-          refId: userId,
-          title: tr('notify.member_joined.title', { name: me!.displayName }),
-          body: tr('notify.member_joined.body', { name: me!.displayName }),
-        });
-      return wsId;
+    const wsId = await acceptRow(tx, userId, invitationHash(input));
+    const ctx: ActorCtx = { workspaceId: wsId, actorUserId: userId, clientSource };
+    const [member] = await tx
+      .select()
+      .from(workspaceMembers)
+      .where(eq(workspaceMembers.userId, userId));
+    await recordWritten(tx, ctx, workspaceMembers, member!);
+    for (const b of await tx
+      .select()
+      .from(roleBindings)
+      .where(and(eq(roleBindings.userId, userId), sql`${roleBindings.createdAt} = now()`)))
+      await recordWritten(tx, ctx, roleBindings, b);
+    for (const m of await tx
+      .select()
+      .from(orgUnitMembers)
+      .where(and(eq(orgUnitMembers.userId, userId), sql`${orgUnitMembers.createdAt} = now()`)))
+      await recordWritten(tx, ctx, orgUnitMembers, m);
+    const [inv] = await tx
+      .select()
+      .from(workspaceInvitations)
+      .where(
+        and(
+          eq(workspaceInvitations.acceptedBy, userId),
+          sql`${workspaceInvitations.acceptedAt} = now()`,
+        ),
+      );
+    await recordWritten(tx, ctx, workspaceInvitations, inv!, 'update');
+    const [me] = await tx.select().from(users).where(eq(users.id, userId));
+    await publish(tx, ctx, {
+      entity: 'member',
+      entityId: userId,
+      op: 'upsert',
+      rev: member!.rev,
+      row: { user_id: userId, display_name: me!.displayName },
     });
+    for (const admin of await managers(tx, userId))
+      await notify(tx, ctx, admin, {
+        eventType: 'member_joined',
+        dedupeKey: `member_joined:${userId}`,
+        refType: 'user',
+        refId: userId,
+        title: tr('notify.member_joined.title', { name: me!.displayName }),
+        body: tr('notify.member_joined.body', { name: me!.displayName }),
+      });
+    return wsId;
   } catch (e) {
     if (pgCode(e) === 'P0002') throw new ApiFailure(404, 'invitation.not_found');
     if (pgCode(e) === '42501') throw new ApiFailure(403, 'invitation.email_mismatch');

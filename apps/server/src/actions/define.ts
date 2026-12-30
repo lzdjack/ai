@@ -8,9 +8,11 @@ import type {
 } from '@cloudcraft/core-protocol';
 import type { Static, TObject } from 'typebox';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
-import type { LoginClient } from '../db/events.ts';
+import type { LoginClient, SpokenVia } from '../db/events.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { hasText } from '../service/i18n.ts';
+import type { Joining } from '../service/account-service.ts';
+import type { OplogSettings } from '../service/oplog-service.ts';
 import type { ConnectorRegistry } from '../service/plugins.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
 import type { SameSettings } from '../service/same-settings.ts';
@@ -48,6 +50,16 @@ export interface ActionHost {
   proxy?: ModelProxy;
   /** 合到一起的几个上限（CC_AI_SAME_*）；不传用推荐默认值 */
   find?: { same: SameSettings };
+  /** 换空间、改密码要用的限流和邮件设置；没有就做不了 */
+  joining?: Joining | undefined;
+  /** 操作记录留多久、删掉的多久以内能恢复；不传用推荐默认值 */
+  oplog?: OplogSettings | undefined;
+}
+
+/** 换空间、改密码要用的设置 */
+export function joiningOf(host: ActionHost): Joining {
+  if (!host.joining) throw new Error('account settings are not given to actions');
+  return host.joining;
 }
 
 /** 做的时候另外给的 */
@@ -57,6 +69,8 @@ export interface RunWith<P = unknown> {
   prepared: P;
   /** 人是在哪里点的、说的 */
   client: LoginClient;
+  /** 出了确认卡的，人是在哪里点的 */
+  confirmedVia: SpokenVia | null;
 }
 
 export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown> {

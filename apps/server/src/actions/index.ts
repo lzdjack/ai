@@ -1,7 +1,11 @@
 // 总清单（docs/10 §3.2）：每个操作在这里列一行。谁能用谁：routes、ai → actions → service，service 不能反过来用这里
 // 的（`cc/boundaries` 管着）。
 import { defaultLayout, revertLayout, saveLayout } from './layout/layouts.ts';
+import { aiReach, changeMyPassword, changePreferences } from './me/account.ts';
 import { notifySettings, readNotice, testNotice } from './me/notify.ts';
+import { checkAccount, removeAccount, saveAccount } from './me/platform-accounts.ts';
+import { acceptInvite, createSpace, joinSpace, withdrawJoin } from './me/spaces.ts';
+import { restoreRecord } from './oplog/restore.ts';
 import { checkActions } from './define.ts';
 import { answer, resendQuestion, sendQuestion, skipQuestion } from './item/ask.ts';
 import { addAttachment } from './item/attachment.ts';
@@ -202,6 +206,19 @@ export const ACTIONS = checkActions([
   readNotice,
   testNotice,
   notifySettings,
+  // 我的账号
+  changePreferences,
+  aiReach,
+  saveAccount,
+  checkAccount,
+  removeAccount,
+  joinSpace,
+  withdrawJoin,
+  acceptInvite,
+  createSpace,
+  changeMyPassword,
+  // 操作记录
+  restoreRecord,
   // 页面布局
   saveLayout,
   defaultLayout,

@@ -13,8 +13,6 @@ import {
   type AiGuardView,
   type AiSessionGuard,
   type AiSettledCard,
-  type SetMyAiCapabilitiesRequest,
-  type SetMyCodeHostWriteRequest,
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, gte, inArray, isNull, sql, type SQL } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
@@ -119,78 +117,54 @@ export async function updateAiGuard(
   );
 }
 
-/** 我的账号：给自己再关掉几项；空间关掉的本来就用不了 */
-export async function setMyAiCapabilities(
-  db: Db,
-  userId: string,
-  ws: string,
-  req: SetMyAiCapabilitiesRequest,
-): Promise<AiGuardView> {
-  return inWorkspace(db, userId, ws, async (tx) => {
-    const off = AI_CAPABILITIES.filter((c) => req.off.includes(c));
-    await tx
-      .insert(aiAgentProfiles)
-      .values({
-        workspaceId: ws,
-        kind: 'personal',
-        userId,
-        displayName: '',
-        settings: { capabilities_off: off },
-      })
-      .onConflictDoUpdate({
-        target: [aiAgentProfiles.workspaceId, aiAgentProfiles.userId],
-        targetWhere: sql`kind = 'personal'`,
-        set: {
-          settings: sql`${aiAgentProfiles.settings} || ${JSON.stringify({ capabilities_off: off })}::jsonb`,
-          updatedAt: sql`now()`,
-        },
-      });
-    return view(tx, userId);
-  });
+/** 我的账号里 AI 替本人做事的范围：自己关掉的几项，和能不能在个人电脑上往代码仓库网站写 */
+export interface MyReach {
+  off: AiCapability[];
+  codeHostWrite: boolean;
 }
+export const myReach = async (tx: Tx, userId: string): Promise<MyReach> => ({
+  off: await myOff(tx, userId),
+  codeHostWrite: await codeHostWriteOn(tx, userId),
+});
 
 /**
- * 我的账号：让 AI 同事在我的个人电脑上往代码仓库网站写（§16.13，AC4d-3c）。个人电脑里是本人的登录，只有本人能开；
- * 打开要勾「我知道」，开关记进安全审计，打开后每次写都记进出网记录。出口代理缓存着规则，下一轮生效。
+ * 我的账号：给自己再关掉几项（空间关掉的本来就用不了），和让 AI 同事在我的个人电脑上往代码仓库网站写（§16.13，AC4d-3c：
+ * 个人电脑里是本人的登录，只有本人能开，打开后每次写都记进出网记录；出口代理缓存着规则，下一轮生效）。改了什么记进安全审计。
  */
-export async function setMyCodeHostWrite(
-  db: Db,
+export async function setMyReach(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
-  req: SetMyCodeHostWriteRequest,
-): Promise<AiGuardView> {
-  if (req.on && !req.acknowledged) throw new ApiFailure(400, 'ai.code_host_write_unacknowledged');
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const before = await codeHostWriteOn(tx, userId);
-    if (before !== req.on) {
-      const [row] = await tx
-        .insert(aiAgentProfiles)
-        .values({
-          workspaceId: ws,
-          kind: 'personal',
-          userId,
-          displayName: '',
-          settings: { code_host_write: req.on },
-        })
-        .onConflictDoUpdate({
-          target: [aiAgentProfiles.workspaceId, aiAgentProfiles.userId],
-          targetWhere: sql`kind = 'personal'`,
-          set: {
-            settings: sql`${aiAgentProfiles.settings} || ${JSON.stringify({ code_host_write: req.on })}::jsonb`,
-            updatedAt: sql`now()`,
-          },
-        })
-        .returning({ id: aiAgentProfiles.id });
-      await recordEvent(tx, ctx, {
-        category: 'security_audit',
-        action: 'update',
-        entityType: 'ai_agent_profiles',
-        entityId: row!.id,
-        before: { code_host_write: before },
-        after: { code_host_write: req.on },
-      });
-    }
-    return view(tx, userId);
+  to: MyReach,
+): Promise<void> {
+  const now = await myReach(tx, userId);
+  const shown = (r: MyReach) => ({ capabilities_off: r.off, code_host_write: r.codeHostWrite });
+  if (JSON.stringify(shown(now)) === JSON.stringify(shown(to))) return;
+  const [row] = await tx
+    .insert(aiAgentProfiles)
+    .values({
+      workspaceId: ctx.workspaceId,
+      kind: 'personal',
+      userId,
+      displayName: '',
+      settings: shown(to),
+    })
+    .onConflictDoUpdate({
+      target: [aiAgentProfiles.workspaceId, aiAgentProfiles.userId],
+      targetWhere: sql`kind = 'personal'`,
+      set: {
+        settings: sql`${aiAgentProfiles.settings} || ${JSON.stringify(shown(to))}::jsonb`,
+        updatedAt: sql`now()`,
+      },
+    })
+    .returning({ id: aiAgentProfiles.id });
+  await recordEvent(tx, ctx, {
+    category: 'security_audit',
+    action: 'update',
+    entityType: 'ai_agent_profiles',
+    entityId: row!.id,
+    before: shown(now),
+    after: shown(to),
   });
 }
 

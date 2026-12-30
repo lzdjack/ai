@@ -43,6 +43,21 @@ import { settingFields, settingsFor } from './plugin-settings-service.ts';
 import type { SourceSettings } from './source-service.ts';
 import { ticketNo } from './ticket-service.ts';
 
+/** On for this person by the install policy (06 §12.6 第 3 条); a theme has no code, only its manifest */
+async function modulesFor(tx: Tx, userId: string) {
+  const on = await onFor(tx, userId);
+  const installed = new Set((await installedRows(tx)).map((r) => r.moduleId));
+  return (await moduleRows(tx))
+    .filter((m) => m.status === 'enabled' && on(m) && installed.has(m.moduleId))
+    .sort((a, b) => a.moduleId.localeCompare(b.moduleId));
+}
+const themesOf = (mods: Awaited<ReturnType<typeof modulesFor>>): PluginViewList['themes'] =>
+  mods.flatMap((m) =>
+    (manifestOf(m).contributes?.themes ?? []).map((th) => ({ module_id: m.moduleId, ...th })),
+  );
+/** 这个人能选的主题 */
+export const themesFor = async (tx: Tx, userId: string) => themesOf(await modulesFor(tx, userId));
+
 /** The views of enabled plugins the caller may see, in the order of the plugins. */
 export function listViews(
   db: Db,
@@ -66,12 +81,7 @@ export function listViews(
       );
     for (const g of given) if (g.id) perms.push(await permissionsOf(tx, userId, g.id));
     const items: PluginViewList['items'] = [];
-    // on for this person by the install policy (06 §12.6 第 3 条); a theme has no code, only its manifest
-    const on = await onFor(tx, userId);
-    const installed = new Set((await installedRows(tx)).map((r) => r.moduleId));
-    const mods = (await moduleRows(tx))
-      .filter((m) => m.status === 'enabled' && on(m) && installed.has(m.moduleId))
-      .sort((a, b) => a.moduleId.localeCompare(b.moduleId));
+    const mods = await modulesFor(tx, userId);
     for (const m of mods) {
       const man = manifestOf(m);
       for (const v of man.contributes?.views ?? []) {
@@ -96,10 +106,7 @@ export function listViews(
         });
       }
     }
-    const themes: PluginViewList['themes'] = mods.flatMap((m) =>
-      (manifestOf(m).contributes?.themes ?? []).map((th) => ({ module_id: m.moduleId, ...th })),
-    );
-    return { items, themes, app_sandbox_url: a.url };
+    return { items, themes: themesOf(mods), app_sandbox_url: a.url };
   });
 }
 

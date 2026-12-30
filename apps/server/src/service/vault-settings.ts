@@ -13,6 +13,7 @@ import type { Locale } from './i18n.ts';
 import { checkLogSource, logPlace } from './log-source-service.ts';
 import { secretColumns, type SecretColumns } from './secrets.ts';
 import { previewTrigger } from './intake-service.ts';
+import { checkPersonalAccount, tryPersonalAccount } from './personal-accounts.ts';
 import { askFields } from './source-field-service.ts';
 import { checkCodeSource, codePlace } from './code-source-service.ts';
 import {
@@ -53,6 +54,15 @@ export const SETTING_JOBS = {
   /** 接一个新平台：先连一次，连得上才给回要存的 */
   connect: ({ db, sources }: At, who: SettingWho, req: VerifyConnectorRequest) =>
     newConnector(db, sources, who, req),
+  /** 用本人存着的账号登录一次 */
+  personal_check: ({ db, sources }: At, who: SettingWho, id: string) =>
+    checkPersonalAccount(db, sources, who, id),
+  /** 存本人的账号之前：先登录一次，登得上才给回要存的 */
+  personal_save: (
+    { db, sources }: At,
+    who: SettingWho,
+    ask: Parameters<typeof tryPersonalAccount>[3],
+  ) => tryPersonalAccount(db, sources, who, ask),
   /** 平台现在有哪些字段 */
   fields: ({ db, sources }: At, { userId, ws }: SettingWho, id: string) =>
     askFields(db, sources, userId, ws, id),

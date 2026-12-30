@@ -43,6 +43,8 @@ export type Args = Record<string, unknown>;
 /** 演示空间准备好了，单子也建好了，还没到这个操作能做的那一步 */
 export interface Ready {
   s: Space;
+  /** 这个空间的短名字；从它起的名字，两个演示空间比的时候算一样 */
+  slug: string;
   db: Db;
   su: pg.Pool;
   /** 例子里的单号 → 编号 */
@@ -53,6 +55,8 @@ export interface Ready {
   person(name: string): Promise<string>;
   /** 空间的主人先在页面上做一件别的事 */
   press(action: string, args: Args): Promise<void>;
+  /** 在页面上做一件不是操作的事；`as`：谁，不写就是空间的主人 */
+  send<T>(method: 'GET' | Press['method'], url: string, body?: object, as?: string): Promise<T>;
 }
 /** 页面打开着，准备点按钮 */
 export interface PageAt {
@@ -66,6 +70,7 @@ export interface PageAt {
 }
 export interface Press {
   method?: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  /** 不属于哪个空间的从 /v1 写起 */
   url: string;
   body?: object;
   file?: { name: string; bytes: Buffer };
@@ -82,7 +87,7 @@ export interface Stage {
   anyone?: true;
   /** 本人自己的事：空间里的人都能做，只动自己的；不在这个空间的人做不了 */
   own?: true;
-  /** 只改本人的标记或者排队的活，没有要记进操作记录的数据 */
+  /** 只改本人的标记或者排队的活，没有要记进操作记录的数据；或者记在了别的空间里 */
   unlogged?: true;
   /** 要有一个答得上话的日志服务 */
   log_service?: true;

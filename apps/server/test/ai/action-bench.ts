@@ -56,6 +56,7 @@ import { ensureBuiltinSkills } from '../../src/service/skill-service.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb } from '../db.ts';
 import { demoPlatforms } from './demo-platforms.ts';
+import { SKINS } from './me-bench.ts';
 import { STAGES, type Press } from './action-stages.ts';
 import { seedSpace, serveTestPlugins, testAccounts, testSources, type Space } from '../fixtures.ts';
 import { newTicket } from '../new-ticket.ts';
@@ -230,7 +231,7 @@ export async function actionBench(o: BenchOptions = {}) {
   const sources = testSources(demoPlatforms());
   const evidenceDir = path.join(os.tmpdir(), t.name);
   let logs: Awaited<ReturnType<typeof demoLogs>> | null = null;
-  const stopPlugins = await serveTestPlugins(db, sources, [visits]);
+  const stopPlugins = await serveTestPlugins(db, sources, [visits, SKINS]);
   const plugins = {
     hostUrl: 'http://127.0.0.1:9/v1/host',
     timeoutMs: 2000,
@@ -261,6 +262,7 @@ export async function actionBench(o: BenchOptions = {}) {
     evidenceDir,
     proxy: demoProxy,
     connectors: sources.connectors,
+    joining: settings,
   };
   const tools = o.ai?.tools(deps) ?? [...workTools(deps), ...taskTools(deps), ...memoryTools(deps)];
   /** 审查的 AI 认不认这是人自己说的 */
@@ -283,7 +285,7 @@ export async function actionBench(o: BenchOptions = {}) {
     ...(o.key ? { [ACTION_KEY_HEADER]: o.key } : {}),
   });
   async function call(
-    s: DemoSpace,
+    s: Space,
     userId: string,
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     url: string,
@@ -291,7 +293,7 @@ export async function actionBench(o: BenchOptions = {}) {
   ) {
     const res = await app.inject({
       method,
-      url: `/v1/workspaces/${s.workspaceId}${url}`,
+      url: url.startsWith('/v1/') ? url : `/v1/workspaces/${s.workspaceId}${url}`,
       payload: o.body,
       headers: headersOf(userId, o),
     });
@@ -378,6 +380,7 @@ export async function actionBench(o: BenchOptions = {}) {
     if (stage?.ready)
       await stage.ready({
         s: base,
+        slug,
         db,
         su,
         items: at ? new Map([...items].filter(([no]) => at.items.includes(no))) : items,
@@ -393,6 +396,11 @@ export async function actionBench(o: BenchOptions = {}) {
           );
           if (r.status >= 300) throw new Error(`${id}: ${JSON.stringify(r.body)}`);
           pages.clear();
+        },
+        async send<T>(method: Parameters<typeof call>[2], url: string, body?: object, as?: string) {
+          const r = await call(base, as ?? base.userId, method, url, { ...(body && { body }) });
+          if (r.status >= 300) throw new Error(`${url}: ${JSON.stringify(r.body)}`);
+          return r.body as T;
         },
       });
     await putButtons(base);
@@ -629,14 +637,26 @@ export async function actionBench(o: BenchOptions = {}) {
   const watched = tables.map((x) => x.name).filter((x) => !TALK.test(x));
 
   type Rows = Map<string, Set<string>>;
-  async function rowsOf(s: Space): Promise<Rows> {
+  /** 这个空间，和它的主人后来加入、新建的；准备时说好的那一个从一开始就看着 */
+  const spacesOf = async (s: DemoSpace) =>
+    (
+      await su.query<{ id: string }>(
+        `select workspace_id as id from workspace_members where user_id = $1
+         union select id from workspaces where id = any($2)`,
+        [s.userId, [s.workspaceId, s.picked.get('别的空间') ?? null]],
+      )
+    ).rows.map((x) => x.id);
+  async function rowsOf(s: DemoSpace): Promise<Rows> {
     const { rows } = await su.query<{ t: string; r: Record<string, unknown> }>(
       watched
-        .map((x) => `select '${x}' as t, to_jsonb(x) as r from "${x}" x where workspace_id = $1`)
+        .map(
+          (x) => `select '${x}' as t, to_jsonb(x) as r from "${x}" x where workspace_id = any($1)`,
+        )
+        .concat(`select 'users', to_jsonb(x) - 'last_login_at' from users x where id = $2`)
         .join(' union all '),
-      [s.workspaceId],
+      [await spacesOf(s), s.userId],
     );
-    const out: Rows = new Map(watched.map((x) => [x, new Set()]));
+    const out: Rows = new Map([...watched, 'users'].map((x) => [x, new Set()]));
     for (const { t: table, r } of rows) out.get(table)!.add(JSON.stringify(r));
     return out;
   }
@@ -660,7 +680,8 @@ export async function actionBench(o: BenchOptions = {}) {
       .replaceAll(s.slug, '<空间>')
       .replace(/"own-[0-9a-f]+"/g, '"<插件>"')
       .replace(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d[^"\\]*/g, '<时间>')
-      .replace(/\b[0-9a-f]{64}\b/g, '<摘要>');
+      .replace(/\b[0-9a-f]{64}\b/g, '<摘要>')
+      .replace(/"password_hash":"[^"]+"/g, '"password_hash":"<密码>"');
   }
 
   /** 做一件事，看它改了哪些数据 */
@@ -669,7 +690,7 @@ export async function actionBench(o: BenchOptions = {}) {
     const refused = await act();
     const after = await rowsOf(s);
     const changes: Changes = {};
-    for (const x of watched) {
+    for (const x of [...watched, 'users']) {
       const only = (a: Set<string>, b: Set<string>) =>
         [...a]
           .filter((r) => !b.has(r))
@@ -729,7 +750,11 @@ export async function actionBench(o: BenchOptions = {}) {
       });
       return { status: res.statusCode, body: res.json() as unknown };
     }
-    return call(s, userId, b.method ?? 'POST', b.url, { ...o, body: b.body });
+    return call(s, userId, b.method ?? 'POST', b.url, {
+      key: crypto.randomUUID(),
+      ...o,
+      body: b.body,
+    });
   }
 
   /** 摆在团队界面上的按钮：点的时候只说点的是哪一个 */
@@ -1048,6 +1073,8 @@ export async function actionBench(o: BenchOptions = {}) {
         ...(onCards(a) ? [{ name: '卡上的按钮', press: card }] : []),
       ] as const,
     /** 页面上有没有和这个例子对应的按钮 */
+    anywhere: async (s: DemoSpace, a: Action, args: Args) =>
+      !!(await buttonOn(s, a, args))?.url.startsWith('/v1/'),
     onPage: async (s: DemoSpace, a: Action, args: Args) => !!(await buttonOn(s, a, args)),
     async stop() {
       await worker.stop(1000);

@@ -22,6 +22,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static, type TSchema } from 'typebox';
 import type { Action, ActionHost } from '../actions/define.ts';
 import { runAction } from '../actions/run.ts';
+import { saveAccount } from '../actions/me/platform-accounts.ts';
 import { letGo, retest } from '../actions/release/decide.ts';
 import { approveMerge, rejectMerge } from '../actions/release/merge.ts';
 import { mergeMain, retryStep, toProduction } from '../actions/release/production.ts';
@@ -30,7 +31,7 @@ import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import * as dl from '../service/delivery-service.ts';
 import { ApiFailure } from '../service/errors.ts';
-import { listPersonalAccounts, savePersonalAccount } from '../service/personal-accounts.ts';
+import { listPersonalAccounts } from '../service/personal-accounts.ts';
 import { releaseSetup } from '../actions/settings/release.ts';
 import { actionKey, pressed } from './action-routes.ts';
 import { releaseSettings } from '../service/release-config-service.ts';
@@ -152,20 +153,22 @@ export function deliveryRoutes(
     {
       schema: {
         params: Item,
+        headers: ActionHeaders,
         body: SavePersonalAccountRequest,
         response: { 200: SavedPersonalAccount },
       },
     },
     async (req) => {
       const { ws, id } = item(req);
-      return savePersonalAccount(
-        db,
-        s,
-        user(req),
-        ws,
-        id,
-        req.body as Static<typeof SavePersonalAccountRequest>,
+      const { credential } = req.body as Static<typeof SavePersonalAccountRequest>;
+      const { result } = await runAction(
+        host,
+        { userId: user(req), ws },
+        saveAccount,
+        { connector: id, credential },
+        pressed(req),
       );
+      return { connector_id: id, identity: result.identity };
     },
   );
   const RC = '/v1/workspaces/:ws/projects/:id/release-config';

@@ -182,7 +182,17 @@ export function buildApp(o: {
       pushLimit: 512 * 1024 * 1024,
     },
   );
-  accountRoutes(app, o.db, o.accounts, notes);
+  const host: ActionHost = {
+    db: o.db,
+    vault: localVault(o.db, o.sources, o.plugins),
+    connectors: o.sources.connectors,
+    plugins: o.plugins,
+    joining: o.accounts,
+    oplog: o.oplog,
+    ...(o.modelProxy ? { proxy: o.modelProxy } : {}),
+    ...(o.same ? { find: { same: o.same } } : {}),
+  };
+  accountRoutes(app, host, o.accounts, notes);
   adminRoutes(app, o.db, o.accounts);
   ssoRoutes(app, o.db, { accounts: o.accounts, masterKey: o.sources.masterKey });
   encryptionRoutes(app, o.db, o.accounts, o.sources.masterKey);
@@ -207,13 +217,6 @@ export function buildApp(o: {
     );
   const waker = aiWaker(o.db);
   accessKeyRoutes(app, o.db, o.accounts, waker);
-  const host: ActionHost = {
-    db: o.db,
-    vault: localVault(o.db, o.sources, o.plugins),
-    connectors: o.sources.connectors,
-    ...(o.modelProxy ? { proxy: o.modelProxy } : {}),
-    ...(o.same ? { find: { same: o.same } } : {}),
-  };
   sourceRoutes(app, host, o.accounts, o.sources, evidenceDir, o.modelProxy);
   deliveryRoutes(app, host, o.accounts, o.sources);
   logRoutes(app, host, o.accounts);
@@ -233,7 +236,7 @@ export function buildApp(o: {
   };
   layoutRoutes(app, o.accounts, layoutDeps);
   actionRoutes(app, o.accounts, layoutDeps);
-  oplogRoutes(app, o.db, o.accounts, o.oplog);
+  oplogRoutes(app, host, o.accounts, o.oplog);
   opsRoutes(app, o.db, o.accounts, o.ops ?? { ...OPS_DEFAULTS, dataDir: evidenceDir });
   notifyRoutes(app, host, o.accounts);
   settingsRoutes(app, host, o.accounts, o.sources, waker, o.modelProxy);

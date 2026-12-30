@@ -63,9 +63,11 @@ import {
 } from '../db/schema/index.ts';
 import { SOFT_DELETABLE_TABLES } from '../db/soft-deletable.ts';
 import { restore, softDelete, updateRow, type TenantTable } from '../db/write.ts';
+import { zoneOfMe } from '../repo/account-repo.ts';
 import type { Lesson } from '../repo/lessons-repo.ts';
 import { pluginSlot } from './layout-plugins.ts';
 import { ApiFailure, pgCode } from './errors.ts';
+import { hasText, tr } from './i18n.ts';
 import { assertConnectable } from './workspace-connectors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { canDecide, restoredLesson } from './lesson-service.ts';
@@ -306,6 +308,11 @@ async function stepsOf(tx: Tx, evs: Ev[]): Promise<Map<string, OpLogItem['step']
   return out;
 }
 
+const itemName = (ev: Ev) =>
+  ev.entityType === 'ui_layouts'
+    ? String(((ev.beforeSnapshot ?? ev.afterSnapshot) as Row | null)?.slot ?? '')
+    : ev.entityDisplay;
+
 function itemOf(
   ev: Ev,
   actor: string | null,
@@ -319,10 +326,7 @@ function itemOf(
     action: ev.actionKind,
     entity_type: ev.entityType,
     entity_id: ev.entityId,
-    entity_display:
-      ev.entityType === 'ui_layouts'
-        ? String(((ev.beforeSnapshot ?? ev.afterSnapshot) as Row | null)?.slot ?? '')
-        : ev.entityDisplay,
+    entity_display: itemName(ev),
     project_id: ev.projectId,
     actor: ev.actorUserId && actor ? { id: ev.actorUserId, name: actor } : null,
     client_source: ev.clientSource,
@@ -774,69 +778,129 @@ export function restorePreview(
   });
 }
 
+/** 恢复一条记录前给人看的那一份 */
+export async function previewIn(tx: Tx, userId: string, s: OplogSettings, eventId: string) {
+  const p = await planOf(tx, s, eventId);
+  const ctx = { workspaceId: p.ev.workspaceId, actorUserId: userId, clientSource: 'ai' } as const;
+  return preview(tx, ctx, p);
+}
+
+/** 这个人能不能恢复这一条 */
+export async function mayRestore(tx: Tx, userId: string, ev: Ev): Promise<void> {
+  await needRestore(tx, userId, ev.id, true);
+  const type = ev.entityType;
+  if (!TABLES[type]) return;
+  const row = await rowOf(tx, type, ev.entityId);
+  // a person's own connection is theirs alone
+  if (row?.scope === 'user' && row.ownerUserId !== userId)
+    throw new ApiFailure(403, 'auth.forbidden', { permission: 'personal_exec' });
+  if (type !== 'shared_lessons') return need(tx, userId, manageOf(type));
+  // whoever may approve it: its project's managers, or the workspace's for one the whole team uses
+  if (!row || !(await canDecide(tx, userId, (row as Lesson).projectId)))
+    throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:projects:manage' });
+}
+
 /**
- * 恢复此条记录. The digest must be the preview's (nothing changed since it was shown); the same
- * Idempotency-Key gets the same answer; anyone else restoring the same change gets
- * oplog.already_reverted.
+ * 恢复此条记录；能不能恢复先问 `mayRestore`. The digest must be the preview's (nothing changed since it was shown).
+ * Restoring the same change again gets oplog.already_reverted.
  */
-export function restoreOperation(
-  db: Db,
+export async function restoreIn(
+  tx: Tx,
+  ctx: ActorCtx,
   s: OplogSettings,
-  userId: string,
-  ws: string,
   eventId: string,
-  digest: string,
-  key: string,
+  /** `onPc`：人是在电脑上点的 */
+  o: { digest: string | undefined; onPc: boolean },
 ): Promise<RestoreResult> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await needRestore(tx, userId, eventId, true);
-    const done = await reverted(tx, eventId);
-    if (done) {
-      if (done.idempotencyKey !== key || done.revertedBy !== userId)
-        throw new ApiFailure(409, 'oplog.already_reverted');
-      const { e } = await eventOf(tx, s, eventId);
-      return {
-        event_id: done.revertEventId,
-        entity_type: e.entityType,
-        entity_id: e.entityId,
-        restored_children: 0,
-      };
-    }
-    const p = await planOf(tx, s, eventId);
-    const { ev, a } = p;
-    // put with another ticket: taken apart again there, not brought back beside it (06 §16.22 第 19 条)
-    if (ev.entityType === 'tickets' && (await mergedInto(tx, ev.entityId)))
-      throw await goneTicket(tx, ev.entityId);
-    if (ev.entityType === 'shared_lessons') {
-      // whoever may approve it: its project's managers, or the workspace's for one the whole team uses
-      if (!a.current || !(await canDecide(tx, userId, (a.current as Lesson).projectId)))
-        throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:projects:manage' });
-    } else if (TABLES[ev.entityType]) await need(tx, userId, manageOf(ev.entityType));
-    if (ev.entityType === 'connectors' && a.current)
-      await assertConnectable(tx, a.current.pluginId as string, ctx);
-    // a person's own connection is theirs alone
-    if (a.current?.scope === 'user' && a.current.ownerUserId !== userId)
-      throw new ApiFailure(403, 'auth.forbidden', { permission: 'personal_exec' });
-    if (L2.has(ev.entityType) && ctx.clientSource === 'ai')
-      throw new ApiFailure(403, 'oplog.ai_forbidden');
-    if ((await preview(tx, ctx, p)).state_digest !== digest)
-      throw new ApiFailure(409, 'oplog.state_stale');
-    if (a.block !== null) throw new ApiFailure(409, 'oplog.not_restorable', { block: a.block });
-    let children: number;
-    try {
-      children = await apply(tx, ctx, p);
-    } catch (e) {
-      if (pgCode(e) === '23505') throw new ApiFailure(409, 'oplog.key_conflict');
-      throw e;
-    }
-    const own = await markReverted(tx, ctx, ev, key);
-    return {
-      event_id: own,
-      entity_type: ev.entityType,
-      entity_id: ev.entityId,
-      restored_children: children,
-    };
+  if (await reverted(tx, eventId)) throw new ApiFailure(409, 'oplog.already_reverted');
+  const p = await planOf(tx, s, eventId);
+  const { ev, a } = p;
+  // put with another ticket: taken apart again there, not brought back beside it (06 §16.22 第 19 条)
+  if (ev.entityType === 'tickets' && (await mergedInto(tx, ev.entityId)))
+    throw await goneTicket(tx, ev.entityId);
+  if (ev.entityType === 'connectors' && a.current)
+    await assertConnectable(tx, a.current.pluginId as string, ctx);
+  if (L2.has(ev.entityType) && ctx.clientSource === 'ai' && !o.onPc)
+    throw new ApiFailure(403, 'oplog.ai_forbidden');
+  if (o.digest !== undefined && (await preview(tx, ctx, p)).state_digest !== o.digest)
+    throw new ApiFailure(409, 'oplog.state_stale');
+  if (a.block !== null) throw new ApiFailure(409, 'oplog.not_restorable', { block: a.block });
+  let children: number;
+  try {
+    children = await apply(tx, ctx, p);
+  } catch (e) {
+    if (pgCode(e) === '23505') throw new ApiFailure(409, 'oplog.key_conflict');
+    throw e;
+  }
+  return {
+    event_id: await markReverted(tx, ctx, ev, ctx.requestId!),
+    entity_type: ev.entityType,
+    entity_id: ev.entityId,
+    restored_children: children,
+  };
+}
+
+const typeName = (type: string) =>
+  tr(hasText(`ol.type.${type}`) ? `ol.type.${type}` : 'ol.type.other');
+/** 操作记录里的一条叫什么：哪样东西、删的还是改的、什么时候 */
+const eventName = (e: Ev, zone: string) =>
+  [
+    itemName(e),
+    typeName(e.entityType),
+    tr(e.actionKind === 'soft_delete' ? 'ai.card.log.deleted' : 'ai.card.log.changed'),
+    // sv-SE 写出来就是 2026-12-29 21:30
+    new Intl.DateTimeFormat('sv-SE', {
+      dateStyle: 'short',
+      timeStyle: 'short',
+      timeZone: zone,
+    }).format(e.createdAt),
+  ].join(' · ');
+
+/** 说的是哪一条：给编号，或者说那样东西的名字，可以再说是删的还是改的；对上不止一条就说出有哪几条 */
+export async function eventSaid(tx: Tx, said: string): Promise<{ entry: Ev; name: string }> {
+  const zone = await zoneOfMe(tx);
+  const found = (entry: Ev) => ({ entry, name: eventName(entry, zone) });
+  const own = eq(events.eventCategory, 'workflow');
+  if (RUN_ID.test(said)) {
+    const [e] = await tx
+      .select()
+      .from(events)
+      .where(and(eq(events.id, said), own));
+    if (!e) throw new ApiFailure(404, 'oplog.not_found');
+    return found(e);
+  }
+  const words = said
+    .toLowerCase()
+    .split(/[\s·]+/)
+    .filter(Boolean);
+  const recent = await tx
+    .select()
+    .from(events)
+    .where(
+      and(
+        own,
+        inArray(events.entityType, Object.keys(TABLES)),
+        inArray(events.revertMode, ['soft_undelete', 'restore_before', 'version_pointer']),
+        ne(events.actionKind, 'create'),
+      ),
+    )
+    .orderBy(desc(events.seq))
+    .limit(500);
+  const about = recent.filter((e) => {
+    const name = eventName(e, zone).toLowerCase();
+    return words.every((w) => name.includes(w));
   });
+  const can: Ev[] = [];
+  for (const e of about.slice(0, 50))
+    if ((await assess(tx, e, { ...OPLOG_DEFAULTS, recycleDays: Infinity })).block === null)
+      can.push(e);
+  if (can.length === 1) return found(can[0]!);
+  const problems = (can.length ? can : recent).slice(0, 20).map((e) => eventName(e, zone));
+  throw new ApiFailure(
+    can.length ? 409 : 404,
+    can.length ? 'oplog.named_ambiguous' : 'oplog.named_not_found',
+    { said, names: problems.join(tr('ob.list_sep')), problems },
+  );
 }
 
 /** Records that `ev` was taken back by what was just written, and returns that event; only once. */

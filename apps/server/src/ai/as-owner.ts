@@ -3,9 +3,11 @@ import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { aiSessions } from '../db/schema/index.ts';
 import { inRead, ticketsNamed, type LookupCtx } from '../service/assistant-tools.ts';
+import type { Joining } from '../service/account-service.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { inWorkspace } from '../service/iam-service.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
+import type { OplogSettings } from '../service/oplog-service.ts';
 import type { PluginSettings } from '../service/plugin-event-service.ts';
 import type { AttentionSettings } from '../service/attention-settings.ts';
 import type { FindCodeSettings } from '../service/find-code-service.ts';
@@ -27,6 +29,10 @@ export interface WorkToolDeps {
   askMax?: number;
   /** 找代码的上限，修单的 AI 自己最多换几次地方（CC_AI_FIND_*）；不传用推荐默认值 */
   find?: FindCodeSettings;
+  /** 换空间要用的限流和邮件设置；没有就做不了 */
+  joining?: Joining;
+  /** 操作记录留多久（CC_OPLOG_KEEP_DAYS、CC_RECYCLE_KEEP_DAYS）；不传用推荐默认值 */
+  oplog?: OplogSettings;
   /** 什么算要本人关注（CC_AI_ATTENTION_*）；不传用推荐默认值 */
   attention?: AttentionSettings;
   /**
