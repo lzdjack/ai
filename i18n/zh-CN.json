@@ -10195,5 +10195,10 @@
   "error.account.credential_required": "还没填账号的令牌或密码",
   "error.oplog.named_not_found": "能恢复的记录里没有「{said}」。最近的有：{names}",
   "error.oplog.named_ambiguous": "「{said}」对得上不止一条：{names}。说清楚是哪一条",
-  "error.domain_join.not_waiting": "你现在没有在等同意的申请"
+  "error.domain_join.not_waiting": "你现在没有在等同意的申请",
+  "rel.acct.title_own": "填你的 {connector} 账号",
+  "action.own.notify_settings": "你的通知设置",
+  "action.own.users": "你的语言和主题",
+  "action.own.memory_items": "这条记忆",
+  "action.own.constraints": "这条要求"
 }

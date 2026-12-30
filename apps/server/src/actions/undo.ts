@@ -3,6 +3,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { ActorCtx, Tx } from '../db/client.ts';
 import { actionRuns } from '../db/schema/index.ts';
 import { ApiFailure } from '../service/errors.ts';
+import { tr } from '../service/i18n.ts';
 import { keptBy, putBack } from '../repo/own-repo.ts';
 import type { Action, ActionRun } from './define.ts';
 
@@ -30,6 +31,8 @@ export async function takeBack(tx: Tx, ctx: ActorCtx, a: Action, run: ActionRun)
 export async function undoOwn(tx: Tx, ctx: ActorCtx, run: ActionRun): Promise<void> {
   const kept = await keptBy(tx, run.id, ctx.actorUserId!);
   if (!kept.length) throw new ApiFailure(409, 'action.cannot_undo');
-  if (kept.some((x) => !x.same)) throw new ApiFailure(409, 'action.changed_since', { name: '' });
+  const moved = kept.find((x) => !x.same);
+  if (moved)
+    throw new ApiFailure(409, 'action.changed_since', { name: tr(`action.own.${moved.name}`) });
   for (const x of kept) await putBack(tx, ctx, x);
 }

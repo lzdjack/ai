@@ -10195,5 +10195,10 @@
   "error.account.credential_required": "a662b22bd792",
   "error.oplog.named_not_found": "09a64f69efc4",
   "error.oplog.named_ambiguous": "38428806b55f",
-  "error.domain_join.not_waiting": "958616ad4610"
+  "error.domain_join.not_waiting": "958616ad4610",
+  "rel.acct.title_own": "119fb53a1d5a",
+  "action.own.notify_settings": "d7663160f239",
+  "action.own.users": "e1b4b5af49a1",
+  "action.own.memory_items": "e904e2b00b30",
+  "action.own.constraints": "7d38715d0a82"
 }

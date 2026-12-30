@@ -10195,5 +10195,10 @@
   "error.account.credential_required": "Enter the account’s token or password",
   "error.oplog.named_not_found": "No restorable record matches “{said}”. Recent ones: {names}",
   "error.oplog.named_ambiguous": "More than one record matches “{said}”: {names}. Say which one",
-  "error.domain_join.not_waiting": "You have no request waiting for approval"
+  "error.domain_join.not_waiting": "You have no request waiting for approval",
+  "rel.acct.title_own": "Enter your {connector} account",
+  "action.own.notify_settings": "Your notification settings",
+  "action.own.users": "Your language and theme",
+  "action.own.memory_items": "This memory",
+  "action.own.constraints": "This rule"
 }

@@ -20,6 +20,7 @@ interface Own {
   /** 会写回去的几项 */
   fields: readonly string[];
 }
+/** 每张表在词条 `action.own.<表名>` 里有一个给人看的名字 */
 const OWN = {
   notify_settings: {
     table: notifySettings,
