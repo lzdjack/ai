@@ -25,12 +25,22 @@ bool _isAppLink(String url) => url.startsWith('cloudcraft://');
 const _accountsLink = 'cloudcraft://settings/accounts';
 
 class PluginWebView extends ConsumerStatefulWidget {
-  const PluginWebView({super.key, required this.page, required this.opening, required this.onUnbuilt, this.focus});
+  const PluginWebView({
+    super.key,
+    required this.page,
+    required this.opening,
+    required this.onUnbuilt,
+    this.focus,
+    this.ticketId,
+  });
   final PluginPage page;
   final PluginOpening opening;
 
   /// what the page opens on (a rollback from the release page); null: its own start
   final String? focus;
+
+  /// the ticket whose tab it is
+  final String? ticketId;
 
   /// a page of the workbench the phone does not have yet (「插件设置」, 我的账号, 执行器)
   final VoidCallback onUnbuilt;
@@ -138,6 +148,7 @@ class _PluginWebViewState extends ConsumerState<PluginWebView> {
                   m['name'] as String,
                   (m['arguments'] as Map?)?.cast<String, dynamic>(),
                   m['project_id'] as String,
+                  ticketId: widget.ticketId,
                 ),
           };
         } on PluginRefusal catch (e) {

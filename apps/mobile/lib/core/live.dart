@@ -18,6 +18,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/export.dart';
 import 'ai_colleague.dart';
 import 'e2e.dart';
+import 'item_page.dart';
+import 'layouts.dart';
 import 'local_store.dart';
 import 'notices.dart';
 import 'plugins.dart';
@@ -181,7 +183,11 @@ class _Link {
         ref.invalidate(encryptionProvider);
       case 'module':
         // a plugin installed, switched or set up: its pages in the tab bar's slot
-        ref.invalidate(pluginPagesProvider);
+        ref.invalidate(pluginViewsProvider);
+      case 'ui_layouts':
+        // 团队改了一处页面：事项页的标签、按钮、列表，或者自己搭的内容
+        if (row['slot'] == 'item_page') ref.invalidate(itemPageViewProvider);
+        ref.read(layoutTurnProvider.notifier).next();
       case 'member' when row['user_id'] == me:
         // what the caller may see changed: nothing kept from before is trusted
         await _kept.clearRead(ws);
@@ -195,6 +201,7 @@ class _Link {
   }
 
   void _readAll() {
+    ref.invalidate(itemPageViewProvider);
     ref.invalidate(ticketsProvider);
     ref.invalidate(ticketProvider);
     ref.invalidate(ticketTriageProvider);
@@ -203,7 +210,7 @@ class _Link {
     ref.invalidate(openRequestsProvider);
     ref.invalidate(requestProvider);
     ref.invalidate(reportsProvider);
-    ref.invalidate(pluginPagesProvider);
+    ref.invalidate(pluginViewsProvider);
     ref.invalidate(noticesProvider);
   }
 

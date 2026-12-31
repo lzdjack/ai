@@ -11,6 +11,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import 'item_parts.dart';
 
 /// 点了按钮：哪一块（元素编号），列表里的是第几条
 typedef UiAction = ({String block, int? item, String label});
@@ -75,13 +76,7 @@ class UiFieldControl {
 
 /// 卡片内小按钮：视觉 32pt 高，外扩触控区到 44pt（01 §10.17 / 07 AC9e）
 class UiCardPill extends StatelessWidget {
-  const UiCardPill({
-    super.key,
-    required this.label,
-    this.primary = false,
-    this.disabled = false,
-    this.onTap,
-  });
+  const UiCardPill({super.key, required this.label, this.primary = false, this.disabled = false, this.onTap});
   final String label;
   final bool primary;
   final bool disabled;
@@ -181,6 +176,7 @@ class UiCard extends StatelessWidget {
     this.fieldControls,
     this.missingStatus,
     this.busy = false,
+    this.onSaved,
   });
   final UiSpec spec;
 
@@ -214,6 +210,9 @@ class UiCard extends StatelessWidget {
 
   /// 按钮点过、还在发
   final bool busy;
+
+  /// 填字段的存好了：重新查一遍。空着的只能看（草稿里）
+  final VoidCallback? onSaved;
 
   @override
   Widget build(BuildContext context) {
@@ -252,10 +251,7 @@ class UiCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 Text(note!, style: TextStyle(fontSize: 12, color: c.text3)),
               ],
-              if (headerRight != null) ...[
-                const SizedBox(width: 6),
-                headerRight!,
-              ],
+              if (headerRight != null) ...[const SizedBox(width: 6), headerRight!],
             ],
           ),
           for (final b in blocks) ...[const SizedBox(height: 10), b],
@@ -364,7 +360,9 @@ class _FieldRow extends StatelessWidget {
     final state = ctrl?.state ?? UiFieldState.pending;
     final low = confidence == 'low';
     final isLabels = key == 'labels' && p['value'] is List;
-    final labelChips = isLabels ? [for (final x in p['value']! as List) _str(x)].where((s) => s.isNotEmpty).toList() : const <String>[];
+    final labelChips = isLabels
+        ? [for (final x in p['value']! as List) _str(x)].where((s) => s.isNotEmpty).toList()
+        : const <String>[];
 
     Widget valueWidget() {
       if (isLabels && labelChips.isNotEmpty) {
@@ -403,7 +401,8 @@ class _FieldRow extends StatelessWidget {
         UiFieldState.same => c.text3,
         UiFieldState.pending => c.text2,
       };
-      final text = ctrl?.statusText ??
+      final text =
+          ctrl?.statusText ??
           switch (state) {
             UiFieldState.autoApplied => l.triageFieldAutoApplied,
             UiFieldState.same => l.triageFieldNoChange,
@@ -458,19 +457,10 @@ class _FieldRow extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (ctrl?.onChange != null)
-            UiCardPill(
-              label: l.triageActionChange,
-              disabled: disabled,
-              onTap: ctrl!.onChange,
-            ),
+            UiCardPill(label: l.triageActionChange, disabled: disabled, onTap: ctrl!.onChange),
           if (ctrl?.onAdopt != null) ...[
             const SizedBox(width: 4),
-            UiCardPill(
-              label: l.triageActionAdopt,
-              primary: true,
-              disabled: disabled,
-              onTap: ctrl!.onAdopt,
-            ),
+            UiCardPill(label: l.triageActionAdopt, primary: true, disabled: disabled, onTap: ctrl!.onAdopt),
           ],
         ],
       );
@@ -521,14 +511,18 @@ class _FieldRow extends StatelessWidget {
                     ),
                   if (ctrl?.ruleText?.isNotEmpty ?? false)
                     TextSpan(
-                      text: '${(reason.isNotEmpty || quote.isNotEmpty) ? ' · ' : ''}${l.triageFieldRuleTag(ctrl!.ruleText!)}',
+                      text:
+                          '${(reason.isNotEmpty || quote.isNotEmpty) ? ' · ' : ''}${l.triageFieldRuleTag(ctrl!.ruleText!)}',
                       style: TextStyle(color: c.inkBlue),
                     ),
                 ],
               ),
             ),
           ],
-          if (ctrl != null && !ctrl.canAct && state == UiFieldState.pending && (ctrl.disabledTip?.isNotEmpty ?? false)) ...[
+          if (ctrl != null &&
+              !ctrl.canAct &&
+              state == UiFieldState.pending &&
+              (ctrl.disabledTip?.isNotEmpty ?? false)) ...[
             const SizedBox(height: 4),
             Text(ctrl.disabledTip!, style: TextStyle(fontSize: 11.5, color: c.text3)),
           ],
@@ -625,6 +619,12 @@ class UiPart extends StatelessWidget {
             ],
           ],
         );
+      case 'fields':
+        return FieldsPart(data: p, onSaved: card.onSaved);
+      case 'image':
+        return ImagePart(items: _items(p['items']));
+      case 'longtext':
+        return LongText(_str(p['text']));
       case 'text':
         return Text(_str(p['text']), style: TextStyle(fontSize: 14, color: _tone(c, p['tone'], c.text2), height: 1.55));
       case 'list':
@@ -759,9 +759,9 @@ class UiPart extends StatelessWidget {
           ],
         );
       case 'missing':
-        final missingItems = [
-          for (final x in p['items'] is List ? p['items']! as List : const []) _str(x),
-        ].where((s) => s.isNotEmpty).toList();
+        final missingItems = [for (final x in p['items'] is List ? p['items']! as List : const []) _str(x)]
+            .where((s) => s.isNotEmpty)
+            .toList();
         final note = _str(p['note']);
         return Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -790,19 +790,14 @@ class UiPart extends StatelessWidget {
                 Wrap(
                   spacing: 6,
                   runSpacing: 6,
-                  children: [
-                    for (final item in missingItems) CcTag(_missingLabel(l, item), tone: CcTagTone.orange),
-                  ],
+                  children: [for (final item in missingItems) CcTag(_missingLabel(l, item), tone: CcTagTone.orange)],
                 ),
               ],
               if (note.isNotEmpty) ...[
                 const SizedBox(height: 6),
                 Text(note, style: TextStyle(fontSize: 12.5, color: c.text2, height: 1.45)),
               ],
-              if (card.missingStatus != null) ...[
-                const SizedBox(height: 8),
-                card.missingStatus!,
-              ],
+              if (card.missingStatus != null) ...[const SizedBox(height: 8), card.missingStatus!],
             ],
           ),
         );
@@ -934,9 +929,7 @@ class _UiFormCardState extends State<UiFormCard> {
 
   List<UiElement> get _elements {
     final root = widget.spec.elements[widget.spec.root];
-    return [
-      for (final id in root?.children ?? const <String>[]) ?widget.spec.elements[id],
-    ];
+    return [for (final id in root?.children ?? const <String>[]) ?widget.spec.elements[id]];
   }
 
   @override
@@ -1047,7 +1040,10 @@ class _UiFormCardState extends State<UiFormCard> {
           Row(
             children: [
               Expanded(
-                child: Text(label, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.text)),
+                child: Text(
+                  label,
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: c.text),
+                ),
               ),
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
@@ -1122,35 +1118,20 @@ class _UiFormCardState extends State<UiFormCard> {
               ],
             ],
           ),
-          for (final el in _elements) ...[
-            const SizedBox(height: 10),
-            _buildField(context, el, locked),
-          ],
+          for (final el in _elements) ...[const SizedBox(height: 10), _buildField(context, el, locked)],
           if (widget.errorText != null) CcErrorText(widget.errorText!),
           if (!widget.readOnly) ...[
             const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    l.mTriageCanSkipHint,
-                    style: TextStyle(fontSize: 12, color: c.text3),
-                  ),
+                  child: Text(l.mTriageCanSkipHint, style: TextStyle(fontSize: 12, color: c.text3)),
                 ),
                 if (widget.onSkip != null)
-                  UiCardPill(
-                    label: l.mTriageSkipShort,
-                    disabled: locked,
-                    onTap: () => widget.onSkip!(),
-                  ),
+                  UiCardPill(label: l.mTriageSkipShort, disabled: locked, onTap: () => widget.onSkip!()),
                 if (widget.onSubmit != null) ...[
                   const SizedBox(width: 6),
-                  UiCardPill(
-                    label: l.triageFormSubmit,
-                    primary: true,
-                    disabled: locked,
-                    onTap: _submit,
-                  ),
+                  UiCardPill(label: l.triageFormSubmit, primary: true, disabled: locked, onTap: _submit),
                 ],
               ],
             ),
@@ -1171,11 +1152,16 @@ class _UiFormCardState extends State<UiFormCard> {
 
     switch (el.type) {
       case 'text':
-        return Text(_str(p['text']), style: TextStyle(fontSize: 13.5, color: _tone(c, p['tone'], c.text2), height: 1.5));
+        return Text(
+          _str(p['text']),
+          style: TextStyle(fontSize: 13.5, color: _tone(c, p['tone'], c.text2), height: 1.5),
+        );
       case 'input':
         final multi = p['multiline'] == true;
         final placeholder = _str(p['placeholder']);
-        final maxLen = p['max_length'] is int ? p['max_length']! as int : (p['max_length'] is num ? (p['max_length']! as num).toInt() : null);
+        final maxLen = p['max_length'] is int
+            ? p['max_length']! as int
+            : (p['max_length'] is num ? (p['max_length']! as num).toInt() : null);
         final ctrl = _controllers.putIfAbsent(name, () => TextEditingController());
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1320,7 +1306,10 @@ class _FieldLabel extends StatelessWidget {
         ),
         if (required) ...[
           const SizedBox(width: 3),
-          Text('*', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.inkRed)),
+          Text(
+            '*',
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.inkRed),
+          ),
         ],
       ],
     );

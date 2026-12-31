@@ -5,10 +5,12 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:dio/dio.dart' show DioException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import 'session.dart';
+import 'ticket.dart';
 
 /// Where a plugin page comes from, as the frame says above its title (06 §12.2 「防冒充」).
 enum PluginSource { official, custom, bundled }
@@ -26,6 +28,9 @@ class PluginPage {
 
   /// false: the plugin said its page is not for phones
   bool get onPhone => view.mobile;
+
+  /// what the page of a work item calls it (`placeId` in packages/workbench-ui/src/plugin-slots.tsx)
+  String get placeId => '${view.moduleId}.${view.viewId}';
 
   /// the pages are read again on every reconnect: one that did not change stays open as it is
   /// ([pluginOpeningProvider] is kept by page)
@@ -52,8 +57,8 @@ Future<List<ModuleRow>> _installed(CcApi api, String ws) async {
   return rows;
 }
 
-/// The Dock pages with an interface, in the order the workbench gives them (the computer's Dock order).
-final pluginPagesProvider = FutureProvider<List<PluginPage>>((ref) async {
+/// Every plugin's Dock pages with an interface and ticket tabs, in the order the workbench gives them.
+final pluginViewsProvider = FutureProvider<List<PluginPage>>((ref) async {
   final ws = ref.watch(authProvider.select((a) => a.workspaceId));
   if (ws == null) return const [];
   final api = ref.read(apiProvider);
@@ -62,7 +67,7 @@ final pluginPagesProvider = FutureProvider<List<PluginPage>>((ref) async {
     final byId = {for (final m in modules) m.id: m};
     return [
       for (final v in views.items)
-        if (v.slot == 'dock.items' && v.ui != null)
+        if (v.slot == 'ticket.tabs' || (v.slot == 'dock.items' && v.ui != null))
           PluginPage(
             view: v,
             sandboxUrl: v.appUrl ?? views.appSandboxUrl,
@@ -77,6 +82,22 @@ final pluginPagesProvider = FutureProvider<List<PluginPage>>((ref) async {
     throw ApiFailure.from(e);
   }
 });
+
+/// The Dock pages (the computer's Dock order).
+final pluginPagesProvider = FutureProvider<List<PluginPage>>(
+  (ref) async => [
+    for (final p in await ref.watch(pluginViewsProvider.future))
+      if (p.view.slot == 'dock.items') p,
+  ],
+);
+
+/// The tabs plugins add to a ticket (docs/10 §8.2); where each stands is up to the page's configuration.
+final pluginTabsProvider = Provider<List<PluginPage>>(
+  (ref) => [
+    for (final p in ref.watch(pluginViewsProvider).value ?? const <PluginPage>[])
+      if (p.view.slot == 'ticket.tabs') p,
+  ],
+);
 
 /// The page of the plugin that rolls back a release through the Host API, found by what it may do and never by its
 /// name (the computer's `openRollback` in apps/desktop/src/renderer/plugin-slots.tsx); null while no such plugin is
@@ -121,17 +142,56 @@ class PluginOpening {
 }
 
 /// Opens one page: the interface, and each project the viewer can see with this plugin's tools allowed there.
-final pluginOpeningProvider = FutureProvider.autoDispose.family<PluginOpening, PluginPage>((ref, page) async {
+final pluginOpeningProvider = FutureProvider.autoDispose.family<PluginOpening, PluginPage>(
+  (ref, page) => _open(ref, page, null),
+);
+
+/// What a ticket's tab without a page of its own shows: text, lines and buttons the workbench draws itself.
+final pluginTabContentProvider = FutureProvider.autoDispose.family<Content2?, ({PluginPage page, String ticket})>((
+  ref,
+  at,
+) async {
+  final ws = ref.read(authProvider).workspaceId!;
+  Future<RenderViewResult> once() => ref
+      .read(apiProvider)
+      .modules
+      .postWorkspacesModulesByIdViewsByViewRender(
+        ws: ws,
+        id: at.page.view.moduleId,
+        view: at.page.view.viewId,
+        body: RenderViewRequest(ticketId: at.ticket),
+      );
+  try {
+    // 5 秒没有响应的自己再试一次，和电脑一样
+    return (await once().onError<DioException>((e, _) {
+      if (e.response?.statusCode == 504) return once();
+      throw e;
+    })).content;
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});
+
+/// Opens a ticket's tab: with the ticket it is on, and of the projects only its own.
+final pluginTabOpeningProvider = FutureProvider.autoDispose.family<PluginOpening, ({PluginPage page, String ticket})>((
+  ref,
+  at,
+) async {
+  final d = await ref.read(ticketProvider(at.ticket).future);
+  return _open(ref, at.page, d);
+});
+
+Future<PluginOpening> _open(Ref ref, PluginPage page, TicketDetail? ticket) async {
   final ws = ref.read(authProvider).workspaceId!;
   final api = ref.read(apiProvider);
   final v = page.view;
   try {
     final (res, projects) = await (
-      api.modules.getWorkspacesModulesByIdViewsByViewApp(ws: ws, id: v.moduleId, view: v.viewId),
+      api.modules.getWorkspacesModulesByIdViewsByViewApp(ws: ws, id: v.moduleId, view: v.viewId, ticketId: ticket?.id),
       api.projects.getWorkspacesProjects(ws: ws),
     ).wait;
     final withTools = await Future.wait(
-      projects.items.map((p) async {
+      projects.items.where((p) => ticket == null || p.id == ticket.projectId).map((p) async {
         final caps = await api.capabilities
             .getWorkspacesCapabilities(ws: ws, projectId: p.id)
             .catchError((Object _) => const CapabilityList(items: [], nextCursor: null, hasMore: false));
@@ -147,7 +207,7 @@ final pluginOpeningProvider = FutureProvider.autoDispose.family<PluginOpening, P
       context: {
         'view': {'module_id': v.moduleId, 'view_id': v.viewId, 'title': v.title, 'icon': v.icon},
         'projects': withTools,
-        'ticket': null,
+        'ticket': ticket == null ? null : {'id': ticket.id, 'no': ticket.no},
         'focus': null,
         'has_settings': v.hasSettings,
         'skin': null,
@@ -156,7 +216,7 @@ final pluginOpeningProvider = FutureProvider.autoDispose.family<PluginOpening, P
   } on Object catch (e) {
     throw ApiFailure.from(e);
   }
-});
+}
 
 /// A tool call an interface asked for, refused: what to tell it.
 class PluginRefusal implements Exception {
@@ -174,7 +234,14 @@ class PluginCalls {
   final Ref ref;
 
   /// The MCP result as JSON; throws [PluginRefusal].
-  Future<Map<String, Object?>> call(String moduleId, String tool, Map<String, dynamic>? args, String projectId) async {
+  Future<Map<String, Object?>> call(
+    String moduleId,
+    String tool,
+    Map<String, dynamic>? args,
+    String projectId, {
+    String? ticketId,
+    bool fromApp = true,
+  }) async {
     final ws = ref.read(authProvider).workspaceId!;
     try {
       final r = await ref
@@ -184,7 +251,14 @@ class PluginCalls {
             ws: ws,
             id: moduleId,
             tool: tool,
-            body: CallCapabilityRequest(projectId: projectId, arguments: args, fromApp: true),
+            // inside a ticket the call is about that ticket (its project is the only one given)
+            body: CallCapabilityRequest(
+              ticketId: ticketId,
+              projectId: ticketId == null ? projectId : null,
+              arguments: args,
+              // a button the workbench draws itself is not the plugin's page
+              fromApp: fromApp ? true : null,
+            ),
           );
       return r.toJson();
     } on Object catch (e) {

@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 
 import '../api/export.dart';
 import '../core/ai_colleague.dart';
+import '../core/layouts.dart';
 import '../core/local_store.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
@@ -22,8 +23,11 @@ import 'shell_page.dart' show shellTabProvider;
 import 'ticket_page.dart';
 
 class TeamLayout extends ConsumerStatefulWidget {
-  const TeamLayout({super.key, this.ticket, this.row = false, required this.onUnbuilt});
+  const TeamLayout({super.key, this.ticket, this.tab, this.row = false, required this.onUnbuilt});
   final String? ticket;
+
+  /// 事项页里自己搭的哪一个标签
+  final String? tab;
   final bool row;
   final VoidCallback onUnbuilt;
   @override
@@ -31,7 +35,11 @@ class TeamLayout extends ConsumerStatefulWidget {
 }
 
 class _TeamLayoutState extends ConsumerState<TeamLayout> {
-  String get slot => widget.ticket == null ? 'board' : 'ticket_side';
+  String get slot => widget.tab != null
+      ? 'item_page'
+      : widget.ticket == null
+      ? 'board'
+      : 'ticket_side';
   bool folded = false;
   bool sending = false;
   String? error;
@@ -43,7 +51,10 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
   bool canEdit = false;
   static const pref = 'ticket_side.folded';
   void load(String ws) {
-    pending = ref.read(apiProvider).layouts.getWorkspacesLayoutsBySlotView(ws: ws, slot: slot, ticket: widget.ticket);
+    pending = ref
+        .read(apiProvider)
+        .layouts
+        .getWorkspacesLayoutsBySlotView(ws: ws, slot: slot, ticket: widget.ticket, tab: widget.tab);
   }
 
   void reload() {
@@ -140,13 +151,14 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
     final online = ref.watch(onlineProvider);
     final l = L.of(context), c = context.cc;
     final name = widget.ticket == null ? l.lyBoard : l.lyTicketSide;
+    ref.listen(layoutTurnProvider, (_, _) => reload());
     if (ws == null) return const SizedBox.shrink();
     if (!online) {
       pending = null;
     } else if (scope != '$ws/$slot/${widget.ticket}' || pending == null) {
       scope = '$ws/$slot/${widget.ticket}';
       load(ws);
-      if (widget.ticket != null) {
+      if (widget.ticket != null && widget.tab == null) {
         unawaited(
           ref.read(localStoreProvider).read(ws, pref).then((r) {
             if (mounted && r?.body == true) setState(() => folded = true);
@@ -154,11 +166,16 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
         );
       }
     }
+    final broken = Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Text(l.ipMineBroken, style: TextStyle(fontSize: 13, color: c.text3)),
+    );
     final content = FutureBuilder<LayoutView>(
       future: pending,
       builder: (context, snapshot) {
         if (!online) return Text(l.lyOffline, style: TextStyle(color: c.text3));
-        if (snapshot.connectionState != ConnectionState.done) {
+        // 标签重读时留着原来的，填到一半的不丢
+        if (snapshot.connectionState != ConnectionState.done && !(widget.tab != null && snapshot.hasData)) {
           return widget.row ? const SizedBox.shrink() : const UiLayout(view: null);
         }
         if (snapshot.hasError) {
@@ -167,12 +184,13 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
               f.code == 'layout.not_found' ||
               f.code == 'http.not_found' ||
               f.code == 'ticket.not_found') {
-            return const SizedBox.shrink();
+            return widget.tab == null ? const SizedBox.shrink() : broken;
           }
           return CupertinoButton(onPressed: reload, child: Text(f.offline ? l.lyOffline : l.lyRetry));
         }
         final v = snapshot.requireData, layout = v.layout;
         canEdit = v.canEdit;
+        if (layout == null && widget.tab != null) return broken;
         if (layout == null && !v.canEdit) return const SizedBox.shrink();
         if (widget.ticket != null && layout == null) {
           return CupertinoButton(
@@ -238,13 +256,14 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
               UiLayout(
                 view: v,
                 folded: folded,
-                onFold: widget.ticket == null
+                onFold: widget.ticket == null || widget.tab != null
                     ? null
                     : () {
                         setState(() => folded = !folded);
                         unawaited(ref.read(localStoreProvider).write(ws, pref, folded));
                       },
                 onRetry: reload,
+                onSaved: reload,
                 onRef: (key) {
                   final ticket = ref.read(ticketsProvider).value?.where((x) => 'ticket:${x.no}' == key).firstOrNull;
                   if (ticket != null) {
@@ -283,6 +302,7 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
                           element: a.block,
                           itemRef: item?['ref'] as String?,
                           ticket: widget.ticket,
+                          tab: widget.tab,
                         ),
                       ),
                     ),

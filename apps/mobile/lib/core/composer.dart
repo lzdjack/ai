@@ -24,6 +24,21 @@ class ComposerDraftNotifier extends Notifier<String?> {
   void taken() => state = null;
 }
 
+/// What the next question points at (docs/10 §4.2 「指着这一页问 AI」): shown over the input, sent along with it.
+final composerRefProvider = NotifierProvider.autoDispose.family<ComposerRefNotifier, AiRef?, String>(
+  ComposerRefNotifier.new,
+);
+
+class ComposerRefNotifier extends Notifier<AiRef?> {
+  ComposerRefNotifier(this.id);
+  final String id;
+
+  @override
+  AiRef? build() => null;
+
+  void put(AiRef? at) => state = at;
+}
+
 /// What the input at the bottom says before anything is typed: it asks the ticket's AI.
 String composerPlaceholder(TicketDetail d, L l) {
   final fixing = d.status == TicketDetailStatus.fixing || queued(d);

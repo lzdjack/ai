@@ -7,6 +7,9 @@ import '../l10n/app_localizations.dart';
 import '../ui/widgets.dart';
 import 'ui_card.dart';
 
+/// 卡片里能放的，和 packages/ui-spec 的 `LAYOUT_CHILDREN.card` 一样
+const _parts = ['stats', 'text', 'fields', 'image', 'longtext', 'list', 'table', 'link', 'button'];
+
 class UiLayout extends StatefulWidget {
   const UiLayout({
     super.key,
@@ -17,6 +20,7 @@ class UiLayout extends StatefulWidget {
     this.onRef,
     this.onLink,
     this.onAction,
+    this.onSaved,
   });
   final LayoutView? view;
   final bool folded;
@@ -24,6 +28,9 @@ class UiLayout extends StatefulWidget {
   final VoidCallback? onRetry;
   final ValueChanged<String>? onRef, onLink;
   final ValueChanged<UiAction>? onAction;
+
+  /// 填字段的存好了；空着的只能看
+  final VoidCallback? onSaved;
   @override
   State<UiLayout> createState() => _UiLayoutState();
 }
@@ -51,7 +58,14 @@ class _UiLayoutState extends State<UiLayout> {
       );
     }
     final e = spec.elements;
-    final card = UiCard(spec: spec, title: '', onRef: widget.onRef, onLink: widget.onLink, onAction: widget.onAction);
+    final card = UiCard(
+      spec: spec,
+      title: '',
+      onRef: widget.onRef,
+      onLink: widget.onLink,
+      onAction: widget.onAction,
+      onSaved: widget.onSaved,
+    );
     final old = Text(l.uisOld, style: TextStyle(color: c.text3, fontSize: 13));
     // 工单区块的折叠入口跟着当前标签下第一张卡，折叠后只留它的标题。
     bool headerShown = false;
@@ -106,7 +120,7 @@ class _UiLayoutState extends State<UiLayout> {
         );
       }
       if (x.type != 'card') return old;
-      final unknown = ids.any((key) => !['stats', 'list', 'table', 'text', 'link', 'button'].contains(e[key]?.type));
+      final unknown = ids.any((key) => !_parts.contains(e[key]?.type));
       return CcGlass(
         raised: true,
         padding: const EdgeInsets.all(14),
@@ -123,7 +137,11 @@ class _UiLayoutState extends State<UiLayout> {
                 old
               else if (state == 'empty')
                 Center(
-                  child: Text(x.props['empty'] as String? ?? l.lyEmpty, style: TextStyle(color: c.text3, fontSize: 13)),
+                  child: Text(
+                    x.props['empty'] as String? ??
+                        (ids.isNotEmpty && ids.every((k) => e[k]?.type == 'image') ? l.uisNoImages : l.lyEmpty),
+                    style: TextStyle(color: c.text3, fontSize: 13),
+                  ),
                 )
               else if (state == 'failed')
                 Row(

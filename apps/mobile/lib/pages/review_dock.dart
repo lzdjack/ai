@@ -20,6 +20,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import 'ai_colleague_parts.dart' show refLabel;
 import 'always.dart';
 import 'attachment_parts.dart';
 import 'outbox_parts.dart';
@@ -239,11 +240,15 @@ Future<void> showTicketMenu(
   WidgetRef ref,
   String id, {
   List<(String, VoidCallback)> more = const [],
+
+  /// a line under what there is to choose
+  String? note,
 }) async {
   final l = L.of(context);
   final pick = await showCupertinoModalPopup<int>(
     context: context,
     builder: (context) => CupertinoActionSheet(
+      message: note == null ? null : Text(note),
       actions: [
         for (final (i, x) in more.indexed)
           CupertinoActionSheetAction(onPressed: () => Navigator.of(context).pop(i + 1), child: Text(x.$1)),
@@ -547,19 +552,25 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
   }
 
   /// Without network the words wait under the conversation and go out once there is one (core/outbox.dart).
-  Future<void> _queue(String v, String id) async {
-    final refused = await ref.read(outboxProvider.notifier).put(widget.id, v, id: id);
+  Future<void> _queue(String v, String id, List<AiRef> refs) async {
+    final refused = await ref.read(outboxProvider.notifier).put(widget.id, v, id: id, refs: refs);
     if (!mounted) return;
     if (refused != null) return showFailure(context, ApiFailure('outbox.refused', keepRefusal(L.of(context), refused)));
+    _sent();
+  }
+
+  void _sent() {
     _text.clear();
     _focus.unfocus();
+    ref.read(composerRefProvider(widget.id).notifier).put(null);
   }
 
   Future<void> _send() async {
     final v = _text.text.trim();
     if (v.isEmpty || _sending) return;
     final id = newUuid();
-    if (!ref.read(onlineProvider)) return _queue(v, id);
+    final refs = [?ref.read(composerRefProvider(widget.id))];
+    if (!ref.read(onlineProvider)) return _queue(v, id, refs);
     setState(() => _sending = true);
     try {
       final d = ref.read(ticketProvider(widget.id)).value;
@@ -568,15 +579,14 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
         await ref.read(ticketProvider(widget.id).notifier).answerHalted(v);
       } else {
         // the caller's work-item topic (06 §16.9), the same conversation as on the AI 同事 page
-        await ref.read(workItemTopicProvider(widget.id).notifier).ask(v, as: id);
+        await ref.read(workItemTopicProvider(widget.id).notifier).ask(v, refs: refs, as: id);
       }
-      _text.clear();
-      _focus.unfocus();
+      _sent();
       widget.onSent?.call();
     } on ApiFailure catch (f) {
       // the network went as it was sent: it waits like the rest
       if (f.offline) {
-        await _queue(v, id);
+        await _queue(v, id, refs);
         return;
       }
       if (mounted) await showFailure(context, f);
@@ -600,6 +610,10 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
       _focus.requestFocus();
       ref.read(composerDraftProvider(widget.id).notifier).taken();
     });
+    final at = ref.watch(composerRefProvider(widget.id));
+    ref.listen(composerRefProvider(widget.id), (_, x) {
+      if (x != null && (ModalRoute.of(context)?.isCurrent ?? true)) _focus.requestFocus();
+    });
     final d = ref.watch(ticketProvider(widget.id)).value;
     final placeholder = d == null ? null : composerPlaceholder(d, l);
     final online = ref.watch(onlineProvider);
@@ -617,6 +631,34 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (at != null)
+            Row(
+              children: [
+                const SizedBox(width: 4),
+                Icon(CupertinoIcons.square_stack_3d_up, size: 13, color: c.inkBlue),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    refLabel(at, l),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13, color: c.text2),
+                  ),
+                ),
+                Semantics(
+                  button: true,
+                  label: l.uisTakeOff(at.title ?? ''),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => ref.read(composerRefProvider(widget.id).notifier).put(null),
+                    child: SizedBox.square(
+                      dimension: CcSize.mTouch,
+                      child: Icon(CupertinoIcons.xmark, size: 13, color: c.text3),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [

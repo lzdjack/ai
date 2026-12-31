@@ -99,6 +99,7 @@ class _HomePageState extends ConsumerState<HomePage> {
     final me = auth.me!;
     final unread = (ref.watch(noticesProvider).value?.unread ?? auth.workspace?.unreadNotifications ?? 0) > 0;
     final filter = ref.watch(ticketFilterProvider);
+    final page = ref.watch(itemPageProvider).list;
     final tickets = ref.watch(shownTicketsProvider);
     // 没联网 (定稿图 `移动端-离线` screen 1): the tickets last synced, searched among themselves
     final online = ref.watch(onlineProvider);
@@ -135,7 +136,13 @@ class _HomePageState extends ConsumerState<HomePage> {
           for (final x in said)
             if (q.isEmpty || x.title.toLowerCase().contains(q)) x,
         ];
-        final groups = groupTickets(items, l, now, reports: (items: reports, me: me.id, names: names));
+        final groups = groupTickets(
+          items,
+          l,
+          now,
+          reports: (items: reports, me: me.id, names: names),
+          order: page.groups,
+        );
         int count(List<TicketGroup> gs) => gs.fold(0, (n, g) => n + (groups[g]?.length ?? 0));
         final shown = inCard(groups);
 
@@ -216,7 +223,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                             ? () => showTicketFilter(
                                 context,
                                 shown: (xs) =>
-                                    inCard(groupTickets(searched(xs), l, now)).values
+                                    inCard(groupTickets(searched(xs), l, now, order: page.groups)).values
                                         .fold(0, (n, rows) => n + rows.length),
                               )
                             : null,
@@ -304,6 +311,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                             if (i > 0)
                               Container(height: 1, margin: const EdgeInsets.symmetric(horizontal: 12), color: c.hair),
                             _TicketTile(
+                              fields: page.fields,
                               row: row,
                               onTap: () => row.request ? widget.onRequest(row.id) : widget.onTicket(row.id),
                             ),
@@ -343,8 +351,11 @@ Color inkColor(CcColors c, RowTone t) => switch (t) {
 };
 
 class _TicketTile extends StatelessWidget {
-  const _TicketTile({required this.row, required this.onTap});
+  const _TicketTile({required this.row, required this.fields, required this.onTap});
   final TicketRow row;
+
+  /// 第二排放什么
+  final List<PageEntry> fields;
   final VoidCallback onTap;
 
   @override
@@ -379,7 +390,7 @@ class _TicketTile extends StatelessWidget {
                     ],
                   ),
                   // 第二排放什么照页面配置；手机上没有「从哪来」，那一样跳过
-                  for (final e in placedEntries(itemPage.fields))
+                  for (final e in placedEntries(fields))
                     if (e.id == 'note') ...[
                       const SizedBox(height: 4),
                       Text(
