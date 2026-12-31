@@ -560,3 +560,75 @@ it('复测通过以后只有一个按钮（SE1b）：说明合回主分支一起
   expect(JSON.stringify(before.table)).toContain('rel.what.mr_with_prod');
   expect(flow('done').rail.gates.find((g) => g.main)!.label).toBe('rel.gate.main_merged');
 });
+
+const pluginNode = (over: object) => ({
+  key: 'notify',
+  node_kind: 'plugin_step',
+  step: null,
+  stage: 'main',
+  template_key: null,
+  title: '通知客户',
+  status: 'running',
+  attempt_no: 1,
+  started_at: '2026-12-20T09:00:00Z',
+  finished_at: null,
+  error: null,
+  repo: null,
+  conflict: null,
+  description: null,
+  wait_reason: null,
+  asks: null,
+  ...over,
+});
+const vmOf = (view: Record<string, unknown>) =>
+  releaseVM(baseView(view), {
+    ticket: baseTicket(),
+    me: 'u1',
+    accounts: [],
+    connectors: [{ id: 'c1', name: '内网代码库' }],
+    members: [],
+    tester: null,
+    t,
+  });
+
+it('插件那一步在等人点确认卡（AL6b）：写清等谁、点什么，没有按钮', () => {
+  const vm = vmOf({
+    flow: { id: 'f1', round_no: 1, status: 'running' },
+    people: { u1: '林某', u2: '王敏' },
+    nodes: [pluginNode({ asks: { plugin: '客户回访', title: '约回访', user_ids: ['u2'] } })],
+  });
+  expect(vm.waitBanner).toMatchObject({
+    title: 'release.plugin.asks:who=王敏',
+    body: 'release.plugin.asks_sub:plugin=客户回访,title=约回访',
+    retry: null,
+    asks: true,
+  });
+  for (const pill of [vm.pill, vm.trunk!.pill])
+    expect(pill).toEqual({ tone: 'orange', text: 'release.plugin.asks_pill' });
+});
+
+it('发布失败：能重试的才有按钮，不能的写去找谁；插件那一步和普通的一步一个样（AL6b）', () => {
+  const failed = (node: object, retry: string | null) =>
+    vmOf({
+      flow: { id: 'f1', round_no: 1, status: 'running' },
+      nodes: [node],
+      can: { ...baseView().can, retry },
+    });
+  const plugin = pluginNode({ status: 'failed', error: 'plugin_unsure:客户回访' });
+  expect(failed(plugin, 'notify').waitBanner).toMatchObject({ retry: 'notify' });
+  const merge = pluginNode({
+    key: 'main_mr_merge',
+    node_kind: 'cr_merge',
+    step: 'merge',
+    status: 'failed',
+  });
+  for (const node of [plugin, merge]) {
+    const { waitBanner, trunk } = failed(node, null);
+    expect(trunk!.pill.tone).toBe('red');
+    for (const said of [waitBanner!.title, trunk!.pill.text]) expect(said).not.toMatch(/step=$/);
+    expect(waitBanner).toMatchObject({ retry: null });
+    expect(waitBanner!.body).toContain('rel.retry.no_right');
+  }
+  // who may retry it sees its button, and nothing in the way
+  expect(failed(merge, 'main_mr_merge').waitBanner).toBeNull();
+});

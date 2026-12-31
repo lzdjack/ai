@@ -11,6 +11,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   CopyIcon,
+  ClockIcon,
   HistoryIcon,
   KeyIcon,
   LoaderIcon,
@@ -226,20 +227,24 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
             <span className="f11 t3">{s.tester.sub}</span>
           </div>
         </div>
-        <span className="grow" style={{ minHeight: 16 }} />
-        <Button
-          variant="pri"
-          size="lg"
-          style={{ justifyContent: 'center' }}
-          onClick={a.onRetry}
-          disabled={a.busy || !vm.retryKey}
-        >
-          <RefreshIcon />
-          {s.label}
-        </Button>
-        <div className="f12 t2" style={{ marginTop: 10, lineHeight: 1.6 }}>
-          {s.note}
-        </div>
+        {vm.retryKey ? (
+          <>
+            <span className="grow" style={{ minHeight: 16 }} />
+            <Button
+              variant="pri"
+              size="lg"
+              style={{ justifyContent: 'center' }}
+              onClick={a.onRetry}
+              disabled={a.busy}
+            >
+              <RefreshIcon />
+              {s.label}
+            </Button>
+            <div className="f12 t2" style={{ marginTop: 10, lineHeight: 1.6 }}>
+              {s.note}
+            </div>
+          </>
+        ) : null}
       </div>
     );
   if (s.kind === 'next_round')
@@ -522,9 +527,10 @@ export function WaitBanner({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
   const t = useT();
   if (!vm.waitBanner) return null;
   const plugin = vm.waitBanner.kind === 'plugin' ? vm.waitBanner : null;
+  const Icon = plugin?.asks ? ClockIcon : WarnIcon;
   return (
     <div className="cc-banner cc-banner-warn row g10 wb-wait-banner">
-      <WarnIcon width={16} height={16} style={{ flex: 'none', color: 'var(--ink-orange)' }} />
+      <Icon width={16} height={16} style={{ flex: 'none', color: 'var(--ink-orange)' }} />
       <div className="col grow" style={{ minWidth: 0, gap: 2 }}>
         <span className="f13 w7">{vm.waitBanner.title}</span>
         <span className="f12 t2">{vm.waitBanner.body}</span>

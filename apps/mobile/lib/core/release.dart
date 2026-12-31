@@ -434,15 +434,28 @@ DeliveryNodeView? _pluginStop(DeliveryView d) => d.flow?.status == 'running'
     ? d.nodes.where((n) => n.nodeKind == 'plugin_step' && n.error != null).firstOrNull
     : null;
 
+/// The plugin's step that waits for somebody to answer its card.
+DeliveryNodeView? _pluginAsks(DeliveryView d) =>
+    d.flow?.status == 'running' ? d.nodes.where((n) => n.asks != null).firstOrNull : null;
+
 /// What that step waits for, or why it stopped (docs/10 §13.6).
-WaitBannerVM? _pluginBanner(DeliveryView d, L l) {
+WaitBannerVM? _pluginBanner(DeliveryView d, L l, String Function(String) name) {
+  if (_pluginAsks(d)?.asks case final asks?) {
+    final title = l.releasePluginAsks(asks.userIds.map(name).join(l.obListSep));
+    return WaitBannerVM(
+      title: title,
+      body: l.releasePluginAsksSub(asks.plugin, asks.title),
+      tag: title,
+      noRunner: false,
+    );
+  }
   final n = _pluginStop(d);
   if (n == null) return null;
   final failed = _failed(n);
   final step = n.title ?? '';
   return WaitBannerVM(
     title: failed ? l.releasePluginStopped(step) : l.releasePluginWaits(step),
-    body: reasonText(n.error!, l),
+    body: [reasonText(n.error!, l), if (failed && d.can.retry == null) l.relRetryNoRight].join(l.relSentenceSep),
     tag: failed ? l.releasePluginStopped(step) : l.releasePluginWaits(step),
     noRunner: false,
     unsure: pluginUnsure(n.error),
@@ -670,6 +683,8 @@ ReleaseVM releaseVM(
     pill = Tagged(TagTone.red, l.relPillFailed(failedStep.name));
   } else if (_pluginStop(d) case final n? when _failed(n)) {
     pill = Tagged(TagTone.red, l.relPillFailed(n.title ?? ''));
+  } else if (_pluginAsks(d) != null) {
+    pill = Tagged(TagTone.orange, l.releasePluginAsksPill);
   } else if (test && retest?.status == DeliveryNodeViewStatus.waitingHuman) {
     pill = Tagged(TagTone.green, l.relPillPendingRetest);
   } else if (steps[0].tone == StepTone.you) {
@@ -1106,7 +1121,16 @@ ReleaseVM releaseVM(
           tag: l.releaseWaitQueueTag,
           noRunner: false,
         )
-      : _pluginBanner(d, l);
+      : _pluginBanner(d, l, name) ??
+            // nobody here may start it again: it says whom to ask, instead of a button that does nothing
+            (failed != null && d.can.retry == null
+                ? WaitBannerVM(
+                    title: l.relRetryFailed(failedStep?.name ?? ''),
+                    body: l.relRetryNoRight,
+                    tag: l.relRetryFailed(failedStep?.name ?? ''),
+                    noRunner: false,
+                  )
+                : null);
 
   // —— single-trunk view (01 §10.18, 06 §17.1 #5) ——
   final trunkBranch = (cfg?.mainBranch ?? '').ifEmpty('main');
