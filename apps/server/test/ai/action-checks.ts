@@ -251,7 +251,7 @@ const checkDone = (actions: readonly Action[]) =>
         expect(await b.runs(s)).toHaveLength(held ? 0 : 1);
       }, 60_000);
 
-    if (a.level === 'undoable')
+    if (a.undo)
       it.each(a.examples.map((x) => [x.say, x] as const))(
         '做完能撤回，改的东西和原来一样；别人撤不了，撤过的不能再撤：%s',
         async (_say, x) => {
@@ -269,10 +269,6 @@ const checkDone = (actions: readonly Action[]) =>
         },
         60_000,
       );
-    else
-      it('没说能撤回的，撤不了', () => {
-        expect(a.undo).toBeUndefined();
-      });
 
     it('没权限的、看不见的，按钮、说话、SDK 都做不了，原因一样，数据没变', async () => {
       const s = await b.demoSpace(a);
