@@ -429,6 +429,7 @@
   "wb.halt.go_on_say": "缺的已经补上了，接着做。",
   "wb.halt.others": "这张等着，别的单照常修。",
   "wb.ai.send": "发送",
+  "wb.ai.touched": "AI 刚刚改了这张单别的地方，你正在写的没有动",
   "wb.rail.complete": "修复完成 · 由你点",
   "wb.rail.complete_prod": "正式环境已生效",
   "wb.rail.complete_prod_live": "已生效",

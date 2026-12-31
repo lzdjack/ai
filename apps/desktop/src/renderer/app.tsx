@@ -820,6 +820,13 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     }
     return live.follow(() => loadDetail(selected), aboutTicket(selected));
   }, [live, selected, loadDetail]);
+  const [aiEdits, setAiEdits] = useState(0);
+  useEffect(() => {
+    setAiEdits(0);
+    return live.onChange((c) => {
+      if (c.by_ai && c.entity === 'ticket' && c.entity_id === selected) setAiEdits((n) => n + 1);
+    });
+  }, [live, selected]);
   // the AI looked into a log while the caller talked with it: the rail counts that one too
   const lastLook = topic.model.detail?.items.findLast((x) => x.log_lookup)?.log_lookup?.id;
   useEffect(() => {
@@ -1791,6 +1798,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
         <>
           <TicketView
             ticket={vm}
+            aiEdits={aiEdits}
             page={itemPage}
             tab={tab}
             onTab={(x) => {

@@ -429,6 +429,7 @@
   "wb.halt.go_on_say": "What was missing is there now, go on.",
   "wb.halt.others": "This one waits; the others go on as usual.",
   "wb.ai.send": "Send",
+  "wb.ai.touched": "AI just changed something else on this ticket. What you are writing is untouched",
   "wb.rail.complete": "Mark the fix complete",
   "wb.rail.complete_prod": "Live in production",
   "wb.rail.complete_prod_live": "Live",

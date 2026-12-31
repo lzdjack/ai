@@ -1,3 +1,4 @@
+ALTER TABLE "change_stream" ADD COLUMN "by_ai" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE "ai_settings" ADD COLUMN "backup_model" text;--> statement-breakpoint
 ALTER TABLE "ai_settings" ADD COLUMN "backup_api" text;--> statement-breakpoint
 ALTER TABLE "ai_settings" ADD COLUMN "backup_base_url" text;--> statement-breakpoint

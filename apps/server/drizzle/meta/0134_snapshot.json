@@ -1,5 +1,5 @@
 {
-  "id": "db52fc6b-6b5e-4102-a232-e32f0c981e02",
+  "id": "2cbdacbc-ef03-49ab-b46f-d8ae2353d231",
   "prevId": "8b5fce7b-e96d-4cfa-a604-f98c121b0a30",
   "version": "7",
   "dialect": "postgresql",
@@ -712,6 +712,13 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
+        },
+        "by_ai": {
+          "name": "by_ai",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "authz_epoch": {
           "name": "authz_epoch",

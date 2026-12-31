@@ -242,6 +242,13 @@ async function justChanged(b: ActionBench): Promise<Checked[]> {
     'select priority from tickets where id = any($1) order by seq_no',
     [[s.items.get('M-8'), s.items.get('M-12')]],
   );
+  const { rows: pushed } = await b.su.query<{ by_ai: boolean }>(
+    `select by_ai from (
+       select distinct on (entity_id) entity_id, by_ai from change_stream
+        where entity = 'ticket' and entity_id = any($1) order by entity_id, entity_rev desc) last
+      order by by_ai`,
+    [[s.items.get('M-8'), s.items.get('M-12')]],
+  );
   const told = asked.slice(heard).at(-1)?.messages.at(-1) ?? '';
   return [
     ['别人先改好了', same(b.refusal(other), null)],
@@ -250,6 +257,13 @@ async function justChanged(b: ActionBench): Promise<Checked[]> {
       same(
         now.map((x) => x.priority),
         ['P1', 'P0'],
+      ),
+    ],
+    [
+      '推给页面的变更说得出哪些是 AI 改的',
+      same(
+        pushed.map((x) => x.by_ai),
+        [false, true],
       ),
     ],
     [

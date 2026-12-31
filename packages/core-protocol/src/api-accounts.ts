@@ -327,6 +327,8 @@ export interface ChangeData {
   op: 'upsert' | 'tombstone';
   rev: number;
   row: Record<string, unknown> | null;
+  /** the AI colleague made it, for someone who asked */
+  by_ai: boolean;
 }
 
 export type WsEnvelope =
