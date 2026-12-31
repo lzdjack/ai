@@ -30,6 +30,7 @@ import { kernelConnectors } from './plugins.ts';
 import type { LearningLimits, LearningSettings } from './learning-service.ts';
 import type { OfferLimits } from './offer-service.ts';
 import type { SecondReviewSettings } from './second-review-service.ts';
+import type { ModuleSettings } from './module-service.ts';
 import type { SourceSettings } from './source-service.ts';
 import type { SameSettings } from './same-settings.ts';
 import type { FindCodeSettings } from './find-code-service.ts';
@@ -85,6 +86,13 @@ export function accountSettings(c: Config, over: Partial<AccountSettings> = {}):
   };
 }
 
+/** 插件卸载后留多久、一次调用最多多久、外部市场多久读一次 */
+export const moduleSettings = (c: Config): ModuleSettings => ({
+  moduleSnapshotDays: c.CC_MODULE_SNAPSHOT_DAYS,
+  callTimeoutMs: c.CC_PLUGIN_STEP_TIMEOUT_MS,
+  marketSyncHours: c.CC_MARKET_SYNC_HOURS,
+});
+
 /**
  * Master key of the credential store (the key file dev:up and prod:up create, 07 §4.5), the core's own
  * connectors, and the deployment's market (CC_PLUGIN_MARKET, 06 §12.7 第 5 条): every other plugin comes
@@ -96,9 +104,7 @@ export function sourceSettings(c: Config): SourceSettings {
     masterKey: Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'base64'),
     connectors: kernelConnectors(),
     presetMarket: c.CC_PLUGIN_MARKET.trim() || null,
-    moduleSnapshotDays: c.CC_MODULE_SNAPSHOT_DAYS,
-    callTimeoutMs: c.CC_PLUGIN_STEP_TIMEOUT_MS,
-    marketSyncHours: c.CC_MARKET_SYNC_HOURS,
+    ...moduleSettings(c),
     artifactLinkBase: c.CC_PUBLIC_URL ?? `http://127.0.0.1:${c.CC_APP_PORT}`,
     repoGroups: {
       maxPages: c.CC_REPO_GROUPS_MAX_PAGES,

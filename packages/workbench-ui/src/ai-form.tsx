@@ -8,6 +8,7 @@ import type {
   OrgUnitRow,
   PersonalAccountRow,
   PluginInfo,
+  PluginSettingScope,
   RoleRow,
   RunnerConnectInfo,
   RunnerSummary,
@@ -27,6 +28,7 @@ import { ConnectorDrawer } from './onboarding-drawers.tsx';
 import { AccountDrawer, type AccountStart } from './onboarding-env.tsx';
 import { errText, type OnboardingCalls } from './onboarding-parts.tsx';
 import { PasswordDialog, type PasswordCalls } from './password-dialog.tsx';
+import { PluginSettingsDrawer, type PluginSettingsCalls } from './plugin-settings.tsx';
 import { AccountDialog } from './release-view.tsx';
 import { ConnectDialog } from './runner-connect.tsx';
 import { ModelServiceDialog } from './settings-ai.tsx';
@@ -37,6 +39,7 @@ export interface FormWorld {
   platform: PlatformCalls;
   org: OrgCalls;
   password: PasswordCalls;
+  plugins: PluginSettingsCalls;
   /** 本人登录用的邮箱 */
   email: string;
   /** 浏览器打开云匠用的地址 */
@@ -67,6 +70,23 @@ const FORMS: Record<string, (p: Opened) => ReactNode> = {
   'settings.model_service': (p) => <ModelForm {...p} />,
   'members.invite': (p) => <InviteForm {...p} />,
   'members.reset_link': (p) => <ResetForm {...p} />,
+  'plugins.fill_secret': ({ w, card, onClose, onDone }) => {
+    const v = card.values as {
+      module_id: string;
+      name: string;
+      scope: PluginSettingScope;
+      project_id?: string;
+    };
+    return (
+      <PluginSettingsDrawer
+        calls={w.plugins}
+        plugin={{ module_id: v.module_id, module_name: v.name, icon: null }}
+        projectId={v.project_id}
+        start={{ key: card.id, scope: v.scope, onSaved: onDone }}
+        onClose={onClose}
+      />
+    );
+  },
   'me.save_account': (p) => <MyAccountForm {...p} />,
   'me.password': ({ w, card, onClose, onDone }) => (
     <PasswordDialog

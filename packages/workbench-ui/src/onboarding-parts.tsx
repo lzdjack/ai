@@ -126,7 +126,7 @@ export interface OnboardingCalls extends OpLogCalls {
   /** official plugins suggested by what the team filled in */
   recommendations(): Promise<RecommendedModule[]>;
   installModule(id: string, hostScopes: HostScope[]): Promise<ModuleRow>;
-  uninstallModule(id: string, rev: number | null): Promise<ModuleRow>;
+  uninstallModule(id: string, rev: number | null): Promise<unknown>;
 }
 
 /** A trial build started from the wizard (tune drawer or step 4), polled until it ends. */

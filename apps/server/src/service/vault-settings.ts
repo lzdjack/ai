@@ -1,6 +1,7 @@
 // 改设置时要用到主密钥、要连外面平台的那几步，凭据宿主替操作清单做（actions/ 的 prepare）：封存人自己填的密钥、拿存着的
 // 密钥去试连接。都是只读或者只算不存，拿回来的结果由操作在自己的事务里写；密钥的原文不出这里。
 import type {
+  AddMarketRequest,
   CheckLogSourceRequest,
   PreviewTriggerRequest,
   SetCodeSourceRequest,
@@ -8,6 +9,9 @@ import type {
   VerifyConnectorRequest,
 } from '@cloudcraft/core-protocol';
 import type { Db } from '../db/client.ts';
+import { askMcp } from './custom-plugin-service.ts';
+import { envToKeep, type EnvAsk } from './module-service.ts';
+import { readMarket, readNewMarket } from './plugin-market-service.ts';
 import { inWorkspace } from './iam-service.ts';
 import type { Locale } from './i18n.ts';
 import { checkLogSource, logPlace } from './log-source-service.ts';
@@ -95,6 +99,17 @@ export const SETTING_JOBS = {
   /** 存一个日志的位置之前：页面上试过的认那一次，没试过就现在试 */
   log_place: ({ db, sources }: At, who: SettingWho, ask: Parameters<typeof logPlace>[3]) =>
     logPlace(db, sources, who, ask),
+  /** 执行器带着哪些环境变量启动插件的服务：照插件的说明核对，封好再存 */
+  plugin_env: ({ db, sources }: At, who: SettingWho, ask: EnvAsk) =>
+    envToKeep(db, sources, who, ask),
+  /** 连一次插件的服务，看它说自己是什么；填了令牌的，封好再存 */
+  plugin_service: ({ db, sources }: At, who: SettingWho, ask: Parameters<typeof askMcp>[3]) =>
+    askMcp(db, sources, who, ask),
+  /** 读一次还没加进来的外部市场；填了令牌的，封好再存 */
+  market_new: ({ db, sources }: At, who: SettingWho, req: AddMarketRequest) =>
+    readNewMarket(db, sources, who, req),
+  /** 用存着的令牌读一次外部市场 */
+  market: ({ db, sources }: At, who: SettingWho, id: string) => readMarket(db, sources, who, id),
 };
 export type SettingJobs = typeof SETTING_JOBS;
 export type SettingJob = keyof SettingJobs;

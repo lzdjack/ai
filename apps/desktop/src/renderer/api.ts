@@ -650,7 +650,7 @@ export function onboardingCalls(ws: string): OnboardingCalls {
     installModule: (id, host_scopes) =>
       call<ModuleRow>('POST', `${w}/modules/${encodeURIComponent(id)}/install`, { host_scopes }),
     uninstallModule: (id, rev) =>
-      call<ModuleRow>(
+      call<unknown>(
         'DELETE',
         `${w}/modules/${encodeURIComponent(id)}${rev === null ? '' : `?rev=${rev}`}`,
       ),
@@ -918,7 +918,7 @@ export function pluginCalls(ws: string): PluginCalls {
         'GET',
         `${w}/modules/${encodeURIComponent(id)}/settings${projectId ? `?project_id=${projectId}` : ''}`,
       ),
-    saveSettings: async (id, body) =>
+    saveSettings: async (id, body, key) =>
       call<PluginSettingsView>(
         'PUT',
         `${w}/modules/${encodeURIComponent(id)}/settings`,
@@ -927,6 +927,7 @@ export function pluginCalls(ws: string): PluginCalls {
             (v) => v.fields.filter((f) => f.secret).map((f) => f.key),
           ),
         ),
+        withKey(key),
       ),
   };
 }
@@ -999,7 +1000,7 @@ export function marketCalls(ws: string): MarketCalls {
         departments: units.items.map((u) => ({ id: u.id, name: u.name })),
       };
     },
-    uninstall: (id, rev) => call<ModuleRow>('DELETE', `${of(id)}${at(rev)}`),
+    uninstall: (id, rev) => call<ModuleRow | undefined>('DELETE', `${of(id)}${at(rev)}`),
     markets: () => call<PluginMarketList>('GET', mk),
     addMarket: (body) => call<PluginMarket>('POST', mk, body),
     syncMarket: (id) => call<PluginMarket>('POST', `${mk}/${encodeURIComponent(id)}/sync`),

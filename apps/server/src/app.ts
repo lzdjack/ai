@@ -192,6 +192,7 @@ export function buildApp(o: {
     joining: o.accounts,
     oplog: o.oplog,
     attention: o.routines?.attention,
+    modules: o.sources,
     deviceCode: (who) => deviceCode(o.sources.masterKey, who),
     ...(o.modelProxy ? { proxy: o.modelProxy } : {}),
     ...(o.same ? { find: { same: o.same } } : {}),
@@ -224,8 +225,8 @@ export function buildApp(o: {
   sourceRoutes(app, host, o.accounts, o.sources, evidenceDir, o.modelProxy);
   deliveryRoutes(app, host, o.accounts, o.sources);
   logRoutes(app, host, o.accounts);
-  moduleRoutes(app, o.db, o.accounts, o.sources, o.plugins, apps);
-  customPluginRoutes(app, o.db, o.accounts, o.sources);
+  moduleRoutes(app, host, o.accounts, o.sources, o.plugins, apps);
+  customPluginRoutes(app, host, o.accounts, o.sources);
   hostRoutes(app, o.db, evidenceDir, o.sources);
   intakeRoutes(app, host, o.accounts, o.sources);
   requestRoutes(app, host, o.accounts, evidenceDir);

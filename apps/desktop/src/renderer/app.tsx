@@ -428,17 +428,19 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   const org = useMemo(() => orgCalls(ws), [ws]);
   const notices = useMemo(() => notifyCalls(ws), [ws]);
   const platform = useMemo(() => platformCalls(ws), [ws]);
+  const pluginSettings = useMemo(() => pluginCalls(ws), [ws]);
   const forms = useMemo(
     () => ({
       calls: setup,
       platform,
       org,
       password,
+      plugins: pluginSettings,
       email: me.email,
       browserUrl: window.location.origin,
       ...(thisComputer ? { computer: { tc: thisComputer, calls: aiApi } } : {}),
     }),
-    [setup, platform, org, password, me.email, thisComputer, aiApi],
+    [setup, platform, org, password, pluginSettings, me.email, thisComputer, aiApi],
   );
   const skills = useMemo(() => skillCalls(ws), [ws]);
   const market = useMemo(() => marketCalls(ws), [ws]);

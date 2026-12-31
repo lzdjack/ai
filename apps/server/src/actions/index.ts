@@ -21,6 +21,20 @@ import { notifySettings, readNotice, testNotice } from './me/notify.ts';
 import { checkAccount, removeAccount, saveAccount } from './me/platform-accounts.ts';
 import { acceptInvite, createSpace, joinSpace, withdrawJoin } from './me/spaces.ts';
 import { restoreRecord } from './oplog/restore.ts';
+import { install, state, uninstall, upgrade } from './plugins/lifecycle.ts';
+import { addMarket, removeMarket, syncMarket } from './plugins/markets.ts';
+import { checkFile, connectService, deleteOwn, saveFile, visibility } from './plugins/own.ts';
+import {
+  aiTools,
+  approve as approvePlugin,
+  keepRecord,
+  noConfirm,
+  runtime,
+  slot,
+  useMyself,
+  whoCan,
+} from './plugins/reach.ts';
+import { fillSecret, settings as pluginSettings } from './plugins/settings.ts';
 import { checkActions } from './define.ts';
 import { answer, resendQuestion, sendQuestion, skipQuestion } from './item/ask.ts';
 import { addAttachment } from './item/attachment.ts';
@@ -245,6 +259,29 @@ const DOES = [
   linkIdentity,
   unlinkIdentity,
   unknownPerson,
+  // 插件市场
+  install,
+  upgrade,
+  uninstall,
+  state,
+  whoCan,
+  runtime,
+  approvePlugin,
+  aiTools,
+  noConfirm,
+  useMyself,
+  slot,
+  keepRecord,
+  pluginSettings,
+  fillSecret,
+  checkFile,
+  saveFile,
+  connectService,
+  deleteOwn,
+  visibility,
+  addMarket,
+  syncMarket,
+  removeMarket,
   // 通知
   readNotice,
   testNotice,

@@ -27,7 +27,7 @@ export type ModuleEntity = typeof workspaceModules.$inferSelect;
 export type Approved = Record<string, PluginRiskLevel>;
 
 /** Plugin lifecycle writes and connecting one of a plugin's connectors take it. */
-export const lockModules = (tx: Tx, ctx: ActorCtx) =>
+export const lockModules = (tx: Tx, ctx: Pick<ActorCtx, 'workspaceId'>) =>
   tx.execute(
     sql`select pg_advisory_xact_lock(hashtext('cc:modules'), hashtext(${ctx.workspaceId}))`,
   );

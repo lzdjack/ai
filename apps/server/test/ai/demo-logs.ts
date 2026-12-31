@@ -2,8 +2,9 @@
 import type pg from 'pg';
 import { startGitHttp, startMcpCodeService } from '../../../../fixtures/mcp-code-service/index.ts';
 import type { Db } from '../../src/db/client.ts';
-import { saveMcp } from '../../src/service/custom-plugin-service.ts';
+import { askMcp, saveMcp } from '../../src/service/custom-plugin-service.ts';
 import { checkLogSource } from '../../src/service/log-source-service.ts';
+import { inWorkspace } from '../../src/service/iam-service.ts';
 import type { SourceSettings } from '../../src/service/source-service.ts';
 import type { Space } from '../fixtures.ts';
 
@@ -39,15 +40,19 @@ export async function withLogs(
   picked: Map<string, string>,
   url: string,
 ) {
-  const { id } = await saveMcp(db, sources, s.userId, s.workspaceId, null, {
+  const req = {
     url,
     who: 'shared',
     how: 'token',
-    token: TOKEN,
     name: '日志平台',
     look: 'service',
     place: 'both',
-  });
+  } as const;
+  const who = { userId: s.userId, ws: s.workspaceId };
+  const found = await askMcp(db, sources, who, { id: null, ...req, token: TOKEN });
+  const id = await inWorkspace(db, s.userId, s.workspaceId, (tx, ctx) =>
+    saveMcp(tx, ctx, sources, s.userId, null, req, found),
+  );
   picked.set('日志平台', id);
   await su.query('update log_sources set module_id = $2 where workspace_id = $1', [
     s.workspaceId,

@@ -45,7 +45,14 @@ import { recordEvent, RevConflictError } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { lockModules, moduleRows } from './module-keys.ts';
-import { installIn, manifestHash, moduleState, reviewOn, upgradeIn } from './module-service.ts';
+import {
+  installSaved,
+  manifestHash,
+  moduleState,
+  reviewOn,
+  upgradeModule,
+  type ModuleSettings,
+} from './module-service.ts';
 import {
   customRow,
   mcpManifest,
@@ -79,6 +86,7 @@ import { hostedUrlAllowed } from './outbound.ts';
 import { missingSlots } from './service-connectors.ts';
 import { saveSettingsIn, settingsFor } from './plugin-settings-service.ts';
 import { actorPerms } from './role-service.ts';
+import { secretColumns, type SecretColumns } from './secrets.ts';
 import type { SourceSettings } from './source-service.ts';
 
 const MANAGE = 'core:plugins:manage';
@@ -180,7 +188,7 @@ async function locked(tx: Tx, id: string, rev?: number): Promise<PackageRow> {
 async function put(
   tx: Tx,
   ctx: ActorCtx,
-  s: SourceSettings,
+  s: ModuleSettings,
   userId: string,
   was: CustomEntity | null,
   p: {
@@ -231,7 +239,7 @@ async function put(
   });
   if (grants(await permissionsOf(tx, userId), MANAGE)) {
     if (!was)
-      await installIn(tx, ctx, s, userId, p.id, { host_scopes: p.manifest.host_scopes ?? [] });
+      await installSaved(tx, ctx, s, userId, p.id, { host_scopes: p.manifest.host_scopes ?? [] });
     else {
       const installed = (await moduleRows(tx)).find((m) => m.moduleId === p.id);
       const changed = manifestHash(was.manifestJson as PluginManifest) !== manifestHash(p.manifest);
@@ -242,7 +250,7 @@ async function put(
         installed.status !== 'uninstalled' &&
         !(await reviewOn(tx, s, p.id)).length
       )
-        await upgradeIn(tx, ctx, s, userId, p.id);
+        await upgradeModule(tx, ctx, s, userId, p.id);
     }
   }
   return (await customRow(tx, p.id))!;
@@ -260,53 +268,56 @@ async function read(tx: Tx, source: string, was: CustomEntity | null) {
 }
 
 /** What the drawer shows while the file is written: what is wrong and where, or how it would run. */
-export function checkYaml(
-  db: Db,
+export async function checkYaml(
+  tx: Tx,
   userId: string,
-  ws: string,
   req: CheckYamlRequest,
-): Promise<CheckYamlResult> {
-  return inWorkspace(db, userId, ws, async (tx) => {
-    await actorPerms(tx, userId, CREATE);
-    const was = req.id ? await existing(tx, userId, req.id, 'yaml') : null;
-    const { spec, issues } = await read(tx, req.source, was);
-    return {
-      issues,
-      steps: (spec?.steps ?? []).map((x) => ({
-        kind: x.kind,
-        title: x.title,
-        detail: x.kind === 'run' ? x.script : x.role,
-      })),
-    };
-  });
+): Promise<CheckYamlResult & { name: string | null }> {
+  await actorPerms(tx, userId, CREATE);
+  const was = req.id ? await existing(tx, userId, req.id, 'yaml') : null;
+  const { spec, issues } = await read(tx, req.source, was);
+  return {
+    name: spec?.name ?? null,
+    issues,
+    steps: (spec?.steps ?? []).map((x) => ({
+      kind: x.kind,
+      title: x.title,
+      detail: x.kind === 'run' ? x.script : x.role,
+    })),
+  };
 }
 
-export function saveYaml(
-  db: Db,
-  s: SourceSettings,
+/** One made here that the caller may change: an action on it says at once why not. */
+export async function assertOwn(tx: Tx, userId: string, id: string, kind?: CustomKind) {
+  await actorPerms(tx, userId, CREATE);
+  return existing(tx, userId, id, kind);
+}
+
+/** Writes the plugin's file; gives back the plugin's id. */
+export async function saveYaml(
+  tx: Tx,
+  ctx: ActorCtx,
+  s: ModuleSettings,
   userId: string,
-  ws: string,
   id: string | null,
   req: SaveYamlRequest,
-): Promise<CustomPlugin> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const perms = await actorPerms(tx, userId, CREATE);
-    await lockModules(tx, ctx);
-    const was = id ? await existing(tx, userId, id, 'yaml') : null;
-    const { spec, issues } = await read(tx, req.source, was);
-    if (!spec) throw new ApiFailure(400, 'custom.yaml_invalid', { line: issues[0]!.line, issues });
-    const moduleId = id ?? newId();
-    const row = await put(tx, ctx, s, userId, was, {
-      id: moduleId,
-      kind: 'yaml',
-      source: req.source,
-      spec,
-      place: req.place,
-      manifest: yamlManifest(moduleId, spec, req.place),
-      rev: req.rev,
-    });
-    return wireOf(s.masterKey, row, userId, perms);
+): Promise<string> {
+  await actorPerms(tx, userId, CREATE);
+  await lockModules(tx, ctx);
+  const was = id ? await existing(tx, userId, id, 'yaml') : null;
+  const { spec, issues } = await read(tx, req.source, was);
+  if (!spec) throw new ApiFailure(400, 'custom.yaml_invalid', { line: issues[0]!.line, issues });
+  const moduleId = id ?? newId();
+  await put(tx, ctx, s, userId, was, {
+    id: moduleId,
+    kind: 'yaml',
+    source: req.source,
+    spec,
+    place: req.place,
+    manifest: yamlManifest(moduleId, spec, req.place),
+    rev: req.rev,
   });
+  return moduleId;
 }
 
 // ---------- L2: MCP ----------
@@ -595,89 +606,109 @@ function draftVersion(
   return next(before ? `1.0.${Number(before.split('.')[2]) + 1}` : '1.0.0');
 }
 
-export async function saveMcp(
+/** What the service said of itself just now, and the token given for it, sealed. */
+export interface McpFound {
+  manifest: unknown;
+  tools: RemoteTool[];
+  token: SecretColumns | null;
+}
+
+/** Asks the service what it is, before it is saved: done where the master key is, outside any write. */
+export async function askMcp(
   db: Db,
   s: SourceSettings,
-  userId: string,
-  ws: string,
-  id: string | null,
-  req: SaveMcpRequest,
-): Promise<CustomPlugin> {
+  { userId, ws }: { userId: string; ws: string },
+  { id, ...req }: SaveMcpRequest & { id: string | null },
+): Promise<McpFound> {
   // nobody could use it: neither the author's service nor a way to run one's own (06 §12.6 第 4 条)
   if (req.hosted === false && !req.deploy) throw new ApiFailure(400, 'custom.deploy_required');
-  const reach = await inWorkspace(db, userId, ws, async (tx, ctx) => {
+  const { reach, token } = await inWorkspace(db, userId, ws, async (tx, ctx) => {
     await actorPerms(tx, userId, CREATE);
     const was = id ? await existing(tx, userId, id, 'mcp') : null;
-    return reachFor(tx, ctx, s, userId, was, req);
+    return {
+      reach: await reachFor(tx, ctx, s, userId, was, req),
+      token: req.token ? await secretColumns(tx, s.masterKey, { value: req.token }) : null,
+    };
   });
   // what the plugin is: what the service declares, or a draft of what it offers now
-  const found = await describedBy(reach);
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const perms = await actorPerms(tx, userId, CREATE);
-    await lockModules(tx, ctx);
-    const was = id ? await existing(tx, userId, id, 'mcp') : null;
-    let made: { id: string; spec: McpSpec; manifest: PluginManifest };
-    if (found.manifest !== null) {
-      const d = await declaredOf(tx, found.manifest, found.tools, was);
-      // a version is never changed once written (06 §12.7 第 1 条); the stored copy (jsonb) has its
-      // keys in another order, which says nothing new
-      const before = was && (was.manifestJson as PluginManifest);
-      if (
-        before &&
-        before.version === d.manifest.version &&
-        manifestHash(before) !== manifestHash(d.manifest)
-      )
-        throw new ApiFailure(409, 'custom.same_version', { version: before.version });
-      if (before && before.version === d.manifest.version && startsElse(was, req.deploy))
-        throw new ApiFailure(409, 'custom.deploy_same_version', { version: before.version });
-      made = {
-        id: d.manifest.id,
-        manifest: d.manifest,
-        spec: {
-          url: req.url,
-          who: 'none',
-          how: 'signed',
-          look: 'service',
-          tools: d.tools,
-          kid: kidFor(req, was, true),
-          apps: [],
-          hostScopes: d.manifest.host_scopes ?? [],
-          hosted: req.hosted ?? true,
-          deploy: req.deploy ?? null,
-          declared: true,
-        },
-      };
-    } else {
-      if (req.host_scopes?.length) throw new ApiFailure(400, 'custom.draft_no_scopes');
-      const shown = new Set(appsOf(found.tools).map((x) => x.uri));
-      const noApp = (req.apps ?? []).filter((x) => !shown.has(x.uri)).map((x) => x.uri);
-      if (noApp.length) throw new ApiFailure(409, 'custom.app_gone', { apps: noApp });
-      const moduleId = id ?? newId();
-      const spec = draftSpec(req, found.tools, was, kidFor(req, was, false));
-      made = {
-        id: moduleId,
-        spec,
-        manifest: draftVersion(was, startsElse(was, req.deploy), (v) =>
-          mcpManifest(moduleId, req.name.trim(), v, spec, req.place),
-        ),
-      };
-    }
-    const row = await put(tx, ctx, s, userId, was, {
-      id: made.id,
-      kind: 'mcp',
-      source: null,
-      spec: made.spec,
-      place: req.place,
-      manifest: made.manifest,
-      rev: req.rev,
-    });
-    if (req.token && !made.spec.declared && req.who !== 'none' && made.spec.how === 'token')
-      await saveSettingsIn(tx, ctx, s.masterKey, userId, made.id, {
-        scope: tokenScope(req.who),
-        values: { [TOKEN_FIELD]: req.token },
-      });
-    return wireOf(s.masterKey, row, userId, perms);
+  return { ...(await describedBy(reach)), token };
+}
+
+/** Writes the plugin as its service just described it; gives back the plugin's id. */
+export async function saveMcp(
+  tx: Tx,
+  ctx: ActorCtx,
+  s: ModuleSettings,
+  userId: string,
+  id: string | null,
+  req: Omit<SaveMcpRequest, 'token'>,
+  found: McpFound,
+): Promise<string> {
+  await actorPerms(tx, userId, CREATE);
+  await lockModules(tx, ctx);
+  const was = id ? await existing(tx, userId, id, 'mcp') : null;
+  let made: { id: string; spec: McpSpec; manifest: PluginManifest };
+  if (found.manifest !== null) {
+    const d = await declaredOf(tx, found.manifest, found.tools, was);
+    // a version is never changed once written (06 §12.7 第 1 条); the stored copy (jsonb) has its
+    // keys in another order, which says nothing new
+    const before = was && (was.manifestJson as PluginManifest);
+    if (
+      before &&
+      before.version === d.manifest.version &&
+      manifestHash(before) !== manifestHash(d.manifest)
+    )
+      throw new ApiFailure(409, 'custom.same_version', { version: before.version });
+    if (before && before.version === d.manifest.version && startsElse(was, req.deploy))
+      throw new ApiFailure(409, 'custom.deploy_same_version', { version: before.version });
+    made = {
+      id: d.manifest.id,
+      manifest: d.manifest,
+      spec: {
+        url: req.url,
+        who: 'none',
+        how: 'signed',
+        look: 'service',
+        tools: d.tools,
+        kid: kidFor(req, was, true),
+        apps: [],
+        hostScopes: d.manifest.host_scopes ?? [],
+        hosted: req.hosted ?? true,
+        deploy: req.deploy ?? null,
+        declared: true,
+      },
+    };
+  } else {
+    if (req.host_scopes?.length) throw new ApiFailure(400, 'custom.draft_no_scopes');
+    const shown = new Set(appsOf(found.tools).map((x) => x.uri));
+    const noApp = (req.apps ?? []).filter((x) => !shown.has(x.uri)).map((x) => x.uri);
+    if (noApp.length) throw new ApiFailure(409, 'custom.app_gone', { apps: noApp });
+    const moduleId = id ?? newId();
+    const spec = draftSpec(req, found.tools, was, kidFor(req, was, false));
+    made = {
+      id: moduleId,
+      spec,
+      manifest: draftVersion(was, startsElse(was, req.deploy), (v) =>
+        mcpManifest(moduleId, req.name.trim(), v, spec, req.place),
+      ),
+    };
+  }
+  await put(tx, ctx, s, userId, was, {
+    id: made.id,
+    kind: 'mcp',
+    source: null,
+    spec: made.spec,
+    place: req.place,
+    manifest: made.manifest,
+    rev: req.rev,
   });
+  if (found.token && !made.spec.declared && req.who !== 'none' && made.spec.how === 'token')
+    await saveSettingsIn(tx, ctx, { [TOKEN_FIELD]: found.token }, userId, made.id, {
+      scope: tokenScope(req.who),
+      // sealed already: only that there is one
+      values: { [TOKEN_FIELD]: true },
+    });
+  return made.id;
 }
 
 // ---------- both ----------
@@ -696,36 +727,34 @@ export function getCustom(
 }
 
 /** Only once it is uninstalled, so nothing that uses it goes dark here. */
-export function deleteCustom(
-  db: Db,
-  s: SourceSettings,
+export async function deleteCustom(
+  tx: Tx,
+  ctx: ActorCtx,
+  s: ModuleSettings,
   userId: string,
-  ws: string,
   id: string,
 ): Promise<void> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await actorPerms(tx, userId, CREATE);
-    await lockModules(tx, ctx);
-    const r = await existing(tx, userId, id);
-    const state = await moduleState(tx, s, id);
-    if (state === 'enabled' || state === 'disabled')
-      throw new ApiFailure(409, 'custom.still_installed');
-    // off the market; a workspace that installed it keeps the version it has
-    const before = await locked(tx, r.id);
-    const [after] = await tx
-      .update(pluginPackages)
-      .set({ deletedAt: sql`now()`, rev: sql`${pluginPackages.rev} + 1`, updatedAt: sql`now()` })
-      .where(eq(pluginPackages.id, r.id))
-      .returning();
-    const name = (r.manifestJson as PluginManifest).name;
-    await recordEvent(tx, ctx, {
-      action: 'soft_delete',
-      entityType: 'plugin_packages',
-      entityId: r.id,
-      display: name,
-      before: logged(before, name),
-      after: { ...logged(after!, name), deleted: true },
-    });
+  await actorPerms(tx, userId, CREATE);
+  await lockModules(tx, ctx);
+  const r = await existing(tx, userId, id);
+  const state = await moduleState(tx, s, id);
+  if (state === 'enabled' || state === 'disabled')
+    throw new ApiFailure(409, 'custom.still_installed');
+  // off the market; a workspace that installed it keeps the version it has
+  const before = await locked(tx, r.id);
+  const [after] = await tx
+    .update(pluginPackages)
+    .set({ deletedAt: sql`now()`, rev: sql`${pluginPackages.rev} + 1`, updatedAt: sql`now()` })
+    .where(eq(pluginPackages.id, r.id))
+    .returning();
+  const name = (r.manifestJson as PluginManifest).name;
+  await recordEvent(tx, ctx, {
+    action: 'soft_delete',
+    entityType: 'plugin_packages',
+    entityId: r.id,
+    display: name,
+    before: logged(before, name),
+    after: { ...logged(after!, name), deleted: true },
   });
 }
 
@@ -757,46 +786,42 @@ async function strangers(tx: Tx, users: string[], units: string[]) {
  * that level's key, so withdrawing from the public list takes what putting it there took. Nobody
  * approves; a workspace that installed it keeps it.
  */
-export function setVisibility(
-  db: Db,
-  s: SourceSettings,
+export async function setVisibility(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
   id: string,
   req: SetVisibilityRequest,
-): Promise<CustomPlugin> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const perms = await permissionsOf(tx, userId);
-    const r = await existing(tx, userId, id);
-    for (const key of new Set([VISIBILITY_KEYS[r.visibility], VISIBILITY_KEYS[req.visibility]]))
-      if (!grants(perms, key)) throw new ApiFailure(403, 'auth.forbidden', { permission: key });
-    const people = req.visibility === 'people';
-    const users = people ? (req.user_ids ?? []) : [];
-    const units = people ? (req.department_ids ?? []) : [];
-    if (people && !users.length && !units.length) throw new ApiFailure(400, 'custom.share_empty');
-    const unknown = await strangers(tx, users, units);
-    if (unknown.length) throw new ApiFailure(400, 'custom.share_unknown', { ids: unknown });
-    const before = await locked(tx, r.id, req.rev);
-    const [after] = await tx
-      .update(pluginPackages)
-      .set({
-        visibility: req.visibility,
-        shareUserIds: users,
-        shareDepartmentIds: units,
-        rev: sql`${pluginPackages.rev} + 1`,
-        updatedAt: sql`now()`,
-      })
-      .where(eq(pluginPackages.id, r.id))
-      .returning();
-    const name = (r.manifestJson as PluginManifest).name;
-    await recordEvent(tx, ctx, {
-      action: 'update',
-      entityType: 'plugin_packages',
-      entityId: r.id,
-      display: name,
-      before: logged(before, name),
-      after: logged(after!, name),
-    });
-    return wireOf(s.masterKey, (await customRow(tx, id))!, userId, perms);
+): Promise<void> {
+  const perms = await permissionsOf(tx, userId);
+  const r = await existing(tx, userId, id);
+  for (const key of new Set([VISIBILITY_KEYS[r.visibility], VISIBILITY_KEYS[req.visibility]]))
+    if (!grants(perms, key)) throw new ApiFailure(403, 'auth.forbidden', { permission: key });
+  const people = req.visibility === 'people';
+  const users = people ? (req.user_ids ?? []) : [];
+  const units = people ? (req.department_ids ?? []) : [];
+  if (people && !users.length && !units.length) throw new ApiFailure(400, 'custom.share_empty');
+  const unknown = await strangers(tx, users, units);
+  if (unknown.length) throw new ApiFailure(400, 'custom.share_unknown', { ids: unknown });
+  const before = await locked(tx, r.id, req.rev);
+  const [after] = await tx
+    .update(pluginPackages)
+    .set({
+      visibility: req.visibility,
+      shareUserIds: users,
+      shareDepartmentIds: units,
+      rev: sql`${pluginPackages.rev} + 1`,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(pluginPackages.id, r.id))
+    .returning();
+  const name = (r.manifestJson as PluginManifest).name;
+  await recordEvent(tx, ctx, {
+    action: 'update',
+    entityType: 'plugin_packages',
+    entityId: r.id,
+    display: name,
+    before: logged(before, name),
+    after: logged(after!, name),
   });
 }

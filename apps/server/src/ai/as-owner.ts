@@ -9,6 +9,7 @@ import { inWorkspace } from '../service/iam-service.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
 import type { OplogSettings } from '../service/oplog-service.ts';
 import type { PluginSettings } from '../service/plugin-event-service.ts';
+import type { ModuleSettings } from '../service/module-service.ts';
 import type { AttentionSettings } from '../service/attention-settings.ts';
 import type { FindCodeSettings } from '../service/find-code-service.ts';
 import type { ConnectorRegistry } from '../service/plugins.ts';
@@ -35,6 +36,8 @@ export interface WorkToolDeps {
   oplog?: OplogSettings;
   /** 什么算要本人关注（CC_AI_ATTENTION_*）；不传用推荐默认值 */
   attention?: AttentionSettings;
+  /** 插件卸载后留多久、一次调用最多多久（CC_MODULE_SNAPSHOT_DAYS 等）；不传用推荐默认值 */
+  modules?: ModuleSettings;
   /**
    * 任务交出改动前把本机代码目录的任务推回目录（AC6-7f，`computerLink`）；回被拒的原因。没有就不推（没有成员
    * 电脑的部署）
@@ -62,6 +65,7 @@ export const ctxOf = (d: WorkToolDeps, call: AiToolWho): LookupCtx => {
     ws,
     evidenceDir: d.evidenceDir,
     ...(d.attention ? { attention: d.attention } : {}),
+    ...(d.modules ? { modules: d.modules } : {}),
   };
 };
 

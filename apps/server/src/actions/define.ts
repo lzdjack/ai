@@ -15,6 +15,7 @@ import { ApiFailure } from '../service/errors.ts';
 import { hasText } from '../service/i18n.ts';
 import type { AccountSettings, Joining } from '../service/account-service.ts';
 import type { OplogSettings } from '../service/oplog-service.ts';
+import type { ModuleSettings } from '../service/module-service.ts';
 import type { ConnectorRegistry } from '../service/plugins.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
 import type { SameSettings } from '../service/same-settings.ts';
@@ -62,6 +63,8 @@ export interface ActionHost {
   oplog?: OplogSettings | undefined;
   /** 主动检查查什么算要关注（CC_AI_ATTENTION_*）；不传用推荐默认值 */
   attention?: AttentionSettings | undefined;
+  /** 插件卸载后留多久、一次调用最多多久、外部市场多久读一次；不传用推荐默认值 */
+  modules?: ModuleSettings | undefined;
 }
 
 /** 换空间、改密码要用的设置 */

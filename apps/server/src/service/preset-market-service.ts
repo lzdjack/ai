@@ -48,7 +48,7 @@ async function readPreset(url: string): Promise<FileRead | { problem: Problem }>
   const problems: Problem[] = file.plugins
     .filter((e) => e.kind === 'yaml')
     .map((e) => ({ id: e.id, code: 'market.no_source', params: { file: e.source } }));
-  return { sha: '', file, sources: new Map(), problems };
+  return { sha: '', file, sources: {}, problems };
 }
 
 async function limited(res: Response): Promise<string> {

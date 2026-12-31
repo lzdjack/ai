@@ -86,7 +86,8 @@ export interface MarketCalls extends PluginSettingsCalls {
   /** `approve`: 同意并升级, everything the new version brings that needs the review (06 §12.7 第 2 条) */
   upgrade(id: string, body: UpgradeModuleRequest): Promise<ModuleRow>;
   approve(id: string, body: ApproveModulePermissionsRequest): Promise<ModuleRow>;
-  uninstall(id: string, rev: number | null): Promise<ModuleRow>;
+  /** 市场上也没有它了，就没有返回 */
+  uninstall(id: string, rev: number | null): Promise<ModuleRow | undefined>;
   setAiTools(id: string, body: SetAiToolsRequest): Promise<ModuleRow>;
   setNoConfirm(id: string, body: SetNoConfirmRequest): Promise<ModuleRow>;
   /** 谁能用上 of an installed plugin */
@@ -1596,7 +1597,7 @@ function ActDialog(p: {
                 how === 'disable'
                   ? calls.setState(m.id, { state: 'disabled', ...rev })
                   : calls.uninstall(m.id, m.rev),
-              p.onDone,
+              (x) => (x ? p.onDone(x) : p.onGone()),
             )
           }
         />

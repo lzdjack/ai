@@ -54,7 +54,8 @@ import { gate, inWorkspace, permissionsOf } from './iam-service.ts';
 import { mcpUrlAllowed, toolsOf } from './mcp-client.ts';
 import { hostedUrlAllowed } from './outbound.ts';
 import { actorPerms } from './role-service.ts';
-import { openSecret, sealSecret } from './secrets.ts';
+import { openSecret, sealSecret, type SecretColumns } from './secrets.ts';
+import type { ModuleSettings } from './module-service.ts';
 import type { SourceSettings } from './source-service.ts';
 
 export const MARKET_SYNC = 'plugin_market.sync';
@@ -71,7 +72,7 @@ export interface Problem {
   params?: Record<string, string>;
 }
 
-const hoursOf = (s: SourceSettings) => s.marketSyncHours ?? DEFAULT_HOURS;
+const hoursOf = (s: ModuleSettings) => s.marketSyncHours ?? DEFAULT_HOURS;
 export const errText = (e: unknown) =>
   String((e as { stderr?: string }).stderr || (e as Error).message || e)
     .trim()
@@ -86,10 +87,10 @@ interface Reach {
 }
 
 /** What the repository holds now: its commit and either the market file with its YAML files or why not. */
-type Read =
+export type Read =
   | { sha: string; same: true }
   | { sha: string | null; problem: Problem }
-  | { sha: string; file: MarketFile; sources: Map<string, string>; problems: Problem[] };
+  | { sha: string; file: MarketFile; sources: Record<string, string>; problems: Problem[] };
 
 /** A file of the checkout by its path in the repository: inside it, a plain file, not too large. */
 function fileIn(root: string, rel: string): string | null {
@@ -160,14 +161,14 @@ async function readRepo(r: Reach, seen: string | null): Promise<Read> {
     if (raw === null) return { sha, problem: { id: null, code: 'market.no_file' } };
     const file = fileOf(raw);
     if ('code' in file) return { sha, problem: file };
-    const sources = new Map<string, string>();
+    const sources: Record<string, string> = {};
     const problems: Problem[] = [];
     for (const e of file.plugins) {
       if (e.kind !== 'yaml') continue;
       const text = fileIn(root, e.source);
       if (text === null)
         problems.push({ id: e.id, code: 'market.no_source', params: { file: e.source } });
-      else sources.set(e.source, text);
+      else sources[e.source] = text;
     }
     return { sha, file, sources, problems };
   } catch (e) {
@@ -200,7 +201,7 @@ async function makeOf(
   shelf: Shelf,
   moduleId: string,
   e: MarketEntry,
-  sources: Map<string, string>,
+  sources: Record<string, string>,
   was: { pkg: PackageRow; source: string | null; spec: unknown } | null,
 ): Promise<Made | Problem> {
   if (was && was.pkg.kind !== e.kind) return { id: e.id, code: 'market.kind_changed' };
@@ -210,7 +211,7 @@ async function makeOf(
     return e.kind === 'declarative' ? declarativeOf(e) : declaredOf(e);
   }
   if (e.kind === 'yaml') {
-    const text = sources.get(e.source)!;
+    const text = sources[e.source]!;
     const { spec, issues } = readYaml(text, {
       roles: [...(await rolesByName(tx)).keys()],
       // a changed file needs a higher version, like one written here
@@ -668,57 +669,82 @@ export function listMarkets(db: Db, userId: string, ws: string): Promise<PluginM
   });
 }
 
+/** What was read of a repository, and the token given for it, sealed; for the write that follows. */
+export interface MarketRead {
+  read: Read;
+  token: SecretColumns | null;
+}
+
 /**
- * 导入外部市场: read first, so a repository that cannot be read is told at once and nothing is kept;
- * then the market, its plugins and its next read in one go.
+ * 导入外部市场, the reading: done where the master key is, outside any write, so a repository that cannot
+ * be read is told at once and nothing is kept.
  */
-export async function addMarket(
+export async function readNewMarket(
   db: Db,
   s: SourceSettings,
-  userId: string,
-  ws: string,
+  { userId, ws }: { userId: string; ws: string },
   req: AddMarketRequest,
-): Promise<PluginMarket> {
-  const branch = req.branch ?? null;
+): Promise<MarketRead> {
   await inWorkspace(db, userId, ws, async (tx) => {
     await actorPerms(tx, userId, IMPORT);
-    const [dup] = await tx
-      .select({ id: pluginMarkets.id })
-      .from(pluginMarkets)
-      .where(
-        and(
-          eq(pluginMarkets.url, req.url),
-          sql`coalesce(${pluginMarkets.branch}, '') = ${branch ?? ''}`,
-          isNull(pluginMarkets.deletedAt),
-        ),
-      );
-    if (dup) throw new ApiFailure(409, 'market.exists');
+    await assertNewMarket(tx, req);
   });
   const header = req.token ? headerOf({ token: req.token }) : null;
-  const read = await readRepo({ url: req.url, branch, header }, null);
+  const read = await readRepo({ url: req.url, branch: req.branch ?? null, header }, null);
   if ('problem' in read && read.problem.id === null)
     throw new ApiFailure(400, read.problem.code, read.problem.params);
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+  const sealed = req.token ? sealSecret(s.masterKey, { token: req.token }) : null;
+  return {
+    read,
+    token: sealed && { ...sealed, protection: 'platform', recoveryKeyId: null },
+  };
+}
+
+/** One repository and branch is one market. */
+export async function assertNewMarket(tx: Tx, { url, branch }: { url: string; branch?: string }) {
+  const [dup] = await tx
+    .select({ id: pluginMarkets.id })
+    .from(pluginMarkets)
+    .where(
+      and(
+        eq(pluginMarkets.url, url),
+        sql`coalesce(${pluginMarkets.branch}, '') = ${branch ?? ''}`,
+        isNull(pluginMarkets.deletedAt),
+      ),
+    );
+  if (dup) throw new ApiFailure(409, 'market.exists');
+}
+
+/** The market, its plugins and its next read, in one go. */
+export async function addMarket(
+  tx: Tx,
+  ctx: ActorCtx,
+  s: ModuleSettings,
+  userId: string,
+  req: Omit<AddMarketRequest, 'token'>,
+  { read, token }: MarketRead,
+): Promise<MarketRow> {
+  await actorPerms(tx, userId, IMPORT);
+  await assertNewMarket(tx, req);
+  const secret =
+    token &&
+    (await insertRow(tx, ctx, secretItems, { credentialClass: 'workspace_secret', ...token }));
+  const m = await insertRow(tx, ctx, pluginMarkets, {
+    name: 'file' in read ? read.file.name : req.url,
+    url: req.url,
+    branch: req.branch ?? null,
+    secretId: secret?.id ?? null,
+  });
+  await settle(tx, ctx, m, read);
+  await schedule(tx, ctx, m.id, hoursOf(s));
+  return m;
+}
+
+/** One market as its managers see it. */
+export function getMarket(db: Db, userId: string, ws: string, id: string): Promise<PluginMarket> {
+  return inWorkspace(db, userId, ws, async (tx) => {
     await actorPerms(tx, userId, IMPORT);
-    const sealed = req.token ? sealSecret(s.masterKey, { token: req.token }) : null;
-    const secret = sealed
-      ? await insertRow(tx, ctx, secretItems, {
-          credentialClass: 'workspace_secret',
-          ciphertext: sealed.ciphertext,
-          wrappedDek: sealed.wrappedDek,
-          hint: sealed.hint,
-        })
-      : null;
-    const m = await insertRow(tx, ctx, pluginMarkets, {
-      name: 'file' in read ? read.file.name : req.url,
-      url: req.url,
-      branch,
-      secretId: secret?.id ?? null,
-    });
-    await settle(tx, ctx, m, read);
-    await schedule(tx, ctx, m.id, hoursOf(s));
-    const [now] = await tx.select().from(pluginMarkets).where(eq(pluginMarkets.id, m.id));
-    return wireOf(tx, now!);
+    return wireOf(tx, await marketOf(tx, id));
   });
 }
 
@@ -732,66 +758,77 @@ async function marketOf(tx: Tx, id: string, rev?: number): Promise<MarketRow> {
   return m;
 }
 
-/** 立即同步: read it now, whatever was read last; the daily read starts over from now. */
-export async function syncMarketNow(
+/** 立即同步, the reading: whatever was read last. Done where the master key is, outside any write. */
+export async function readMarket(
   db: Db,
   s: SourceSettings,
-  userId: string,
-  ws: string,
+  { userId, ws }: { userId: string; ws: string },
   id: string,
-): Promise<PluginMarket> {
+): Promise<Read> {
   const reach = await inWorkspace(db, userId, ws, async (tx) => {
     await actorPerms(tx, userId, IMPORT);
     return reachOf(tx, s, await marketOf(tx, id));
   });
-  const read = await readRepo(reach, null);
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await actorPerms(tx, userId, IMPORT);
-    const [m] = await tx
-      .select()
-      .from(pluginMarkets)
-      .where(and(eq(pluginMarkets.id, id), isNull(pluginMarkets.deletedAt)))
-      .for('update');
-    if (!m) throw new ApiFailure(404, 'market.not_found');
-    await settle(tx, ctx, m, read);
-    await schedule(tx, ctx, m.id, hoursOf(s));
-    const [now] = await tx.select().from(pluginMarkets).where(eq(pluginMarkets.id, id));
-    return wireOf(tx, now!);
-  });
+  return readRepo(reach, null);
+}
+
+/** Takes what was just read; the daily read starts over from now. */
+export async function syncMarketNow(
+  tx: Tx,
+  ctx: ActorCtx,
+  s: ModuleSettings,
+  userId: string,
+  id: string,
+  read: Read,
+): Promise<MarketRow> {
+  await actorPerms(tx, userId, IMPORT);
+  const [m] = await tx
+    .select()
+    .from(pluginMarkets)
+    .where(and(eq(pluginMarkets.id, id), isNull(pluginMarkets.deletedAt)))
+    .for('update');
+  if (!m) throw new ApiFailure(404, 'market.not_found');
+  await settle(tx, ctx, m, read);
+  await schedule(tx, ctx, m.id, hoursOf(s));
+  return marketOf(tx, id);
 }
 
 /**
  * 移除: its plugins leave the market; workspaces keep what they installed from it until they uninstall
  * it, like a plugin its author removed. Its token goes with it.
  */
-export function removeMarket(db: Db, userId: string, ws: string, id: string, rev?: number) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await actorPerms(tx, userId, IMPORT);
-    const m = await marketOf(tx, id, rev);
-    const live = await tx
-      .select()
-      .from(pluginPackages)
-      .where(and(eq(pluginPackages.marketId, m.id), isNull(pluginPackages.deletedAt)));
-    for (const p of live) await offMarket(tx, ctx, p);
-    // not restorable from the operation log: its plugins and its daily read are gone with it
-    await updateRow(
-      tx,
-      ctx,
-      pluginMarkets,
-      m.id,
-      { deletedAt: sql`now()` },
-      { action: 'soft_delete', revertMode: 'non_revertible' },
-    );
-    if (m.secretId)
-      await updateRow(tx, ctx, secretItems, m.secretId, {
-        ciphertext: null,
-        wrappedDek: null,
-        rotationState: 'revoked_purged',
-      });
-    await cancelWork(tx, {
-      singletonKey: `market:${m.id}`,
-      kinds: [MARKET_SYNC],
-      queuedOnly: true,
+export async function removeMarket(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  id: string,
+  rev?: number,
+): Promise<void> {
+  await actorPerms(tx, userId, IMPORT);
+  const m = await marketOf(tx, id, rev);
+  const live = await tx
+    .select()
+    .from(pluginPackages)
+    .where(and(eq(pluginPackages.marketId, m.id), isNull(pluginPackages.deletedAt)));
+  for (const p of live) await offMarket(tx, ctx, p);
+  // not restorable from the operation log: its plugins and its daily read are gone with it
+  await updateRow(
+    tx,
+    ctx,
+    pluginMarkets,
+    m.id,
+    { deletedAt: sql`now()` },
+    { action: 'soft_delete', revertMode: 'non_revertible' },
+  );
+  if (m.secretId)
+    await updateRow(tx, ctx, secretItems, m.secretId, {
+      ciphertext: null,
+      wrappedDek: null,
+      rotationState: 'revoked_purged',
     });
+  await cancelWork(tx, {
+    singletonKey: `market:${m.id}`,
+    kinds: [MARKET_SYNC],
+    queuedOnly: true,
   });
 }

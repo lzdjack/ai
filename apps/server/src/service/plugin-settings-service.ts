@@ -27,7 +27,7 @@ import { gate, inWorkspace, permissionsOf } from './iam-service.ts';
 import { installedRow, mcpOf } from './custom-plugins.ts';
 import { manifestOf, moduleRows, type ModuleEntity } from './module-keys.ts';
 import { purgeSecret } from './oplog-service.ts';
-import { credentialOf, secretColumns } from './secrets.ts';
+import { credentialOf, type SecretColumns, type StoredSecret } from './secrets.ts';
 
 type Scalar = string | number | boolean;
 /** `url`: the service's address when the secret was stored; missing: stored before secrets were bound */
@@ -191,25 +191,57 @@ function valueOf(f: PluginSettingField, v: unknown): Scalar {
   return v as Scalar;
 }
 
-/** Writes one level; a level left with nothing goes to the recycle bin. */
-export function savePluginSettings(
-  db: Db,
-  masterKey: Buffer,
+/** Secret fields as they are kept, by their key: sealed where the master key is (vault-settings.ts). */
+export type SealedFields = Record<string, SecretColumns>;
+
+/** Of the values given for these fields, the ones to be sealed first. */
+export const toSeal = (
+  fields: PluginSettingField[],
+  values: Record<string, unknown> = {},
+): Record<string, Record<string, unknown>> =>
+  Object.fromEntries(
+    fields.flatMap((f) => {
+      const v = values[f.key];
+      if (!f.secret || v === undefined || v === null || v === '') return [];
+      // 数据加密 on: a secret field comes sealed on the client (`{ value }` to the workspace key)
+      return [[f.key, isSealed(v) ? v : { value: valueOf(f, v) }]];
+    }),
+  );
+
+/** 403 unless the caller may change the plugin's settings of the level; one's own always. */
+export async function assertMaySet(
+  tx: Tx,
   userId: string,
-  ws: string,
-  moduleId: string,
-  req: SavePluginSettingsRequest,
-): Promise<PluginSettingsView> {
-  return inWorkspace(db, userId, ws, (tx, ctx) =>
-    saveSettingsIn(tx, ctx, masterKey, userId, moduleId, req),
-  ).then(() => getPluginSettings(db, userId, ws, moduleId, { project_id: req.project_id }));
+  { scope, project_id }: Pick<SavePluginSettingsRequest, 'scope' | 'project_id'>,
+) {
+  if (project_id) await projectOf(tx, project_id);
+  if (scope === 'user') return;
+  const key = scope === 'project' ? MANAGE_PROJECT : MANAGE_PLUGINS;
+  if (!gate(await permissionsOf(tx, userId, project_id), key).allowed)
+    throw new ApiFailure(403, 'auth.forbidden', { permission: key });
 }
 
-/** The same in the caller's transaction. */
+/** What the caller has set at one level now, without the secrets: only that there is one. */
+export async function settingsAt(
+  tx: Tx,
+  userId: string,
+  moduleId: string,
+  { scope, project_id }: Pick<SavePluginSettingsRequest, 'scope' | 'project_id'>,
+): Promise<Record<string, Scalar | { $secret: string }>> {
+  const row = await rowOf(
+    tx,
+    moduleId,
+    scope,
+    scope === 'workspace' ? null : (project_id ?? userId),
+  );
+  return (row?.configJson ?? {}) as Stored;
+}
+
+/** Writes one level; a level left with nothing goes to the recycle bin. */
 export async function saveSettingsIn(
   tx: Tx,
   ctx: ActorCtx,
-  masterKey: Buffer,
+  secrets: SealedFields,
   userId: string,
   moduleId: string,
   req: SavePluginSettingsRequest,
@@ -218,12 +250,7 @@ export async function saveSettingsIn(
   if (m.status !== 'enabled') throw new ApiFailure(403, 'module.disabled');
   if ((req.scope === 'project') !== !!req.project_id)
     throw new ApiFailure(400, 'plugin_settings.level_invalid');
-  if (req.project_id) await projectOf(tx, req.project_id);
-  if (req.scope !== 'user') {
-    const key = req.scope === 'project' ? MANAGE_PROJECT : MANAGE_PLUGINS;
-    if (!gate(await permissionsOf(tx, userId, req.project_id), key).allowed)
-      throw new ApiFailure(403, 'auth.forbidden', { permission: key });
-  }
+  await assertMaySet(tx, userId, req);
   const fields = new Map(
     settingFields(m)
       .filter((f) => f.scope === req.scope)
@@ -244,14 +271,13 @@ export async function saveSettingsIn(
       delete next[k];
       continue;
     }
-    // 数据加密 on: a secret field comes sealed on the client (`{ value }` to the workspace key)
-    const value = f.secret && isSealed(v) ? v : valueOf(f, v);
     if (!f.secret) {
-      next[k] = value as Scalar;
+      next[k] = valueOf(f, v);
       continue;
     }
-    if (value === '') continue; // keeps the stored secret
-    const sealed = await secretColumns(tx, masterKey, isSealed(value) ? value : { value });
+    if (v === '') continue; // keeps the stored secret
+    const sealed = secrets[k];
+    if (!sealed) throw new Error(`plugin setting ${k} was not sealed`);
     // given for the service where it is now
     const url = (await address()) ?? undefined;
     if (isRef(old)) {
@@ -301,6 +327,28 @@ export async function settingsFor(
   projectId: string | null,
   userId: string | null,
 ): Promise<Record<string, unknown>> {
+  return merged(tx, m, projectId, userId, (s) => {
+    const c = credentialOf(masterKey, s);
+    // sealed (数据加密): opened by the executor the plugin runs on, as the field's value
+    return c && (isSealed(c) ? { ...c, [SEALED_PICK]: 'value' } : c.value);
+  });
+}
+
+/** The 本空间填 settings still to be filled in, without opening any secret. */
+export async function unfilled(tx: Tx, m: ModuleEntity): Promise<PluginSettingField[]> {
+  const now = await merged(tx, m, null, null, (s) => !!s.ciphertext || null);
+  return settingFields(m).filter(
+    (f) => f.scope === 'workspace' && f.required && !settingFilled(now[f.key]),
+  );
+}
+
+async function merged(
+  tx: Tx,
+  m: ModuleEntity,
+  projectId: string | null,
+  userId: string | null,
+  open: (s: StoredSecret) => unknown,
+): Promise<Record<string, unknown>> {
   const fields = settingFields(m);
   if (!fields.length) return {};
   const out: Record<string, unknown> = {};
@@ -327,9 +375,8 @@ export async function settingsFor(
       // given for an address the service is no longer at: never sent there (06 §12.7 第 8 条)
       if (await staleAt(v, address)) continue;
       const [s] = await tx.select().from(secretItems).where(eq(secretItems.id, v.$secret));
-      const c = s ? credentialOf(masterKey, s) : null;
-      // sealed (数据加密): opened by the executor the plugin runs on, as the field's value
-      if (c) out[f.key] = isSealed(c) ? { ...c, [SEALED_PICK]: 'value' } : c.value;
+      const c = s ? open(s) : null;
+      if (c !== null) out[f.key] = c;
     }
   }
   return out;
