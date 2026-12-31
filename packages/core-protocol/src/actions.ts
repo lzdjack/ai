@@ -49,3 +49,34 @@ export type ActionView = Static<typeof ActionView>;
 /** GET …/actions：同一页的排在一起 */
 export const ActionList = Page(ActionView);
 export type ActionList = Static<typeof ActionList>;
+
+/** can 能撤回；undone 已经撤回；changed 后来又改过，不动它；no 撤不回（10 §6.8） */
+export const UNDO_STATES = ['can', 'undone', 'changed', 'no'] as const;
+export type UndoState = (typeof UNDO_STATES)[number];
+
+/** 「做过的事」里的一件 */
+export const DidItem = Type.Object({
+  id: Type.String({ format: 'uuid' }),
+  title: Type.String(),
+  /** 做完说的那句话；没有的为空 */
+  text: Type.String(),
+  at: Type.String(),
+  state: Type.Enum([...UNDO_STATES]),
+  /** 没撤回的原因，撤不回的写怎么补救 */
+  why: Nullable(Type.String()),
+});
+export type DidItem = Static<typeof DidItem>;
+
+/** GET …/action-runs：一次对话或一把登录钥匙做过的，后做的在前，最多一百件 */
+export const DidList = Type.Object({ items: Type.Array(DidItem), has_more: Type.Boolean() });
+export type DidList = Static<typeof DidList>;
+export const DidQuery = Type.Object({
+  session_id: Type.Optional(Type.String({ format: 'uuid' })),
+  key_id: Type.Optional(Type.String({ format: 'uuid' })),
+});
+
+/** POST …/action-runs/undo：撤回这几件；回的是它们各自怎么样了 */
+export const UndoRunsRequest = Type.Object({
+  runs: Type.Array(Type.String({ format: 'uuid' }), { minItems: 1, maxItems: 100 }),
+});
+export type UndoRunsRequest = Static<typeof UndoRunsRequest>;

@@ -100,6 +100,7 @@ function siteChanges({ now, next }: Plan) {
 export const aiSites = defineAction({
   ...same,
   id: 'settings.ai_sites',
+  fix: 'change_back',
   description:
     '改 AI 同事的电脑能访问哪些网址：加、改、删一条，或者改一次最多上传多少。没写在这里的地址，修单用的电脑连不上。',
   use_when: '人说让 AI 能访问某个网站、接口，不让它访问某个地址，或者改上传上限。',
@@ -224,6 +225,7 @@ const BLOCKED: TargetKind<Blocked> = {
 
 export const releaseAiAction = defineAction({
   id: 'settings.release_ai_action',
+  fix: 'allowed',
   page: 'ai',
   description:
     '把 AI 被拦下的一件事放行一次：下次做一模一样的才放，用掉就没了。以后要不要先问不变。能力开关和底线拦下的放不了。',
@@ -268,6 +270,7 @@ export const releaseAiAction = defineAction({
 export const aiVision = defineAction({
   ...same,
   id: 'settings.ai_vision',
+  fix: 'change_back',
   description:
     '让一个模型看工单里的截图，或者不让它看。打开前先发一张小图试，看得对才打开；换了模型服务要重新试。',
   use_when: '人说让某个模型看截图、换个能看图的模型，或者别把截图发给模型。',
@@ -314,6 +317,7 @@ export const aiVision = defineAction({
 export const tryAi = defineAction({
   ...same,
   id: 'settings.try_ai',
+  fix: 'none',
   description: '给现在用的模型发一个很短的请求，看通不通、要多久。结果留在「全局 AI」给大家看。',
   use_when: '人问模型通不通、能不能用，或者说再试一下。',
   not_for: '换模型、换密钥；比较哪个模型修得好；测试连接器。',

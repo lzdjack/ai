@@ -29,6 +29,7 @@ const identityOf = (a: Awaited<ReturnType<typeof saved>>) =>
 export const checkAccount = defineAction({
   ...mine,
   id: 'me.check_account',
+  fix: 'none',
   description: '用本人存着的账号去那个平台登录一次，看还能不能用、是谁。什么都不改。',
   use_when: '人问自己在某个平台上的令牌还能不能用、是不是过期了。',
   not_for: '试项目共用的连接器通不通；换令牌；试环境账号。',
@@ -59,6 +60,7 @@ export const checkAccount = defineAction({
 export const saveAccount = defineAction({
   ...mine,
   id: 'me.save_account',
+  fix: 'again',
   description:
     '存本人在某个平台上的账号，或者换一个新令牌；合入、发布时用它，平台上记的是本人。你只找到是哪个平台，令牌由人在打开的表单里自己填；存之前会先登录一次。',
   use_when: '人说要加自己的令牌、换令牌，或者合入、发布时说缺个人账号。',
@@ -107,6 +109,7 @@ export const saveAccount = defineAction({
 export const removeAccount = defineAction({
   ...mine,
   id: 'me.remove_account',
+  fix: 'again',
   description:
     '删掉本人存在某个平台上的账号，令牌一起删，找不回来。以后合入、发布要用时会再请本人填。',
   use_when: '人说不要再存着自己的某个账号、令牌。',

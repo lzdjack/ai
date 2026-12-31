@@ -131,6 +131,7 @@ export const editMemory = defineAction({
 export const confirmed = defineAction({
   ...mine,
   id: 'colleague.confirm_memory',
+  fix: 'remove',
   description: '确认你记下的一条记得对，从现在起用它。只有等确认的才要。',
   use_when: '人看了等他确认的那条记忆，说记得对。',
   not_for: '记一件新的事；改一条记忆；同意全队的经验。',

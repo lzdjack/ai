@@ -14,6 +14,7 @@ import { confirmed, editMemory, forget, remember } from './colleague/memory.ts';
 import { checkNow, proactive } from './colleague/proactive.ts';
 import { dropRoutine, editRoutine, newRoutine } from './colleague/routines.ts';
 import { addRule, deleteRule, editRule } from './colleague/rules.ts';
+import { undoDone } from './colleague/undo.ts';
 import { defaultLayout, revertLayout, saveLayout } from './layout/layouts.ts';
 import { aiReach, changeMyPassword, changePreferences } from './me/account.ts';
 import { notifySettings, readNotice, testNotice } from './me/notify.ts';
@@ -105,7 +106,7 @@ const CAN_UNDO = [addAttachment, adopt, change, moveProject, takeOver];
 /** 撤回一张单上刚做的事 */
 export const undo = undoItem(CAN_UNDO);
 
-export const ACTIONS = checkActions([
+const DOES = [
   sendBack,
   approve,
   retry,
@@ -261,4 +262,9 @@ export const ACTIONS = checkActions([
   saveLayout,
   defaultLayout,
   revertLayout,
-]);
+];
+
+/** 撤回做过的事：一件，或者一次对话、一把钥匙做的一起 */
+export const { undoOne, undoAll, didOf } = undoDone(DOES);
+
+export const ACTIONS = checkActions([...DOES, undoOne, undoAll]);

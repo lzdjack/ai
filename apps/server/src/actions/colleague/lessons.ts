@@ -306,6 +306,7 @@ function rethrown(e: unknown): never {
 export const dropLesson = defineAction({
   ...one,
   id: 'colleague.delete_lesson',
+  fix: 'again',
   description: '删掉全队共用的一条经验，全队以后都不用它。下一张单起不再带上，正在修的不受影响。',
   use_when: '人说团队记着的某句话不要了、过时了。',
   not_for: '忘掉只有本人看得到的记忆；只改几个字；不同意一条等点头的。',
@@ -331,6 +332,7 @@ export const dropLesson = defineAction({
 export const agreeLesson = defineAction({
   ...one,
   id: 'colleague.approve_lesson',
+  fix: 'remove',
   description:
     '同意一条等点头的经验，全队马上能用；同意的时候可以顺便改字。它说要换掉旧的一句，那句就停用。',
   use_when: '人看了别人教的、或者 AI 从打回里总结的一条等点头的经验，说对、同意、可以用。',
@@ -378,6 +380,7 @@ export const agreeLesson = defineAction({
 export const refuseLesson = defineAction({
   ...one,
   id: 'colleague.reject_lesson',
+  fix: 'again',
   description: '不同意一条等点头的经验，全队不会用它；可以写原因。',
   use_when: '人看了一条等点头的经验，说不对、不要用。',
   not_for: '删掉已经在用的经验；不要只有本人看得到的记忆；打回修好的单。',
@@ -437,6 +440,7 @@ async function picked(tx: Tx, userId: string, items: Shares) {
 export const shareAll = defineAction({
   ...mine,
   id: 'colleague.share_memories',
+  fix: 'remove',
   description:
     '把你干活时替这个人记下、全队也用得上的几条交给全队。他能点头的马上全队生效，管不了的等能点头的人。结果里一条一条写着：active 已经生效，pending 等 deciders 里的人点头，refused 没成和原因。',
   use_when: '你问过要不要告诉全队，或者人说把记的某几条告诉全队、让大家都用。',

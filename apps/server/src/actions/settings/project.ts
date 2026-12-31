@@ -211,6 +211,7 @@ const keep = EvidenceRetention.properties;
 
 export const keepEvidence = defineAction({
   id: 'settings.keep_evidence',
+  fix: 'change_back',
   page: 'projects',
   description:
     '改这个项目的截图和录像保留多久，到期每天自动删；删掉的不能恢复。也能改回一直保留。只说天数就是打开自动删除。',
@@ -285,6 +286,7 @@ export const keepEvidence = defineAction({
 
 export const removeRepo = defineAction({
   id: 'settings.remove_repo',
+  fix: 'restore',
   page: 'projects',
   description:
     '把一个代码仓库移出空间，所有项目都不再用它。代码平台上的代码不动，能在「操作记录」里恢复。',
@@ -322,6 +324,7 @@ export const removeRepo = defineAction({
 
 export const removeProject = defineAction({
   id: 'settings.delete_project',
+  fix: 'restore',
   page: 'projects',
   description: '删掉整个项目：不再收单，仓库、环境和流程一起进回收站。能在「操作记录」里恢复。',
   use_when: '人明确说要删掉某个项目。',

@@ -172,6 +172,7 @@ export const editRule = defineAction({
 export const deleteRule = defineAction({
   ...mine,
   id: 'colleague.delete_rule',
+  fix: 'again',
   description: '删掉一条要求，之后的回答不再照它做。',
   use_when: '人说某条要求不要了、不用再照着做。',
   not_for: '只停一阵子（改管到什么时候）；忘掉一条记忆；删全队的经验。',

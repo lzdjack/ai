@@ -28,6 +28,10 @@ import type { ActionClass } from './guard.ts';
 import { mayFind } from './key-rules.ts';
 import { defineAiTool, type AiTool, type AiToolCall, type AiToolWho } from './tools.ts';
 
+/** 说「刚才做的」的，要知道是哪次对话 */
+const inChat = (a: Action, args: Record<string, unknown>, who: AiToolWho) =>
+  a.chat ? { ...args, [a.chat]: who.sessionId } : args;
+
 /** 以本人身份做一个登记过的操作；记下是照哪句话做的、谁点的确认 */
 export async function doAction(
   d: WorkToolDeps,
@@ -36,7 +40,7 @@ export async function doAction(
   args: Record<string, unknown>,
 ) {
   const s = call.source;
-  const { result } = await runAction(d, ownerOf(call), a, args, {
+  const { result, runId } = await runAction(d, ownerOf(call), a, inChat(a, args, call), {
     key: call.idempotencyKey,
     clientSource: 'ai',
     ...(s?.said ? { said: { sessionId: call.sessionId, ...s.said } } : {}),
@@ -49,13 +53,17 @@ export async function doAction(
     ...(s?.confirmed ? { confirmed: s.confirmed } : {}),
     ...(call.key ? { accessKey: call.key } : {}),
   });
-  const { taught, ...told } = result;
+  const { taught, undid, ...told } = result;
   const { request_id } = result;
   const cards = {
     // 对着一个问题做的，回答下面跟着那张问题卡
     ...(typeof request_id === 'string' ? { request_id } : {}),
     // 教了一次的，跟着能撤销、能改的结果卡
     ...(taught ? { taught: taught as TaughtRecord } : {}),
+    // 别的能撤回的，那一行后面跟「撤回」
+    ...(a.undo && !taught ? { run: runId } : {}),
+    // 撤回的是前面哪几件，那几行跟着变
+    ...(undid ? { undid: undid as string[] } : {}),
   };
   return {
     text: `Done: ${a.id} ${JSON.stringify(told)}`,
@@ -92,7 +100,7 @@ async function saysOf(
   args: Record<string, unknown>,
 ): Promise<ActionCard> {
   try {
-    return await cardOf(d, ownerOf(who), a, args);
+    return await cardOf(d, ownerOf(who), a, inChat(a, args, who));
   } catch (e) {
     if (e instanceof ApiFailure) return { text: titleOf(a.id, 'zh-CN'), fields: [] };
     throw e;
@@ -108,7 +116,7 @@ async function cannot(
 ): Promise<string | null> {
   if (a.level !== 'confirm') return null;
   const no = await refusing(async () => {
-    await cardOf(d, ownerOf(who), a, args, true);
+    await cardOf(d, ownerOf(who), a, inChat(a, args, who), true);
     return { text: '' };
   });
   return no.text || null;

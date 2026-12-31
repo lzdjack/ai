@@ -17,6 +17,7 @@ const Head = Type.Optional(Type.String({ minLength: 7, maxLength: 64 }));
 
 export const approveMerge = defineAction({
   id: 'release.approve_merge',
+  fix: 'code',
   page: 'releases',
   description: '审核通过发布里正在等的那个合并请求，用本人的代码平台账号合进去。',
   use_when: '发布停在合并审核，人看过改动、说可以合。',
@@ -57,6 +58,7 @@ export const approveMerge = defineAction({
 
 export const rejectMerge = defineAction({
   id: 'release.reject_merge',
+  fix: 'ticket',
   page: 'releases',
   description: '打回发布里正在等审核的那个合并请求，这次发布停下，AI 按意见再修一轮。',
   use_when: '发布停在合并审核，人看了改动不同意合。',

@@ -60,6 +60,7 @@ const seal = async (
 export const addAccount = defineAction({
   ...same,
   id: 'settings.add_account',
+  fix: 'remove',
   description:
     '给项目加一个环境账号，Bot 用它登录测试环境复现问题。你把哪个环境、什么角色、账号名填好，密码或 Cookie 由人在打开的表单里自己填。',
   use_when: '人说 Bot 登不进去、要给它一个账号，或者要加一个测试账号。',
@@ -155,6 +156,7 @@ const nameOf = (a: Account) =>
 export const accountPassword = defineAction({
   ...same,
   id: 'settings.account_password',
+  fix: 'again',
   description:
     '给一个环境账号换密码、换 Cookie，或者换登录方式。你只找到是哪个账号，新密码或 Cookie 由人在打开的表单里自己填；存好以后 Bot 马上再登一次。',
   use_when: '人说某个环境账号的密码改了、过期了，或者要改成用 Cookie 登录。',
@@ -218,6 +220,7 @@ const editsOf = (acc: Account, a: Edit): Change[] =>
 export const editAccount = defineAction({
   ...same,
   id: 'settings.edit_account',
+  fix: 'change_back',
   description:
     '改一个环境账号的角色名、账号名，或者它能不能改数据。密码不动；改了账号名，Bot 会用存着的密码再登一次。',
   use_when: '人说某个环境账号的名字写错了、要换个叫法，或者让它只能看、可以改数据。',

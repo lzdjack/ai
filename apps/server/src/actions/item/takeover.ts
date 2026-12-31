@@ -44,6 +44,7 @@ export const takeOver = defineAction({
 
 export const giveBack = defineAction({
   id: 'item.give_back',
+  fix: 'ticket',
   page: 'tickets',
   description: '人不自己改了，交还给 AI，新开一轮在同一个分支上接着修。',
   use_when: '接手以后人说不改了、还给 AI。',
@@ -67,6 +68,7 @@ export const giveBack = defineAction({
 
 export const handIn = defineAction({
   id: 'item.hand_in',
+  fix: 'ticket',
   page: 'tickets',
   description: '接手的人把自己推上去的代码交出来，系统跑检查，过了再等审核。',
   use_when: '接手的人说改好了、推上去了，要提交。',

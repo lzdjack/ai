@@ -69,6 +69,7 @@ const checkName = (key: string) =>
 
 export const approve = defineAction({
   id: 'item.approve',
+  fix: 'ticket',
   page: 'tickets',
   description: '审核通过这一轮修复，接着按项目的流程合并、发测试；不用改代码的单确认结单。',
   use_when: '修好了等审核，人看过以后说可以、通过。',
@@ -132,6 +133,7 @@ export const approve = defineAction({
 
 export const markSeen = defineAction({
   id: 'item.mark_seen',
+  fix: 'none',
   page: 'tickets',
   description: '把这一轮里的一个改动文件或一张截图标成本人看过了，或者取消。',
   use_when: '人说某个文件、某张截图看过了。',
@@ -187,6 +189,7 @@ const Doubt = Type.String({
 
 export const markDoubt = defineAction({
   id: 'item.mark_doubt',
+  fix: 'none',
   page: 'tickets',
   description: '处理独立复核提的一条疑点：标成不是问题，或者打回时把它附上；也能取消标记。',
   use_when: '人说复核提的某一条不用管，或者打回时要带上它。',
@@ -237,6 +240,7 @@ export const markDoubt = defineAction({
 
 export const recheck = defineAction({
   id: 'item.recheck',
+  fix: 'none',
   page: 'tickets',
   description: '独立复核没跑成，再让另一个模型看一次这一轮改动。',
   use_when: '待审核的单上写着独立复核没跑成，人要再跑一次。',

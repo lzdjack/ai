@@ -22,6 +22,7 @@ import {
   type ActionBench,
   type DemoSpace,
 } from './action-bench.ts';
+import { STAGES } from './action-stages.ts';
 import { fromReportToProduction } from './action-walk.ts';
 import { computer, ENTER, type CliOptions } from './cli-bench.ts';
 
@@ -128,6 +129,9 @@ async function sameEitherWay(b: ActionBench, a: Action) {
   );
 }
 
+/** 能单独拿出来试的；撤回要这次对话里先做过别的 */
+const ALONE = ACTIONS.filter((a) => !STAGES[a.id]!.after_others);
+
 async function findAndDo(b: ActionBench) {
   const s = await b.demoSpace();
   await b.installVisits(s);
@@ -144,7 +148,7 @@ async function findAndDo(b: ActionBench) {
     `${VISITS}.move`,
   );
   check('没有「改回访」权限的人找不到它', theirs ? ['找到了'] : []);
-  for (const a of ACTIONS) {
+  for (const a of ALONE) {
     const args = (s: DemoSpace) => b.argsOf(s, a, a.examples[0]!);
     const [one, two] = [await b.demoSpace(a), await b.demoSpace(a)];
     const direct = await b.watching(one, () => b.talk(one, one.userId, a, args(one)));
@@ -159,7 +163,7 @@ async function findAndDo(b: ActionBench) {
 }
 
 async function confirmAndLook(b: ActionBench) {
-  for (const a of ACTIONS) {
+  for (const a of ALONE) {
     const e = a.examples[0]!;
     say(`\n「${tr(`action.${a.id}.title`)}」（${a.id}）`);
     const s = await b.demoSpace(a);
@@ -205,7 +209,7 @@ async function confirmAndLook(b: ActionBench) {
 
 /** 拿一把钥匙说一句，本人在电脑上点「同意」；说清楚每一步 */
 async function threeKeys(b: ActionBench) {
-  for (const a of ACTIONS) {
+  for (const a of ALONE) {
     say(`\n「${tr(`action.${a.id}.title`)}」（${a.id}）`);
     for (const [use, name] of [
       ['me', '我自己用'],
@@ -316,7 +320,7 @@ const STEPS: Record<string, { title: string; run(b: ActionBench): Promise<void> 
   2: {
     title: '按钮、和 AI 说话、SDK 三种用法一样',
     async run(b) {
-      for (const a of ACTIONS) await sameEitherWay(b, a);
+      for (const a of ALONE) await sameEitherWay(b, a);
     },
   },
   确认: { title: '先确认的要人点；AI 只能看、不能改', run: confirmAndLook },

@@ -9,7 +9,8 @@ import { tr } from '../../service/i18n.ts';
 import { ticketNo } from '../../service/ticket-service.ts';
 import { undoable, undoFieldIn } from '../../service/triage-service.ts';
 import { defineAction, refusalFrom, type Action } from '../define.ts';
-import { takeBack, undone } from '../undo.ts';
+import { undone } from '../../repo/action-run-repo.ts';
+import { takeBack } from '../undo.ts';
 import { field, itemCard, ItemRef, RUNNING_TICKET, type Ticket } from './ticket.ts';
 
 const ID = 'item.undo';
@@ -40,6 +41,7 @@ export function undoItem(list: readonly Action[]) {
 
   return defineAction({
     id: ID,
+    fix: 'again',
     page: 'tickets',
     description:
       '撤回本人在这张单上最近做的一件能撤回的事：加附件、换项目、改类型、严重程度、负责人、标签，采纳分诊建议，接手。',
@@ -82,7 +84,7 @@ export function undoItem(list: readonly Action[]) {
       }
       const { run, action } = await last(tx, userId, t);
       await takeBack(tx, ctx, action, run);
-      return { item, what: tr(`action.${action.id}.title`), undoes: run.id };
+      return { item, what: tr(`action.${action.id}.title`), undoes: run.id, undid: [run.id] };
     },
     async card(tx, userId, t, a) {
       const what = a.field

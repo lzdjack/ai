@@ -19,6 +19,7 @@ const rev = Type.Optional(Type.Integer());
 
 export const merge = defineAction({
   id: 'item.merge',
+  fix: 'ticket',
   page: 'tickets',
   description: '两张单是同一个问题：这张停掉，它的内容并到另一张，跟着那张一起修、一起发。',
   use_when: '人说两张单重复了、是同一个问题，要合到一起。',
@@ -65,6 +66,7 @@ export const merge = defineAction({
 
 export const notSame = defineAction({
   id: 'item.not_same',
+  fix: 'ticket',
   page: 'tickets',
   description: '两张单不是同一个问题，以后不再提示它们可能重复。',
   use_when: '系统提示两张单可能是同一个问题，人说不是。',

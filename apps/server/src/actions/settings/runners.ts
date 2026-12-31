@@ -48,6 +48,7 @@ const same = {
 const New = CreateRunnerRequest.properties;
 export const addRunner = defineAction({
   id: 'settings.add_runner',
+  fix: 'remove',
   page: 'runners',
   description:
     '登记一台新的执行器。你把名字和用途填好；人在打开的表单里生成安装命令，到那台机器上运行。命令只给人看一次，你看不到。',
@@ -182,6 +183,7 @@ const computers = (on: boolean, slots: Slots | null) =>
 export const runnerComputers = defineAction({
   ...same,
   id: 'settings.runner_computers',
+  fix: 'change_back',
   description:
     '改一台执行器上能不能给 AI 同事开电脑，和最多同时开几台。关掉以后新的电脑不会再开在这台机器上。',
   use_when: '人说某台执行器可以、或者不要给 AI 开电脑，或者要改同时开几台。',
@@ -240,6 +242,7 @@ export const runnerComputers = defineAction({
 export const revokeRunnerAction = defineAction({
   ...same,
   id: 'settings.revoke_runner',
+  fix: 'again',
   description:
     '停用（解绑）一台执行器：它马上连不上来，上面给 AI 开的电脑一起收回，手上的活过一会回到排队里。不能恢复，要再用得重新登记。',
   use_when: '人说某台执行器不要了、停用、解绑。',
@@ -276,6 +279,7 @@ const address = (url: string | null) => url ?? tr('ai.card.runner.address_defaul
 
 export const runnerAddress = defineAction({
   id: 'settings.runner_address',
+  fix: 'change_back',
   page: 'runners',
   description:
     '改执行器连接云匠用的地址。以后登记的执行器按新地址连；已经登记的不变，要到那台机器上改。写错了新的执行器会连不上，先检查能不能打开。',
@@ -323,6 +327,7 @@ type Checked = { url: string; found: RunnerConnectCheck };
 export const checkRunnerAddress = defineAction({
   ...same,
   id: 'settings.check_runner_address',
+  fix: 'none',
   description:
     '让云匠服务器自己打开执行器连接地址，看打不打得开、证书是不是自签的。只看，不改地址。',
   use_when: '人问执行器连接地址通不通，或者想换地址前先试一下。',

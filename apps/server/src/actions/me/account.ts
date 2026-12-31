@@ -124,6 +124,7 @@ const sw = (description: string) => Type.Optional(Type.Boolean({ description }))
 export const aiReach = defineAction({
   ...mine,
   id: 'me.ai_reach',
+  fix: 'change_back',
   description:
     '改 AI 同事能替本人做哪些事：打开或关掉其中几项。只对本人有效，空间没开的，自己打开了也用不了。关掉的直接不做，下一轮生效。',
   use_when: '人说不许你用他的账号发消息、别动他的代码目录，或者又允许了。',
@@ -171,6 +172,7 @@ const W = ChangePasswordRequest.properties;
 export const changeMyPassword = defineAction({
   ...mine,
   id: 'me.password',
+  fix: 'again',
   description:
     '改本人登录云匠的密码。你什么都不用填，现在的密码和新密码由人在打开的表单里自己填；改完以后别的设备要重新登录。',
   use_when: '人说要改自己登录云匠的密码。',

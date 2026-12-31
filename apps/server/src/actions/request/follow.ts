@@ -19,6 +19,7 @@ const input = Type.Object({ request: RequestRef, rev }, { additionalProperties: 
 
 export const splitOff = defineAction({
   id: 'request.split',
+  fix: 'ticket',
   page: 'tickets',
   description: '一个问题和别人的合在一起修，或者跟着修完了还没好：给它单独建一张单，马上开修。',
   use_when: '人说这不是同一个问题、分开修，或者说合着修的那张发了，自己的还没好。',
@@ -41,6 +42,7 @@ export const splitOff = defineAction({
 
 export const handOver = defineAction({
   id: 'request.hand_over',
+  fix: 'ticket',
   page: 'tickets',
   description: '自己说不清一个问题的代码在哪，请能管项目的同事来看；以后只告诉提的人进展。',
   use_when: '系统没找到代码，人也不知道在哪，说找别人看看、让懂的人来。',
@@ -71,6 +73,7 @@ export const handOver = defineAction({
 
 export const drop = defineAction({
   id: 'request.drop',
+  fix: 'again',
   page: 'tickets',
   description: '一个还没建成工单的问题不修了，从列表里拿掉；以后能在「操作记录」里恢复。',
   use_when: '人说刚提的问题不用修了、提错了、撤回，而它还没建成工单。',

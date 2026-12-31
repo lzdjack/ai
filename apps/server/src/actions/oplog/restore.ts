@@ -30,6 +30,7 @@ const shown = (v: unknown, names: Record<string, string>): string | null => {
 
 export const restoreRecord = defineAction({
   id: 'oplog.restore',
+  fix: 'change_back',
   page: 'oplog',
   description:
     '恢复操作记录里的一条：删掉的找回来（一起删的也一起回来），改过的写回那次修改之前的样子。连接器、环境账号、采集规则、流程要本人在电脑上点确认才恢复。',

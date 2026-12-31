@@ -40,6 +40,7 @@ async function tryOut<T>(tx: Tx, act: (t: Tx) => Promise<T>): Promise<T> {
 export const joinSpace = defineAction({
   ...mine,
   id: 'me.join_space',
+  fix: 'remove',
   description:
     '按本人的登录邮箱，申请加入公司的空间。公司设了直接加入的马上进去，不然等那边的管理员同意。',
   use_when: '人说要加入公司的空间，或者上次的申请过期了、撤回了，想再申请一次。',
@@ -72,6 +73,7 @@ export const joinSpace = defineAction({
 export const withdrawJoin = defineAction({
   ...mine,
   id: 'me.withdraw_join',
+  fix: 'again',
   description: '撤回本人还没批的加入申请。以后还能再申请。',
   use_when: '人说刚才申请加入公司的空间不要了。',
   not_for: '退出已经加入的空间；替管理员拒绝别人的申请。',
@@ -107,6 +109,7 @@ async function invited(tx: Tx, userId: string, host: ActionHost, invitation: str
 export const acceptInvite = defineAction({
   ...mine,
   id: 'me.accept_invitation',
+  fix: 'leave',
   description: '用邀请链接或邀请码加入一个空间，角色和能看的项目由邀请的人定好。',
   use_when: '人给了一个邀请链接或邀请码，说要加入。',
   not_for: '没有邀请、想按公司邮箱申请加入；邀请别人。',
@@ -155,6 +158,7 @@ export const acceptInvite = defineAction({
 export const createSpace = defineAction({
   ...mine,
   id: 'me.create_space',
+  fix: 'idle',
   description: '建一个新的团队空间，本人是它的管理员。里面什么都没有，要自己接平台、加项目、请人。',
   use_when: '人说要给团队、公司新建一个空间。',
   not_for: '加入已经有的空间；在现在的空间里加项目；建部门。',

@@ -945,9 +945,20 @@ async function usedSince(tx: Tx, type: string, id: string): Promise<boolean> {
   return r.rows.length > 0;
 }
 
+/** 这些改动里还有没有算数的：改了又撤掉的不算，撤掉以后又恢复的算 */
+function stands(later: { id: string; of: string | null }[]): boolean {
+  const ids = new Set(later.map((x) => x.id));
+  const back = new Map(later.flatMap((x) => (x.of ? [[x.of, x.id] as const] : [])));
+  const holds = (id: string): boolean => {
+    const by = back.get(id);
+    return !by || !holds(by);
+  };
+  return later.some((x) => !(x.of && ids.has(x.of)) && holds(x.id));
+}
+
 /**
  * 撤回一次操作（docs/10 §6.8）里对这几张表的改动：照它留下的操作记录倒着来，改过的写回去，新建的删掉。只管能恢复的设置；它让流程
- * 接着跑出来的（开始修了、发了通知）不收回。有一样后来又被改过，就一样都不动。
+ * 接着跑出来的（开始修了、发了通知）不收回。有一样后来又被改过，就一样都不动；后来的改动已经撤掉了，不算改过。
  */
 export async function undoWrites(
   tx: Tx,
@@ -972,8 +983,8 @@ export async function undoWrites(
   for (const ev of mine) if (await reverted(tx, ev.id)) throw new ApiFailure(409, 'action.undone');
   for (const ev of mine) {
     const created = ev.actionKind === 'create';
-    const [later] = await tx
-      .select({ id: events.id })
+    const later = await tx
+      .select({ id: events.id, of: events.revertOfEventId })
       .from(events)
       .where(
         and(
@@ -983,9 +994,8 @@ export async function undoWrites(
           sql`${events.requestId} is distinct from ${run.id}`,
           created ? undefined : arrayOverlaps(events.changedFields, fieldsOf(ev)),
         ),
-      )
-      .limit(1);
-    if (later || (created && (await usedSince(tx, ev.entityType, ev.entityId))))
+      );
+    if (stands(later) || (created && (await usedSince(tx, ev.entityType, ev.entityId))))
       throw new ApiFailure(409, 'action.changed_since', { name: ev.entityDisplay ?? '' });
   }
   for (const ev of mine) {

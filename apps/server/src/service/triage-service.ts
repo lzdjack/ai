@@ -1793,6 +1793,23 @@ export async function undoable(
   return { result, last };
 }
 
+/** 指明的那一次改动：后来改过又撤掉的，值还是那次改成的，照样能撤 */
+async function undoableOne(
+  tx: Tx,
+  userId: string,
+  ticket: Ticket,
+  decisionId: string,
+  resultId?: string,
+) {
+  const result = await sorted(tx, userId, ticket, resultId);
+  const [d] = await tx.select().from(triageDecisions).where(eq(triageDecisions.id, decisionId));
+  if (!d) throw new ApiFailure(409, 'triage.nothing_to_undo');
+  const last = { ...d, key: d.key as TriageFieldKey };
+  if (!sameJsonValue(last.key, last.value, await currentFieldValue(tx, ticket, last.key)))
+    throw new ApiFailure(409, 'action.changed_since', { name: tr(`triage.field.${last.key}`) });
+  return { result, last };
+}
+
 /** 撤销直接生效或采纳的值，写回 previous（06 §16.18.7） */
 export async function undoFieldIn(
   tx: Tx,
@@ -1801,12 +1818,12 @@ export async function undoFieldIn(
   ticket: Ticket,
   key?: TriageFieldKey,
   resultId?: string,
-  /** 撤的是哪一次改动；这一项后来又改过，就不动 */
+  /** 撤的是哪一次改动；这一项现在不是那次改成的样子，就不动 */
   decisionId?: string,
 ): Promise<FieldChanged> {
-  const { result, last } = await undoable(tx, userId, ticket, key, resultId);
-  if (decisionId && last.id !== decisionId)
-    throw new ApiFailure(409, 'action.changed_since', { name: tr(`triage.field.${last.key}`) });
+  const { result, last } = decisionId
+    ? await undoableOne(tx, userId, ticket, decisionId, resultId)
+    : await undoable(tx, userId, ticket, key, resultId);
   const { settings } = await loadTeamAgentSettings(tx, ticket.workspaceId);
   const previous = (last.previous as string | string[] | null) ?? null;
   await applyTriageFieldTx(tx, ctx, ticket, last.key, previous, {

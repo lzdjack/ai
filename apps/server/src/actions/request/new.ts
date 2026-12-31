@@ -16,6 +16,7 @@ const { id, fields } = CreateRequest.properties;
 
 export const newRequest = defineAction({
   id: 'request.new',
+  fix: 'remove',
   page: 'tickets',
   at_hand: 'new_ticket',
   description:

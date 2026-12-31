@@ -1502,6 +1502,124 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/action-runs": {
+      "get": {
+        "operationId": "getWorkspacesActionRuns",
+        "tags": [
+          "action-runs"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "key_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DidList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/action-runs/undo": {
+      "post": {
+        "operationId": "postWorkspacesActionRunsUndo",
+        "tags": [
+          "action-runs"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UndoRunsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DidList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/actions": {
       "get": {
         "operationId": "getWorkspacesActions",
@@ -21384,6 +21502,29 @@
           "command": {
             "$ref": "#/components/schemas/AiCommandRun"
           },
+          "undo": {
+            "type": "object",
+            "required": [
+              "run",
+              "done"
+            ],
+            "properties": {
+              "run": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "done": {
+                "type": "boolean"
+              }
+            }
+          },
+          "undid": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "question": {
             "$ref": "#/components/schemas/AiQuestion"
           },
@@ -26671,6 +26812,63 @@
             "nullable": true
           },
           "verified": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DidItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "text",
+          "at",
+          "state",
+          "why"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "title": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "can",
+              "undone",
+              "changed",
+              "no"
+            ],
+            "type": "string"
+          },
+          "why": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "DidList": {
+        "type": "object",
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DidItem"
+            }
+          },
+          "has_more": {
             "type": "boolean"
           }
         }
@@ -41336,6 +41534,23 @@
           },
           "text": {
             "type": "string"
+          }
+        }
+      },
+      "UndoRunsRequest": {
+        "type": "object",
+        "required": [
+          "runs"
+        ],
+        "properties": {
+          "runs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         }
       },

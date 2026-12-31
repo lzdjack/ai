@@ -19,8 +19,8 @@ import {
 import { connect, type SayOptions, type TurnEvent } from '@cloudcraft/sdk';
 import pg from 'pg';
 import type { Action, ActionCard } from '../../src/actions/define.ts';
-import { ACTIONS } from '../../src/actions/index.ts';
-import { cardOf, runAction, undoAction } from '../../src/actions/run.ts';
+import { ACTIONS, undoAll } from '../../src/actions/index.ts';
+import { cardOf, runAction } from '../../src/actions/run.ts';
 import type { DriveDeps } from '../../src/ai/drive.ts';
 import type { AiReviewer } from '../../src/ai/guard.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
@@ -989,10 +989,22 @@ export async function actionBench(o: BenchOptions = {}) {
     return [...r.text.matchAll(/"action":"([^"]+)"/g)].map((m) => m[1]!);
   }
 
-  /** 撤回做过的一次 */
+  /** 撤回做过的一次；没撤成的给出原因 */
   const undo = (s: Space, userId: string, runId: string, from: 'pc_ui' | 'ai' = 'pc_ui') =>
-    undoAction(db, { userId, ws: s.workspaceId }, runId, from).then(
-      () => null,
+    runAction(
+      deps,
+      { userId, ws: s.workspaceId },
+      undoAll,
+      { runs: [runId] },
+      {
+        key: crypto.randomUUID(),
+        clientSource: from,
+        ...(from === 'ai'
+          ? { confirmed: { by: userId, via: 'pc', card: { text: '', fields: [] } } }
+          : {}),
+      },
+    ).then(
+      ({ result }) => (result.left as { code: string }[])[0]?.code ?? null,
       (e: { code?: string }) => {
         if (!e.code) throw e;
         return e.code;

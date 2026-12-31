@@ -23,6 +23,7 @@ const itemText = async (tx: Tx, userId: string, name?: string) =>
 export const readFeed = defineAction({
   ...space,
   id: 'colleague.read_feed',
+  fix: 'none',
   description: '把 AI 同事的动态标成已读：一条，或者还没读的全部。动态是定时和主动检查的结果。',
   use_when: '人说动态看过了、都标成已读。',
   not_for: '把铃铛里的通知标成已读；关掉主动检查；删定时。',
@@ -59,6 +60,7 @@ async function cardNamed(tx: Tx, userId: string, name?: string) {
 export const sendCard = defineAction({
   ...space,
   id: 'colleague.send_card',
+  fix: 'none',
   description:
     '给本人的电脑发一条提醒，点开就到等他确认的那张卡。卡还是要他自己点，这里不替他确认。',
   use_when: '人在手机上，说等确认的那件事到电脑上再点、发到电脑上。',
@@ -93,6 +95,7 @@ async function itemId(tx: Tx, item: string) {
 export const newTopic = defineAction({
   ...space,
   id: 'colleague.new_topic',
+  fix: 'none',
   description:
     '开一个新话题，在话题列表里。可以是关于一张单的：同一张单只有一个话题，已经有了就是原来那个。开了以后要他自己点进去说。',
   use_when: '人说另开一个话题、单独聊某件事或者某张单。',

@@ -21,6 +21,7 @@ const mainOf = (repos: { path: string; branch: string }[]) =>
 
 export const mergeMain = defineAction({
   id: 'release.merge_main',
+  fix: 'code',
   page: 'releases',
   description: '复测通过以后，把修复合回主分支：建好合并请求，等审核人看过才合进去。',
   use_when: '测试通过了，负责人要把代码合回主分支。',
@@ -53,6 +54,7 @@ export const mergeMain = defineAction({
 
 export const toProduction = defineAction({
   id: 'release.to_production',
+  fix: 'release',
   page: 'releases',
   description: '把测试通过的版本发到正式环境，真实用户马上会用到；流程这样设的会先合回主分支。',
   use_when: '人明确说要上线、发正式。',
@@ -95,6 +97,7 @@ export const toProduction = defineAction({
 
 export const retryStep = defineAction({
   id: 'release.retry',
+  fix: 'release',
   page: 'releases',
   description: '发布停在失败的那一步，从那一步再来一次，用本人的账号做。',
   use_when: '合并、打包、发布或核对失败了，人说再试一次、重发。',

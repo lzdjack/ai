@@ -102,6 +102,7 @@ async function nextText(tx: Tx, userId: string, at: Date | null) {
 export const newRoutine = defineAction({
   ...mine,
   id: 'colleague.create_routine',
+  fix: 'remove',
   at_hand: 'create_routine',
   description: `建一个定时：到点在后台跑一次，做一件事，结果留着给本人看。只能用 tools 里挑的那几样查东西，建好以后换不了。早上的汇总推荐：工作日 09:00，deliver 写 main，skill 写 ${MORNING_BRIEFING}，tools 用 find_tickets，看得到收单的再加 intake_status。`,
   use_when: '人说每天、每周、隔几小时、到某个时候，替他查一遍、汇总一次。',
@@ -277,6 +278,7 @@ export const editRoutine = defineAction({
 export const dropRoutine = defineAction({
   ...mine,
   id: 'colleague.delete_routine',
+  fix: 'again',
   description: '删掉一个定时，以后不再跑；它以前跑出来的结果也一起收起来。',
   use_when: '人说某个定时不要了、删掉。',
   not_for: '先停一阵子（改定时，先停着）；关掉主动检查；删一条动态。',

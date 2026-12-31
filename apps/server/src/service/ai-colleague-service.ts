@@ -65,6 +65,7 @@ import {
 import { askOf, resolveRefs, type Ask } from '../ai/refs.ts';
 import type { AiWaker } from '../ai/wake.ts';
 import { taskSummaries } from './ai-task-service.ts';
+import { fillUndos } from './action-undo-view.ts';
 import { fillTaught } from './teach-service.ts';
 
 export interface Who {
@@ -471,6 +472,7 @@ export async function readAiSession(
     await fillTaught(r.orm, who.userId, t);
     await fillLookups(r.orm, who.userId, t);
     await fillForms(r.orm, who.userId, t);
+    await fillUndos(r.orm, t);
     const live = await liveState(r, sessionId);
     const tasks = await taskSummaries(r.orm, new Map([[sessionId, live.view]]));
     return {

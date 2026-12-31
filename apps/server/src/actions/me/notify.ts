@@ -24,6 +24,7 @@ const regOf = (host?: ActionHost) => host?.connectors ?? kernelConnectors();
 
 export const readNotice = defineAction({
   id: 'me.read_notices',
+  fix: 'none',
   page: 'notify',
   description: '把自己的通知标成已读：一条，或者还没读的全部。通知里说的事不会因此办掉。',
   use_when: '人说通知看过了、都标成已读。',
@@ -54,6 +55,7 @@ export const readNotice = defineAction({
 
 export const testNotice = defineAction({
   id: 'me.test_notice',
+  fix: 'none',
   page: 'notify',
   description: '给自己发一条测试通知，登录着的设备几秒内会弹出来，免打扰的时候也弹。',
   use_when: '人想试试自己收不收得到通知。',

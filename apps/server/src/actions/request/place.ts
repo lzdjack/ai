@@ -48,6 +48,7 @@ async function saidOn(tx: Tx, a: Said, place: string | undefined) {
 
 export const answerPlace = defineAction({
   id: 'request.answer',
+  fix: 'ticket',
   page: 'tickets',
   description:
     '回答系统对一个问题的提问：在哪个项目，说了就在那里建单开始修；或者补充几句，系统照着再找一次。',
@@ -86,6 +87,7 @@ export const answerPlace = defineAction({
 
 export const attachRepo = defineAction({
   id: 'request.attach_repo',
+  fix: 'ticket',
   page: 'tickets',
   description:
     '找到的代码在一个还没加进来的仓库里：同意就把它加进来、接着修；说不是这个，系统就避开它重新找。',
@@ -120,6 +122,7 @@ export const attachRepo = defineAction({
 
 export const notHere = defineAction({
   id: 'request.not_here',
+  fix: 'ticket',
   page: 'tickets',
   description:
     '问题建成了工单，但代码不在那个项目：说了对的项目就换过去；没说，系统避开现在这个重新找。已经开修的会停下，在对的地方重新开始。',
@@ -157,6 +160,7 @@ export const notHere = defineAction({
 
 export const lookAgain = defineAction({
   id: 'request.restart',
+  fix: 'ticket',
   page: 'tickets',
   description: '一个问题的代码没找到、或者中途出错停下了，让系统再找一次。',
   use_when: '人说再找找、再试一次，说的是一个还没建成工单的问题，又没有新的线索。',

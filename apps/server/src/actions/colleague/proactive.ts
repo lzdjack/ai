@@ -52,6 +52,7 @@ function changed(was: AiProactiveConfig, a: UpdateAiProactiveConfigRequest): Cha
 export const proactive = defineAction({
   ...space,
   id: 'colleague.proactive',
+  fix: 'again',
   description:
     '开、关自己的主动检查，或者改查哪几项、多久查一次、超过几小时算超时。它按本人的权限只查不改，有新发现才出一张卡进「动态」。只改人说到的那几项；说每天几点查，interval_kind 也要写 daily。',
   use_when: '人说有事主动告诉我、定时帮我看看有没有卡住的单、别再主动检查了。',
@@ -100,6 +101,7 @@ export const proactive = defineAction({
 export const checkNow = defineAction({
   ...space,
   id: 'colleague.check_now',
+  fix: 'none',
   description:
     '马上做一次主动检查，说查到几项、几项是新的。新的会出一张卡进「动态」，24 小时内报过的不再出。没打开主动检查也能查。一分钟只能查一次。',
   use_when: '人说现在检查一次、主动检查马上跑一遍。',

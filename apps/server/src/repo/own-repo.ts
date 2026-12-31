@@ -45,7 +45,8 @@ const OWN = {
   constraints: {
     table: constraints,
     owner: constraints.ownerUserId,
-    fields: ['scope', 'sessionId', 'expiresAt', 'deletedAt'],
+    // 原话改不了，留着是为了说得出撤的是哪一条
+    fields: ['text', 'scope', 'sessionId', 'expiresAt', 'deletedAt'],
   },
   // 不含下一次什么时候跑：改回去以后从那时起重新算
   schedules: {

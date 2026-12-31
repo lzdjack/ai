@@ -11,6 +11,7 @@ import { closed, COMPUTER, mine } from './targets.ts';
 export const connectComputer = defineAction({
   ...mine,
   id: 'colleague.connect_computer',
+  fix: 'remove',
   description:
     '让 AI 用这个人自己的电脑开浏览器、跑命令，不再用服务器上的。你只打开登记的窗口；用隔离的工作区还是直接用这台电脑，由人在那台电脑的云匠桌面端里选好再点登记。',
   use_when: '人说让你用他自己的电脑、登记本机、连上他这台机器。',
@@ -37,6 +38,7 @@ export const connectComputer = defineAction({
 export const removeComputer = defineAction({
   ...mine,
   id: 'colleague.remove_computer',
+  fix: 'again',
   description:
     '移除这个人登记给 AI 用的电脑，它马上连不上来；电脑里的文件不动。要再用得在那台电脑上重新登记。',
   use_when: '人说别再用他的电脑了、移除本机。',

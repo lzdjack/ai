@@ -1,5 +1,13 @@
 // 「AI 同事」页：准备好本人的记忆、要求、动态、等确认的卡，页面上的按钮怎么点。
-import type { AiSessionDetail, AiSessionList } from '@cloudcraft/core-protocol';
+import type {
+  AiSessionDetail,
+  AiSessionList,
+  CreateAccessKeyRequest,
+  CreatedAccessKey,
+} from '@cloudcraft/core-protocol';
+import { remember } from '../../src/actions/colleague/memory.ts';
+import type { ActionHost } from '../../src/actions/define.ts';
+import { runAction } from '../../src/actions/run.ts';
 import { aiFeedItems, memoryItems, sharedLessons } from '../../src/db/schema/index.ts';
 import { enrollDevice, myComputers } from '../../src/repo/computer-repo.ts';
 import { withWorkspaceTx } from '../../src/db/client.ts';
@@ -10,6 +18,27 @@ import { sorted, type Ready, type Stage } from './action-stages.ts';
 import type { Script } from './model.ts';
 
 const own = { own: true, unlogged: true } as const;
+
+/** 拿这把钥匙记住过一件事 */
+async function keyDid(x: Ready, name: string) {
+  const { item } = await x.send<CreatedAccessKey>('POST', '/access-keys', {
+    name,
+    use: 'me',
+    allowed: null,
+    can_confirm: true,
+    expires_in_days: 30,
+    per_minute: 60,
+    per_day: 5000,
+  } satisfies CreateAccessKeyRequest);
+  const { runId } = await runAction(
+    { db: x.db } as ActionHost,
+    { userId: x.s.userId, ws: x.s.workspaceId },
+    remember,
+    { text: '周报每周五下午发' },
+    { key: crypto.randomUUID(), clientSource: 'ai', accessKey: item },
+  );
+  x.picked.set('做过的一件', runId);
+}
 
 /** 他先在主对话里说过这句话；页面上从这句话加要求 */
 async function saidIn(x: Ready, note: string) {
@@ -360,4 +389,14 @@ export const COLLEAGUE_STAGES: Record<string, Stage> = {
     press: async ({ id }) => ({ method: 'DELETE', url: `/ai/computers/${id('我的电脑')}` }),
   },
   'colleague.check_now': { ...own, press: async () => ({ url: '/ai/proactive/run' }) },
+  'colleague.undo': { ...own, after_others: true, no_button: true, press: async () => null },
+  'colleague.undo_all': {
+    ...own,
+    after_others: true,
+    ready: (x) => keyDid(x, '值班脚本'),
+    press: async ({ picked }) => ({
+      url: '/action-runs/undo',
+      body: { runs: [picked.get('做过的一件')] },
+    }),
+  },
 };

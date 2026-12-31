@@ -111,6 +111,8 @@ export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown>
   input: I;
   /** 只有页面会带的几项，不给 AI 看 */
   page_only?: readonly (keyof Static<I> & string)[];
+  /** 哪一项填「是哪次对话」：AI 做的时候自动带上，不给 AI 看，也要写进 page_only */
+  chat?: keyof Static<I> & string;
   /** 要人自己填的几项（密码）：不给 AI 看有这几项，操作记录里只写「填了」 */
   by_person?: readonly (keyof Static<I> & string)[];
   level: ActionLevel;
@@ -151,6 +153,8 @@ export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown>
   ): Promise<Record<string, unknown>>;
   /** level 为 undoable 时必填；多数用 service 里的 undoWrites：照这次留下的操作记录写回去 */
   undo?(tx: Tx, ctx: ActorCtx, run: ActionRun): Promise<void>;
+  /** 没有 undo 的必填：撤不回时告诉人怎么补救，写在词条 `action.fix.<fix>`。none 是没改掉什么，「做过的事」里不列 */
+  fix?: Fix;
   /**
    * level 为 person 时必填：页面上那张表单先填好什么，对象换成编号，没有密码。AI 做到这里为止，真正去做的是人在表单上
    * 点的保存；还差哪一步写在词条 `action.<id>.left`
@@ -165,6 +169,23 @@ export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown>
   /** 要问人时确认卡上写的话：做什么、对谁做、现在和做完各是什么样；没说的写明用了哪个默认 */
   card(tx: Tx, userId: string, target: T, args: Static<I>, host: ActionHost): Promise<ActionCard>;
 }
+/** 撤不回的事怎么补救（docs/10 §6.8） */
+export const FIXES = [
+  'ticket',
+  'release',
+  'code',
+  'outside',
+  'change_back',
+  'restore',
+  'remove',
+  'again',
+  'allowed',
+  'leave',
+  'idle',
+  'none',
+] as const;
+export type Fix = (typeof FIXES)[number];
+
 /** 做过的一次操作 */
 export interface ActionRun {
   id: string;
@@ -219,6 +240,8 @@ export function checkActions(list: readonly Action[]): readonly Action[] {
       if (!a[k].trim()) throw bad(`${k} is empty`);
     if (!a.examples.length) throw bad('needs at least one example');
     if (a.level === 'undoable' && !a.undo) throw bad('undoable needs undo');
+    if (!a.undo === !a.fix) throw bad('needs either undo or fix');
+    if (a.chat && !a.page_only?.includes(a.chat)) throw bad('chat is for page_only');
     if (a.unsaid && (a.level === 'confirm' || a.level === 'person'))
       throw bad('unsaid is for what is done without a card');
     if ((a.level === 'person') !== !!a.form) throw bad('person and form go together');
@@ -229,6 +252,7 @@ export function checkActions(list: readonly Action[]): readonly Action[] {
         (x) => `action.${a.id}.${x}`,
       ),
       `action.page.${a.page}`,
+      ...(a.fix ? [`action.fix.${a.fix}`] : []),
     ])
       if (!hasText(k)) throw bad(`no text ${k}`);
   }
