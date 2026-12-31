@@ -4,26 +4,27 @@
 import os from 'node:os';
 import type { AiCommand } from '@cloudcraft/core-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { memoryTools } from '../../src/ai/memory-tools.ts';
+import { addRule } from '../../src/actions/colleague/rules.ts';
+import { confirmed, editMemory, forget } from '../../src/actions/colleague/memory.ts';
+import type { Action } from '../../src/actions/define.ts';
+import { runAction } from '../../src/actions/run.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { pickRelevant } from '../../src/repo/relevance.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker, type AiWorker } from '../../src/ai/worker.ts';
 import { workTools } from '../../src/ai/work-tools.ts';
 import { createDb, withWorkspaceTx, type Db } from '../../src/db/client.ts';
-import { NotFoundError } from '../../src/db/write.ts';
 import { users, workspaceMembers } from '../../src/db/schema/index.ts';
 import { notifications, type Notifications } from '../../src/realtime/notifications.ts';
 import {
   aiCommand,
-  createAiConstraint,
   ensureMain,
   listAiConstraints,
   listAiSessions,
   readAiSession,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
-import { confirmMemory, deleteMemory, updateMemory } from '../../src/service/ai-memory-service.ts';
+import { readMemory } from '../../src/service/ai-memory-service.ts';
 import { listRemembered } from '../../src/service/remembered-service.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb, type TestDb } from '../db.ts';
@@ -69,7 +70,7 @@ beforeAll(async () => {
     settings: { ...AI_WORKER_DEFAULTS, modelRetryMs: 100, failureBackoffMs: 200 },
     name: 'worker',
     notifications: notes,
-    tools: [...workTools(deps), ...memoryTools(deps)],
+    tools: workTools(deps),
     reviewer: null,
     streams: () => scriptedModel,
     onError: (e) => errors.push(e),
@@ -95,6 +96,14 @@ async function until<T>(what: string, get: () => Promise<T | undefined | false |
       throw new Error(`${what}: timed out; errors: ${errors.map(String).join()}`);
   }
 }
+const act = (who: Who, action: Action, args: object) =>
+  runAction(
+    { db, vault: localVault(db, testSources(), undefined) },
+    { userId: who.userId, ws: who.workspaceId },
+    action,
+    { ...args },
+    { key: crypto.randomUUID(), clientSource: 'pc_ui' },
+  );
 const lastAsked = () => asked.at(-1)!.messages.join('\n');
 /** 这一轮背景资料里的记忆和团队知识（对话记录里的原话不算） */
 const background = () => /<background>([\s\S]*?)<\/background>/.exec(lastAsked())?.[1] ?? '';
@@ -165,17 +174,18 @@ describe('记忆与规则', () => {
     const [pending, ai] = mine.items.map((x) => x.ref.id) as [string, string];
     // 同空间的别人看不到、确认不了、删不了
     expect((await book(P)).items).toEqual([]);
-    await expect(confirmMemory(db, P, pending)).rejects.toThrow(NotFoundError);
-    await expect(deleteMemory(db, P, pending)).rejects.toThrow(NotFoundError);
+    const gone = { code: 'memory.not_found' };
+    await expect(act(P, confirmed, { memory: pending })).rejects.toMatchObject(gone);
+    await expect(act(P, forget, { memory: pending })).rejects.toMatchObject(gone);
     // 本人确认后带上；改过的算本人写的
-    expect(await confirmMemory(db, A, pending)).toMatchObject({ status: 'active' });
-    expect(await updateMemory(db, A, ai, { text: '我负责审批中心和工单' })).toMatchObject({
-      status: 'active',
-    });
+    await act(A, confirmed, { memory: pending });
+    await act(A, editMemory, { memory: ai, text: '我负责审批中心和工单' });
+    for (const id of [pending, ai])
+      expect(await readMemory(db, A, id)).toMatchObject({ status: 'active' });
     await say(main, '4', { calls: [], say: 'Ok.' });
     expect(background()).toContain('每周三 20:00');
     expect(background()).toContain('我负责审批中心和工单');
-    await deleteMemory(db, A, ai);
+    await act(A, forget, { memory: ai });
     expect((await book(A)).items.map((x) => x.ref.id)).not.toContain(ai);
   });
 
@@ -207,7 +217,7 @@ describe('记忆与规则', () => {
     const main = (await listAiSessions(db, A)).items.find((x) => x.kind === 'main')!;
     const d = await readAiSession(db, A, main.id, {});
     const said = d.items.find((x) => x.kind === 'user')!;
-    await createAiConstraint(db, A, { session_id: main.id, entry_id: said.id, scope: 'session' });
+    await act(A, addRule, { session_id: main.id, entry_id: said.id, scope: 'session' });
     const all = await listAiConstraints(db, A);
     expect(all.items).toEqual([
       expect.objectContaining({ scope: 'session', session_id: main.id, session_title: main.title }),

@@ -1,9 +1,16 @@
 // 长对话的上下文（docs/06 §16.2 D12）：记住的要求只收用户原话、每轮都带上、按话题和有效期生效；对话长了自动整理，
 // 模型只读摘要和最近的原文，原文照样翻得到；换话题插分段线；查以前的对话能查到整理掉的原文，查不到别人的。
 // 工作进程是正式代码，模型是假的；上下文窗口故意设得很小，几轮就要整理。
-import type { AiCommand, AiSessionDetail } from '@cloudcraft/core-protocol';
+import type {
+  AiCommand,
+  AiSessionDetail,
+  CreateAiConstraintRequest,
+} from '@cloudcraft/core-protocol';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { addRule, deleteRule, editRule } from '../../src/actions/colleague/rules.ts';
+import type { Action } from '../../src/actions/define.ts';
+import { runAction } from '../../src/actions/run.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker, type AiWorker } from '../../src/ai/worker.ts';
@@ -13,18 +20,17 @@ import { insertRow, NotFoundError } from '../../src/db/write.ts';
 import { notifications, type Notifications } from '../../src/realtime/notifications.ts';
 import {
   aiCommand,
-  createAiConstraint,
   createAiTopic,
-  deleteAiConstraint,
   listAiConstraints,
   listAiSessions,
   readAiSession,
-  updateAiConstraint,
+  readAiConstraint,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
 import { ApiFailure } from '../../src/service/errors.ts';
+import { localVault } from '../../src/service/vault.ts';
 import { createTestDb, type TestDb } from '../db.ts';
-import { seedSpace } from '../fixtures.ts';
+import { seedSpace, testSources } from '../fixtures.ts';
 import { asked, scriptedModel, SUMMARY, testTools, type Script } from './model.ts';
 import { outsideWorld } from './seed.ts';
 
@@ -137,6 +143,17 @@ const failsWith = async (p: Promise<unknown>, code: string) => {
   expect(e).toBeInstanceOf(ApiFailure);
   expect((e as ApiFailure).code).toBe(code);
 };
+const act = (who: Who, action: Action, args: object) =>
+  runAction(
+    { db, vault: localVault(db, testSources(), undefined) },
+    { userId: who.userId, ws: who.workspaceId },
+    action,
+    { ...args },
+    { key: crypto.randomUUID(), clientSource: 'pc_ui' },
+  );
+/** 在一句话下面点「记住」 */
+const addTo = async (who: Who, req: CreateAiConstraintRequest) =>
+  readAiConstraint(db, who, (await act(who, addRule, req)).result.rule_id as string);
 /** 一段很长的回答：几轮就能把小窗口读满 */
 const LONG = 'The answer goes on. '.repeat(120);
 
@@ -149,7 +166,7 @@ describe('长对话的上下文', () => {
 
     // 只能记自己说过的话：改写过的、不是用户说的那条、别人的会话都不行
     await failsWith(
-      createAiConstraint(db, A, {
+      addTo(A, {
         session_id: main.id,
         entry_id: said.id,
         text: '回答都写结论',
@@ -159,14 +176,14 @@ describe('长对话的上下文', () => {
     );
     const answer = first.items.find((x) => x.kind === 'assistant')!;
     await failsWith(
-      createAiConstraint(db, A, { session_id: main.id, entry_id: answer.id, scope: 'user' }),
+      addTo(A, { session_id: main.id, entry_id: answer.id, scope: 'user' }),
       'ai.not_your_words',
     );
     await expect(
-      createAiConstraint(db, B, { session_id: main.id, entry_id: said.id, scope: 'user' }),
+      addTo(B, { session_id: main.id, entry_id: said.id, scope: 'user' }),
     ).rejects.toThrow(NotFoundError);
 
-    const rule = await createAiConstraint(db, A, {
+    const rule = await addTo(A, {
       session_id: main.id,
       entry_id: said.id,
       text: '以后回答都先写结论',
@@ -203,7 +220,7 @@ describe('长对话的上下文', () => {
     const topic = await createAiTopic(db, A, { title: '发布' });
     await say(A, topic.id, { calls: [], note: '这个话题里先别动手', say: 'ok' });
     const d = await ended(A, topic.id, 1);
-    const local = await createAiConstraint(db, A, {
+    const local = await addTo(A, {
       session_id: topic.id,
       entry_id: userItems(d)[0]!.id,
       text: '先别动手',
@@ -216,22 +233,24 @@ describe('长对话的上下文', () => {
     expect(await texts(main.id)).toEqual(['以后回答都先写结论']);
     // 别人看不到
     await expect(listAiConstraints(db, B, topic.id)).rejects.toThrow(NotFoundError);
-    await expect(deleteAiConstraint(db, B, local.id)).rejects.toThrow(NotFoundError);
+    await failsWith(act(B, deleteRule, { rule: local.id }), 'constraint.not_found');
 
     await say(A, topic.id, { calls: [], note: 'next', say: 'ok' });
     await ended(A, topic.id, 2);
     expect(lastAsked()).toContain('先别动手 (until');
 
     // 改成所有对话都带：主对话也读得到
-    await updateAiConstraint(db, A, local.id, { scope: 'user', expires_at: null });
+    await act(A, editRule, { rule: local.id, scope: 'user', expires_at: null });
     expect(await texts(main.id)).toEqual(['以后回答都先写结论', '先别动手']);
-    // 过期的不再带
-    await updateAiConstraint(db, A, local.id, {
-      scope: 'user',
-      expires_at: new Date(Date.now() - 1000).toISOString(),
-    });
+    // 过去的时间不收；到了时间的不再带
+    const past = new Date(Date.now() - 1000).toISOString();
+    await failsWith(act(A, editRule, { rule: local.id, expires_at: past }), 'constraint.past');
+    const until = (at: string | null) =>
+      su.query('update constraints set expires_at = $2 where id = $1', [local.id, at]);
+    await until(past);
     expect(await texts(main.id)).toEqual(['以后回答都先写结论']);
-    await deleteAiConstraint(db, A, local.id);
+    await until(null);
+    await act(A, deleteRule, { rule: local.id });
     await say(A, topic.id, { calls: [], note: 'after', say: 'ok' });
     await ended(A, topic.id, 3);
     expect(lastAsked()).not.toContain('先别动手 (until');

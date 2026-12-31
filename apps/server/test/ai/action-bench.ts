@@ -28,7 +28,6 @@ import { aiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker } from '../../src/ai/worker.ts';
 import { DO_ACTION } from '../../src/ai/action-names.ts';
 import type { AiTool, CallSource } from '../../src/ai/tools.ts';
-import { memoryTools } from '../../src/ai/memory-tools.ts';
 import { taskTools } from '../../src/ai/task-tools.ts';
 import { workTools } from '../../src/ai/work-tools.ts';
 import { buildApp } from '../../src/app.ts';
@@ -100,6 +99,8 @@ const WHERE_FROM: Record<string, string[]> = {
   secret_items: ['ciphertext', 'wrapped_dek'],
   events: ['client_source', 'seq', 'txid'],
   ticket_requests: ['origin'],
+  memory_items: ['source_session_id'],
+  constraints: ['source_session_id', 'source_entry_id'],
   action_runs: [
     'client_source',
     'said_via',
@@ -265,7 +266,7 @@ export async function actionBench(o: BenchOptions = {}) {
     connectors: sources.connectors,
     joining: settings,
   };
-  const tools = o.ai?.tools(deps) ?? [...workTools(deps), ...taskTools(deps), ...memoryTools(deps)];
+  const tools = o.ai?.tools(deps) ?? [...workTools(deps), ...taskTools(deps)];
   /** 审查的 AI 认不认这是人自己说的 */
   let saidSo = true;
   const worker = await startAiWorker({
@@ -823,7 +824,7 @@ export async function actionBench(o: BenchOptions = {}) {
         ? { card: d.approvals[0]! }
         : answered(d) && { card: null };
     });
-    const asks = !!o.unasked || a.level === 'confirm';
+    const asks = a.level === 'confirm' || (!!o.unasked && !a.unsaid);
     if (first.card && !asks) throw new Error('asked though the person said it');
     if (first.card) {
       const c = first.card;
@@ -891,25 +892,35 @@ export async function actionBench(o: BenchOptions = {}) {
     return { refused: refusedBy(a, heard, carded), events };
   }
 
-  /** 不经过模型，以这个人的身份跑一个工具 */
-  const runTool = (
+  const mainOf = async (s: Space, userId: string) =>
+    (
+      await su.query<{ id: string }>(
+        "select id from ai_sessions where workspace_id = $1 and owner_user_id = $2 and kind = 'main'",
+        [s.workspaceId, userId],
+      )
+    ).rows[0]!.id;
+
+  /** 不经过模型，以这个人的身份在他的主对话里跑一个工具 */
+  const runTool = async (
     s: Space,
     userId: string,
     name: string,
     args: object,
     key: string,
     source: CallSource = {},
+    said?: string,
   ) =>
     tools
       .find((x) => x.name === name)!
       .run(args, {
-        sessionId: crypto.randomUUID(),
+        sessionId: await mainOf(s, userId),
         userId,
         workspaceId: s.workspaceId,
         idempotencyKey: key,
         outlet: { durableSessionId: crypto.randomUUID(), token: 1, callKey: '1' },
         signal: new AbortController().signal,
         source,
+        ...(said === undefined ? {} : { said }),
       });
 
   /** 对话里「差一步，你来填」的卡，按先后排 */
@@ -949,7 +960,11 @@ export async function actionBench(o: BenchOptions = {}) {
       c.name,
       c.args,
       key,
-      card ? { confirmed: { by: s.userId, via: 'pc', card } } : {},
+      {
+        said: { entryId: 1, via: 'pc' },
+        ...(card ? { confirmed: { by: s.userId, via: 'pc', card } } : {}),
+      },
+      wordsOf(a, args, as),
     );
   }
 

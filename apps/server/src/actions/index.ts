@@ -1,5 +1,8 @@
 // 总清单（docs/10 §3.2）：每个操作在这里列一行。谁能用谁：routes、ai → actions → service，service 不能反过来用这里
 // 的（`cc/boundaries` 管着）。
+import { newTopic, readFeed, sendCard } from './colleague/inbox.ts';
+import { confirmed, editMemory, forget, remember } from './colleague/memory.ts';
+import { addRule, deleteRule, editRule } from './colleague/rules.ts';
 import { defaultLayout, revertLayout, saveLayout } from './layout/layouts.ts';
 import { aiReach, changeMyPassword, changePreferences } from './me/account.ts';
 import { notifySettings, readNotice, testNotice } from './me/notify.ts';
@@ -219,6 +222,17 @@ export const ACTIONS = checkActions([
   changeMyPassword,
   // 操作记录
   restoreRecord,
+  // AI 同事
+  remember,
+  editMemory,
+  confirmed,
+  forget,
+  addRule,
+  editRule,
+  deleteRule,
+  readFeed,
+  sendCard,
+  newTopic,
   // 页面布局
   saveLayout,
   defaultLayout,

@@ -168,29 +168,37 @@ const checkDone = (actions: readonly Action[]) =>
       expect(nothing).toEqual({ refused: 'action.bad_args', changes: {} });
     }, 60_000);
 
-    it('没说过的先出确认卡，点了才做；改的一样，记着是谁点的', async () => {
-      const [s, plain] = [await b.demoSpace(a), await b.demoSpace(a)];
-      const asked = await b.watching(s, () =>
-        b.talk(s, s.userId, a, b.argsOf(s, a, e), {
-          unasked: {
-            by: 'mobile',
-            card: async (said) => {
-              expect(await b.runs(s)).toEqual([]);
-              expect(said).toEqual(await b.cardFor(s, a, b.argsOf(s, a, e)));
+    if (a.unsaid)
+      it('没说过的也不出卡，照登记时写的办', async () => {
+        const s = await b.demoSpace(a);
+        const unasked = { by: 'pc', card: () => Promise.resolve() } as const;
+        expect(await b.talk(s, s.userId, a, b.argsOf(s, a, e), { unasked })).toBeNull();
+        expect(await b.runs(s)).toMatchObject([{ client_source: 'ai', confirmed: false }]);
+      }, 60_000);
+    else
+      it('没说过的先出确认卡，点了才做；改的一样，记着是谁点的', async () => {
+        const [s, plain] = [await b.demoSpace(a), await b.demoSpace(a)];
+        const asked = await b.watching(s, () =>
+          b.talk(s, s.userId, a, b.argsOf(s, a, e), {
+            unasked: {
+              by: 'mobile',
+              card: async (said) => {
+                expect(await b.runs(s)).toEqual([]);
+                expect(said).toEqual(await b.cardFor(s, a, b.argsOf(s, a, e)));
+              },
             },
-          },
-        }),
-      );
-      expect(asked.refused).toBeNull();
-      expect(await b.runs(s)).toMatchObject([
-        { client_source: 'ai', said_via: 'pc', confirmed: true, confirmed_via: 'mobile' },
-      ]);
-      const direct = await b.watching(plain, () =>
-        b.talk(plain, plain.userId, a, b.argsOf(plain, a, e)),
-      );
-      expect(direct.refused).toBeNull();
-      expect(besidesCard(differences(asked.changes, direct.changes))).toEqual([]);
-    }, 60_000);
+          }),
+        );
+        expect(asked.refused).toBeNull();
+        expect(await b.runs(s)).toMatchObject([
+          { client_source: 'ai', said_via: 'pc', confirmed: true, confirmed_via: 'mobile' },
+        ]);
+        const direct = await b.watching(plain, () =>
+          b.talk(plain, plain.userId, a, b.argsOf(plain, a, e)),
+        );
+        expect(direct.refused).toBeNull();
+        expect(besidesCard(differences(asked.changes, direct.changes))).toEqual([]);
+      }, 60_000);
 
     if (a.level === 'confirm')
       it('AI 不能自己确认：没有人点过的卡，或者点过以后内容变了，都不做', async () => {
@@ -211,12 +219,15 @@ const checkDone = (actions: readonly Action[]) =>
 
     it('管理员打开「AI 只能看、不能改」：说话做不了，点按钮照常；等确认的时候打开的，点了也不做', async () => {
       const s = await b.demoSpace(a);
-      const late = await b.watching(s, () =>
-        b.talk(s, s.userId, a, b.argsOf(s, a, e), {
-          unasked: { by: 'pc', card: () => b.lookOnly(s, true) },
-        }),
-      );
-      expect(late.refused).toBe('ai.read_only');
+      if (a.unsaid) await b.lookOnly(s, true);
+      else {
+        const late = await b.watching(s, () =>
+          b.talk(s, s.userId, a, b.argsOf(s, a, e), {
+            unasked: { by: 'pc', card: () => b.lookOnly(s, true) },
+          }),
+        );
+        expect(late.refused).toBe('ai.read_only');
+      }
       for (const as of b.waysToTalk(a))
         expect(await b.talk(s, s.userId, a, b.argsOf(s, a, e), { as }), as).toBe('ai.read_only');
       expect(await b.runs(s)).toEqual([]);

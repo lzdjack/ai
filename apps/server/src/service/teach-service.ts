@@ -112,7 +112,7 @@ export async function placeNamed(tx: Tx, userId: string, name: string) {
 /** 没有这个地方；`seen` 是他看得到的，好让 AI 换个名字再来 */
 export class NoSuchPlace extends ApiFailure {
   constructor(readonly seen: string[]) {
-    super(404, 'request.place_unavailable');
+    super(404, 'request.place_unavailable', { problems: seen.slice(0, 20) });
   }
 }
 

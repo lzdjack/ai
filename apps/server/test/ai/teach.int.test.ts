@@ -17,7 +17,6 @@ import type {
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { AiReviewer } from '../../src/ai/guard.ts';
-import { memoryTools } from '../../src/ai/memory-tools.ts';
 import { recallTools } from '../../src/ai/recall-tools.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { teachTools } from '../../src/ai/teach-tools.ts';
@@ -151,7 +150,7 @@ beforeAll(async () => {
     settings: { ...AI_WORKER_DEFAULTS, modelRetryMs: 100, failureBackoffMs: 200, pollMs: 100 },
     name: 'worker',
     notifications: notes,
-    tools: [...workTools(deps), ...memoryTools(deps), ...recallTools(deps, 0), ...teachTools(deps)],
+    tools: [...workTools(deps), ...recallTools(deps, 0), ...teachTools(deps)],
     reviewer: async () => verdict,
     streams: () => scriptedModel,
     onError: (e) => errors.push(e),

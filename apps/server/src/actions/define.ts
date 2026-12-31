@@ -62,6 +62,19 @@ export function joiningOf(host: ActionHost): Joining {
   return host.joining;
 }
 
+/** AI 替人说的这一次；人在页面上点的没有 */
+export interface SpokenTurn {
+  sessionId: string;
+  /** 照哪句话做的；认不出是哪句的为空 */
+  entryId: number | null;
+  /** 这一回合人说的话 */
+  said: string;
+  /** 认定了是人这一回合要做的，或者他点过确认卡 */
+  sure: boolean;
+  /** 这一回合读过外面来的内容 */
+  outside: boolean;
+}
+
 /** 做的时候另外给的 */
 export interface RunWith<P = unknown> {
   host: ActionHost;
@@ -71,6 +84,7 @@ export interface RunWith<P = unknown> {
   client: LoginClient;
   /** 出了确认卡的，人是在哪里点的 */
   confirmedVia: SpokenVia | null;
+  spoken: SpokenTurn | null;
 }
 
 export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown> {
@@ -92,6 +106,11 @@ export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown>
   /** 要人自己填的几项（密码）：不给 AI 看有这几项，操作记录里只写「填了」 */
   by_person?: readonly (keyof Static<I> & string)[];
   level: ActionLevel;
+  /**
+   * 认不定是人这一回合说的时候怎么办；不写就先出卡问他。`do`：AI 自己可以做，不问（记一件事）；`submit`：不出卡，
+   * 照样来做，由 run 看 `spoken.sure` 只算提交
+   */
+  unsaid?: 'do' | 'submit';
   /** 会动到云匠外面时必填 */
   repeat?: ActionRepeat;
   /** 要哪项权限；不看权限项的写 null，在 check 里判断 */
@@ -192,6 +211,8 @@ export function checkActions(list: readonly Action[]): readonly Action[] {
       if (!a[k].trim()) throw bad(`${k} is empty`);
     if (!a.examples.length) throw bad('needs at least one example');
     if (a.level === 'undoable' && !a.undo) throw bad('undoable needs undo');
+    if (a.unsaid && (a.level === 'confirm' || a.level === 'person'))
+      throw bad('unsaid is for what is done without a card');
     if ((a.level === 'person') !== !!a.form) throw bad('person and form go together');
     for (const k of [...(a.ref ? [a.ref] : []), ...(a.page_only ?? []), ...(a.by_person ?? [])])
       if (!(k in a.input.properties)) throw bad(`${k} is not in input`);

@@ -244,7 +244,7 @@ export function buildApp(o: {
   rememberedRoutes(app, o.db, o.accounts);
   triageRoutes(app, host, o.accounts);
 
-  aiRoutes(app, o.db, o.accounts, waker, o.sources, o.routines, layoutDeps);
+  aiRoutes(app, host, o.accounts, waker, o.sources, o.routines, layoutDeps);
   computerRoutes(app, o.db, o.accounts, o.sources.masterKey, notes, o.egress);
 
   app.get('/healthz', async () => {

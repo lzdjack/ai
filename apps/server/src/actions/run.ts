@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { canonicalJson, grants, type ActionState } from '@cloudcraft/core-protocol';
 import { and, eq, sql } from 'drizzle-orm';
 import { Value } from 'typebox/value';
-import { guardOf } from '../ai/guard.ts';
+import { guardOf, taintOf } from '../ai/guard.ts';
 import type { Db, Tx } from '../db/client.ts';
 import type { ClientSource, LoginClient, SpokenVia } from '../db/events.ts';
 import { actionRuns } from '../db/schema/index.ts';
@@ -20,6 +20,7 @@ import {
   type ActionCard,
   type ActionHost,
   type Refusal,
+  type SpokenTurn,
   type TargetRow,
 } from './define.ts';
 
@@ -35,6 +36,8 @@ export interface ActionVia {
   clientSource: ClientSource;
   /** AI 照哪句话做的 */
   said?: { sessionId: string; entryId: number; via: SpokenVia | null };
+  /** AI 做的：在哪个会话、第几回合，这一回合人说了什么，认没认定是他要做的 */
+  turn?: { sessionId: string; no: number | undefined; said: string; sure: boolean };
   /** 拿哪把登录钥匙说的 */
   accessKey?: { id: string; name: string; tail: string };
   /** 出了确认卡的，谁点的，点的时候卡上写着什么 */
@@ -142,6 +145,17 @@ const withoutSecrets = (a: Action, args: Record<string, unknown>) =>
     Object.entries(args).map(([k, v]) => [k, a.by_person?.includes(k) ? true : v]),
   );
 
+async function spokenIn(tx: Tx, { turn, said }: ActionVia): Promise<SpokenTurn | null> {
+  if (!turn) return null;
+  return {
+    sessionId: turn.sessionId,
+    entryId: said?.entryId ?? null,
+    said: turn.said,
+    sure: turn.sure,
+    outside: (await taintOf(tx, turn.sessionId, turn.no)).length > 0,
+  };
+}
+
 /** 人在哪里点的头：确认卡上点的，不然就是说这句话、点这个按钮的地方 */
 const clientOf = (via: ActionVia): LoginClient =>
   (via.confirmed?.via ?? via.said?.via ?? spokenVia()) === 'mobile' ? 'mobile' : 'pc';
@@ -201,6 +215,7 @@ export async function runAction(
         prepared,
         client: clientOf(via),
         confirmedVia: via.confirmed?.via ?? null,
+        spoken: await spokenIn(tx, via),
       });
       await tx.insert(actionRuns).values({
         id,

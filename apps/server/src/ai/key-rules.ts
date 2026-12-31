@@ -4,7 +4,7 @@
 //   others  外面的人：只有勾上的几件，别的连工具都没有；要人点头的不做，记下来等本人看
 import { READ_TICKETS, type AccessKeyUse, type AiShow } from '@cloudcraft/core-protocol';
 import { ASK_PERSON_TOOL } from './task-brief.ts';
-import { DO_ACTION, FIND_ACTION } from './action-names.ts';
+import { DO_ACTION, FIND_ACTION, MEMORY_ACTIONS } from './action-names.ts';
 import { BLOCKED, type ActionClass } from './guard.ts';
 import { KEY_RULES } from './role-rules.ts';
 import type { AiTool } from './tools.ts';
@@ -21,7 +21,7 @@ export interface SessionKey {
 
 /** 「查工单」勾上以后有的工具 */
 const TICKET_READS = ['find_tickets', 'read_ticket'];
-/** 读写本人记忆的工具：my_ai 没打开「让它用我的记忆」就没有 */
+/** 读写本人记忆的工具：my_ai 没打开「让它用我的记忆」就没有；要去找的那些看 MEMORY_ACTIONS */
 const MEMORY_TOOLS = ['search_history', 'recall', 'remember'];
 
 /** 能不能带上本人的记忆和规矩：本人自己的程序能，别的 AI 要打开过，外面的人不能 */
@@ -49,8 +49,11 @@ export const opens = (k: SessionKey, t: AiTool, args: object): boolean =>
   offers(k, t) && (t.name !== DO_ACTION || mayFind(k, thingOf(t, args)));
 
 /** 找操作时列不列这一个 */
-export const mayFind = (k: SessionKey | null | undefined, id: string): boolean =>
-  k?.use !== 'others' || !!k.allowed?.includes(id);
+export function mayFind(k: SessionKey | null | undefined, id: string): boolean {
+  if (!k) return true;
+  if (k.use === 'others') return !!k.allowed?.includes(id);
+  return mayRemember(k) || !MEMORY_ACTIONS.includes(id);
+}
 
 /** 这次调用能不能做、要不要问；空是不能做 */
 export function underKey(

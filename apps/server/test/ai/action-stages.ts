@@ -35,6 +35,7 @@ import { insertRow } from '../../src/db/write.ts';
 import { stopIn, takeOverIn } from '../../src/service/takeover-service.ts';
 import type { Plan, PlanNode } from '../../src/orchestrator/advance.ts';
 import type { Space } from '../fixtures.ts';
+import { COLLEAGUE_STAGES } from './colleague-bench.ts';
 import { ME_STAGES } from './me-bench.ts';
 import { SETTINGS_STAGES } from './settings-bench.ts';
 
@@ -511,6 +512,7 @@ const mergeReview = (decision: string) =>
 export const STAGES: Record<string, Stage> = {
   ...SETTINGS_STAGES,
   ...ME_STAGES,
+  ...COLLEAGUE_STAGES,
   'item.send_back': {
     press: onTicket(
       page('review', (t, args) => ({
