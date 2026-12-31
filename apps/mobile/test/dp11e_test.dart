@@ -21,6 +21,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'phase.dart';
+
 final _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
 );
@@ -77,6 +79,7 @@ Map<String, Object?> _ticketDetail({
   'kind': 'bug',
   'labels': <Object>[],
   'status': status,
+  'phase': phaseOf(status),
   'close_reason': null,
   'project_id': 'p1',
   'current_round': 1,
@@ -196,6 +199,7 @@ Map<String, Object?> _ticketSummary(Map<String, Object?> d) => {
   'no': d['no'],
   'title': d['title'],
   'status': d['status'],
+  'phase': phaseOf(d['status']),
   'close_reason': null,
   'priority': d['priority'],
   'kind': d['kind'],

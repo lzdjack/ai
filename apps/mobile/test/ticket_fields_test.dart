@@ -12,6 +12,7 @@ import 'package:cloudcraft/core/ticket_filter.dart';
 import 'package:cloudcraft/core/tickets.dart';
 import 'package:cloudcraft/l10n/app_localizations.dart';
 import 'package:cloudcraft/main.dart' show noRetry;
+import 'package:cloudcraft/pages/item_kind_page.dart';
 import 'package:cloudcraft/pages/ticket_filter_sheet.dart';
 import 'package:cloudcraft/ui/widgets.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -27,6 +28,7 @@ Map<String, Object?> _summary(String id, String key, String title, {bool mine = 
   'no': 'M-$id',
   'title': title,
   'status': 'in_review',
+  'phase': 'waiting',
   'close_reason': null,
   'priority': 'P1',
   'kind': 'bug',
@@ -59,6 +61,7 @@ Map<String, Object?> _detail(Map<String, Object?> s, {Map<String, Object?>? fiel
     'kind',
     'labels',
     'status',
+    'phase',
     'close_reason',
     'source',
     'missing_fixer',
@@ -97,10 +100,30 @@ Map<String, Object?> _detail(Map<String, Object?> s, {Map<String, Object?>? fiel
   'rounds': <Object>[],
 };
 
+Map<String, Object?> _kind(String kind, String name, String prefix, {bool off = false}) => {
+  'kind': kind,
+  'builtin': kind == 'bug' || kind == 'requirement',
+  'name': name,
+  'prefix': prefix,
+  'hint': name,
+  'create_roles': <Object>[],
+  'edit_roles': <Object>[],
+  'off': off,
+  'deleted': false,
+  'version_no': 0,
+  'changed': null,
+  'used': 0,
+  'open': 0,
+  'can_create': !off,
+};
+
 /// 付款 (支付), 退款 (退款), 导出 (没填, someone else's) from the platform, 手动 made by hand.
 class _Server implements HttpClientAdapter {
   final asked = <Map<String, List<String>>>[];
   var down = false;
+  var canManage = false;
+  Map<String, Object?>? added;
+  final kinds = [_kind('bug', 'Bug', 'M'), _kind('requirement', '需求', 'M'), _kind('k1', '文案调整', 'W', off: true)];
   final pay = _summary('1', 'SHOP-3320', '付款后订单一直显示未付');
   final refund = _summary('2', 'SHOP-3307', '退款成功后余额没更新');
   final export = _summary('3', 'SHOP-3301', '导出对账单少一行', mine: false);
@@ -148,6 +171,28 @@ class _Server implements HttpClientAdapter {
               {'id': '', 'text': '', 'count': 1},
             ],
           },
+        ]);
+      case 'GET /v1/workspaces/ws1/item-kinds':
+        return _json({
+          'items': kinds,
+          'next_cursor': null,
+          'has_more': false,
+          'can_manage': canManage,
+          'max': 20,
+          'next_no': 130,
+          'roles': [
+            {'id': 'r1', 'name': '测试'},
+          ],
+        });
+      case 'POST /v1/workspaces/ws1/item-kinds':
+        final body = (o.data! as Map).cast<String, Object?>();
+        kinds.add(_kind('k9', body['name']! as String, body['prefix']! as String));
+        added = body;
+        return _json({'kind': 'k9', 'run_id': 'run1'});
+      case 'POST /v1/workspaces/ws1/action-runs/undo':
+        kinds.removeLast();
+        return _list([
+          {'id': 'run1', 'title': '加一种事项', 'text': '', 'at': _now, 'state': 'undone', 'why': null},
         ]);
       case 'GET /v1/workspaces/ws1/connectors':
         return _list([
@@ -279,8 +324,10 @@ void main() {
     expect(find.text(l.mFltSee(1)), findsOneWidget);
     await tap(find.text('退款'));
     expect(server.asked.last['field'], ['$_conn:mod%3A1:pay%2F1', '$_conn:mod%3A1:refund']);
-    await tap(find.text(l.wbFilterKind));
-    await tap(find.text(l.triageKindBug));
+    // the kinds stand open; only those who manage the workspace may change them
+    expect(find.text(l.kindsOff), findsOneWidget);
+    expect(find.text(l.kindsAdd), findsNothing);
+    await tap(find.text('Bug'));
     expect(server.asked.last['kind'], ['bug']);
     expect(app.read(ticketFilterProvider).count, 2);
 
@@ -292,7 +339,7 @@ void main() {
     // the badge is of the whole list
     expect(app.read(waitingCountProvider), badge);
 
-    await tap(find.text(l.wbFilterChip(l.wbFilterKind, l.triageKindBug)));
+    await tap(find.text(l.wbFilterChip(l.wbFilterKind, 'Bug')));
     expect(server.asked.last.containsKey('kind'), isFalse);
 
     // 没填: the ticket there is someone else's, and the list says so instead of looking empty
@@ -344,4 +391,56 @@ void main() {
     expect(find.text(l.wbRailSourceFields), findsNothing);
     expect(find.text(l.mTiReporter), findsOneWidget);
   });
+
+  testWidgets(
+    'a kind added from the filter: letters checked as they are typed, then it can be chosen, and taken back',
+    (tester) async {
+      final server = _Server()..canManage = true;
+      final (_, l) = await _start(tester, server);
+      await tester.tap(find.byType(FilterButton));
+      await _settle(tester);
+      expect(find.bySemanticsLabel(l.kindsEditOne('Bug')), findsOneWidget);
+      await tester.tap(find.text(l.kindsAdd));
+      await _settle(tester);
+
+      final fields = find.descendant(of: find.byType(ItemKindPage), matching: find.byType(EditableText));
+      await tester.enterText(fields.at(0), '性能优化');
+      await tester.enterText(fields.at(1), 'w');
+      await tester.enterText(fields.at(2), '页面慢');
+      await _settle(tester);
+      expect(find.text(l.kindsPrefixTaken('文案调整', 'W')), findsOneWidget);
+      await tester.tap(find.text(l.kindsNewOk));
+      await _settle(tester);
+      expect(server.added, isNull);
+
+      await tester.enterText(fields.at(1), 'p');
+      await _settle(tester);
+      expect(find.text(l.kindsPrefixNext('P-130')), findsOneWidget);
+      await tester.tap(find.text(l.itemKindFCreateRoles));
+      await _settle(tester);
+      await tester.tap(find.text('测试'));
+      await _settle(tester);
+      await tester.tap(find.text(l.uisPickDone));
+      await _settle(tester);
+      await tester.tap(find.text(l.kindsNewOk));
+      await _settle(tester);
+      expect(server.added, {
+        'name': '性能优化',
+        'prefix': 'P',
+        'hint': '页面慢',
+        'create_roles': ['r1'],
+        'edit_roles': <String>[],
+      });
+      // back at the filter, with the new one there
+      expect(find.byType(ItemKindPage), findsNothing);
+      expect(find.text(l.kindsAdded('性能优化')), findsOneWidget);
+      expect(find.text('性能优化'), findsOneWidget);
+
+      await tester.tap(find.text(l.kindsUndo));
+      await _settle(tester);
+      expect(find.text(l.kindsUndone), findsOneWidget);
+      expect(find.text('性能优化'), findsNothing);
+      await tester.pump(const Duration(seconds: 7));
+    },
+  );
 }
