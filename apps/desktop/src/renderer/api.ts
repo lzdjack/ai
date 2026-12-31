@@ -1477,3 +1477,28 @@ export function layoutCalls(ws: string): LayoutCalls {
     remove: (s) => call('DELETE', base + s),
   };
 }
+
+import type { ItemKindCalls } from '@cloudcraft/workbench-ui';
+import type {
+  ItemKindChanged,
+  ItemKindList,
+  ItemKindOpen,
+  ItemKindVersions,
+} from '@cloudcraft/core-protocol';
+export function itemKindCalls(ws: string): ItemKindCalls {
+  const base = `/v1/workspaces/${ws}/item-kinds`;
+  const one = (kind: string) => `${base}/${encodeURIComponent(kind)}`;
+  return {
+    list: () => call<ItemKindList>('GET', base),
+    versions: (kind, cursor) =>
+      call<ItemKindVersions>('GET', `${one(kind)}/versions${cursor ? `?cursor=${cursor}` : ''}`),
+    open: (kind) => call<ItemKindOpen>('GET', `${one(kind)}/open`),
+    add: (body) => call<ItemKindChanged>('POST', base, body),
+    save: (kind, body) => call<ItemKindChanged>('PUT', one(kind), body),
+    turn: (kind, on) => call<ItemKindChanged>('PUT', `${one(kind)}/on`, { on }),
+    remove: (kind) => call<ItemKindChanged>('DELETE', one(kind)),
+    revert: (kind, version_no) =>
+      call<ItemKindChanged>('POST', `${one(kind)}/revert`, { version_no }),
+    undoRuns: aiCalls(ws).undoRuns,
+  };
+}

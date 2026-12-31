@@ -18,6 +18,7 @@
 @import './ai-colleague.css';
 @import './runner-setup.css';
 @import './triage.css';
+@import './item-kinds.css';
 /* 工作台三栏的内容（01 §3.3～§3.5，定稿图 PC-主界面）；数值取自 reference/src/v4/apple-chat.html（v=10、sel=5、ic=3） */
 
 /* 灰底无边框的卡（和定稿图的 .card.flat 同一条） */

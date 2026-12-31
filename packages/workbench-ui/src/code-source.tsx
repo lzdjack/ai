@@ -71,7 +71,7 @@ export function CodeSourceDrawer(p: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** 409 repo.in_use: the tickets still changing this repository */
-  const [inUse, setInUse] = useState<number[] | null>(null);
+  const [inUse, setInUse] = useState<string[] | null>(null);
   const set = (x: Partial<Bound>) => setForm((f) => ({ ...f, ...x }));
 
   useEffect(() => {
@@ -499,7 +499,7 @@ export function CodeSourceDrawer(p: {
           <span>
             {t('error.repo.in_use', {
               n: inUse.length,
-              list: inUse.map((x) => `#${x}`).join(t('ob.list_sep')),
+              list: inUse.join(t('ob.list_sep')),
             })}
           </span>
         </div>

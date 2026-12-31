@@ -72,6 +72,9 @@
   pointer-events: none;
   z-index: var(--z-toast);
 }
+.wb-said button {
+  pointer-events: auto;
+}
 .wb-said svg {
   flex: none;
   color: var(--ink-green);

@@ -92,7 +92,9 @@ import {
   SkillsPage,
   platformOf,
   type PasswordCalls,
+  NO_FILTER,
   TicketFilter,
+  useItemKinds,
   TicketList,
   fieldParams,
   type TicketFilterValue,
@@ -168,12 +170,14 @@ import {
   skillCalls,
   settingsCalls,
   ticketCalls,
+  itemKindCalls,
   triageCalls,
 } from './api.ts';
 import { host } from './host.ts';
 import { onLink } from './links.ts';
 import {
   aboutEncryption,
+  aboutKinds,
   aboutLayouts,
   aboutModules,
   aboutNotices,
@@ -1230,6 +1234,26 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       : undefined,
   });
 
+  const kindApi = useMemo(() => itemKindCalls(ws), [ws]);
+  const followKinds = useCallback(
+    (read: () => Promise<unknown>) => live.follow(read, aboutKinds),
+    [live],
+  );
+  const kinds = useItemKinds({
+    calls: kindApi,
+    follow: followKinds,
+    onSee: (kind) => {
+      setScope('all');
+      setFilter({ ...NO_FILTER, kind });
+    },
+    onAskAi: (text) => {
+      setAiRefs(undefined);
+      setAiText(text);
+      setAiKey((k) => k + 1);
+      setAi({ id: null });
+      setDock('ai');
+    },
+  });
   const sourceConnector = detail?.source
     ? connectors.find((c) => c.id === detail.source!.connector_id)
     : undefined;
@@ -1237,6 +1261,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   const vm = detail
     ? ticketVM(detail, {
         projectName: projects.find((p) => p.id === detail.project_id)?.name ?? '',
+        kindName: kinds.name(detail.kind),
         env: envs[detail.project_id] ?? null,
         images,
         t,
@@ -1881,6 +1906,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
                 value={filter}
                 onChange={setFilter}
                 labels={availableLabels}
+                kinds={kinds}
                 loadFields={calls.fieldFilters}
               />
             }
@@ -2001,6 +2027,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
                     calls={triageApi}
                     projects={allProjects}
                     members={allMembers}
+                    kinds={kinds}
                     onUpdated={(next) => {
                       setTriageView(next);
                       void loadDetail(detail.id);
@@ -2198,6 +2225,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       {release.dialogs}
       {reviewTabs.dialog}
       {always.toast}
+      {kinds.dialogs}
       {sameError ? <SameToast text={sameError} onGone={noSameError} /> : null}
       {slots.drawer}
       {fixer && fixerIssue ? (
