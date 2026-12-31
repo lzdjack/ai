@@ -30,6 +30,7 @@ import {
 import { createWorkspace, insertRow, recordWritten, updateRow } from '../db/write.ts';
 import {
   acceptInvitation as acceptRow,
+  myWorkspaces,
   previewInvitation as previewRow,
 } from '../repo/account-repo.ts';
 import { limit, type AccountSettings } from './account-service.ts';
@@ -189,16 +190,16 @@ function require(perms: Set<string>, key: string) {
   if (!grants(perms, key)) throw new ApiFailure(403, 'auth.forbidden', { permission: key });
 }
 
+/** 建完就在新空间里；接着还要写原来那个空间的，自己 `enter` 回去 */
 export async function createOrgWorkspace(
-  db: Db,
+  tx: Tx,
   userId: string,
   w: { name: string; slug: string },
+  clientSource: ClientSource,
 ) {
   try {
-    return await db.orm.transaction(async (tx) => {
-      const ctx = await createWorkspace(tx, userId, { kind: 'organization', ...w }, uiSource());
-      return { id: ctx.workspaceId };
-    });
+    const ctx = await createWorkspace(tx, userId, { kind: 'organization', ...w }, clientSource);
+    return { id: ctx.workspaceId };
   } catch (e) {
     if (pgCode(e) === '23505') throw new ApiFailure(409, 'workspace.slug_taken');
     throw e;
@@ -275,17 +276,12 @@ export function listMembers(db: Db, userId: string, wsId: string) {
 
 // ---------- invitations ----------
 
-export function createInvitation(
-  db: Db,
-  s: AccountSettings,
-  userId: string,
-  wsId: string,
-  req: CreateInvitationRequest,
-) {
-  return inWorkspace(db, userId, wsId, async (tx, ctx) => {
-    const perms = await permissionsOf(tx, userId);
-    require(perms, 'core:members:invite');
-    const [role] = await tx
+/** Whether this actor may invite like this, and the role it gives. */
+export async function invitable(tx: Tx, userId: string, req: Partial<CreateInvitationRequest>) {
+  const perms = await permissionsOf(tx, userId);
+  let role;
+  if (req.role_key !== undefined) {
+    [role] = await tx
       .select({ id: roles.id, isOwner: roles.isOwner, permissions: rolePermissions })
       .from(roles)
       .where(and(eq(roles.key, req.role_key), isNull(roles.deletedAt)));
@@ -293,56 +289,61 @@ export function createInvitation(
     // no escalation (06 §2.3): never the owner role, never more than the inviter may grant
     if (role.isOwner || role.permissions.some((k) => !mayGrant(perms, k)))
       throw new ApiFailure(403, 'invitation.role_too_high');
-    const visible = (
-      await tx.execute<{ ids: string }>(
-        sql`select current_setting('app.visible_project_ids', true) as ids`,
-      )
-    ).rows[0]!.ids;
-    const projectIds = req.project_ids ?? [];
-    if (projectIds.some((p) => !visible.includes(p)))
-      throw new ApiFailure(403, 'invitation.project_not_visible');
-    if (req.org_unit_id) {
-      const [unit] = await tx
-        .select({ id: orgUnits.id })
-        .from(orgUnits)
-        .where(and(eq(orgUnits.id, req.org_unit_id), isNull(orgUnits.deletedAt)));
-      if (!unit) throw new ApiFailure(404, 'org_unit.not_found');
-    }
-    const token = randomToken(32);
-    const code = newShortCode();
-    const ttl = req.ttl_hours ?? 24;
-    if (req.email) {
-      // a resend replaces the pending invitation for the same address
-      const pending = await tx
-        .select({ id: workspaceInvitations.id })
-        .from(workspaceInvitations)
-        .where(
-          and(
-            sql`lower(${workspaceInvitations.invitedEmail}) = lower(${req.email})`,
-            isNull(workspaceInvitations.acceptedAt),
-            isNull(workspaceInvitations.revokedAt),
-          ),
-        );
-      for (const p of pending)
-        await updateRow(tx, ctx, workspaceInvitations, p.id, { revokedAt: new Date() });
-    }
-    const row = await insertRow(tx, ctx, workspaceInvitations, {
-      invitedEmail: req.email ?? null,
-      tokenHash: invitationHash(token),
-      shortCodeHash: invitationHash(code),
-      presetRoleId: role.id,
-      presetProjectIds: projectIds,
-      presetOrgUnitId: req.org_unit_id ?? null,
-      createdBy: userId,
-      expiresAt: sql`now() + make_interval(hours => ${ttl})` as never,
-    });
-    return {
-      id: row.id,
-      token,
-      short_code: code,
-      link: `${s.publicUrl.replace(/\/$/, '')}/join/${token}`,
-      expires_at: row.expiresAt.toISOString(),
-    };
+  }
+  const visible = (
+    await tx.execute<{ ids: string }>(
+      sql`select current_setting('app.visible_project_ids', true) as ids`,
+    )
+  ).rows[0]!.ids;
+  if (req.project_ids?.some((p) => !visible.includes(p)))
+    throw new ApiFailure(403, 'invitation.project_not_visible');
+  if (req.org_unit_id) {
+    const [unit] = await tx
+      .select({ id: orgUnits.id })
+      .from(orgUnits)
+      .where(and(eq(orgUnits.id, req.org_unit_id), isNull(orgUnits.deletedAt)));
+    if (!unit) throw new ApiFailure(404, 'org_unit.not_found');
+  }
+  return role;
+}
+
+/** The link's token and the short code: shown once, only their hashes are kept. */
+export const newInvitationSecrets = () => ({ token: randomToken(32), short_code: newShortCode() });
+export type InvitationSecrets = ReturnType<typeof newInvitationSecrets>;
+
+export async function createInvitation(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  req: CreateInvitationRequest,
+  secrets: InvitationSecrets,
+) {
+  const role = (await invitable(tx, userId, req))!;
+  const ttl = req.ttl_hours ?? 24;
+  if (req.email) {
+    // a resend replaces the pending invitation for the same address
+    const pending = await tx
+      .select({ id: workspaceInvitations.id })
+      .from(workspaceInvitations)
+      .where(
+        and(
+          sql`lower(${workspaceInvitations.invitedEmail}) = lower(${req.email})`,
+          isNull(workspaceInvitations.acceptedAt),
+          isNull(workspaceInvitations.revokedAt),
+        ),
+      );
+    for (const p of pending)
+      await updateRow(tx, ctx, workspaceInvitations, p.id, { revokedAt: new Date() });
+  }
+  return insertRow(tx, ctx, workspaceInvitations, {
+    invitedEmail: req.email ?? null,
+    tokenHash: invitationHash(secrets.token),
+    shortCodeHash: invitationHash(secrets.short_code),
+    presetRoleId: role.id,
+    presetProjectIds: req.project_ids ?? [],
+    presetOrgUnitId: req.org_unit_id ?? null,
+    createdBy: userId,
+    expiresAt: sql`now() + make_interval(hours => ${ttl})` as never,
   });
 }
 
@@ -373,12 +374,9 @@ export function listInvitations(db: Db, userId: string, wsId: string) {
   });
 }
 
-export function revokeInvitation(db: Db, userId: string, wsId: string, id: string, rev?: number) {
-  return inWorkspace(db, userId, wsId, async (tx, ctx) => {
-    require(await permissionsOf(tx, userId), 'core:members:invite');
-    await updateRow(tx, ctx, workspaceInvitations, id, { revokedAt: sql`now()` } as never, {
-      expectedRev: rev,
-    });
+export async function revokeInvitation(tx: Tx, ctx: ActorCtx, id: string, rev?: number) {
+  await updateRow(tx, ctx, workspaceInvitations, id, { revokedAt: sql`now()` } as never, {
+    expectedRev: rev,
   });
 }
 
@@ -406,66 +404,74 @@ export async function previewInvitation(
   };
 }
 
+/** 这份邀请现在能不能用；要进的是哪个空间 */
+export async function invitationFor(tx: Tx, userId: string, input: string) {
+  const r = await previewRow(tx, invitationHash(input));
+  if (!r) throw new ApiFailure(404, 'invitation.not_found');
+  if ((await myWorkspaces(tx, userId)).some((w) => w.id === r.workspace_id))
+    throw new ApiFailure(409, 'invitation.already_member');
+  const [me] = await tx.select({ email: users.email }).from(users).where(eq(users.id, userId));
+  if (r.invited_email && r.invited_email.toLowerCase() !== me!.email.toLowerCase())
+    throw new ApiFailure(403, 'invitation.email_mismatch');
+  return r;
+}
+
 /**
  * Joins the invitation's workspace with its preset role and projects, records what the definer
  * function wrote, and tells the members who manage members.
  */
 export async function acceptInvitation(
-  db: Db,
-  s: AccountSettings,
+  tx: Tx,
   userId: string,
   input: string,
-  ip: string,
-) {
-  await limit(db, s, 'invite', [`ip:${ip}`, `user:${userId}`]);
+  clientSource: ClientSource,
+): Promise<string> {
   try {
-    return await db.orm.transaction(async (tx) => {
-      const wsId = await acceptRow(tx, userId, invitationHash(input));
-      const ctx: ActorCtx = { workspaceId: wsId, actorUserId: userId, clientSource: uiSource() };
-      const [member] = await tx
-        .select()
-        .from(workspaceMembers)
-        .where(eq(workspaceMembers.userId, userId));
-      await recordWritten(tx, ctx, workspaceMembers, member!);
-      for (const b of await tx
-        .select()
-        .from(roleBindings)
-        .where(and(eq(roleBindings.userId, userId), sql`${roleBindings.createdAt} = now()`)))
-        await recordWritten(tx, ctx, roleBindings, b);
-      for (const m of await tx
-        .select()
-        .from(orgUnitMembers)
-        .where(and(eq(orgUnitMembers.userId, userId), sql`${orgUnitMembers.createdAt} = now()`)))
-        await recordWritten(tx, ctx, orgUnitMembers, m);
-      const [inv] = await tx
-        .select()
-        .from(workspaceInvitations)
-        .where(
-          and(
-            eq(workspaceInvitations.acceptedBy, userId),
-            sql`${workspaceInvitations.acceptedAt} = now()`,
-          ),
-        );
-      await recordWritten(tx, ctx, workspaceInvitations, inv!, 'update');
-      const [me] = await tx.select().from(users).where(eq(users.id, userId));
-      await publish(tx, ctx, {
-        entity: 'member',
-        entityId: userId,
-        op: 'upsert',
-        rev: member!.rev,
-        row: { user_id: userId, display_name: me!.displayName },
-      });
-      for (const admin of await managers(tx, userId))
-        await notify(tx, ctx, admin, {
-          eventType: 'member_joined',
-          dedupeKey: `member_joined:${userId}`,
-          refType: 'user',
-          refId: userId,
-          title: tr('notify.member_joined.title', { name: me!.displayName }),
-          body: tr('notify.member_joined.body', { name: me!.displayName }),
-        });
-      return wsId;
+    const wsId = await acceptRow(tx, userId, invitationHash(input));
+    const ctx: ActorCtx = { workspaceId: wsId, actorUserId: userId, clientSource };
+    const [member] = await tx
+      .select()
+      .from(workspaceMembers)
+      .where(eq(workspaceMembers.userId, userId));
+    await recordWritten(tx, ctx, workspaceMembers, member!);
+    for (const b of await tx
+      .select()
+      .from(roleBindings)
+      .where(and(eq(roleBindings.userId, userId), sql`${roleBindings.createdAt} = now()`)))
+      await recordWritten(tx, ctx, roleBindings, b);
+    for (const m of await tx
+      .select()
+      .from(orgUnitMembers)
+      .where(and(eq(orgUnitMembers.userId, userId), sql`${orgUnitMembers.createdAt} = now()`)))
+      await recordWritten(tx, ctx, orgUnitMembers, m);
+    const [inv] = await tx
+      .select()
+      .from(workspaceInvitations)
+      .where(
+        and(
+          eq(workspaceInvitations.acceptedBy, userId),
+          sql`${workspaceInvitations.acceptedAt} = now()`,
+        ),
+      );
+    await recordWritten(tx, ctx, workspaceInvitations, inv!, 'update');
+    const [me] = await tx.select().from(users).where(eq(users.id, userId));
+    await publish(tx, ctx, {
+      entity: 'member',
+      entityId: userId,
+      op: 'upsert',
+      rev: member!.rev,
+      row: { user_id: userId, display_name: me!.displayName },
     });
+    for (const admin of await managers(tx, userId))
+      await notify(tx, ctx, admin, {
+        eventType: 'member_joined',
+        dedupeKey: `member_joined:${userId}`,
+        refType: 'user',
+        refId: userId,
+        title: tr('notify.member_joined.title', { name: me!.displayName }),
+        body: tr('notify.member_joined.body', { name: me!.displayName }),
+      });
+    return wsId;
   } catch (e) {
     if (pgCode(e) === 'P0002') throw new ApiFailure(404, 'invitation.not_found');
     if (pgCode(e) === '42501') throw new ApiFailure(403, 'invitation.email_mismatch');

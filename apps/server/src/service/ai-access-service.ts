@@ -6,13 +6,12 @@ import {
   type AiAccess,
   type RemoteRepo,
   type RepoGroupList,
-  type SaveAiAccessRequest,
-  type SaveAiAccessResponse,
 } from '@cloudcraft/core-protocol';
-import type { Db, Tx } from '../db/client.ts';
+import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { connectors } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
+import { tr } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
 import { listsRepos } from './plugins.ts';
 import {
@@ -106,37 +105,47 @@ export async function listRepoGroups(
   };
 }
 
-/** As it is stored: no groups with `attached`; else at least one, each once and none inside another. */
-function checked(a: AiAccess): AiAccess {
-  if (a.mode === 'attached') return { mode: 'attached', groups: [] };
-  const paths = a.groups.map((g) => g.path);
+/** 页面送来整份；说话只说要加、要去掉的分组 */
+export interface AiAccessChange {
+  mode?: AiAccess['mode'];
+  add?: AiAccess['groups'];
+  remove?: string[];
+  ai_access?: AiAccess;
+}
+
+/** As it will be stored: no groups with `attached`; else at least one, each once and none inside another. */
+export function plannedAccess(now: AiAccess, a: AiAccessChange): AiAccess {
+  const add = a.add ?? [];
+  for (const path of a.remove ?? [])
+    if (!now.groups.some((g) => g.path === path))
+      throw new ApiFailure(404, 'connector.ai_group_not_found', {
+        said: path,
+        names: now.groups.map((g) => g.path).join(tr('ob.list_sep')),
+      });
+  const groups = a.ai_access?.groups ?? [
+    ...now.groups.filter((g) => !a.remove?.includes(g.path) && !add.some((x) => x.path === g.path)),
+    ...add,
+  ];
+  // 去掉最后一个分组，就只剩接进来的
+  const mode = a.ai_access?.mode ?? a.mode ?? (groups.length ? 'groups' : 'attached');
+  if (mode === 'attached') return { mode, groups: [] };
+  const paths = groups.map((g) => g.path);
   const bad =
     !paths.length ||
     new Set(paths).size !== paths.length ||
     paths.some((p) => p.split('/').some((x) => !x.trim())) ||
     paths.some((p) => paths.some((g) => inRepoGroup(p, g)));
-  if (bad) throw new ApiFailure(400, 'common.invalid_request');
-  return { mode: 'groups', groups: a.groups.map(({ path, level }) => ({ path, level })) };
+  if (bad) throw new ApiFailure(400, 'connector.ai_groups_invalid');
+  return { mode, groups: groups.map(({ path, level }) => ({ path, level })) };
 }
 
-export function saveAiAccess(
-  db: Db,
-  s: SourceSettings,
-  userId: string,
-  ws: string,
+export const saveAiAccess = async (
+  tx: Tx,
+  ctx: ActorCtx,
   id: string,
-  req: SaveAiAccessRequest,
-): Promise<SaveAiAccessResponse> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await settable(tx, s, userId, id);
-    const row = await updateRow(
-      tx,
-      ctx,
-      connectors,
-      id,
-      { aiAccess: checked(req.ai_access) } as never,
-      { expectedRev: req.rev },
-    );
-    return { ai_access: row.aiAccess, rev: row.rev };
-  });
-}
+  aiAccess: AiAccess,
+  rev?: number,
+) => {
+  const row = await updateRow(tx, ctx, connectors, id, { aiAccess } as never, { expectedRev: rev });
+  return { ai_access: aiAccess, rev: row.rev };
+};

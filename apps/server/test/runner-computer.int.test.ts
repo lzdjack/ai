@@ -33,7 +33,7 @@ import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import { roleBindings, roles, users, workspaceMembers } from '../src/db/schema/index.ts';
 import { insertRow } from '../src/db/write.ts';
-import { updateAiEgress } from '../src/service/ai-egress-service.ts';
+import { updateAiEgress } from './ai-setting.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import { computerFor, useComputer } from '../src/service/computer-service.ts';
 import { startEgressProxy, type EgressProxy } from '../src/service/egress-proxy.ts';

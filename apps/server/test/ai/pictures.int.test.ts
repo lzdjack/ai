@@ -25,7 +25,7 @@ import {
   readAiSession,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
-import { setAiVision } from '../../src/service/ai-settings-service.ts';
+import { setAiVision } from '../ai-setting.ts';
 import { modelProxy, type ModelProxy } from '../../src/service/model-proxy.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb, type TestDb } from '../db.ts';

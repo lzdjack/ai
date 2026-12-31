@@ -1,4 +1,5 @@
 import { DraftCard } from './ai-cards.tsx';
+import { FormCard, type FormWorld } from './ai-form.tsx';
 import { TICKET_FILE_TYPES, UI_SLOTS, type UiSlot } from '@cloudcraft/core-protocol';
 // AI 同事页（01 §4；定稿图 PC-AI同事、PC-AI同事-话题、PC-空状态-2 第 1 格）：左栏主对话和话题，中间是会话，
 // 右栏是等你决定、来源工作项和记住的要求。会话的读写都在 ai-data.ts，这里只管怎么显示。
@@ -15,9 +16,11 @@ import type {
   AiSessionSummary,
   AiTaskResult,
   AiTaskSummary,
+  DidItem,
   ReleaseList,
   TicketSummary,
   RequestView,
+  UndoState,
 } from '@cloudcraft/core-protocol';
 import {
   ArrowUpIcon,
@@ -50,6 +53,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { pressCard, type Fill } from './card-press.ts';
+import { DidDialog, type DidCalls } from './did-list.tsx';
 import { AiText } from './ai-text.tsx';
 import { RequestFileRow, useRequestFiles, type UploadFile } from './ticket-files.tsx';
 import { RequestCard, RequestRail, type RequestWorld } from './request-view.tsx';
@@ -383,7 +387,14 @@ function Act(p: { icon: ReactNode; label: string; onClick?: () => void; disabled
   );
 }
 
-function ToolLine({ item }: { item: AiItem }) {
+/** 做完能撤回的那一行：现在怎么样，点「撤回」做什么 */
+interface LineUndo {
+  state: UndoState;
+  busy: boolean;
+  onUndo: () => void;
+}
+
+function ToolLine({ item, undo }: { item: AiItem; undo?: LineUndo | undefined }) {
   const t = useT();
   if (item.log_lookup)
     return (
@@ -391,22 +402,33 @@ function ToolLine({ item }: { item: AiItem }) {
         <LogLookupCard x={item.log_lookup} />
       </div>
     );
-  const name = item.tool?.name ?? '';
   const failed = item.tool?.failed;
-  if (name === 'save_layout' && item.text)
-    return (
-      <div className="cc-uis-fail">
-        <WarnIcon />
-        {item.text}
-      </div>
-    );
   // 改了东西的一做完就写出来，不等 AI 说完那句话
   const did = !failed && !!item.tool?.did;
   return (
-    <div className={`row g6 f12 aic-tool${failed ? ' is-failed' : did ? ' is-did' : ''}`}>
+    <div
+      className={`row g6 f12 aic-tool${failed ? ' is-failed' : did && !(undo && undo.state !== 'can') ? ' is-did' : ''}`}
+    >
       {failed ? <WarnIcon width={12} height={12} /> : <CheckIcon width={12} height={12} />}
       {toolLabel(t, item.tool)}
-      {failed ? ` · ${t('aic.tool.failed')}` : did ? ` · ${t('aic.tool.done')}` : null}
+      {failed
+        ? ` · ${t('aic.tool.failed')}`
+        : did
+          ? ` · ${t(undo?.state === 'undone' ? 'did.undone' : undo?.state === 'changed' ? 'did.changed' : 'aic.tool.done')}`
+          : null}
+      {undo?.state === 'can' ? (
+        <>
+          <span className="grow" />
+          <button
+            type="button"
+            className="cc-btn cc-btn-xs cc-btn-sec"
+            disabled={undo.busy}
+            onClick={undo.onUndo}
+          >
+            {t('did.undo')}
+          </button>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -501,6 +523,8 @@ export interface AiConversationProps {
   initialText?: string;
   /** 结果卡上点了什么 */
   cardHandlers?: AiCardHandlers;
+  /** 「差一步，你来填」的表单用到的接口 */
+  forms?: FormWorld;
   /** 停在这一句上（操作记录「去看这句话」） */
   seek?: number | null | undefined;
   /** 任务：一轮做完的结果卡，放在对话最后（§16.12） */
@@ -513,6 +537,10 @@ export interface AiConversationProps {
   teach?: Omit<TeachWorld, 'onChanged'> & { onChanged: () => Promise<unknown> };
   /** 只在主对话：可以贴截图、录屏 */
   onUpload?: UploadFile;
+  /** 撤回做过的事 */
+  did?: DidCalls;
+  /** 撤回了几件以后：旁边列着的记忆、要求、单子跟着重读 */
+  onUndone?: () => void;
 }
 
 const noUpload: UploadFile = () => Promise.reject(new Error());
@@ -577,6 +605,26 @@ export function AiConversation(p: AiConversationProps) {
   const submit = () => {
     if (!ready) return;
     void run(() => m.send(said, refs), said).then((ok) => ok && files.clear());
+  };
+
+  // 在这里点过「撤回」的，不等重读对话就变
+  const [taken, setTaken] = useState<ReadonlyMap<string, UndoState>>(new Map());
+  const [listing, setListing] = useState(false);
+  const keep = (xs: DidItem[]) => {
+    setTaken((was) => new Map([...was, ...xs.map((x) => [x.id, x.state] as const)]));
+    p.onUndone?.();
+  };
+  // 说一句「撤回」撤掉的，写在它自己那一条上
+  const undid = useMemo(() => new Set(items.flatMap((x) => x.undid ?? [])), [items]);
+  const undoOf = (x: AiItem): LineUndo | undefined => {
+    const { undo } = x;
+    const { did } = p;
+    if (!undo || !did) return undefined;
+    return {
+      state: undo.done || undid.has(undo.run) ? 'undone' : (taken.get(undo.run) ?? 'can'),
+      busy,
+      onUndo: () => void run(async () => keep((await did.undoRuns([undo.run])).items)),
+    };
   };
 
   const flow: ReactNode[] = [];
@@ -645,7 +693,7 @@ export function AiConversation(p: AiConversationProps) {
   for (const [i, x] of items.entries()) {
     if (x.at) settledUntil(new Date(x.at).toISOString());
     // 搜日志各占一行，不收进去
-    if (task && x.kind === 'tool' && !x.question && !x.log_lookup) {
+    if (task && x.kind === 'tool' && !x.question && !x.log_lookup && !x.form) {
       if (!x.step) tools.push(x);
       continue;
     }
@@ -659,10 +707,23 @@ export function AiConversation(p: AiConversationProps) {
           busy={busy}
           open={() => p.cardHandlers?.onDraft?.(draft.slot, draft.draft_id)}
           save={() =>
-            void run(() =>
-              m.send(t('ly.save'), [{ kind: 'card_action', draft_id: draft.draft_id }]),
-            )
+            void run(async () => {
+              await p.cardHandlers?.onPress?.(t('ly.save'), {
+                kind: 'card_action',
+                draft_id: draft.draft_id,
+              });
+              await m.refresh(x.id);
+            })
           }
+        />,
+      );
+    else if (x.form)
+      flow.push(
+        <FormCard
+          key={x.id}
+          card={x.form}
+          world={p.forms}
+          onDone={() => void m.refresh(x.id).catch(() => {})}
         />,
       );
     else if (x.kind === 'brief') flow.push(<TaskBrief key={x.id} item={x} />);
@@ -740,7 +801,7 @@ export function AiConversation(p: AiConversationProps) {
           }
         />,
       );
-    else if (x.kind === 'tool') flow.push(<ToolLine key={x.id} item={x} />);
+    else if (x.kind === 'tool') flow.push(<ToolLine key={x.id} item={x} undo={undoOf(x)} />);
     else if (x.kind === 'turn_end')
       flow.push(
         <TurnEnd
@@ -911,8 +972,27 @@ export function AiConversation(p: AiConversationProps) {
               ) : null}
             </>
           )}
+          {p.did && d ? (
+            <button
+              type="button"
+              className="cc-btn cc-btn-sm cc-btn-sec"
+              onClick={() => setListing(true)}
+            >
+              <HistoryIcon width={13} height={13} />
+              {t('did.title')}
+            </button>
+          ) : null}
         </div>
       )}
+      {listing && p.did && d ? (
+        <DidDialog
+          title={t('did.chat')}
+          of={{ session_id: d.session.id }}
+          calls={p.did}
+          onClose={() => setListing(false)}
+          onUndone={keep}
+        />
+      ) : null}
       <ScrollArea className="grow aic-flow-scroll" style={{ minHeight: 0 }}>
         <div className="col g12 aic-flow">
           {m.failed && !d ? <div className="f13 t3">{t('aic.failed')}</div> : null}
@@ -1387,6 +1467,7 @@ export function AiColleaguePage(p: {
   /** 桌面端：这台电脑，可以登记成本机（AC5-4b）；网页版不传 */
   thisComputer?: ThisComputer;
   requests: RequestWorld;
+  forms?: FormWorld;
   onUpload: UploadFile;
   /** 我说的、等我说一句代码在哪的 */
   reports: RequestView[];
@@ -1544,6 +1625,8 @@ export function AiColleaguePage(p: {
   );
   useEffect(() => void readGuard(), [readGuard]);
   useMoved(readGuard, guardKey);
+  // 说一句也能加要求、撤回要求
+  useMoved(loadRules, guardKey);
   const g = guard;
   const counted = !!g && Object.values(g.today).some((n) => n > 0);
 
@@ -1687,6 +1770,12 @@ export function AiColleaguePage(p: {
           onViewTask={task?.computer ? () => setViewing(false) : undefined}
           suggestions={head.kind === 'main' ? suggestionsOf(t) : undefined}
           hello={<TeamTaught n={book.list?.taught} onOpen={toRemembered} />}
+          did={p.calls}
+          onUndone={() => {
+            void reload();
+            loadRules();
+            p.onChanged();
+          }}
           onForked={(next) => {
             void reload();
             setPicked(next);
@@ -1722,6 +1811,7 @@ export function AiColleaguePage(p: {
           }
           initialText={head.kind === 'main' ? p.initialText : undefined}
           cardHandlers={cards((text, ref) => model.send(text, [ref]))}
+          forms={p.forms}
           seek={id === p.open ? p.openAt : null}
           result={
             head.kind === 'task' && task?.result ? (

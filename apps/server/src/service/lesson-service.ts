@@ -13,21 +13,17 @@ import {
   LESSON_MATCH_MAX,
   LESSON_MATCH_MIN,
   type CreateLessonRequest,
-  type DeleteLessonQuery,
   type LessonRow,
   type LessonSource,
   type LessonUse,
   type LessonVia,
-  type RejectLessonRequest,
   type RoundLesson,
   type SharedMemories,
-  type ShareMemoriesRequest,
   type UpdateLessonRequest,
 } from '@cloudcraft/core-protocol';
 import { plain } from '@cloudcraft/ui-spec';
-import crypto from 'node:crypto';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { withAllProjects, type ActorCtx, type Db, type Tx } from '../db/client.ts';
+import { withAllProjects, type ActorCtx, type Tx } from '../db/client.ts';
 import { memoryItems, projects, sharedLessons, tickets, users } from '../db/schema/index.ts';
 import { insertRow, redact, softDelete, updateRow } from '../db/write.ts';
 import {
@@ -38,6 +34,7 @@ import {
   dropShared,
   fixLessonsOf,
   lastEditor,
+  currentLessons,
   lessonById,
   lessonTexts,
   lockLessons,
@@ -48,8 +45,8 @@ import {
 import { lockOffers, recordAnswer } from '../repo/offers-repo.ts';
 import { mostSimilar, pickRelevant } from '../repo/relevance.ts';
 import { ApiFailure } from './errors.ts';
-import { tr, type Locale } from './i18n.ts';
-import { inWorkspace, permissionsOf, projectMembersWith } from './iam-service.ts';
+import { tr } from './i18n.ts';
+import { permissionsOf, projectMembersWith } from './iam-service.ts';
 import { notify, settleLessonNotices } from './notify-service.ts';
 import { activeMember } from './org-service.ts';
 import { canSeeProject } from './ticket-owner.ts';
@@ -150,7 +147,7 @@ async function swapOut(tx: Tx, ctx: ActorCtx, old: Lesson, now: Lesson) {
   });
 }
 
-async function rowOf(tx: Tx, l: Lesson): Promise<LessonRow> {
+export async function rowOf(tx: Tx, l: Lesson): Promise<LessonRow> {
   const old = l.replacesId ? (await lessonTexts(tx, [l.replacesId])).get(l.replacesId) : undefined;
   return {
     id: l.id,
@@ -163,17 +160,21 @@ async function rowOf(tx: Tx, l: Lesson): Promise<LessonRow> {
   };
 }
 
-/** 看得到、还在列表里的那条；看不到的项目的当作没有 */
-async function mustSee(tx: Tx, userId: string, id: string): Promise<Lesson> {
+/** 看得到的那条；看不到的项目的当作没有 */
+export async function lessonSeen(tx: Tx, userId: string, id: string): Promise<Lesson> {
   const l = await lessonById(tx, id);
-  if (
-    !l ||
-    l.status === 'rejected' ||
-    l.status === 'disabled' ||
-    (l.projectId && !(await canSeeProject(tx, userId, l.projectId)))
-  )
+  if (!l || (l.projectId && !(await canSeeProject(tx, userId, l.projectId))))
     throw new ApiFailure(404, 'lesson.not_found');
   return l;
+}
+
+/** 在用的和等点头的，只列他看得到的 */
+export async function lessonsSeen(tx: Tx, userId: string): Promise<Lesson[]> {
+  const all = await currentLessons(tx);
+  const places = [...new Set(all.flatMap((l) => l.projectId ?? []))];
+  const seen = new Set<string>();
+  for (const p of places) if (await canSeeProject(tx, userId, p)) seen.add(p);
+  return all.filter((l) => !l.projectId || seen.has(l.projectId));
 }
 
 const forbidden = (projectId: string | null) =>
@@ -250,30 +251,18 @@ async function placeText(
   return lessonText(tr('remembered.place_text', { match: req.match, place: p.name }));
 }
 
-/**
- * 提一条：自己能点头的直接生效，别的等能点头的人。同一范围里很像的一起列出来，没说换哪条就换掉最像的，
- * 生效时旧的停用（第 11、12 条）。
- */
-export function createLesson(
-  db: Db,
-  userId: string,
-  ws: string,
-  req: CreateLessonRequest,
-): Promise<CreatedLesson> {
-  return inWorkspace(db, userId, ws, (tx, ctx) => createLessonTx(tx, ctx, userId, req));
-}
-
 /** 对话里教的（第 21 条）比页面上写的多知道的 */
 export interface TaughtBy {
-  /** 同一次调用重来时还是这一条 */
-  id: string;
   /** 这一回合人亲口说的话：代码在哪的那段话可以出自这里 */
   said: string;
   /** 认定了是人这一回合亲口说的；认不定的只算提交，点头之前谁都不用（第 24 条） */
   trusted: boolean;
 }
 
-/** 在调用方的事务里提一条 */
+/**
+ * 提一条：自己能点头的直接生效，别的等能点头的人。同一范围里很像的一起列出来，没说换哪条就换掉最像的，
+ * 生效时旧的停用（第 11、12 条）。
+ */
 export async function createLessonTx(
   tx: Tx,
   ctx: ActorCtx,
@@ -301,7 +290,6 @@ export async function createLessonTx(
     if (!t) throw new ApiFailure(404, 'ticket.not_found');
   }
   return propose(tx, ctx, userId, {
-    id: by?.id,
     text,
     use,
     projectId,
@@ -364,7 +352,6 @@ async function propose(
   ctx: ActorCtx,
   userId: string,
   o: {
-    id?: string;
     text: string;
     use: LessonUse;
     projectId: string | null;
@@ -392,7 +379,6 @@ async function propose(
   );
   if (now) await assertRoom(tx, o, old?.id ?? null);
   const row = await insertRow(tx, ctx, sharedLessons, {
-    ...(o.id ? { id: o.id } : {}),
     text: o.text,
     usedFor: o.use,
     projectId: o.projectId,
@@ -460,219 +446,221 @@ export async function proposeLearned(
 
 // ---------- 告诉全队（第 20 条） ----------
 
-type Shared = SharedMemories['items'][number];
+/** 一条交得怎么样；没成的带着原因，写成哪种语言由接口定 */
+export type Shared = Omit<SharedMemories['items'][number], 'refused'> & {
+  refused: { code: string; data?: unknown } | null;
+};
+export interface ShareRequest {
+  items: { memory_id: string; rev?: number; text?: string }[];
+  declined?: string[];
+}
 
 /**
  * AI 替本人记下的几条交给全队：逐条当他自己教的提（第 11、12 条），一条没成不影响别的。生效的删掉本人那条，等人点头的
  * 等同意了再删；去掉勾选的以后不再问。
  */
-export function shareMemories(
-  db: Db,
+export async function shareMemories(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
-  req: ShareMemoriesRequest,
-  locale: Locale,
-): Promise<SharedMemories> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await lockOffers(tx, ws);
-    const mine = and(
-      eq(memoryItems.ownerUserId, userId),
-      eq(memoryItems.status, 'active'),
-      eq(memoryItems.share, 'suggested'),
-      isNull(memoryItems.lessonId),
-      isNull(memoryItems.deletedAt),
-    );
-    const bump = { rev: sql`${memoryItems.rev} + 1`, updatedAt: new Date() };
-    const share = async (sp: Tx, it: ShareMemoriesRequest['items'][number]): Promise<Shared> => {
-      const [m] = await sp
-        .select()
-        .from(memoryItems)
-        .where(and(mine, eq(memoryItems.id, it.memory_id)))
-        .for('update');
-      if (!m) throw new ApiFailure(404, 'lesson.not_found');
-      if (m.rev !== it.rev) throw new ApiFailure(409, 'common.rev_conflict', { rev: m.rev });
-      const text = lessonText(it.text ?? m.text);
-      const known = await alreadySaid(sp, { text, use: 'fix', projectId: m.projectId });
-      const l =
-        known ??
-        (await createLessonTx(
-          sp,
-          ctx,
-          userId,
-          { text, project_id: m.projectId },
-          { id: crypto.randomUUID(), said: '', trusted: true },
-        ));
-      const waits = l.status === 'pending';
-      await sp
+  req: ShareRequest,
+): Promise<{ items: Shared[] }> {
+  await lockOffers(tx, ctx.workspaceId);
+  const mine = and(
+    eq(memoryItems.ownerUserId, userId),
+    eq(memoryItems.status, 'active'),
+    eq(memoryItems.share, 'suggested'),
+    isNull(memoryItems.lessonId),
+    isNull(memoryItems.deletedAt),
+  );
+  const bump = { rev: sql`${memoryItems.rev} + 1`, updatedAt: new Date() };
+  const share = async (sp: Tx, it: ShareRequest['items'][number]): Promise<Shared> => {
+    const [m] = await sp
+      .select()
+      .from(memoryItems)
+      .where(and(mine, eq(memoryItems.id, it.memory_id)))
+      .for('update');
+    if (!m) throw new ApiFailure(404, 'lesson.not_found');
+    if (it.rev !== undefined && m.rev !== it.rev)
+      throw new ApiFailure(409, 'common.rev_conflict', { rev: m.rev });
+    const text = lessonText(it.text ?? m.text);
+    const known = await alreadySaid(sp, { text, use: 'fix', projectId: m.projectId });
+    const l =
+      known ??
+      (await createLessonTx(
+        sp,
+        ctx,
+        userId,
+        { text, project_id: m.projectId },
+        { said: '', trusted: true },
+      ));
+    const waits = l.status === 'pending';
+    await sp
+      .update(memoryItems)
+      .set({
+        ...bump,
+        lessonId: l.id,
+        ...(waits ? {} : { status: 'deleted', deletedAt: new Date() }),
+      })
+      .where(eq(memoryItems.id, m.id));
+    const deciders = waits ? (await decidersOf(sp, m.projectId)).map((d) => d.name) : [];
+    return { memory_id: m.id, state: waits ? 'pending' : 'active', deciders, refused: null };
+  };
+  const items: Shared[] = [];
+  for (const it of req.items)
+    try {
+      items.push(await tx.transaction((sp) => share(sp, it)));
+    } catch (e) {
+      if (!(e instanceof ApiFailure)) throw e;
+      items.push({
+        memory_id: it.memory_id,
+        state: 'refused',
+        deciders: [],
+        refused: { code: e.code, data: e.data },
+      });
+    }
+  const declined = req.declined?.length
+    ? await tx
         .update(memoryItems)
-        .set({
-          ...bump,
-          lessonId: l.id,
-          ...(waits ? {} : { status: 'deleted', deletedAt: new Date() }),
-        })
-        .where(eq(memoryItems.id, m.id));
-      const deciders = waits ? (await decidersOf(sp, m.projectId)).map((d) => d.name) : [];
-      return { memory_id: m.id, state: waits ? 'pending' : 'active', deciders, refused: null };
-    };
-    const items: Shared[] = [];
-    for (const it of req.items)
-      try {
-        items.push(await tx.transaction((sp) => share(sp, it)));
-      } catch (e) {
-        if (!(e instanceof ApiFailure)) throw e;
-        const params = e.data as Record<string, string | number> | undefined;
-        items.push({
-          memory_id: it.memory_id,
-          state: 'refused',
-          deciders: [],
-          refused: { code: e.code, message: tr(`error.${e.code}`, params, locale) },
-        });
-      }
-    const declined = req.declined?.length
-      ? await tx
-          .update(memoryItems)
-          .set({ ...bump, share: 'declined' })
-          .where(and(mine, inArray(memoryItems.id, req.declined)))
-          .returning({ id: memoryItems.id })
-      : [];
-    // 一条都没成的不算答过，改好了还能再来
-    if (declined.length || items.some((x) => x.state !== 'refused'))
-      await recordAnswer(tx, ctx, { kind: 'share', topic: userId, userId, yes: true });
-    return { items };
-  });
+        .set({ ...bump, share: 'declined' })
+        .where(and(mine, inArray(memoryItems.id, req.declined)))
+        .returning({ id: memoryItems.id })
+    : [];
+  // 一条都没成的不算答过，改好了还能再来
+  if (declined.length || items.some((x) => x.state !== 'refused'))
+    await recordAnswer(tx, ctx, { kind: 'share', topic: userId, userId, yes: true });
+  return { items };
 }
 
-/** 两个人同时改：说出是谁刚改的，页面先给看那个人写的 */
-async function mustBeCurrent(tx: Tx, l: Lesson, rev: number) {
-  if (l.rev !== rev)
+/** 两个人同时改：说出是谁刚改的，页面先给看那个人写的。`rev` 只有页面会带 */
+async function mustBeCurrent(tx: Tx, l: Lesson, rev: number | undefined) {
+  if (rev !== undefined && l.rev !== rev)
     throw new ApiFailure(409, 'common.rev_conflict', {
       rev: l.rev,
       by: await lastEditor(tx, l.id),
     });
 }
+type Rev = { rev?: number };
 
-/**
- * 改字：能点头的人都行，改完马上用新的；提的人在点头之前能改自己的。说代码在哪的句子是系统拼的，只能换那段话，
- * 记着原单的照旧要逐字出自那张单
- */
-export function updateLesson(
-  db: Db,
-  userId: string,
-  ws: string,
-  id: string,
-  req: UpdateLessonRequest,
-): Promise<LessonRow> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const l = await mustSee(tx, userId, id);
-    if (!(l.status === 'pending' && l.proposedBy === userId)) await mustDecide(tx, userId, l);
-    if (l.match ? req.match === undefined || req.text !== undefined : req.match !== undefined)
-      throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'match' });
-    await mustBeCurrent(tx, l, req.rev);
-    const { match } = req;
-    const patch =
-      match === undefined
-        ? { text: lessonText(req.text ?? '') }
-        : {
-            match,
-            text: await placeText(
-              tx,
-              { match, project_id: l.projectId, source_ticket_id: l.sourceTicketId },
-              // 不是从哪张单来的：这个人现在写的就是他说的
-              l.sourceTicketId ? '' : match,
-            ),
-          };
-    return rowOf(tx, await updateRow(tx, ctx, sharedLessons, id, patch, { expectedRev: req.rev }));
-  });
-}
-
-/**
- * 删：下一张单起不再带上，正在修的不受影响；提的人在点头之前能撤回自己的。undo 是刚教的撤销掉：它生效时换掉的
- * 那条接着用（第 22 条）
- */
-export async function deleteLesson(
-  db: Db,
-  userId: string,
-  ws: string,
-  id: string,
-  { rev, undo }: DeleteLessonQuery,
-) {
-  await inWorkspace(db, userId, ws, async (tx, ctx) => {
-    if (undo) await lockLessons(tx, ctx.workspaceId);
-    const l = await mustSee(tx, userId, id);
-    if (!(l.status === 'pending' && l.proposedBy === userId)) await mustDecide(tx, userId, l);
-    await softDelete(tx, ctx, sharedLessons, id, { expectedRev: rev });
-    const old =
-      undo && l.status === 'active' && l.replacesId ? await lessonById(tx, l.replacesId) : null;
-    if (old?.status === 'disabled') {
-      await updateRow(tx, ctx, sharedLessons, old.id, { status: 'active' });
-      await settleLessonNotices(tx, ctx, id);
-    }
-  });
-}
-
-/** 等点头的那条：先看权限，再看是不是已经有人处理过、有没有被改过 */
-async function mustPending(tx: Tx, ctx: ActorCtx, userId: string, id: string, rev: number) {
-  await lockLessons(tx, ctx.workspaceId);
-  const l = await lessonById(tx, id);
-  if (!l || (l.projectId && !(await canSeeProject(tx, userId, l.projectId))))
+/** 能不能改、能不能删：能点头的人都行；提的人在点头之前能动自己的 */
+export async function mayEditLesson(tx: Tx, userId: string, l: Lesson, { rev }: Rev = {}) {
+  if (l.status === 'rejected' || l.status === 'disabled')
     throw new ApiFailure(404, 'lesson.not_found');
+  if (!(l.status === 'pending' && l.proposedBy === userId)) await mustDecide(tx, userId, l);
+  await mustBeCurrent(tx, l, rev);
+}
+
+/** 改完是哪句话。说代码在哪的句子是系统拼的，只能换那段话，记着原单的照旧要逐字出自那张单 */
+export async function lessonEdited(
+  tx: Tx,
+  l: Lesson,
+  { text, match }: Omit<UpdateLessonRequest, 'rev'>,
+): Promise<{ text: string; match?: string }> {
+  if (l.match ? match === undefined || text !== undefined : match !== undefined)
+    throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'match' });
+  if (match === undefined) return { text: lessonText(text ?? '') };
+  return {
+    match,
+    text: await placeText(
+      tx,
+      { match, project_id: l.projectId, source_ticket_id: l.sourceTicketId },
+      // 不是从哪张单来的：这个人现在写的就是他说的
+      l.sourceTicketId ? '' : match,
+    ),
+  };
+}
+
+/** 改字，改完马上用新的 */
+export async function updateLesson(
+  tx: Tx,
+  ctx: ActorCtx,
+  l: Lesson,
+  req: Omit<UpdateLessonRequest, 'rev'>,
+): Promise<LessonRow> {
+  return rowOf(
+    tx,
+    await updateRow(tx, ctx, sharedLessons, l.id, await lessonEdited(tx, l, req), {
+      expectedRev: l.rev,
+    }),
+  );
+}
+
+/**
+ * 删：下一张单起不再带上，正在修的不受影响。undo 是刚教的撤销掉：它生效时换掉的那条接着用（第 22 条）
+ */
+export async function deleteLesson(tx: Tx, ctx: ActorCtx, l: Lesson, undo = false) {
+  await softDelete(tx, ctx, sharedLessons, l.id, { expectedRev: l.rev });
+  if (undo) await useOldAgain(tx, ctx, l);
+}
+
+/** 撤销掉的这条生效时换掉过旧的：旧的接着用 */
+export async function useOldAgain(tx: Tx, ctx: ActorCtx, l: Lesson) {
+  const old = l.status === 'active' && l.replacesId ? await lessonById(tx, l.replacesId) : null;
+  if (old?.status === 'disabled') {
+    await updateRow(tx, ctx, sharedLessons, old.id, { status: 'active' });
+    await settleLessonNotices(tx, ctx, l.id);
+  }
+}
+
+/** 能不能点头：先看权限，再看是不是已经有人处理过、有没有被改过 */
+export async function mayDecideLesson(tx: Tx, userId: string, l: Lesson, { rev }: Rev = {}) {
   await mustDecide(tx, userId, l);
   if (l.status !== 'pending') throw new ApiFailure(409, 'lesson.not_pending');
   await mustBeCurrent(tx, l, rev);
-  return l;
 }
 
-export function approveLesson(
-  db: Db,
+type Approve = Omit<ApproveLessonRequest, 'rev'>;
+/** 点了头以后是哪句话、换掉哪一条；放不下、写得不对的说原因 */
+export async function lessonApproved(tx: Tx, userId: string, l: Lesson, req: Approve) {
+  if (l.match && req.text !== undefined)
+    throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'match' });
+  const at = { use: l.usedFor as LessonUse, projectId: l.projectId, match: l.match };
+  const old = await replaceable(
+    tx,
+    userId,
+    req.replaces_id === undefined ? l.replacesId : req.replaces_id,
+    at,
+  );
+  await assertRoom(tx, at, old?.id ?? null);
+  return { text: req.text === undefined ? l.text : lessonText(req.text), old };
+}
+
+export async function approveLesson(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
-  id: string,
-  req: ApproveLessonRequest,
+  l: Lesson,
+  req: Approve,
 ): Promise<LessonRow> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const l = await mustPending(tx, ctx, userId, id, req.rev);
-    if (l.match && req.text !== undefined)
-      throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'match' });
-    const at = { use: l.usedFor as LessonUse, projectId: l.projectId, match: l.match };
-    const old = await replaceable(
-      tx,
-      userId,
-      req.replaces_id === undefined ? l.replacesId : req.replaces_id,
-      at,
-    );
-    await assertRoom(tx, at, old?.id ?? null);
-    const row = await updateRow(tx, ctx, sharedLessons, id, {
-      ...(req.text === undefined ? {} : { text: lessonText(req.text) }),
-      status: 'active',
+  const { text, old } = await lessonApproved(tx, userId, l, req);
+  const row = await updateRow(tx, ctx, sharedLessons, l.id, {
+    text,
+    status: 'active',
+    decidedBy: userId,
+    decidedAt: new Date(),
+    replacesId: old?.id ?? null,
+  });
+  if (old) await swapOut(tx, ctx, old, row);
+  await dropShared(tx, l.id);
+  return rowOf(tx, row);
+}
+
+export async function rejectLesson(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  l: Lesson,
+  reason?: string | null,
+): Promise<LessonRow> {
+  return rowOf(
+    tx,
+    await updateRow(tx, ctx, sharedLessons, l.id, {
+      status: 'rejected',
       decidedBy: userId,
       decidedAt: new Date(),
-      replacesId: old?.id ?? null,
-    });
-    if (old) await swapOut(tx, ctx, old, row);
-    await dropShared(tx, id);
-    return rowOf(tx, row);
-  });
-}
-
-export function rejectLesson(
-  db: Db,
-  userId: string,
-  ws: string,
-  id: string,
-  req: RejectLessonRequest,
-): Promise<LessonRow> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await mustPending(tx, ctx, userId, id, req.rev);
-    return rowOf(
-      tx,
-      await updateRow(tx, ctx, sharedLessons, id, {
-        status: 'rejected',
-        decidedBy: userId,
-        decidedAt: new Date(),
-        rejectReason: req.reason ? plain(req.reason) || null : null,
-      }),
-    );
-  });
+      rejectReason: reason ? plain(reason) || null : null,
+    }),
+  );
 }
 
 /** 恢复一条删掉的：在用的位置已经满了就回到等点头 */

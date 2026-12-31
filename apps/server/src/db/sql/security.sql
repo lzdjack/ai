@@ -37,6 +37,17 @@ create trigger cc_append_only before update or delete on action_runs for each ro
 drop trigger if exists cc_visible_to_creator on action_runs;
 drop trigger if exists cc_audit_probe on action_runs;
 
+-- action_undos (workspace, definer)
+alter table action_undos enable row level security;
+alter table action_undos force row level security;
+drop policy if exists cc_tenant on action_undos;
+create policy cc_tenant on action_undos using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and owner_user_id = nullif(current_setting('app.current_user_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on action_undos;
+create policy cc_definer on action_undos to cc_migrator using (true) with check (true);
+drop trigger if exists cc_append_only on action_undos;
+drop trigger if exists cc_visible_to_creator on action_undos;
+drop trigger if exists cc_audit_probe on action_undos;
+
 -- ai_agent_profiles (workspace)
 alter table ai_agent_profiles enable row level security;
 alter table ai_agent_profiles force row level security;

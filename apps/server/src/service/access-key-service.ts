@@ -40,6 +40,7 @@ import type { AiWaker } from '../ai/wake.ts';
 import { limit, type AccountSettings } from './account-service.ts';
 import { sha256, randomToken } from './auth-crypto.ts';
 import { ApiFailure } from './errors.ts';
+import { namedIn } from './named.ts';
 import { tr, type Locale } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
 
@@ -95,6 +96,17 @@ const mine = (tx: Tx, userId: string) =>
     .from(accessKeys)
     .where(and(eq(accessKeys.userId, userId), isNull(accessKeys.deletedAt)))
     .orderBy(desc(accessKeys.createdAt));
+
+/** 人说的名字是哪一把，还在用的先算；作废了的也找得到，它做过的事还能撤 */
+export async function keyNamed(tx: Tx, userId: string, said: string) {
+  const all = await tx
+    .select({ id: accessKeys.id, name: accessKeys.name, gone: accessKeys.deletedAt })
+    .from(accessKeys)
+    .where(eq(accessKeys.userId, userId))
+    .orderBy(desc(accessKeys.createdAt));
+  const same = all.filter((k) => !k.gone && k.name === said.trim());
+  return namedIn(same.length ? same : all, said, 'access_key.named');
+}
 
 export async function listAccessKeys(
   db: Db,

@@ -62,8 +62,7 @@ export async function linkSourcesOf(tx: Tx, s: SourceSettings, userId: string): 
 export async function readSkillLink(
   db: Db,
   s: SourceSettings,
-  userId: string,
-  ws: string,
+  { userId, ws }: { userId: string; ws: string },
   req: ImportSkillLinkRequest,
 ): Promise<SkillLinkFile> {
   const url = req.url.trim();

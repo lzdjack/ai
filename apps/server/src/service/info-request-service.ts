@@ -10,6 +10,7 @@ import {
   INFO_REQUEST_KEYS,
   containsLink,
   connectorTypesOf,
+  grants,
   isTicketSource,
   type AnswerInfoRequestRequest,
   type CommentErrorCode,
@@ -48,6 +49,7 @@ import { enqueueTriageTx, loadTeamAgentSettings } from '../repo/triage-repo.ts';
 import { publish } from './changes.ts';
 import { installedRows, mcpOf } from './custom-plugins.ts';
 import { ApiFailure } from './errors.ts';
+import { permissionsOf } from './iam-service.ts';
 import { tr } from './i18n.ts';
 import { moduleRows } from './module-keys.ts';
 import { notify, settleTicketNotices } from './notify-service.ts';
@@ -989,19 +991,45 @@ export async function loadTicketInfoRequestViewsTx(
 
 // ---------- HTTP 操作：确认发送 / 失败重发 / 提单人提交表单 / 提单人跳过 ----------
 
-async function lockInfoRequestTx(tx: Tx, ticketId: string, reqId: string) {
-  const [req] = await tx
+/** 一条提问要在哪一步，才能确认发出 / 重发 / 回答和跳过 */
+const STEPS = {
+  confirm: { status: 'pending_confirm', channel: null, not: 'triage.info_request_not_pending' },
+  resend: { status: 'failed', channel: 'source_comment', not: 'triage.info_request_not_failed' },
+  answer: { status: 'sent', channel: 'in_app', not: 'triage.info_request_closed' },
+} as const;
+
+/** 这一步等着的那条提问；没说哪一条就是最新的一条。没权限、没有这样的一条就抛出原因。lock：接着要改它 */
+export async function questionAt(
+  tx: Tx,
+  userId: string,
+  ticket: typeof tickets.$inferSelect,
+  step: keyof typeof STEPS,
+  reqId?: string,
+  lock = false,
+) {
+  if (step === 'answer') {
+    if (!(await mayAnswer(tx, ticket, userId)))
+      throw new ApiFailure(403, 'triage.info_request_creator_only');
+  } else if (!grants(await permissionsOf(tx, userId, ticket.projectId), 'core:tickets:assign'))
+    throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:tickets:assign' });
+  const { status, channel, not } = STEPS[step];
+  const here = channel ? eq(infoRequests.channel, channel) : undefined;
+  const q = tx
     .select()
     .from(infoRequests)
     .where(
       and(
-        eq(infoRequests.id, reqId),
-        eq(infoRequests.ticketId, ticketId),
+        reqId ? eq(infoRequests.id, reqId) : and(eq(infoRequests.status, status), here),
+        eq(infoRequests.ticketId, ticket.id),
         isNull(infoRequests.deletedAt),
       ),
     )
-    .for('update');
-  if (!req) throw new ApiFailure(404, 'triage.info_request_not_found');
+    .orderBy(desc(infoRequests.createdAt))
+    .limit(1);
+  const [req] = await (lock ? q.for('update') : q);
+  if (!req && reqId) throw new ApiFailure(404, 'triage.info_request_not_found');
+  if (req?.status !== status || (channel && req.channel !== channel))
+    throw new ApiFailure(409, not);
   return req;
 }
 
@@ -1009,20 +1037,17 @@ async function lockInfoRequestTx(tx: Tx, ticketId: string, reqId: string) {
 export async function confirmInfoRequestTx(
   tx: Tx,
   ctx: ActorCtx,
-  sources: SourceSettings,
+  connectors: ConnectorRegistry,
   userId: string,
   ticket: typeof tickets.$inferSelect,
-  reqId: string,
+  reqId?: string,
 ): Promise<void> {
-  const req = await lockInfoRequestTx(tx, ticket.id, reqId);
-  if (req.status !== 'pending_confirm') {
-    throw new ApiFailure(409, 'triage.info_request_not_pending');
-  }
+  const req = await questionAt(tx, userId, ticket, 'confirm', reqId, true);
   await cancelWork(tx, { singletonKey: infoRequestExpireKey(req.id) });
 
   if (req.channel === 'source_comment') {
     const support = ticket.connectorId
-      ? await connectorSupportsCommentTx(tx, ticket.connectorId, sources.connectors)
+      ? await connectorSupportsCommentTx(tx, ticket.connectorId, connectors)
       : 'no';
     if (support === 'no') {
       await updateRow(tx, ctx, infoRequests, req.id, {
@@ -1051,16 +1076,14 @@ export async function confirmInfoRequestTx(
 export async function resendInfoRequestTx(
   tx: Tx,
   ctx: ActorCtx,
-  sources: SourceSettings,
+  connectors: ConnectorRegistry,
+  userId: string,
   ticket: typeof tickets.$inferSelect,
-  reqId: string,
+  reqId?: string,
 ): Promise<void> {
-  const req = await lockInfoRequestTx(tx, ticket.id, reqId);
-  if (req.channel !== 'source_comment' || req.status !== 'failed') {
-    throw new ApiFailure(409, 'triage.info_request_not_failed');
-  }
+  const req = await questionAt(tx, userId, ticket, 'resend', reqId, true);
   const support = ticket.connectorId
-    ? await connectorSupportsCommentTx(tx, ticket.connectorId, sources.connectors)
+    ? await connectorSupportsCommentTx(tx, ticket.connectorId, connectors)
     : 'no';
   if (support === 'no') {
     await updateRow(tx, ctx, infoRequests, req.id, { status: 'unsupported' });
@@ -1091,16 +1114,10 @@ export async function answerInfoRequestTx(
   ctx: ActorCtx,
   userId: string,
   ticket: typeof tickets.$inferSelect,
-  reqId: string,
+  reqId: string | undefined,
   input: AnswerInfoRequestRequest,
 ): Promise<void> {
-  if (!(await mayAnswer(tx, ticket, userId))) {
-    throw new ApiFailure(403, 'triage.info_request_creator_only');
-  }
-  const req = await lockInfoRequestTx(tx, ticket.id, reqId);
-  if (req.channel !== 'in_app' || req.status !== 'sent') {
-    throw new ApiFailure(409, 'triage.info_request_closed');
-  }
+  const req = await questionAt(tx, userId, ticket, 'answer', reqId, true);
 
   const allowed = new Set<string>(req.keys);
   const cleaned: Record<string, string> = {};
@@ -1184,14 +1201,8 @@ export async function skipInfoRequestTx(
   ctx: ActorCtx,
   userId: string,
   ticket: typeof tickets.$inferSelect,
-  reqId: string,
+  reqId?: string,
 ): Promise<void> {
-  if (!(await mayAnswer(tx, ticket, userId))) {
-    throw new ApiFailure(403, 'triage.info_request_creator_only');
-  }
-  const req = await lockInfoRequestTx(tx, ticket.id, reqId);
-  if (req.channel !== 'in_app' || req.status !== 'sent') {
-    throw new ApiFailure(409, 'triage.info_request_closed');
-  }
+  const req = await questionAt(tx, userId, ticket, 'answer', reqId, true);
   await updateRow(tx, ctx, infoRequests, req.id, { status: 'cancelled' });
 }

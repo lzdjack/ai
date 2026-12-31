@@ -513,30 +513,46 @@ function LoginState(p: { a: EnvAccountRow; trying: boolean }) {
 
 // ---------- add / edit an account ----------
 
-function AccountDrawer(p: {
+/** 对话里的表单卡先填好的几项；`key`：换好密码时用的操作编号 */
+export interface AccountStart {
+  key: string;
+  role_name?: string;
+  account_name?: string;
+  credential_type?: 'password' | 'cookie';
+  data_permission?: 'read_only' | 'read_write';
+}
+
+export function AccountDrawer(p: {
   calls: OnboardingCalls;
   projectId: string;
   envs: EnvironmentRow[];
   envId: string;
   account?: EnvAccountRow;
   roles: string[];
+  start?: AccountStart;
   onClose: () => void;
-  onAddEnv: () => void;
+  onAddEnv?: () => void;
   onSaved: (a: EnvAccountRow, flowId: string | null) => void;
-  onDeleted: (id: string) => void;
+  /** 不给就没有「删除」 */
+  onDeleted?: (id: string) => void;
 }) {
   const t = useT();
   const edit = p.account;
   const [envId, setEnvId] = useState(p.envId);
   const env = p.envs.find((e) => e.id === envId);
-  const [role, setRole] = useState(edit?.role_name ?? '');
-  const [type, setType] = useState<'password' | 'cookie'>(edit?.credential_type ?? 'password');
+  const [role, setRole] = useState(p.start?.role_name ?? edit?.role_name ?? '');
+  const [type, setType] = useState<'password' | 'cookie'>(
+    p.start?.credential_type ?? edit?.credential_type ?? 'password',
+  );
   const [name, setName] = useState(
-    edit?.credential_type === 'password' ? (edit.account_name ?? '') : '',
+    p.start?.account_name ??
+      (edit?.credential_type === 'password' ? (edit.account_name ?? '') : ''),
   );
   const [secret, setSecret] = useState('');
   const [perm, setPerm] = useState<'read_only' | 'read_write'>(
-    edit?.data_permission ?? (env?.env_tier === 'production' ? 'read_only' : 'read_write'),
+    p.start?.data_permission ??
+      edit?.data_permission ??
+      (env?.env_tier === 'production' ? 'read_only' : 'read_write'),
   );
   const [busy, setBusy] = useState<'try' | 'save' | 'delete' | null>(null);
   const [tried, setTried] = useState<EnvLoginResult | null>(null);
@@ -585,7 +601,7 @@ function AccountDrawer(p: {
     try {
       if (edit) {
         // only what changed: a new name or secret makes the Bot sign in again
-        const r = await p.calls.updateEnvAccount(p.projectId, edit.id, {
+        const change = {
           ...(role.trim() !== edit.role_name ? { role_name: role.trim() } : {}),
           ...(perm !== edit.data_permission ? { data_permission: perm } : {}),
           ...(type !== edit.credential_type ? { credential_type: type } : {}),
@@ -593,10 +609,17 @@ function AccountDrawer(p: {
             ? { account_name: name.trim() }
             : {}),
           ...(secret.trim() ? { secret: secret.trim() } : {}),
-        });
+        };
+        if (!Object.keys(change).length) return p.onClose();
+        const r = await p.calls.updateEnvAccount(
+          p.projectId,
+          edit.id,
+          change,
+          secret.trim() ? p.start?.key : undefined,
+        );
         p.onSaved(r.account, r.flow_id);
       } else {
-        const r = await p.calls.createEnvAccount(p.projectId, envId, body());
+        const r = await p.calls.createEnvAccount(p.projectId, envId, body(), p.start?.key);
         p.onSaved(r.account, r.flow_id);
       }
     } catch (e) {
@@ -610,7 +633,7 @@ function AccountDrawer(p: {
     setError(null);
     try {
       await p.calls.deleteEnvAccount(p.projectId, edit.id);
-      p.onDeleted(edit.id);
+      p.onDeleted?.(edit.id);
     } catch (e) {
       setError(errText(e));
       setBusy(null);
@@ -635,7 +658,7 @@ function AccountDrawer(p: {
       onClose={p.onClose}
       footer={
         <>
-          {edit ? (
+          {edit && p.onDeleted ? (
             <button
               type="button"
               className="cc-btn cc-btn-lg cc-btn-sec"
@@ -678,7 +701,7 @@ function AccountDrawer(p: {
             <div className="ob-flab">
               {t('ob.ad.env')}
               <span className="grow" />
-              {edit ? null : (
+              {edit || !p.onAddEnv ? null : (
                 <button type="button" className="ob-lnk f12" onClick={p.onAddEnv}>
                   {t('ob.ad.add_env')}
                 </button>

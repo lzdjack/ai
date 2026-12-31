@@ -7,7 +7,6 @@ import {
   TRIAGE_NOTE_MAX,
   grants,
   type AiSessionView,
-  type AnswerInfoRequestRequest,
   type ChangeTriageFieldRequest,
   type InfoRequestKey,
   type IntakeSnapshot,
@@ -83,24 +82,18 @@ import {
 import { hiddenRefs } from './ai-routine-service.ts';
 import { gatewayOf } from './ai-settings-service.ts';
 import { publish } from './changes.ts';
+import { personNamed, projectNamed } from './named.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, membersWith, permissionsOf } from './iam-service.ts';
 import { noteCorrection } from './learning-service.ts';
 import { canDecide, decidersOf } from './lesson-service.ts';
-import {
-  answerInfoRequestTx,
-  askReporterTx,
-  confirmInfoRequestTx,
-  loadTicketInfoRequestViewsTx,
-  resendInfoRequestTx,
-  skipInfoRequestTx,
-} from './info-request-service.ts';
+import { askReporterTx, loadTicketInfoRequestViewsTx } from './info-request-service.ts';
 import { notify } from './notify-service.ts';
 import type { ConnectorRegistry } from './plugins.ts';
 import { resolveStageSkill } from './skill-stages.ts';
 import { sourceFieldsText } from './source-fields.ts';
-import { projectRepoSpecs, type SourceSettings } from './source-service.ts';
+import { projectRepoSpecs } from './source-service.ts';
 import { fence, triageFiles } from './ticket-material.ts';
 import { canSeeProject } from './ticket-owner.ts';
 import {
@@ -1631,33 +1624,34 @@ export function getTicketTriage(
   );
 }
 
-export function retriageTicket(
-  db: Db,
+type Ticket = typeof tickets.$inferSelect;
+
+/** 现在能不能重新分诊 */
+export async function retriable(tx: Tx, userId: string, ticket: Ticket) {
+  await needProjectPerm(tx, userId, ticket.projectId, PERM_TRIAGE);
+  const { settings } = await loadTeamAgentSettings(tx, ticket.workspaceId);
+  if (!settings.enabled) throw new ApiFailure(409, 'triage.disabled');
+  if (ticket.status === 'done') throw new ApiFailure(409, 'triage.ticket_closed');
+}
+
+export async function retriageIn(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
-  ticketId: string,
+  ticket: Ticket,
   req: RetriageRequest,
-): Promise<TicketTriageView> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const ticket = await loadVisibleTicket(tx, ticketId);
-    await needProjectPerm(tx, userId, ticket.projectId, PERM_TRIAGE);
-    const { settings } = await loadTeamAgentSettings(tx, ws);
-    if (!settings.enabled) throw new ApiFailure(409, 'triage.disabled');
-    if (ticket.status === 'done') throw new ApiFailure(409, 'triage.ticket_closed');
-
-    let note: string | null = null;
-    if (req.note !== undefined && req.note !== null) {
-      const cleaned = plain(req.note);
-      if (cleaned.length > TRIAGE_NOTE_MAX) throw new ApiFailure(400, 'triage.note_invalid');
-      note = cleaned || null;
-    }
-
-    await enqueueTriageTx(tx, ctx, ticket, 'retriage', {
-      requestedBy: userId,
-      note,
-      rejectIfRunning: true,
-    });
-    return buildTicketTriageViewTx(tx, userId, ws, ticketId);
+): Promise<void> {
+  await retriable(tx, userId, ticket);
+  let note: string | null = null;
+  if (req.note !== undefined && req.note !== null) {
+    const cleaned = plain(req.note);
+    if (cleaned.length > TRIAGE_NOTE_MAX) throw new ApiFailure(400, 'triage.note_invalid');
+    note = cleaned || null;
+  }
+  await enqueueTriageTx(tx, ctx, ticket, 'retriage', {
+    requestedBy: userId,
+    note,
+    rejectIfRunning: true,
   });
 }
 
@@ -1675,8 +1669,7 @@ async function verifyActionableResult(
         eq(triageResults.ticketId, ticketId),
         isNull(triageResults.deletedAt),
       ),
-    )
-    .for('update');
+    );
   if (!target) throw new ApiFailure(404, 'triage.result_not_found');
   const latest = await latestResultOf(tx, ticketId);
   if (!latest || latest.id !== target.id) throw new ApiFailure(409, 'triage.not_latest');
@@ -1684,194 +1677,238 @@ async function verifyActionableResult(
   return target;
 }
 
+/** 分诊好了、最新的那一次；没说是哪一次就是它 */
+async function sorted(tx: Tx, userId: string, ticket: Ticket, resultId: string | undefined) {
+  await needProjectPerm(tx, userId, ticket.projectId, PERM_ASSIGN);
+  const id = resultId ?? (await latestResultOf(tx, ticket.id))?.id;
+  if (!id) throw new ApiFailure(409, 'triage.not_ready');
+  return verifyActionableResult(tx, ticket.id, id);
+}
+
+const suggestionOf = (r: typeof triageResults.$inferSelect, key: TriageFieldKey) =>
+  ((r.suggestions ?? []) as StoredTriageSuggestion[]).find((s) => s.key === key);
+
 /** 采纳团队同事建议（06 §16.18.7、§16.18.15 第 4 条）：只认服务端存的 suggestions，不收前端值 */
-export function adoptTriageField(
-  db: Db,
+export async function adoptable(
+  tx: Tx,
   userId: string,
-  ws: string,
-  ticketId: string,
-  resultId: string,
+  ticket: Ticket,
   key: TriageFieldKey,
-): Promise<TicketTriageView> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const ticket = await loadVisibleTicket(tx, ticketId);
-    await needProjectPerm(tx, userId, ticket.projectId, PERM_ASSIGN);
-    const result = await verifyActionableResult(tx, ticketId, resultId);
+  resultId?: string,
+) {
+  const result = await sorted(tx, userId, ticket, resultId);
+  const suggestion = suggestionOf(result, key);
+  if (!suggestion) throw new ApiFailure(404, 'triage.suggestion_not_found');
+  const last = (await loadLatestDecisions(tx, result.id)).get(key);
+  if (last && last.action !== 'undone') throw new ApiFailure(409, 'triage.already_decided');
+  const baseline = last ? last.value : suggestion.previous;
+  const nowValue = await currentFieldValue(tx, ticket, key);
+  if (baseline !== undefined && !sameJsonValue(key, baseline, nowValue)) {
+    throw new ApiFailure(409, 'triage.value_conflict');
+  }
+  if (suggestion.same_as_current) throw new ApiFailure(409, 'triage.same_as_current');
+  return { result, value: suggestion.value };
+}
 
-    const suggestion = ((result.suggestions ?? []) as StoredTriageSuggestion[]).find(
-      (s) => s.key === key,
-    );
-    if (!suggestion) throw new ApiFailure(404, 'triage.suggestion_not_found');
+/** 还能采纳的有哪几项 */
+export async function adoptableKeys(
+  tx: Tx,
+  userId: string,
+  ticket: Ticket,
+): Promise<TriageFieldKey[]> {
+  const result = await sorted(tx, userId, ticket, undefined);
+  const decided = await loadLatestDecisions(tx, result.id);
+  return ((result.suggestions ?? []) as StoredTriageSuggestion[])
+    .filter((s) => !s.same_as_current && (decided.get(s.key)?.action ?? 'undone') === 'undone')
+    .map((s) => s.key);
+}
 
-    const decisions = await loadLatestDecisions(tx, result.id);
-    const last = decisions.get(key);
-    if (last && last.action !== 'undone') throw new ApiFailure(409, 'triage.already_decided');
-
-    const baseline = last ? last.value : suggestion.previous;
-    const nowValue = await currentFieldValue(tx, ticket, key);
-    if (baseline !== undefined && !sameJsonValue(key, baseline, nowValue)) {
-      throw new ApiFailure(409, 'triage.value_conflict');
-    }
-    if (suggestion.same_as_current) throw new ApiFailure(409, 'triage.same_as_current');
-
-    const { settings } = await loadTeamAgentSettings(tx, ws);
-    await applyTriageFieldTx(tx, ctx, ticket, key, suggestion.value, {
-      resultId: result.id,
-      mode: 'adopt',
-      actorUserId: userId,
-      settings,
-    });
-    return buildTicketTriageViewTx(tx, userId, ws, ticketId);
-  });
+export async function adoptIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  ticket: Ticket,
+  key: TriageFieldKey,
+  resultId?: string,
+): Promise<FieldChanged> {
+  const { result, value } = await adoptable(tx, userId, ticket, key, resultId);
+  return applied(tx, ctx, userId, ticket, key, value, result.id, 'adopt');
 }
 
 /** 改成别的值（06 §16.18.7、§16.18.15 第 4 条）：按点的人的权限和取值范围校验 */
-export function changeTriageField(
-  db: Db,
+export async function changeable(
+  tx: Tx,
   userId: string,
-  ws: string,
-  ticketId: string,
-  resultId: string,
-  key: TriageFieldKey,
-  req: ChangeTriageFieldRequest,
-): Promise<TicketTriageView> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const ticket = await loadVisibleTicket(tx, ticketId);
-    await needProjectPerm(tx, userId, ticket.projectId, PERM_ASSIGN);
-    const result = await verifyActionableResult(tx, ticketId, resultId);
-
-    const suggestion = ((result.suggestions ?? []) as StoredTriageSuggestion[]).find(
-      (s) => s.key === key,
-    );
-    const decisions = await loadLatestDecisions(tx, result.id);
-    const last = decisions.get(key);
-    const nowValue = await currentFieldValue(tx, ticket, key);
-    if (last) {
-      if (!sameJsonValue(key, last.value, nowValue))
-        throw new ApiFailure(409, 'triage.value_conflict');
-    } else if (
-      suggestion?.previous !== undefined &&
-      !sameJsonValue(key, suggestion.previous, nowValue)
-    ) {
+  ticket: Ticket,
+  key: TriageFieldKey | null,
+  resultId?: string,
+) {
+  const result = await sorted(tx, userId, ticket, resultId);
+  if (key) {
+    const last = (await loadLatestDecisions(tx, result.id)).get(key);
+    const was = last ? last.value : suggestionOf(result, key)?.previous;
+    if (
+      (last || was !== undefined) &&
+      !sameJsonValue(key, was, await currentFieldValue(tx, ticket, key))
+    )
       throw new ApiFailure(409, 'triage.value_conflict');
-    }
+    if (key === 'project' && !(await canChangeProjectTx(tx, ticket.id)))
+      throw new ApiFailure(409, 'ticket.project_locked');
+  }
+  return result;
+}
 
-    const { settings } = await loadTeamAgentSettings(tx, ws);
-    await applyTriageFieldTx(tx, ctx, ticket, key, req.value, {
-      resultId: result.id,
-      mode: 'change',
-      actorUserId: userId,
-      settings,
-    });
-    return buildTicketTriageViewTx(tx, userId, ws, ticketId);
-  });
+export async function changeIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  ticket: Ticket,
+  key: TriageFieldKey,
+  value: ChangeTriageFieldRequest['value'],
+  resultId?: string,
+): Promise<FieldChanged> {
+  const result = await changeable(tx, userId, ticket, key, resultId);
+  return applied(tx, ctx, userId, ticket, key, value, result.id, 'change');
+}
+
+/** 能撤的那一次改动；没说哪一项，就是最近改的那一项 */
+export async function undoable(
+  tx: Tx,
+  userId: string,
+  ticket: Ticket,
+  key?: TriageFieldKey,
+  resultId?: string,
+) {
+  const result = await sorted(tx, userId, ticket, resultId);
+  const decisions = await loadLatestDecisions(tx, result.id);
+  const last = key
+    ? decisions.get(key)
+    : [...decisions.values()]
+        .filter((d) => d.action !== 'undone')
+        .sort((a, b) => a.created_at.localeCompare(b.created_at))
+        .at(-1);
+  if (!last || last.action === 'undone') throw new ApiFailure(409, 'triage.nothing_to_undo');
+  if (!sameJsonValue(last.key, last.value, await currentFieldValue(tx, ticket, last.key)))
+    throw new ApiFailure(409, 'triage.value_conflict');
+  return { result, last };
+}
+
+/** 指明的那一次改动：后来改过又撤掉的，值还是那次改成的，照样能撤 */
+async function undoableOne(
+  tx: Tx,
+  userId: string,
+  ticket: Ticket,
+  decisionId: string,
+  resultId?: string,
+) {
+  const result = await sorted(tx, userId, ticket, resultId);
+  const [d] = await tx.select().from(triageDecisions).where(eq(triageDecisions.id, decisionId));
+  if (!d) throw new ApiFailure(409, 'triage.nothing_to_undo');
+  const last = { ...d, key: d.key as TriageFieldKey };
+  if (!sameJsonValue(last.key, last.value, await currentFieldValue(tx, ticket, last.key)))
+    throw new ApiFailure(409, 'action.changed_since', { name: tr(`triage.field.${last.key}`) });
+  return { result, last };
 }
 
 /** 撤销直接生效或采纳的值，写回 previous（06 §16.18.7） */
-export function undoTriageField(
-  db: Db,
+export async function undoFieldIn(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
-  ticketId: string,
-  resultId: string,
+  ticket: Ticket,
+  key?: TriageFieldKey,
+  resultId?: string,
+  /** 撤的是哪一次改动；这一项现在不是那次改成的样子，就不动 */
+  decisionId?: string,
+): Promise<FieldChanged> {
+  const { result, last } = decisionId
+    ? await undoableOne(tx, userId, ticket, decisionId, resultId)
+    : await undoable(tx, userId, ticket, key, resultId);
+  const { settings } = await loadTeamAgentSettings(tx, ticket.workspaceId);
+  const previous = (last.previous as string | string[] | null) ?? null;
+  await applyTriageFieldTx(tx, ctx, ticket, last.key, previous, {
+    resultId: result.id,
+    mode: 'undo',
+    actorUserId: userId,
+    settings,
+    previousOverride: (last.value as string | string[] | null) ?? null,
+  });
+  return {
+    field: last.key,
+    from: last.value,
+    to: previous,
+    resultId: result.id,
+    decisionId: last.id,
+  };
+}
+
+/** 改了哪一项，从什么改成什么 */
+export type FieldChanged = {
+  field: TriageFieldKey;
+  from: unknown;
+  to: unknown;
+  /** 记在哪一次分诊上：撤回时照它找 */
+  resultId: string;
+  /** 是哪一次改动 */
+  decisionId: string;
+};
+
+/** 现在是什么值 */
+export const fieldNow = currentFieldValue;
+
+/** 给人看的写法：项目、负责人写名字，类型写中文 */
+export async function fieldName(tx: Tx, key: TriageFieldKey, value: unknown): Promise<string> {
+  if (value === null || value === undefined) return '';
+  if (Array.isArray(value)) return value.join(tr('ob.list_sep'));
+  const v = String(value);
+  if (key === 'kind') return kindLabels()[v as TicketKind] ?? v;
+  if (key === 'project') {
+    const [p] = await tx.select({ name: projects.name }).from(projects).where(eq(projects.id, v));
+    return p?.name ?? '';
+  }
+  if (key === 'assignee') {
+    const [u] = await tx.select({ name: users.displayName }).from(users).where(eq(users.id, v));
+    return u?.name ?? '';
+  }
+  return v;
+}
+
+/** 说的是名字就换成编号；页面给的本来就是编号，对不对由写的时候查 */
+export async function fieldValue(
+  tx: Tx,
+  userId: string,
+  t: Ticket,
   key: TriageFieldKey,
-): Promise<TicketTriageView> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const ticket = await loadVisibleTicket(tx, ticketId);
-    await needProjectPerm(tx, userId, ticket.projectId, PERM_ASSIGN);
-    const result = await verifyActionableResult(tx, ticketId, resultId);
-
-    const decisions = await loadLatestDecisions(tx, result.id);
-    const last = decisions.get(key);
-    if (!last || last.action === 'undone') throw new ApiFailure(409, 'triage.nothing_to_undo');
-
-    const nowValue = await currentFieldValue(tx, ticket, key);
-    if (!sameJsonValue(key, last.value, nowValue)) {
-      throw new ApiFailure(409, 'triage.value_conflict');
-    }
-
-    const { settings } = await loadTeamAgentSettings(tx, ws);
-    await applyTriageFieldTx(
-      tx,
-      ctx,
-      ticket,
-      key,
-      (last.previous as string | string[] | null) ?? null,
-      {
-        resultId: result.id,
-        mode: 'undo',
-        actorUserId: userId,
-        settings,
-        previousOverride: (last.value as string | string[] | null) ?? null,
-      },
-    );
-    return buildTicketTriageViewTx(tx, userId, ws, ticketId);
-  });
+  said: ChangeTriageFieldRequest['value'],
+): Promise<ChangeTriageFieldRequest['value']> {
+  if (typeof said !== 'string') return said;
+  if (key === 'labels') return [said];
+  if (UUID_RE.test(said)) return said;
+  if (key === 'project') return projectNamed(tx, said, 'triage.project');
+  if (key === 'assignee') return personNamed(tx, userId, t.projectId, said, 'triage.assignee');
+  return said;
 }
 
-/** 确认发出待确认的补充信息请求（core:tickets:assign，06 §16.18.8） */
-export function confirmTicketInfoRequest(
-  db: Db,
-  sources: SourceSettings,
+async function applied(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
-  ticketId: string,
-  reqId: string,
-): Promise<TicketTriageView> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const ticket = await loadVisibleTicket(tx, ticketId);
-    await needProjectPerm(tx, userId, ticket.projectId, PERM_ASSIGN);
-    await confirmInfoRequestTx(tx, ctx, sources, userId, ticket, reqId);
-    return buildTicketTriageViewTx(tx, userId, ws, ticketId);
+  ticket: Ticket,
+  key: TriageFieldKey,
+  value: string | string[],
+  resultId: string,
+  mode: 'adopt' | 'change',
+): Promise<FieldChanged> {
+  const from = await currentFieldValue(tx, ticket, key);
+  const { settings } = await loadTeamAgentSettings(tx, ticket.workspaceId);
+  await applyTriageFieldTx(tx, ctx, ticket, key, value, {
+    resultId,
+    mode,
+    actorUserId: userId,
+    settings,
   });
-}
-
-/** 失败的补充信息请求重新发送（core:tickets:assign，06 §16.18.8） */
-export function resendTicketInfoRequest(
-  db: Db,
-  sources: SourceSettings,
-  userId: string,
-  ws: string,
-  ticketId: string,
-  reqId: string,
-): Promise<TicketTriageView> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const ticket = await loadVisibleTicket(tx, ticketId);
-    await needProjectPerm(tx, userId, ticket.projectId, PERM_ASSIGN);
-    await resendInfoRequestTx(tx, ctx, sources, ticket, reqId);
-    return buildTicketTriageViewTx(tx, userId, ws, ticketId);
-  });
-}
-
-/** 提单人提交站内补充信息表单（仅 tickets.created_by 本人，06 §16.18.8） */
-export function answerTicketInfoRequest(
-  db: Db,
-  userId: string,
-  ws: string,
-  ticketId: string,
-  reqId: string,
-  req: AnswerInfoRequestRequest,
-): Promise<TicketTriageView> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const ticket = await loadVisibleTicket(tx, ticketId);
-    await answerInfoRequestTx(tx, ctx, userId, ticket, reqId, req);
-    return buildTicketTriageViewTx(tx, userId, ws, ticketId);
-  });
-}
-
-/** 提单人跳过站内补充信息表单（仅 tickets.created_by 本人，06 §16.18.8） */
-export function skipTicketInfoRequest(
-  db: Db,
-  userId: string,
-  ws: string,
-  ticketId: string,
-  reqId: string,
-): Promise<TicketTriageView> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const ticket = await loadVisibleTicket(tx, ticketId);
-    await skipInfoRequestTx(tx, ctx, userId, ticket, reqId);
-    return buildTicketTriageViewTx(tx, userId, ws, ticketId);
-  });
+  const decisionId = (await loadLatestDecisions(tx, resultId)).get(key)!.id;
+  return { field: key, from, to: value, resultId, decisionId };
 }
 
 export function isTriageFieldKey(s: string): s is TriageFieldKey {

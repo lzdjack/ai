@@ -10,6 +10,7 @@ import websocket from '@fastify/websocket';
 import Fastify, { type FastifyError, type RouteOptions } from 'fastify';
 import type { Db } from './db/client.ts';
 import { notifications } from './realtime/notifications.ts';
+import { deviceCode } from './service/computer-service.ts';
 import { relayAcross } from './service/runner-relay.ts';
 import { apiErrorOf } from './routes/api-error.ts';
 import { actionRoutes } from './routes/action-routes.ts';
@@ -38,6 +39,7 @@ import { teamAgentRoutes } from './routes/team-agent-routes.ts';
 import { triageRoutes } from './routes/triage-routes.ts';
 import { skillRoutes } from './routes/skill-routes.ts';
 import { layoutRoutes } from './routes/layout-routes.ts';
+import type { ActionHost } from './actions/define.ts';
 import { localVault } from './service/vault.ts';
 import { oplogRoutes } from './routes/oplog-routes.ts';
 import { opsRoutes } from './routes/ops-routes.ts';
@@ -63,7 +65,6 @@ import type { PluginSettings } from './service/plugin-event-service.ts';
 import type { RoutineSettings } from './service/ai-routine-service.ts';
 import { APP_SANDBOX_DEFAULT, type AppSandboxSettings } from './service/plugin-view-service.ts';
 import { trackSource } from './service/request-source.ts';
-import { sameGate } from './service/same-judge.ts';
 import type { SameSettings } from './service/same-settings.ts';
 
 export type { ApiError };
@@ -182,7 +183,21 @@ export function buildApp(o: {
       pushLimit: 512 * 1024 * 1024,
     },
   );
-  accountRoutes(app, o.db, o.accounts, notes);
+  const host: ActionHost = {
+    db: o.db,
+    accounts: o.accounts,
+    vault: localVault(o.db, o.sources, o.plugins),
+    connectors: o.sources.connectors,
+    plugins: o.plugins,
+    joining: o.accounts,
+    oplog: o.oplog,
+    attention: o.routines?.attention,
+    modules: o.sources,
+    deviceCode: (who) => deviceCode(o.sources.masterKey, who),
+    ...(o.modelProxy ? { proxy: o.modelProxy } : {}),
+    ...(o.same ? { find: { same: o.same } } : {}),
+  };
+  accountRoutes(app, host, o.accounts, notes);
   adminRoutes(app, o.db, o.accounts);
   ssoRoutes(app, o.db, { accounts: o.accounts, masterKey: o.sources.masterKey });
   encryptionRoutes(app, o.db, o.accounts, o.sources.masterKey);
@@ -207,36 +222,35 @@ export function buildApp(o: {
     );
   const waker = aiWaker(o.db);
   accessKeyRoutes(app, o.db, o.accounts, waker);
-  sourceRoutes(app, o.db, o.accounts, o.sources, evidenceDir, o.modelProxy, o.same);
-  deliveryRoutes(app, o.db, o.accounts, o.sources);
-  logRoutes(app, o.db, o.accounts, o.sources);
-  moduleRoutes(app, o.db, o.accounts, o.sources, o.plugins, apps);
-  customPluginRoutes(app, o.db, o.accounts, o.sources);
+  sourceRoutes(app, host, o.accounts, o.sources, evidenceDir, o.modelProxy);
+  deliveryRoutes(app, host, o.accounts, o.sources);
+  logRoutes(app, host, o.accounts);
+  moduleRoutes(app, host, o.accounts, o.sources, o.plugins, apps);
+  customPluginRoutes(app, host, o.accounts, o.sources);
   hostRoutes(app, o.db, evidenceDir, o.sources);
-  intakeRoutes(app, o.db, o.accounts, o.sources);
-  requestRoutes(app, o.db, o.accounts, evidenceDir, () => sameGate(o.same, o.modelProxy));
+  intakeRoutes(app, host, o.accounts, o.sources);
+  requestRoutes(app, host, o.accounts, evidenceDir);
   searchRoutes(app, o.db, o.accounts);
-  workflowRoutes(app, o.db, o.accounts);
-  skillRoutes(app, o.db, o.accounts, o.sources, o.aiTools ?? []);
+  workflowRoutes(app, host, o.accounts);
+  skillRoutes(app, host, o.accounts, o.sources, o.aiTools ?? []);
   const layoutDeps = {
-    db: o.db,
-    vault: localVault(o.db, o.sources, o.plugins),
+    ...host,
     plugins: o.plugins,
     evidenceDir,
     ...o.layouts,
   };
   layoutRoutes(app, o.accounts, layoutDeps);
   actionRoutes(app, o.accounts, layoutDeps);
-  oplogRoutes(app, o.db, o.accounts, o.oplog);
+  oplogRoutes(app, host, o.accounts, o.oplog);
   opsRoutes(app, o.db, o.accounts, o.ops ?? { ...OPS_DEFAULTS, dataDir: evidenceDir });
-  notifyRoutes(app, o.db, o.accounts, o.sources);
-  settingsRoutes(app, o.db, o.accounts, o.sources, waker, o.modelProxy);
-  teamAgentRoutes(app, o.db, o.accounts);
-  rememberedRoutes(app, o.db, o.accounts);
-  triageRoutes(app, o.db, o.accounts, o.sources);
+  notifyRoutes(app, host, o.accounts);
+  settingsRoutes(app, host, o.accounts, o.sources, waker, o.modelProxy);
+  teamAgentRoutes(app, host, o.accounts);
+  rememberedRoutes(app, host, o.accounts);
+  triageRoutes(app, host, o.accounts);
 
-  aiRoutes(app, o.db, o.accounts, waker, o.sources, o.routines, layoutDeps);
-  computerRoutes(app, o.db, o.accounts, o.sources.masterKey, notes, o.egress);
+  aiRoutes(app, host, o.accounts, waker, o.sources, o.routines, layoutDeps);
+  computerRoutes(app, host, o.accounts, o.sources.masterKey, notes, o.egress);
 
   app.get('/healthz', async () => {
     await o.db.pool.query('select 1');

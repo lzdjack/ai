@@ -8,10 +8,10 @@ import {
   planDelivery,
   startDelivery,
   testEnvironmentNamed,
-  testerNamed,
 } from '../../service/delivery-service.ts';
 import { ApiFailure } from '../../service/errors.ts';
 import { tr } from '../../service/i18n.ts';
+import { personNamed } from '../../service/named.ts';
 import { ticketNo } from '../../service/ticket-service.ts';
 import { defineAction, refusalFrom } from '../define.ts';
 import { ItemRef, TICKET } from '../item/ticket.ts';
@@ -36,8 +36,7 @@ async function planned(tx: Tx, userId: string, t: Ticket, a: Args | null) {
       : {}),
     ...(a?.tester
       ? {
-          tester_id:
-            a.tester.trim() === '我' ? userId : await testerNamed(tx, t.projectId, a.tester),
+          tester_id: await personNamed(tx, userId, t.projectId, a.tester, 'delivery.tester'),
         }
       : {}),
   });
@@ -55,6 +54,7 @@ const nextOf = (who: string) =>
 
 export const toTest = defineAction({
   id: 'release.to_test',
+  fix: 'release',
   page: 'releases',
   description: '把审核通过的最新一轮发到测试环境。没说哪个环境，用第一个；没说谁复测，找提单人。',
   use_when: '人要在测试环境看效果。',

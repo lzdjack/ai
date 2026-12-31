@@ -8,10 +8,11 @@ import {
   type SaveProjectNoOwnerPolicyRequest,
 } from '@cloudcraft/core-protocol';
 import { and, eq, isNull } from 'drizzle-orm';
-import type { Db, Tx } from '../db/client.ts';
+import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { projects, users } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
+import { tr } from './i18n.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { activeMember } from './org-service.ts';
 import { startWaitingOwnerRoundsForProject } from './ticket-service.ts';
@@ -26,6 +27,14 @@ async function projectOf(tx: Tx, projectId: string) {
     .where(and(eq(projects.id, projectId), isNull(projects.deletedAt)));
   if (!p) throw new ApiFailure(404, 'project.not_found');
   return p;
+}
+
+/** How it is handled, in words; {name} is who gets them. */
+export async function noOwnerText(tx: Tx, policy: string, ownerId: string | null) {
+  const [owner] = ownerId
+    ? await tx.select({ name: users.displayName }).from(users).where(eq(users.id, ownerId))
+    : [];
+  return tr(`set.no_owner.detail_${policy}`, { name: owner?.name ?? '' });
 }
 
 async function viewOf(
@@ -59,40 +68,37 @@ export function getProjectNoOwnerPolicy(
   );
 }
 
-export function saveProjectNoOwnerPolicy(
-  db: Db,
-  userId: string,
-  ws: string,
+/** With `fallback` it takes somebody who works here and sees the project. */
+export async function fallbackOwnerFits(
+  tx: Tx,
   projectId: string,
   req: SaveProjectNoOwnerPolicyRequest,
-): Promise<ProjectNoOwnerPolicyView> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    if (!grants(await permissionsOf(tx, userId, projectId), MANAGE))
-      throw new ApiFailure(403, 'auth.forbidden', { permission: MANAGE });
-    await projectOf(tx, projectId);
-    let fallbackOwnerUserId: string | null = null;
-    if (req.policy === 'fallback') {
-      if (!req.fallback_owner_user_id) throw new ApiFailure(400, 'project.fallback_owner_required');
-      const member = await activeMember(tx, req.fallback_owner_user_id);
-      if (!member) throw new ApiFailure(422, 'project.fallback_owner_not_member');
-      if (!(await canSeeProject(tx, req.fallback_owner_user_id, projectId)))
-        throw new ApiFailure(422, 'project.fallback_owner_not_member');
-      fallbackOwnerUserId = req.fallback_owner_user_id;
-    }
-    const updated = await updateRow(
-      tx,
-      ctx,
-      projects,
-      projectId,
-      {
-        noOwnerPolicy: req.policy,
-        fallbackOwnerUserId,
-      } as never,
-      { expectedRev: req.rev },
-    );
-    if (req.policy !== 'wait') {
-      await startWaitingOwnerRoundsForProject(tx, ctx, projectId);
-    }
-    return viewOf(tx, userId, updated);
-  });
+) {
+  if (req.policy !== 'fallback') return;
+  const id = req.fallback_owner_user_id;
+  if (!id) throw new ApiFailure(400, 'project.fallback_owner_required');
+  if (!(await activeMember(tx, id)) || !(await canSeeProject(tx, id, projectId)))
+    throw new ApiFailure(422, 'project.fallback_owner_not_member');
+}
+
+export async function saveProjectNoOwnerPolicy(
+  tx: Tx,
+  ctx: ActorCtx,
+  projectId: string,
+  req: SaveProjectNoOwnerPolicyRequest,
+): Promise<void> {
+  await updateRow(
+    tx,
+    ctx,
+    projects,
+    projectId,
+    {
+      noOwnerPolicy: req.policy,
+      fallbackOwnerUserId: req.policy === 'fallback' ? req.fallback_owner_user_id : null,
+    } as never,
+    { expectedRev: req.rev },
+  );
+  if (req.policy !== 'wait') {
+    await startWaitingOwnerRoundsForProject(tx, ctx, projectId);
+  }
 }

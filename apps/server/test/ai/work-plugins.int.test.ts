@@ -25,7 +25,7 @@ import {
   readAiSession,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
-import { getAiGuard, updateAiGuard } from '../../src/service/ai-guard-service.ts';
+import { getAiGuard } from '../../src/service/ai-guard-service.ts';
 import { layoutPreview } from '../../src/service/layout-service.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
 import type { PluginSettings } from '../../src/service/plugin-event-service.ts';
@@ -33,6 +33,7 @@ import { localVault, type Vault } from '../../src/service/vault.ts';
 import { serveVault, vaultClient } from '../../src/service/vault-socket.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, servePlugins, testAccounts, testSources } from '../fixtures.ts';
+import { saveGuard } from './guard-setting.ts';
 import { asked, scriptedModel, type Script } from './model.ts';
 
 const ID = 'test-plugin';
@@ -256,7 +257,7 @@ describe('AI 同事用插件的功能', () => {
     const guard = await getAiGuard(db, A.userId, A.workspaceId);
     const set = async (read: 'direct' | 'ask') => {
       const g = await getAiGuard(db, A.userId, A.workspaceId);
-      await updateAiGuard(db, A.userId, A.workspaceId, {
+      await saveGuard(db, A.userId, A.workspaceId, {
         rev: g.rev,
         guard: { ...g.guard, tiers: { ...g.guard.tiers, read } },
       });

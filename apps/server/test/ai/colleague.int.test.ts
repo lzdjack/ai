@@ -422,8 +422,9 @@ describe('推送', () => {
       streamIntervalMs: 20,
     });
     try {
-      const s = await newTopic(A);
+      // 先开始听，再建话题：听之前就编好号的不会推来
       await stream.watch(c, { op: 'ai.watch', sessions: [] });
+      const s = await newTopic(A);
       const kinds = () =>
         got
           .filter((x) => x.ref === s.id && x.kind !== 'session_created')

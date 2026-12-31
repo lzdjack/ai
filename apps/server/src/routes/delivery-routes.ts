@@ -19,17 +19,22 @@ import {
   StartedTestRelease,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { Type, type Static } from 'typebox';
+import { Type, type Static, type TSchema } from 'typebox';
+import type { Action, ActionHost } from '../actions/define.ts';
 import { runAction } from '../actions/run.ts';
+import { saveAccount } from '../actions/me/platform-accounts.ts';
+import { letGo, retest } from '../actions/release/decide.ts';
+import { approveMerge, rejectMerge } from '../actions/release/merge.ts';
+import { mergeMain, retryStep, toProduction } from '../actions/release/production.ts';
 import { toTest } from '../actions/release/to-test.ts';
-import type { Db } from '../db/client.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import * as dl from '../service/delivery-service.ts';
 import { ApiFailure } from '../service/errors.ts';
-import { listPersonalAccounts, savePersonalAccount } from '../service/personal-accounts.ts';
-import { actionKey } from './action-routes.ts';
-import { releaseSettings, saveReleaseConfig } from '../service/release-config-service.ts';
+import { listPersonalAccounts } from '../service/personal-accounts.ts';
+import { releaseSetup } from '../actions/settings/release.ts';
+import { actionKey, pressed } from './action-routes.ts';
+import { releaseSettings } from '../service/release-config-service.ts';
 import { releaseList } from '../service/release-list-service.ts';
 import { uiSource } from '../service/request-source.ts';
 import type { SourceSettings } from '../service/source-service.ts';
@@ -41,10 +46,11 @@ const Item = Type.Object({
 });
 export function deliveryRoutes(
   app: FastifyInstance,
-  db: Db,
+  host: ActionHost,
   a: AccountSettings,
   s: SourceSettings,
 ) {
+  const { db } = host;
   const user = (req: FastifyRequest): string => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -89,59 +95,51 @@ export function deliveryRoutes(
         ...(r.environment_id ? { environment: r.environment_id } : {}),
         ...(r.tester_id ? { tester: r.tester_id } : {}),
       };
-      const { result } = await runAction(db, { userId: user(req), ws }, toTest, args, {
+      const { result } = await runAction(host, { userId: user(req), ws }, toTest, args, {
         key: actionKey(req),
         clientSource: uiSource(),
       });
       return result as Static<typeof StartedTestRelease>;
     },
   );
-  app.post(
-    `${T}/merge-review`,
-    { schema: { params: Item, body: MergeReviewRequest, response: Done } },
-    async (req) => {
-      const { ws, id } = item(req);
-      return dl.reviewMerge(db, user(req), ws, id, req.body as Static<typeof MergeReviewRequest>);
-    },
-  );
-  app.post(
-    `${T}/retest`,
-    { schema: { params: Item, body: RetestRequest, response: Done } },
-    async (req) => {
-      const { ws, id } = item(req);
-      return dl.retest(db, user(req), ws, id, req.body as Static<typeof RetestRequest>);
-    },
-  );
-  app.post(
-    `${T}/approval`,
-    { schema: { params: Item, body: ApprovalRequest, response: Done } },
-    async (req) => {
-      const { ws, id } = item(req);
-      return dl.approveDelivery(db, user(req), ws, id, req.body as Static<typeof ApprovalRequest>);
-    },
-  );
-  app.post(`${T}/main`, { schema: { params: Item, response: Done } }, async (req) => {
-    const { ws, id } = item(req);
-    return dl.requestMainMerge(db, user(req), ws, id);
+  /** 发布里等人点的几步：和说话做的是同一个操作 */
+  const button = (
+    path: string,
+    body: TSchema | null,
+    pick: (body: Record<string, unknown>) => readonly [Action, Record<string, unknown>],
+  ) =>
+    app.post(
+      `${T}/${path}`,
+      {
+        schema: { params: Item, headers: ActionHeaders, ...(body ? { body } : {}), response: Done },
+      },
+      async (req) => {
+        const { ws, id } = item(req);
+        const [action, args] = pick((req.body ?? {}) as Record<string, unknown>);
+        await runAction(
+          host,
+          { userId: user(req), ws },
+          action,
+          { item: id, ...args },
+          { key: actionKey(req), clientSource: uiSource() },
+        );
+        return { ok: true as const };
+      },
+    );
+  button('merge-review', MergeReviewRequest, (b) => {
+    const { decision, expected_head_sha, comment, restart_from } = b as Static<
+      typeof MergeReviewRequest
+    >;
+    const seen = { head: expected_head_sha };
+    return decision === 'approve'
+      ? [approveMerge, { ...seen, comment }]
+      : [rejectMerge, { ...seen, comment: comment ?? '', restart_from }];
   });
-  app.post(`${T}/production`, { schema: { params: Item, response: Done } }, async (req) => {
-    const { ws, id } = item(req);
-    return dl.releaseProd(db, user(req), ws, id);
-  });
-  app.post(
-    `${T}/retry`,
-    { schema: { params: Item, body: RetryDeliveryRequest, response: Done } },
-    async (req) => {
-      const { ws, id } = item(req);
-      return dl.retryDelivery(
-        db,
-        user(req),
-        ws,
-        id,
-        req.body as Static<typeof RetryDeliveryRequest>,
-      );
-    },
-  );
+  button('retest', RetestRequest, (b) => [retest, b]);
+  button('approval', ApprovalRequest, (b) => [letGo, b]);
+  button('main', null, () => [mergeMain, {}]);
+  button('production', null, () => [toProduction, {}]);
+  button('retry', RetryDeliveryRequest, (b) => [retryStep, b]);
 
   app.get(
     '/v1/workspaces/:ws/me/accounts',
@@ -155,20 +153,22 @@ export function deliveryRoutes(
     {
       schema: {
         params: Item,
+        headers: ActionHeaders,
         body: SavePersonalAccountRequest,
         response: { 200: SavedPersonalAccount },
       },
     },
     async (req) => {
       const { ws, id } = item(req);
-      return savePersonalAccount(
-        db,
-        s,
-        user(req),
-        ws,
-        id,
-        req.body as Static<typeof SavePersonalAccountRequest>,
+      const { credential } = req.body as Static<typeof SavePersonalAccountRequest>;
+      const { result } = await runAction(
+        host,
+        { userId: user(req), ws },
+        saveAccount,
+        { connector: id, credential },
+        pressed(req),
       );
+      return { connector_id: id, identity: result.identity };
     },
   );
   const RC = '/v1/workspaces/:ws/projects/:id/release-config';
@@ -176,15 +176,29 @@ export function deliveryRoutes(
     const { ws, id } = item(req);
     return releaseSettings(db, user(req), ws, id);
   });
-  app.put(RC, { schema: { params: Item, body: ReleaseConfigRequest } }, async (req) => {
-    const { ws, id } = item(req);
-    return saveReleaseConfig(
-      db,
-      s,
-      user(req),
-      ws,
-      id,
-      req.body as Static<typeof ReleaseConfigRequest>,
-    );
-  });
+  app.put(
+    RC,
+    {
+      schema: {
+        params: Item,
+        headers: ActionHeaders,
+        body: ReleaseConfigRequest,
+        response: Done,
+      },
+    },
+    async (req) => {
+      const { ws, id } = item(req);
+      const { repo_id, provider_connector_id, target_ref, ...rest } =
+        req.body as ReleaseConfigRequest;
+      const args = {
+        project: id,
+        repo: repo_id,
+        ...(provider_connector_id === undefined ? {} : { connector: provider_connector_id }),
+        ...(provider_connector_id ? { target_ref: target_ref ?? {} } : {}),
+        ...rest,
+      };
+      await runAction(host, { userId: user(req), ws }, releaseSetup, args, pressed(req));
+      return { ok: true as const };
+    },
+  );
 }

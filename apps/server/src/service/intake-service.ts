@@ -84,7 +84,7 @@ import { notify } from './notify-service.ts';
 import { handleSourceCommentsReplyTx } from './info-request-service.ts';
 import { deleteEventOf } from './oplog-service.ts';
 import { ticketSourceOf } from './plugins.ts';
-import { checkedConditions, lockConnector, markMissing } from './source-field-service.ts';
+import { checkedConditions, markMissing } from './source-field-service.ts';
 import { keepValues, mergeValues, rulesTaking, uncovered, withTexts } from './source-fields.ts';
 import { onlyPlace } from './request-places.ts';
 import { openConnector, type SourceSettings } from './source-service.ts';
@@ -167,7 +167,7 @@ async function triggerRow(
 }
 
 /** The condition with the plugin's defaults filled in; 400 naming the fields that are wrong. */
-function checkedCondition(plugin: TicketSourceConnector, raw: Record<string, unknown>) {
+export function checkedCondition(plugin: TicketSourceConnector, raw: Record<string, unknown>) {
   const v = withSchemaDefaults(plugin.manifest.triggerSchema, structuredClone(raw)) as Record<
     string,
     unknown
@@ -208,80 +208,91 @@ export async function listTriggers(
   };
 }
 
+/** 这个连接器上，一个项目的那条采集规则；`null`：不分项目的那条 */
+export async function savedRule(tx: Tx, connectorId: string, projectId: string | null) {
+  const [t] = await tx
+    .select()
+    .from(triggers)
+    .where(
+      and(
+        projectId ? eq(triggers.projectId, projectId) : isNull(triggers.projectId),
+        eq(triggers.connectorId, connectorId),
+        isNull(triggers.deletedAt),
+      ),
+    );
+  return t ?? null;
+}
+
+/** 存着的那条的写法，和页面送来的一样 */
+export const ruleAsSaved = (t: Rule): SaveTriggerRequest => ({
+  project_id: t.projectId,
+  mode: t.mode as TriggerRow['mode'],
+  poll_interval_sec: t.pollIntervalSec,
+  retry_count: t.retryCount,
+  stale_after_sec: t.staleAfterSec,
+  condition: t.condition as Record<string, unknown>,
+  priority_mapping: mappingOf(t.priorityMapping, DEFAULT_PRIORITY_MAPPING),
+  env_field_mapping: mappingOf(t.envFieldMapping, DEFAULT_ENV_MAPPING),
+  field_conditions: t.fieldConditions,
+});
+
+/** 这种平台的采集条件有哪几项 */
+export const conditionKeys = (plugin: TicketSourceConnector) =>
+  Object.keys((plugin.manifest.triggerSchema as { properties?: object }).properties ?? {});
+
 /**
  * A project's trigger on this connector, or the one that names no project, created or changed (06 §4.1).
  * A new trigger only takes reports that enter the target state from now on. Collection is queued at once.
+ * `condition`: from checkedCondition.
  */
 export async function saveTrigger(
-  db: Db,
-  s: SourceSettings,
-  userId: string,
-  ws: string,
-  connectorId: string,
+  tx: Tx,
+  ctx: ActorCtx,
+  connector: Pick<typeof connectors.$inferSelect, 'id' | 'ticketFields'>,
   req: SaveTriggerRequest,
-) {
-  const got = await inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:projects:manage');
-    const { plugin } = await sourceConnector(tx, s, connectorId);
-    const connector = await lockConnector(tx, connectorId);
-    if (connector.status !== 'enabled') throw new ApiFailure(409, 'connector.disabled');
-    if (req.project_id) {
-      const [project] = await tx
-        .select({ id: projects.id })
-        .from(projects)
-        .where(and(eq(projects.id, req.project_id), isNull(projects.deletedAt)));
-      if (!project) throw new ApiFailure(404, 'project.not_found');
-    }
-    const values = {
-      mode: req.mode ?? 'poll',
-      pollIntervalSec: req.poll_interval_sec ?? TRIGGER_DEFAULTS.poll_interval_sec,
-      retryCount: req.retry_count ?? TRIGGER_DEFAULTS.retry_count,
-      staleAfterSec: req.stale_after_sec ?? TRIGGER_DEFAULTS.stale_after_sec,
-      condition: checkedCondition(plugin, req.condition),
-      priorityMapping: req.priority_mapping ?? DEFAULT_PRIORITY_MAPPING,
-      envFieldMapping: req.env_field_mapping ?? DEFAULT_ENV_MAPPING,
-      ...(req.field_conditions
-        ? { fieldConditions: checkedConditions(req.field_conditions, connector.ticketFields) }
-        : {}),
-    };
-    const [existing] = await tx
-      .select()
-      .from(triggers)
-      .where(
-        and(
-          req.project_id ? eq(triggers.projectId, req.project_id) : isNull(triggers.projectId),
-          eq(triggers.connectorId, connectorId),
-          isNull(triggers.deletedAt),
-        ),
-      );
-    const row = existing
-      ? await updateRow(tx, ctx, triggers, existing.id, values as never, {
-          expectedRev: req.rev,
-        })
-      : await insertRow(tx, ctx, triggers, { projectId: req.project_id, connectorId, ...values });
-    await enqueueWork(tx, ctx, {
-      kind: INTAKE_COLLECT,
-      singletonKey: singletonOf(connectorId),
-      payload: { connector_id: connectorId },
-    });
-    return { row, plugin, picked: connector.ticketFields };
+  condition: Record<string, unknown>,
+): Promise<string> {
+  if (req.project_id) {
+    const [project] = await tx
+      .select({ id: projects.id })
+      .from(projects)
+      .where(and(eq(projects.id, req.project_id), isNull(projects.deletedAt)));
+    if (!project) throw new ApiFailure(404, 'project.not_found');
+  }
+  const values = {
+    mode: req.mode ?? 'poll',
+    pollIntervalSec: req.poll_interval_sec ?? TRIGGER_DEFAULTS.poll_interval_sec,
+    retryCount: req.retry_count ?? TRIGGER_DEFAULTS.retry_count,
+    staleAfterSec: req.stale_after_sec ?? TRIGGER_DEFAULTS.stale_after_sec,
+    condition,
+    priorityMapping: req.priority_mapping ?? DEFAULT_PRIORITY_MAPPING,
+    envFieldMapping: req.env_field_mapping ?? DEFAULT_ENV_MAPPING,
+    ...(req.field_conditions
+      ? { fieldConditions: checkedConditions(req.field_conditions, connector.ticketFields) }
+      : {}),
+  };
+  const connectorId = connector.id;
+  const existing = await savedRule(tx, connectorId, req.project_id);
+  const row = existing
+    ? await updateRow(tx, ctx, triggers, existing.id, values as never, { expectedRev: req.rev })
+    : await insertRow(tx, ctx, triggers, { projectId: req.project_id, connectorId, ...values });
+  await enqueueWork(tx, ctx, {
+    kind: INTAKE_COLLECT,
+    singletonKey: singletonOf(connectorId),
+    payload: { connector_id: connectorId },
   });
-  return triggerRow(got.row, got.plugin, got.picked);
+  return row.id;
 }
 
 /** Soft delete (06 §2.11); a restore collects from then on, never the reports it missed. */
-export function deleteTrigger(
-  db: Db,
-  userId: string,
-  ws: string,
+export async function deleteTrigger(
+  tx: Tx,
+  ctx: ActorCtx,
   triggerId: string,
-  q: DeleteConfigQuery = {},
+  q: Pick<DeleteConfigQuery, 'reason'> = {},
 ): Promise<DeleteResult> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:projects:manage');
-    await softDelete(tx, ctx, triggers, triggerId, { reason: q.reason?.trim() || null });
-    return { ok: true as const, event_id: await deleteEventOf(tx, triggerId) };
-  });
+  await softDelete(tx, ctx, triggers, triggerId, { reason: q.reason?.trim() || null });
+  return { ok: true as const, event_id: await deleteEventOf(tx, triggerId) };
 }
 
 /** The credential, opened for one call outside any transaction. */
@@ -310,7 +321,7 @@ async function openedSource(
 }
 
 /** The connector's rules. Which project a report goes to is decided over all of them (withAllProjects). */
-const rulesOf = (tx: Tx, connectorId: string) =>
+export const rulesOf = (tx: Tx, connectorId: string) =>
   tx
     .select()
     .from(triggers)
@@ -422,32 +433,37 @@ export async function remoteProjects(
  * 立即采集 / 立即重试: the queued collection becomes due now. One that is running may have read the platform
  * already: it is followed by another at once (`askedMeanwhile`).
  */
-export function collectNow(
-  db: Db,
-  s: SourceSettings,
-  userId: string,
-  ws: string,
-  connectorId: string,
+export async function collectNow(
+  tx: Tx,
+  ctx: ActorCtx,
+  { id: connectorId, name }: { id: string; name: string },
 ) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:connectors:manage');
-    await sourceConnector(tx, s, connectorId);
-    // in one statement: a pull that ends meanwhile has either seen this or queued the next one, moved here
-    await tx
-      .insert(workItems)
-      .values({
-        workspaceId: ctx.workspaceId,
-        kind: INTAKE_COLLECT,
-        singletonKey: singletonOf(connectorId),
-        payload: { connector_id: connectorId },
-      })
-      .onConflictDoUpdate({
-        target: [workItems.workspaceId, workItems.singletonKey],
-        targetWhere: sql`status in ('queued', 'leased')`,
-        set: { runAfter: sql`now()`, updatedAt: sql`now()` },
-      });
-    return { ok: true };
+  // in one statement: a pull that ends meanwhile has either seen this or queued the next one, moved here
+  await tx
+    .insert(workItems)
+    .values({
+      workspaceId: ctx.workspaceId,
+      kind: INTAKE_COLLECT,
+      singletonKey: singletonOf(connectorId),
+      payload: { connector_id: connectorId },
+    })
+    .onConflictDoUpdate({
+      target: [workItems.workspaceId, workItems.singletonKey],
+      targetWhere: sql`status in ('queued', 'leased')`,
+      set: { runAfter: sql`now()`, updatedAt: sql`now()` },
+    });
+  await recordEvent(tx, ctx, {
+    action: 'create',
+    entityType: INTAKE_COLLECT,
+    entityId: connectorId,
+    display: name,
   });
+}
+
+/** Only one that takes reports, and is on, is asked for them. */
+export function collectable(c: Pick<typeof connectors.$inferSelect, 'category' | 'status'>) {
+  if (c.category !== 'ticket_source') throw new ApiFailure(404, 'connector.not_found');
+  if (c.status === 'disabled') throw new ApiFailure(409, 'connector.disabled');
 }
 
 // ---------- reads (设置 → 来源采集) ----------
@@ -1502,16 +1518,20 @@ export function listIdentities(db: Db, userId: string, ws: string) {
   });
 }
 
-/**
- * Binds an external person to a member (06 §4.4 way out ①). Every open issue about that person is
- * settled with it: the member becomes a fixer of those tickets and gets 「接到新单」.
- */
-async function bind(tx: Tx, ctx: ActorCtx, req: BindIdentityRequest) {
-  const [member] = await tx
-    .select()
+const activePerson = async (tx: Tx, userId: string) => {
+  const [m] = await tx
+    .select({ id: workspaceMembers.id })
     .from(workspaceMembers)
-    .where(and(eq(workspaceMembers.userId, req.user_id), eq(workspaceMembers.status, 'active')));
-  if (!member) throw new ApiFailure(404, 'member.not_found');
+    .where(and(eq(workspaceMembers.userId, userId), eq(workspaceMembers.status, 'active')));
+  if (!m) throw new ApiFailure(404, 'member.not_found');
+};
+
+/** Whether the external person may be bound to the member; the binding, when it is there already. */
+export async function bindable(
+  tx: Tx,
+  req: Omit<BindIdentityRequest, 'external_display'>,
+): Promise<typeof identities.$inferSelect | undefined> {
+  await activePerson(tx, req.user_id);
   const [c] = await tx
     .select()
     .from(connectors)
@@ -1525,6 +1545,15 @@ async function bind(tx: Tx, ctx: ActorCtx, req: BindIdentityRequest) {
     );
   if (taken && taken.userId !== req.user_id)
     throw new ApiFailure(409, 'identity.taken', { user_id: taken.userId });
+  return taken;
+}
+
+/**
+ * Binds an external person to a member (06 §4.4 way out ①). Every open issue about that person is
+ * settled with it: the member becomes a fixer of those tickets and gets 「接到新单」.
+ */
+export async function bindIdentity(tx: Tx, ctx: ActorCtx, req: BindIdentityRequest) {
+  const taken = await bindable(tx, req);
   const row =
     taken ??
     (await insertRow(tx, ctx, identities, {
@@ -1547,28 +1576,26 @@ async function bind(tx: Tx, ctx: ActorCtx, req: BindIdentityRequest) {
   return identityRow(row);
 }
 
-export function bindIdentity(db: Db, userId: string, ws: string, req: BindIdentityRequest) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:members:manage');
-    return bind(tx, ctx, req);
+/** Unbinding takes effect at once; the event keeps what it was (06 §2.11: identities have no deleted_at). */
+export async function unbindIdentity(tx: Tx, ctx: ActorCtx, id: string) {
+  const [row] = await tx.delete(identities).where(eq(identities.id, id)).returning();
+  if (!row) throw new ApiFailure(404, 'identity.not_found');
+  await recordEvent(tx, ctx, {
+    action: 'bind_change',
+    entityType: 'identities',
+    entityId: row.id,
+    display: row.externalDisplay,
+    before: identityRow(row) as unknown as Record<string, unknown>,
+    after: null,
   });
 }
 
-/** Unbinding takes effect at once; the event keeps what it was (06 §2.11: identities have no deleted_at). */
-export function unbindIdentity(db: Db, userId: string, ws: string, id: string) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:members:manage');
-    const [row] = await tx.delete(identities).where(eq(identities.id, id)).returning();
+/** One binding as the settings page shows it. */
+export function readIdentity(db: Db, userId: string, ws: string, id: string) {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const [row] = await tx.select().from(identities).where(eq(identities.id, id));
     if (!row) throw new ApiFailure(404, 'identity.not_found');
-    await recordEvent(tx, ctx, {
-      action: 'bind_change',
-      entityType: 'identities',
-      entityId: row.id,
-      display: row.externalDisplay,
-      before: identityRow(row) as unknown as Record<string, unknown>,
-      after: null,
-    });
-    return { ok: true };
+    return identityRow(row);
   });
 }
 
@@ -1646,61 +1673,77 @@ export function listIdentityIssues(db: Db, userId: string, ws: string) {
   });
 }
 
-/** The three ways out of an identity issue (06 §4.4). */
-export function resolveIdentityIssue(
-  db: Db,
+export function readIdentityIssue(db: Db, userId: string, ws: string, id: string) {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const [row] = await issueRows(tx, eq(identityIssues.id, id));
+    if (!row) throw new ApiFailure(404, 'identity_issue.not_found');
+    return row;
+  });
+}
+
+type Issue = typeof identityIssues.$inferSelect;
+/** Each way out of an identity issue has its own permission; `req` null: any of them will do. */
+export async function issueSettleable(
+  tx: Tx,
   userId: string,
-  ws: string,
-  id: string,
+  issue: Issue,
+  req: ResolveIdentityIssueRequest | null,
+) {
+  if (issue.deletedAt) throw new ApiFailure(404, 'identity_issue.not_found');
+  if (issue.status !== 'open') throw new ApiFailure(409, 'identity_issue.closed');
+  if (!req) return;
+  const key = {
+    bind: 'core:members:manage',
+    temp_override: 'core:tickets:assign',
+    cancel: 'core:tickets:cancel',
+  }[req.action];
+  // giving this ticket somebody counts inside the project; the other two are the workspace's
+  const at = req.action === 'temp_override' ? issue.projectId : undefined;
+  if (!grants(await permissionsOf(tx, userId, at), key))
+    throw new ApiFailure(403, 'auth.forbidden', { permission: key });
+  if (req.action === 'temp_override') await activePerson(tx, req.user_id);
+  if (req.action !== 'bind') return;
+  if (!issue.externalId) throw new ApiFailure(409, 'identity_issue.nobody_to_bind');
+  await bindable(tx, {
+    user_id: req.user_id,
+    connector_id: issue.connectorId,
+    external_id: issue.externalId,
+  });
+}
+
+/** The three ways out of an identity issue (06 §4.4). */
+export async function resolveIdentityIssue(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  issue: Issue,
   req: ResolveIdentityIssueRequest,
 ) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const [issue] = await tx
+  if (req.action === 'bind')
+    await bindIdentity(tx, ctx, {
+      user_id: req.user_id,
+      connector_id: issue.connectorId,
+      external_id: issue.externalId!,
+      external_display: issue.externalDisplay ?? issue.externalId!,
+    });
+  else if (req.action === 'temp_override')
+    await settle(tx, ctx, issue, req.user_id, 'temp_override', 'temp_override');
+  else {
+    const [t] = await tx.select().from(tickets).where(eq(tickets.id, issue.ticketId));
+    if (t!.status !== 'done')
+      await cancelTicket(tx, ctx, t!, {
+        said: { by: userId, reason: masked(req.reason?.trim() ?? '') || null },
+      });
+    // every open issue of the ticket goes with it
+    const all = await tx
       .select()
       .from(identityIssues)
-      .where(eq(identityIssues.id, id))
-      .for('update');
-    if (!issue || issue.deletedAt) throw new ApiFailure(404, 'identity_issue.not_found');
-    if (issue.status !== 'open') throw new ApiFailure(409, 'identity_issue.closed');
-    if (req.action === 'bind') {
-      await need(tx, userId, 'core:members:manage');
-      if (!issue.externalId) throw new ApiFailure(409, 'identity_issue.nobody_to_bind');
-      await bind(tx, ctx, {
-        user_id: req.user_id,
-        connector_id: issue.connectorId,
-        external_id: issue.externalId,
-        external_display: issue.externalDisplay ?? issue.externalId,
-      });
-    } else if (req.action === 'temp_override') {
-      if (!grants(await permissionsOf(tx, userId, issue.projectId), 'core:tickets:assign'))
-        throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:tickets:assign' });
-      const [member] = await tx
-        .select()
-        .from(workspaceMembers)
-        .where(
-          and(eq(workspaceMembers.userId, req.user_id), eq(workspaceMembers.status, 'active')),
-        );
-      if (!member) throw new ApiFailure(404, 'member.not_found');
-      await settle(tx, ctx, issue, req.user_id, 'temp_override', 'temp_override');
-    } else {
-      await need(tx, userId, 'core:tickets:cancel');
-      const [t] = await tx.select().from(tickets).where(eq(tickets.id, issue.ticketId));
-      if (t!.status !== 'done')
-        await cancelTicket(tx, ctx, t!, {
-          said: { by: userId, reason: masked(req.reason?.trim() ?? '') || null },
-        });
-      // every open issue of the ticket goes with it
-      const all = await tx
-        .select()
-        .from(identityIssues)
-        .where(and(eq(identityIssues.ticketId, issue.ticketId), eq(identityIssues.status, 'open')));
-      for (const i of all)
-        await updateRow(tx, ctx, identityIssues, i.id, {
-          status: 'cancelled',
-          resolution: 'cancelled',
-          resolvedBy: userId,
-        } as never);
-    }
-    return (await issueRows(tx, eq(identityIssues.id, id)))[0]!;
-  });
+      .where(and(eq(identityIssues.ticketId, issue.ticketId), eq(identityIssues.status, 'open')));
+    for (const i of all)
+      await updateRow(tx, ctx, identityIssues, i.id, {
+        status: 'cancelled',
+        resolution: 'cancelled',
+        resolvedBy: userId,
+      } as never);
+  }
 }

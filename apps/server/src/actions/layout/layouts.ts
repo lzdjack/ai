@@ -1,0 +1,150 @@
+// 团队自己搭的页面（docs/10 §6.2 页面布局）：保存、恢复默认、回到以前的一版，做完都能撤回。看一眼草稿是 draft_layout，
+// 什么都不改，不在这里。
+import { LayoutRevert, LayoutSave } from '@cloudcraft/core-protocol';
+import { Type } from 'typebox';
+import { tr } from '../../service/i18n.ts';
+import {
+  removeIn,
+  revertIn,
+  saveIn,
+  slotName,
+  slotNamed,
+  toRemove,
+  toRevert,
+  toSave,
+  undoRemove,
+  undoSave,
+} from '../../service/layout-service.ts';
+import { defineAction, refusalFrom } from '../define.ts';
+import { row, said } from '../settings/targets.ts';
+import { SPACE } from '../space.ts';
+
+const closed = { additionalProperties: false };
+const same = {
+  page: 'layout',
+  level: 'undoable',
+  permission: 'core:layouts:manage',
+  whole_space: true,
+  on: SPACE,
+  ref: null,
+} as const;
+const Slot = said('哪一处：团队看板、团队区块（工单页旁边）、团队小部件（对话旁边）');
+
+export const saveLayout = defineAction({
+  ...same,
+  id: 'layout.save',
+  at_hand: 'save_layout',
+  description:
+    '把 draft_layout 起草好、人看过的那份界面存成新的一版，团队里的人打开就是新样子。旧的一版留着。',
+  use_when: '人看过草稿以后说可以、就这样、保存。',
+  not_for: '起草或者改草稿（用 draft_layout）；人还没看过的草稿；退回以前的一版。',
+  examples: [
+    { say: '这个看板可以，保存吧', args: {} },
+    { say: '就用刚才那份小部件', args: {} },
+  ],
+  input: Type.Object(
+    {
+      draft_id: Type.Optional(
+        Type.String({ format: 'uuid', description: 'draft_layout 给的草稿编号' }),
+      ),
+      slot: Type.Optional(Type.String()),
+      spec: Type.Optional(LayoutSave.properties.spec),
+      note: LayoutSave.properties.note,
+      base_version_no: Type.Optional(LayoutSave.properties.base_version_no),
+    },
+    closed,
+  ),
+  page_only: ['slot', 'spec', 'note', 'base_version_no'],
+  check: (tx, userId, _w, a) => refusalFrom(async () => a && toSave(tx, userId, a)),
+  async run(tx, ctx, userId, w, a, { host }) {
+    const who = { userId, ws: w.id, plugins: host.plugins };
+    return named(await saveIn(tx, ctx, who, a));
+  },
+  undo: (tx, ctx, run) => undoSave(tx, ctx, run.result as never),
+  async card(tx, userId, _w, a) {
+    const { slot, no } = await toSave(tx, userId, a);
+    return {
+      text: tr('ai.card.layout_save', { name: slotName(slot) }),
+      fields: [row('version', tr('ly.version', { n: no })), row('note', tr('ai.card.layout_seen'))],
+    };
+  },
+});
+
+export const revertLayout = defineAction({
+  ...same,
+  id: 'layout.revert',
+  description: '让团队自己搭的一处页面回到以前的某一版：照那一版存成新的一版，中间的都留着。',
+  use_when: '人说搭的页面改坏了、要上一版，或者说了第几版。',
+  not_for: '全部去掉、恢复成没搭过的样子；重新起草；撤回刚做的别的事。',
+  examples: [
+    { say: '团队小部件退回第 1 版', args: { slot: '团队小部件', version_no: 1 } },
+    { say: '团队区块改坏了，回到上一版', args: { slot: '团队区块' } },
+  ],
+  input: Type.Object(
+    {
+      slot: Slot,
+      version_no: Type.Optional({
+        ...LayoutRevert.properties.version_no,
+        description: '第几版；不写就是现在这版的前一版',
+      }),
+      base_version_no: Type.Optional(LayoutRevert.properties.base_version_no),
+    },
+    closed,
+  ),
+  page_only: ['base_version_no'],
+  check: (tx, userId, _w, a) =>
+    refusalFrom(async () => a && toRevert(tx, await slotNamed(tx, userId, a.slot), a)),
+  async run(tx, ctx, userId, w, a, { host }) {
+    const slot = await slotNamed(tx, userId, a.slot);
+    return named(await revertIn(tx, ctx, { userId, ws: w.id, plugins: host.plugins }, slot, a));
+  },
+  undo: (tx, ctx, run) => undoSave(tx, ctx, run.result as never),
+  async card(tx, userId, _w, a) {
+    const slot = await slotNamed(tx, userId, a.slot);
+    const { current, old } = await toRevert(tx, slot, a);
+    return {
+      text: tr('ai.card.layout_revert', { name: slotName(slot) }),
+      fields: [
+        row('now', tr('ly.version', { n: current.v.versionNo })),
+        row('after', tr('ai.card.layout_like', { n: old.v.versionNo })),
+      ],
+    };
+  },
+});
+
+export const defaultLayout = defineAction({
+  ...same,
+  id: 'layout.default',
+  description: '去掉团队自己搭的一处页面，回到没搭过的样子。',
+  use_when: '人说团队搭的那块不要了、恢复默认。',
+  not_for: '回到以前的某一版；只去掉里面的一张卡（重新起草）；改自己的外观和语言。',
+  examples: [
+    { say: '团队小部件不要了，恢复默认', args: { slot: '团队小部件' } },
+    { say: '把团队看板清掉，回到原来没搭的样子', args: { slot: '团队看板' } },
+  ],
+  input: Type.Object({ slot: Slot }, closed),
+  check: (tx, userId, _w, a) =>
+    refusalFrom(async () => {
+      if (a) await toRemove(tx, await slotNamed(tx, userId, a.slot));
+    }),
+  async run(tx, ctx, userId, _w, a) {
+    return named(await removeIn(tx, ctx, await slotNamed(tx, userId, a.slot)));
+  },
+  undo: (tx, ctx, run) => undoRemove(tx, ctx, run.result as never),
+  async card(tx, userId, _w, a) {
+    const slot = await slotNamed(tx, userId, a.slot);
+    const current = await toRemove(tx, slot);
+    return {
+      text: tr('ai.card.layout_default', { name: slotName(slot) }),
+      fields: [
+        row('now', tr('ly.version', { n: current.v.versionNo })),
+        row('after', tr('ly.empty_slot')),
+      ],
+    };
+  },
+});
+
+const named = (x: { slot: string }): Record<string, unknown> => ({
+  ...x,
+  name: slotName(x.slot),
+});

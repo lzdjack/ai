@@ -6,9 +6,15 @@ import {
   ActionList,
   CardPressRequest,
   CardPressResult,
+  DidList,
+  DidQuery,
+  UndoRunsRequest,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
+import type { ActionHost } from '../actions/define.ts';
+import { didOf, undoAll } from '../actions/index.ts';
+import { runAction } from '../actions/run.ts';
 import { listActions } from '../actions/view.ts';
 import { pressCard } from '../ai/card-press.ts';
 import type { AccountSettings } from '../service/account-service.ts';
@@ -30,10 +36,13 @@ export function actionKey(req: FastifyRequest): string {
   return key;
 }
 
+/** 人在页面上点的 */
+export const pressed = (req: FastifyRequest) => ({ key: actionKey(req), clientSource: uiSource() });
+
 export function actionRoutes(
   app: FastifyInstance,
   a: AccountSettings,
-  deps: Omit<LayoutContext, 'userId' | 'ws'>,
+  deps: Omit<LayoutContext, 'userId' | 'ws'> & ActionHost,
 ) {
   const who = (req: FastifyRequest) => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
@@ -68,5 +77,35 @@ export function actionRoutes(
         { key: actionKey(req), clientSource: uiSource() },
         locale(req),
       ),
+  );
+  app.get(
+    '/v1/workspaces/:ws/action-runs',
+    { schema: { params: Ws, querystring: DidQuery, response: { 200: DidList } } },
+    async (req) => {
+      const { userId, ws } = who(req);
+      const q = req.query as Static<typeof DidQuery>;
+      const of = q.session_id ? { sessionId: q.session_id } : q.key_id ? { keyId: q.key_id } : null;
+      if (!of) throw new ApiFailure(400, 'action.bad_args');
+      return inWorkspace(deps.db, userId, ws, (tx) => didOf(tx, ws, userId, of, locale(req)));
+    },
+  );
+  app.post(
+    '/v1/workspaces/:ws/action-runs/undo',
+    {
+      schema: {
+        params: Ws,
+        headers: ActionHeaders,
+        body: UndoRunsRequest,
+        response: { 200: DidList },
+      },
+    },
+    async (req) => {
+      const { userId, ws } = who(req);
+      const { runs } = req.body as UndoRunsRequest;
+      await runAction(deps, { userId, ws }, undoAll, { runs }, pressed(req));
+      return inWorkspace(deps.db, userId, ws, (tx) =>
+        didOf(tx, ws, userId, { ids: runs }, locale(req)),
+      );
+    },
   );
 }

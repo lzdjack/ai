@@ -428,6 +428,20 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   const org = useMemo(() => orgCalls(ws), [ws]);
   const notices = useMemo(() => notifyCalls(ws), [ws]);
   const platform = useMemo(() => platformCalls(ws), [ws]);
+  const pluginSettings = useMemo(() => pluginCalls(ws), [ws]);
+  const forms = useMemo(
+    () => ({
+      calls: setup,
+      platform,
+      org,
+      password,
+      plugins: pluginSettings,
+      email: me.email,
+      browserUrl: window.location.origin,
+      ...(thisComputer ? { computer: { tc: thisComputer, calls: aiApi } } : {}),
+    }),
+    [setup, platform, org, password, pluginSettings, me.email, thisComputer, aiApi],
+  );
   const skills = useMemo(() => skillCalls(ws), [ws]);
   const market = useMemo(() => marketCalls(ws), [ws]);
   const theme = useThemePref();
@@ -1528,6 +1542,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           onReleases={() => setDock('release')}
           onOpenSettings={(section) => toSettings(section)}
           requests={world}
+          forms={forms}
           onUpload={requests.upload}
           reports={reports.filter(
             (x) =>

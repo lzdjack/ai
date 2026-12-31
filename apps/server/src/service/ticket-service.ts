@@ -131,10 +131,10 @@ import { sourceRecallOf } from './source-recall-service.ts';
 import { noteCorrection } from './learning-service.ts';
 import { roundLessons } from './lesson-service.ts';
 import { roundSkills } from './skill-service.ts';
-import { connectorOf } from './plugins.ts';
+import type { ConnectorRegistry } from './plugins.ts';
 import { alsoSaid, filesText, ticketFiles } from './ticket-material.ts';
 import { noteSamePlace } from './same-change.ts';
-import { connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
+import { connectorManifests } from './workspace-connectors.ts';
 import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
 import { compileRound, restartChoices, roundConditions } from './workflow-compile.ts';
 import { finishedRuns, reopenFacts } from './round-reopen.ts';
@@ -1325,12 +1325,12 @@ const handles = async (tx: Tx, userId: string, connectorId: string, fixers: Exte
 async function openPlatformConfirms(
   tx: Tx,
   ctx: ActorCtx,
-  reg: ConnectorSources,
+  reg: ConnectorRegistry,
   t: typeof tickets.$inferSelect,
 ) {
   const sources = [...sourceReports(t, await reportsOf(tx, t.id)).values()];
   if (!sources.length) return;
-  const here = await connectorsIn(tx, reg);
+  const here = await connectorManifests(tx, reg);
   const plugins = new Map(
     (
       await tx
@@ -1344,8 +1344,8 @@ async function openPlatformConfirms(
   );
   for (const x of sources) {
     const plugin = plugins.get(x.connectorId);
-    if (!plugin || !here.has(plugin) || had.has(`${x.connectorId}:${x.externalId}`)) continue;
-    if (!connectorOf(here, plugin).manifest.capabilities?.requires_external_confirm) continue;
+    if (!plugin || had.has(`${x.connectorId}:${x.externalId}`)) continue;
+    if (!here.get(plugin)?.capabilities?.requires_external_confirm) continue;
     await insertRow(tx, ctx, platformConfirms, {
       projectId: t.projectId,
       ticketId: t.id,
@@ -1357,68 +1357,105 @@ async function openPlatformConfirms(
 
 /**
  * 我已在原单确认 (05 step 13): a fixer, or whoever has that report on its platform; only the click —
- * opening the source link never counts. Who and when are kept; confirming again returns the ticket as it is.
+ * opening the source link never counts. The confirmations still open that this person may give: of one
+ * report, or of whichever they have when none is named.
  */
-export function confirmPlatform(
-  db: Db,
+export async function platformToConfirm(
+  tx: Tx,
   userId: string,
-  ws: string,
-  ticketId: string,
-  externalId: string,
-): Promise<TicketRecord> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const [t] = await tx
-      .select()
-      .from(tickets)
-      .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)))
-      .for('update');
-    if (!t) throw new ApiFailure(404, 'ticket.not_found');
-    const rows = await tx
-      .select()
-      .from(platformConfirms)
-      .where(
-        and(
-          eq(platformConfirms.ticketId, t.id),
-          eq(platformConfirms.externalId, externalId),
-          isNull(platformConfirms.deletedAt),
+  t: Ticket,
+  externalId?: string,
+): Promise<(typeof platformConfirms.$inferSelect)[]> {
+  const rows = await tx
+    .select()
+    .from(platformConfirms)
+    .where(
+      and(
+        eq(platformConfirms.ticketId, t.id),
+        externalId === undefined ? undefined : eq(platformConfirms.externalId, externalId),
+        isNull(platformConfirms.deletedAt),
+      ),
+    );
+  let his = rows;
+  if (!(await fixes(tx, userId, t.id))) {
+    const sources = sourceReports(t, await reportsOf(tx, t.id));
+    const has = await Promise.all(
+      rows.map((r) =>
+        handles(
+          tx,
+          userId,
+          r.connectorId,
+          sources.get(`${r.connectorId}:${r.externalId}`)?.fixers ?? [],
         ),
-      );
-    const [mine] = await tx
-      .select({ id: ticketAssignees.id })
-      .from(ticketAssignees)
-      .where(and(eq(ticketAssignees.ticketId, t.id), eq(ticketAssignees.userId, userId)));
-    if (!mine) {
-      const sources = sourceReports(t, await reportsOf(tx, t.id));
-      const his = await Promise.all(
-        rows.map((r) =>
-          handles(
-            tx,
-            userId,
-            r.connectorId,
-            sources.get(`${r.connectorId}:${r.externalId}`)?.fixers ?? [],
+      ),
+    );
+    if (!has.some(Boolean)) throw new ApiFailure(403, 'review.not_assignee');
+    if (externalId === undefined) his = rows.filter((_, i) => has[i]);
+  }
+  if (!his.length) throw new ApiFailure(409, 'ticket.platform_confirm_none');
+  return his.filter((r) => r.status !== 'confirmed');
+}
+
+/** The one report a person means, by its number there; none is named and several are open: they say which. */
+export async function reportToConfirm(tx: Tx, userId: string, t: Ticket, said?: string) {
+  const open = await platformToConfirm(tx, userId, t);
+  // the same click again: that one is confirmed already, nothing is left to do for it
+  const [done] = said
+    ? await tx
+        .select({ externalId: platformConfirms.externalId })
+        .from(platformConfirms)
+        .where(
+          and(
+            eq(platformConfirms.ticketId, t.id),
+            eq(platformConfirms.externalId, said),
+            eq(platformConfirms.status, 'confirmed'),
+            isNull(platformConfirms.deletedAt),
           ),
-        ),
-      );
-      if (!his.some(Boolean)) throw new ApiFailure(403, 'review.not_assignee');
-    }
-    if (!rows.length) throw new ApiFailure(409, 'ticket.platform_confirm_none');
-    const open = rows.filter((r) => r.status !== 'confirmed');
-    if (!open.length) return;
-    for (const pc of open)
-      await updateRow(tx, ctx, platformConfirms, pc.id, {
-        status: 'confirmed',
-        confirmedBy: userId,
-        confirmedAt: new Date(),
-      } as never);
-    await publish(tx, ctx, {
-      entity: 'ticket',
-      entityId: t.id,
-      op: 'upsert',
-      rev: t.rev,
-      projectId: t.projectId,
-      row: ticketSummary(t),
-    });
-  }).then(() => ticketDetail(db, userId, ws, ticketId));
+        )
+    : [];
+  if (done) return { externalId: done.externalId, key: done.externalId };
+  if (!open.length) throw new ApiFailure(409, 'ticket.platform_confirm_none');
+  const sources = sourceReports(t, await reportsOf(tx, t.id));
+  const all = open.map((r) => ({
+    externalId: r.externalId,
+    key: sources.get(`${r.connectorId}:${r.externalId}`)?.key ?? r.externalId,
+  }));
+  const want = said?.trim().toLowerCase();
+  const found = want
+    ? all.filter((r) => r.externalId.toLowerCase() === want || r.key.toLowerCase() === want)
+    : all;
+  if (found.length === 1) return found[0]!;
+  const problems = all.map((r) => r.key);
+  throw new ApiFailure(409, 'ticket.platform_confirm_which', {
+    names: problems.join(tr('ob.list_sep')),
+    problems,
+  });
+}
+
+/** Who and when are kept; confirming again leaves the ticket as it is. */
+export async function confirmPlatformIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  t: Ticket,
+  externalId: string,
+): Promise<void> {
+  const open = await platformToConfirm(tx, userId, t, externalId);
+  if (!open.length) return;
+  for (const pc of open)
+    await updateRow(tx, ctx, platformConfirms, pc.id, {
+      status: 'confirmed',
+      confirmedBy: userId,
+      confirmedAt: new Date(),
+    } as never);
+  await publish(tx, ctx, {
+    entity: 'ticket',
+    entityId: t.id,
+    op: 'upsert',
+    rev: t.rev,
+    projectId: t.projectId,
+    row: ticketSummary(t),
+  });
 }
 
 // a release that only waits for someone's click (waiting_human) or failed does not hold completion
@@ -1504,70 +1541,101 @@ export async function dropWaitingDelivery(tx: Tx, ctx: ActorCtx, ticketId: strin
 
 /**
  * 「修复完成」(05 step 14, 06 §3.1 审核通过 → 修复完成): whoever holds core:tickets:complete closes an
- * approved ticket as completed. Not live in production yet: a 409 reminds once, and the caller may
- * still complete (a fix only meant for the test environment). A release on its way must end first.
- * The delivery flow still waiting on people (发正式) is cancelled. Who and when: the operation log.
+ * approved ticket as completed; a release on its way must end first. What it still lacks (not live in
+ * production, the source not confirmed) is null when there is nothing.
  */
-export function completeTicket(
-  db: Db,
-  userId: string,
-  ws: string,
-  ticketId: string,
-  req: CompleteTicketRequest,
-): Promise<TicketRecord> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const [t] = await tx
-      .select()
-      .from(tickets)
-      .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)))
-      .for('update');
-    if (!t) throw new ApiFailure(404, 'ticket.not_found');
-    if (!grants(await permissionsOf(tx, userId, t.projectId), 'core:tickets:complete'))
-      throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:tickets:complete' });
-    if (t.status !== 'approved') throw new ApiFailure(409, 'ticket.complete_not_approved');
-    const facts = await releaseFacts(tx, t.id);
-    if (facts.releasing) throw new ApiFailure(409, 'ticket.complete_releasing');
-    const confirmed = allConfirmed(await platformConfirmsOf(tx, t.id));
-    if ((!facts.delivered || confirmed === false) && !req.confirm_unfinished)
-      throw new ApiFailure(409, 'ticket.complete_unfinished', {
+export async function completable(tx: Tx, userId: string, t: Ticket) {
+  if (!grants(await permissionsOf(tx, userId, t.projectId), 'core:tickets:complete'))
+    throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:tickets:complete' });
+  if (t.status !== 'approved') throw new ApiFailure(409, 'ticket.complete_not_approved');
+  const facts = await releaseFacts(tx, t.id);
+  if (facts.releasing) throw new ApiFailure(409, 'ticket.complete_releasing');
+  const confirmed = allConfirmed(await platformConfirmsOf(tx, t.id));
+  return facts.delivered && confirmed !== false
+    ? null
+    : {
         prod_live: facts.prod_live,
         delivered: facts.delivered,
         platform_confirmed: confirmed,
-      });
-    await dropWaitingDelivery(tx, ctx, t.id);
-    await closeTicket(tx, ctx, t, 'completed');
-  }).then(() => ticketDetail(db, userId, ws, ticketId));
+      };
 }
 
-export function createEnvironment(
-  db: Db,
+/**
+ * Something still missing is a 409 once, and the caller may complete all the same (a fix only meant for
+ * the test environment). The delivery flow still waiting on people (发正式) is cancelled. Who and when:
+ * the operation log.
+ */
+export async function completeIn(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
+  t: Ticket,
+  req: CompleteTicketRequest,
+): Promise<void> {
+  const lacks = await completable(tx, userId, t);
+  if (lacks && !req.confirm_unfinished)
+    throw new ApiFailure(409, 'ticket.complete_unfinished', lacks);
+  await dropWaitingDelivery(tx, ctx, t.id);
+  await closeTicket(tx, ctx, t, 'completed');
+}
+
+/** Its code is not taken in the project; a deleted one gives its code back. */
+export async function envCodeFree(tx: Tx, projectId: string, env_code: string) {
+  const [taken] = await tx
+    .select({ id: environments.id })
+    .from(environments)
+    .where(
+      and(
+        eq(environments.projectId, projectId),
+        eq(environments.envCode, env_code),
+        isNull(environments.deletedAt),
+      ),
+    );
+  if (taken) throw new ApiFailure(409, 'environment.code_taken', { env_code });
+}
+
+/** A code nobody gave: the first part of its address, with a number when that one is taken. */
+export async function envCodeFor(tx: Tx, projectId: string, url: string): Promise<string> {
+  const host = URL.canParse(url) ? new URL(url).hostname : '';
+  const first = host
+    .split('.')[0]!
+    .replace(/[^a-z0-9-]/g, '')
+    .slice(0, 28);
+  const base = /^[a-z]/.test(first) ? first : 'env';
+  const taken = new Set(
+    (
+      await tx
+        .select({ code: environments.envCode })
+        .from(environments)
+        .where(and(eq(environments.projectId, projectId), isNull(environments.deletedAt)))
+    ).map((e) => e.code),
+  );
+  for (let n = 1; ; n++) {
+    const code = n === 1 ? base : `${base}-${n}`;
+    if (!taken.has(code)) return code;
+  }
+}
+
+export async function createEnvironment(
+  tx: Tx,
+  ctx: ActorCtx,
   projectId: string,
   req: { env_code: string; name: string; env_tier: string; entry_url: string },
 ) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    if (!grants(await permissionsOf(tx, userId, projectId), 'core:projects:manage'))
-      throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:projects:manage' });
-    const e = await insertRow(tx, ctx, environments, {
-      projectId,
-      envCode: req.env_code,
-      name: req.name,
-      envTier: req.env_tier,
-      entryUrl: req.entry_url,
-    }).catch((err: unknown) => {
-      if (pgCode(err) === '23505')
-        throw new ApiFailure(409, 'environment.code_taken', { env_code: req.env_code });
-      throw err;
-    });
-    return {
-      id: e.id,
-      env_code: e.envCode,
-      env_tier: e.envTier,
-      name: e.name,
-      entry_url: e.entryUrl,
-    };
+  const e = await insertRow(tx, ctx, environments, {
+    projectId,
+    envCode: req.env_code,
+    name: req.name,
+    envTier: req.env_tier,
+    entryUrl: req.entry_url,
   });
+  return {
+    id: e.id,
+    env_code: e.envCode,
+    env_tier: e.envTier,
+    name: e.name,
+    entry_url: e.entryUrl,
+  };
 }
 
 export function listEnvironments(db: Db, userId: string, ws: string, projectId: string) {
@@ -2175,6 +2243,24 @@ export function ticketDetail(
 
 type Ticket = typeof tickets.$inferSelect;
 type Round = typeof rounds.$inferSelect;
+
+/** Whether this person is one of the ticket's fixers. */
+export async function fixes(tx: Tx, userId: string, ticketId: string): Promise<boolean> {
+  const [mine] = await tx
+    .select({ id: ticketAssignees.id })
+    .from(ticketAssignees)
+    .where(and(eq(ticketAssignees.ticketId, ticketId), eq(ticketAssignees.userId, userId)));
+  return !!mine;
+}
+
+const roundNow = async (tx: Tx, t: Ticket): Promise<Round | undefined> =>
+  (
+    await tx
+      .select()
+      .from(rounds)
+      .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)))
+  )[0];
+
 /** the delivery the reviewer saw; what is left out is not compared */
 type SeenDelivery = Partial<Pick<ReviewRequest, 'round_no' | 'delivery_digest' | 'review_rev'>>;
 
@@ -2188,16 +2274,9 @@ export async function reviewable(
   t: Ticket,
   seen: SeenDelivery = {},
 ): Promise<{ round: Round } | { status: 403 | 409; code: string }> {
-  const [mine] = await tx
-    .select({ id: ticketAssignees.id })
-    .from(ticketAssignees)
-    .where(and(eq(ticketAssignees.ticketId, t.id), eq(ticketAssignees.userId, userId)));
-  if (!mine) return { status: 403, code: 'review.not_assignee' };
+  if (!(await fixes(tx, userId, t.id))) return { status: 403, code: 'review.not_assignee' };
   if (t.status !== 'in_review') return { status: 409, code: 'review.not_in_review' };
-  const [round] = await tx
-    .select()
-    .from(rounds)
-    .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)));
+  const round = await roundNow(tx, t);
   const other = <T>(a: T | undefined, b: T) => a !== undefined && a !== b;
   if (
     !round?.deliveryDigest ||
@@ -2299,46 +2378,18 @@ export async function sendBackIn(
 }
 
 /**
- * 待我审核 → 审核通过 (06 §3.1, 05 step 4). Approving a round that concluded no code has to change
- * closes the ticket (确认结单): nothing to merge, to release or to confirm on the source. A passed
- * change goes on by itself from here (startApproved).
- */
-export function approveTicket(
-  db: Db,
-  userId: string,
-  ws: string,
-  id: string,
-  req: ReviewRequest,
-  reg: ConnectorSources,
-  from: LoginClient,
-): Promise<TicketRecord> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await approveIn(tx, ctx, userId, id, req, reg, from);
-    await startApproved(tx, ctx, userId, id);
-  }).then(() => ticketDetail(db, userId, ws, id));
-}
-
-/**
  * 「发到 PC」 (01 §16.4 item 2): the phone hands the review over to the caller's own computer, a
  * notice that pops up there and opens the ticket's change. Anyone who sees the ticket may send it.
  */
-export function sendToPc(db: Db, userId: string, ws: string, id: string): Promise<{ ok: boolean }> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const [t] = await tx
-      .select()
-      .from(tickets)
-      .where(and(eq(tickets.id, id), isNull(tickets.deletedAt)));
-    if (!t) throw new ApiFailure(404, 'ticket.not_found');
-    await notify(tx, ctx, userId, {
-      eventType: SEND_TO_PC,
-      dedupeKey: `send_to_pc:${crypto.randomUUID()}`,
-      refType: 'ticket',
-      refId: t.id,
-      title: tr('notify.send_to_pc.title', { no: ticketNo(t.seqNo), round: t.currentRound }),
-      body: t.title,
-      alwaysPush: true,
-    });
-    return { ok: true };
+export async function sendToPcIn(tx: Tx, ctx: ActorCtx, userId: string, t: Ticket): Promise<void> {
+  await notify(tx, ctx, userId, {
+    eventType: SEND_TO_PC,
+    dedupeKey: `send_to_pc:${crypto.randomUUID()}`,
+    refType: 'ticket',
+    refId: t.id,
+    title: tr('notify.send_to_pc.title', { no: ticketNo(t.seqNo), round: t.currentRound }),
+    body: t.title,
+    alwaysPush: true,
   });
 }
 
@@ -2355,58 +2406,100 @@ async function mobileL2Approve(tx: Tx, projectId: string): Promise<boolean> {
   }.mobile_l2_approve;
 }
 
-async function approveIn(
+/** What the reviewer says yes to, besides the change itself */
+export interface ApprovedWith {
+  /** the checks that did not hold are let through knowingly */
+  accept_failed_checks?: boolean;
+  /** the version of the acceptance check they saw; `card`: the confirmation card shows the one of now */
+  acceptance?: number | 'card';
+  comment?: string;
+  /** where they approve from */
+  client: LoginClient;
+}
+
+/**
+ * 待我审核 → 审核通过 (06 §3.1, 05 step 4): whether this person can approve the delivery they saw, and
+ * what they approve with it. Read again right before it is written.
+ */
+export async function approvable(
   tx: Tx,
-  ctx: ActorCtx,
   userId: string,
-  id: string,
-  req: ReviewRequest,
-  reg: ConnectorSources,
-  from: LoginClient,
-): Promise<void> {
-  const [t] = await tx
-    .select()
-    .from(tickets)
-    .where(and(eq(tickets.id, id), isNull(tickets.deletedAt)))
-    .for('update');
-  if (!t) throw new ApiFailure(404, 'ticket.not_found');
-  const round = await underReview(tx, userId, t, req);
+  t: Ticket,
+  seen: SeenDelivery,
+  o: ApprovedWith,
+) {
+  const round = await underReview(tx, userId, t, seen);
   // an L2 change is approved on PC unless the project lets the phone do it (01 §16.4 item 2); the
   // phone asks for a tick that the reviewer looked at it, files marked seen are not counted (02)
-  if (from === 'mobile' && round.riskLevel === 'L2' && !(await mobileL2Approve(tx, t.projectId)))
+  if (
+    o.client === 'mobile' &&
+    round.riskLevel === 'L2' &&
+    !(await mobileL2Approve(tx, t.projectId))
+  )
     throw new ApiFailure(409, 'review.l2_on_pc');
-  // the template let the change through with checks that did not hold (06 §5.7): the reviewer says so
-  const failed = (round.deliveryPayload as DeliveryCard).checks.some((c) => !c.ok);
-  if (failed && !req.accept_failed_checks) throw new ApiFailure(409, 'review.failed_checks');
-  // the check runner's verdict on the task's change (06 §16.12 step 9): the review records which one it
+  // the template let the change through with checks that did not hold (06 §5.7): the reviewer says so.
+  // The check runner's verdict on the task's change (06 §16.12 step 9): the review records which one it
   // saw; a failed one is let through only knowingly, and from L1 up (L0 per the risk rules) the reviewer
   // confirms the acceptance check with it (step 2)
   const { task, verdict } = await checkedChange(tx, round);
-  if (verdict?.result === 'fail' && !req.accept_failed_checks)
-    throw new ApiFailure(409, 'review.failed_checks');
-  if (verdict && task?.workItemId) {
-    // the card shows the check, approving confirms the version it showed (§16.20.1 U8)
-    const a = await acceptanceOfItem(tx, task.workItemId);
-    const seen = a && req.acceptance_version === a.version;
-    if (
-      a &&
-      !a.confirmedBy &&
-      !seen &&
-      (req.acceptance_version || (await needsAcceptanceConfirm(tx, t.projectId, verdict.level)))
-    )
-      throw new ApiFailure(409, 'review.acceptance_unconfirmed');
-    if (a && !a.confirmedBy && seen)
-      await tx
-        .update(acceptanceChecks)
-        .set({ confirmedBy: userId, confirmedAt: new Date() })
-        .where(eq(acceptanceChecks.id, a.id));
-  }
+  const failed = [
+    ...(round.deliveryPayload as DeliveryCard).checks.filter((c) => !c.ok).map((c) => c.key),
+    ...(verdict?.result === 'fail' ? [tr('review.failed_verdict')] : []),
+  ];
+  if (failed.length && !o.accept_failed_checks) throw new ApiFailure(409, 'review.failed_checks');
+  const a = verdict && task?.workItemId ? await acceptanceOfItem(tx, task.workItemId) : null;
+  const open = a && !a.confirmedBy ? a : null;
+  // the card shows the check, approving confirms the version it showed (§16.20.1 U8)
+  if (
+    open &&
+    o.acceptance !== 'card' &&
+    o.acceptance !== open.version &&
+    (o.acceptance || (await needsAcceptanceConfirm(tx, t.projectId, verdict!.level)))
+  )
+    throw new ApiFailure(409, 'review.acceptance_unconfirmed');
+  return { round, verdict, failed, acceptance: o.acceptance === undefined ? null : open };
+}
+
+/**
+ * Approving a round that concluded no code has to change closes the ticket (确认结单): nothing to merge,
+ * to release or to confirm on the source. A passed change goes on by itself from here (startApproved).
+ */
+export async function approveIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  t: Ticket,
+  seen: SeenDelivery,
+  o: ApprovedWith,
+  reg: ConnectorRegistry,
+): Promise<number> {
+  const { round, verdict, acceptance } = await approvable(tx, userId, t, seen, o);
+  if (acceptance)
+    await tx
+      .update(acceptanceChecks)
+      .set({ confirmedBy: userId, confirmedAt: new Date() })
+      .where(eq(acceptanceChecks.id, acceptance.id));
+  await writeApproval(tx, ctx, userId, t, round, verdict, o.comment ?? '', reg);
+  await startApproved(tx, ctx, userId, t.id);
+  return round.roundNo;
+}
+
+async function writeApproval(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  t: Ticket,
+  round: Round,
+  verdict: Awaited<ReturnType<typeof checkedChange>>['verdict'],
+  comment: string,
+  reg: ConnectorRegistry,
+): Promise<void> {
   const graph = round.workflowTemplateVersionId
     ? await graphOfVersion(tx, round.workflowTemplateVersionId)
     : null;
   await writeReview(tx, ctx, userId, t, round, {
     result: 'approved',
-    comment: maskSecrets(req.comment?.trim() ?? '').text,
+    comment: maskSecrets(comment.trim()).text,
     rejectCategory: null,
     location: null,
     attachments: [],
@@ -2449,70 +2542,59 @@ async function approveIn(
  * round delivered, and it is reviewed anew. redo: the approval becomes a send-back with the reason,
  * as if it had been sent back in review. The ticket lock is the one starting a delivery takes.
  */
-export async function reopenRound(
-  db: Db,
+export async function reopenable(tx: Tx, userId: string, t: Ticket, roundNo?: number) {
+  if (!(await fixes(tx, userId, t.id))) throw new ApiFailure(403, 'ticket.reopen_not_assignee');
+  const round = await roundNow(tx, t);
+  const facts = await reopenFacts(tx, t, round);
+  if (!facts || (roundNo !== undefined && round!.roundNo !== roundNo))
+    throw new ApiFailure(409, 'ticket.reopen_not_here');
+  return { round: round!, facts };
+}
+
+export async function reopenIn(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
-  id: string,
-  req: ReopenRoundRequest,
-): Promise<TicketRecord> {
-  await inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const [t] = await tx
-      .select()
-      .from(tickets)
-      .where(and(eq(tickets.id, id), isNull(tickets.deletedAt)))
-      .for('update');
-    if (!t) throw new ApiFailure(404, 'ticket.not_found');
-    const [mine] = await tx
-      .select({ id: ticketAssignees.id })
-      .from(ticketAssignees)
-      .where(and(eq(ticketAssignees.ticketId, id), eq(ticketAssignees.userId, userId)));
-    if (!mine) throw new ApiFailure(403, 'ticket.reopen_not_assignee');
-    const [round] = await tx
-      .select()
-      .from(rounds)
-      .where(and(eq(rounds.ticketId, id), eq(rounds.roundNo, t.currentRound)));
-    const facts = await reopenFacts(tx, t, round);
-    if (!facts || round!.roundNo !== req.round_no)
-      throw new ApiFailure(409, 'ticket.reopen_not_here');
-    if (req.mode === 'keep') {
-      if (!facts.keep) throw new ApiFailure(409, 'ticket.reopen_keep_blocked');
-      await restartRound(tx, ctx, t, {
-        cause: 'manual_restart',
-        roundId: round!.id,
-        restartFrom: facts.keep.from,
-      });
-      return;
-    }
-    const comment = maskSecrets(req.comment?.trim() ?? '').text;
-    if (!comment) throw new ApiFailure(400, 'review.comment_required');
-    const restartFrom = pickRestart(facts.restart, req.restart_from);
-    const [rv] = await tx.select().from(reviews).where(eq(reviews.roundId, round!.id));
-    if (!rv) throw new ApiFailure(409, 'ticket.reopen_not_here');
-    await updateRow(
-      tx,
-      ctx,
-      reviews,
-      rv.id,
-      {
-        result: 'rejected',
-        reviewerId: userId,
-        comment,
-        rejectCategory: req.reject_category ?? null,
-        textSnapshot: comment,
-      } as never,
-      { revertMode: 'non_revertible' },
-    );
+  t: Ticket,
+  req: Omit<ReopenRoundRequest, 'round_no'> & { round_no?: number },
+): Promise<void> {
+  const { round, facts } = await reopenable(tx, userId, t, req.round_no);
+  if (req.mode === 'keep') {
+    if (!facts.keep) throw new ApiFailure(409, 'ticket.reopen_keep_blocked');
     await restartRound(tx, ctx, t, {
-      cause: 'code_rejected',
-      comment,
-      roundId: round!.id,
-      restartFrom,
-      category: req.reject_category ?? null,
+      cause: 'manual_restart',
+      roundId: round.id,
+      restartFrom: facts.keep.from,
     });
-    await noteCorrection(tx, ctx, 'review', t.projectId, req.reject_category ?? null);
+    return;
+  }
+  const comment = maskSecrets(req.comment?.trim() ?? '').text;
+  if (!comment) throw new ApiFailure(400, 'review.comment_required');
+  const restartFrom = pickRestart(facts.restart, req.restart_from);
+  const [rv] = await tx.select().from(reviews).where(eq(reviews.roundId, round.id));
+  if (!rv) throw new ApiFailure(409, 'ticket.reopen_not_here');
+  await updateRow(
+    tx,
+    ctx,
+    reviews,
+    rv.id,
+    {
+      result: 'rejected',
+      reviewerId: userId,
+      comment,
+      rejectCategory: req.reject_category ?? null,
+      textSnapshot: comment,
+    } as never,
+    { revertMode: 'non_revertible' },
+  );
+  await restartRound(tx, ctx, t, {
+    cause: 'code_rejected',
+    comment,
+    roundId: round.id,
+    restartFrom,
+    category: req.reject_category ?? null,
   });
-  return ticketDetail(db, userId, ws, id);
+  await noteCorrection(tx, ctx, 'review', t.projectId, req.reject_category ?? null);
 }
 
 /** What every event about a ticket says of it. */
@@ -2815,41 +2897,12 @@ async function needsHelp(tx: Tx, ctx: ActorCtx, round: typeof rounds.$inferSelec
  * replay. The branch and the MR are kept. The note goes with the material of the AI step that stopped, or
  * the last one.
  */
-export function retryRound(
-  db: Db,
-  userId: string,
-  ws: string,
-  ticketId: string,
-  req: RetryRoundRequest,
-): Promise<TicketRecord> {
-  return inWorkspace(db, userId, ws, (tx, ctx) => retryIn(tx, ctx, userId, ticketId, req)).then(
-    () => ticketDetail(db, userId, ws, ticketId),
-  );
-}
-
-/** retryRound inside a transaction of the caller's (a person's click, a confirmed AI card). */
-export async function retryIn(
-  tx: Tx,
-  ctx: ActorCtx,
-  userId: string,
-  ticketId: string,
-  req: RetryRoundRequest,
-): Promise<void> {
-  const [t] = await tx
-    .select()
-    .from(tickets)
-    .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)))
-    .for('update');
-  if (!t) throw new ApiFailure(404, 'ticket.not_found');
-  const [mine] = await tx
-    .select({ id: ticketAssignees.id })
-    .from(ticketAssignees)
-    .where(and(eq(ticketAssignees.ticketId, ticketId), eq(ticketAssignees.userId, userId)));
-  if (!mine) throw new ApiFailure(403, 'ticket.retry_not_assignee');
+export async function retryable(tx: Tx, userId: string, t: Ticket) {
+  if (!(await fixes(tx, userId, t.id))) throw new ApiFailure(403, 'ticket.retry_not_assignee');
   const [round] = await tx
     .select()
     .from(rounds)
-    .where(and(eq(rounds.ticketId, ticketId), eq(rounds.status, 'needs_help')));
+    .where(and(eq(rounds.ticketId, t.id), eq(rounds.status, 'needs_help')));
   if (!round?.flowInstanceId || t.status !== 'needs_help')
     throw new ApiFailure(409, 'ticket.retry_not_stuck');
   // the Bot does not go on with what a person works on; 放弃接手 gives it back
@@ -2872,6 +2925,18 @@ export async function retryIn(
     last?.status === 'failed' ? plan.nodes.find((n) => n.key === last.nodeKey) : undefined;
   const from = failed ?? lastAi;
   if (!from) throw new ApiFailure(409, 'ticket.retry_unavailable');
+  return { round, flow, plan, from, lastAi };
+}
+
+/** The ticket locked by the caller. */
+export async function retryIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  t: Ticket,
+  req: RetryRoundRequest,
+): Promise<void> {
+  const { round, flow, plan, from, lastAi } = await retryable(tx, userId, t);
   // a check only judges what the AI steps left: what is run again is their work
   const to = retryAt(plan, from, from.node_kind === 'deterministic_verify').key;
   const stopped = from.node_kind === 'deterministic_verify' ? (lastAi ?? from) : from;

@@ -170,26 +170,42 @@ export function listSkillStages(db: Db, userId: string, ws: string): Promise<Ski
   });
 }
 
+/** 一个环节现在照哪份、谁能换 */
+export function skillStage(db: Db, userId: string, ws: string, stage: string) {
+  return inWorkspace(db, userId, ws, async (tx, ctx) => stageView(tx, ctx, userId, stage));
+}
+export const stageView = async (tx: Tx, ctx: ActorCtx, userId: string, stage: string) =>
+  view(tx, ctx, stageOf(stage), await permissionsOf(tx, userId));
+
+function stageOf(stage: string): SkillStage {
+  const s = SKILL_STAGES.find((x) => x.stage === stage);
+  if (!s) throw new ApiFailure(404, 'skill.stage_unknown');
+  return s;
+}
+
+/** 能不能换这个环节照的那份；`write`：还要直接改它的正文 */
+export async function mustSetStage(tx: Tx, userId: string, stage: string, write = false) {
+  const { permission } = stageOf(stage);
+  if (!grants(await permissionsOf(tx, userId), permission))
+    throw new ApiFailure(403, 'auth.forbidden', { permission });
+  if (write && !(await canManageSkills(tx, userId)))
+    throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:projects:manage' });
+}
+
 /** 换一份：只能选发布过、没归档的空间级 Skill；都不填就回到平台内置的 */
-export function setSkillStage(
-  db: Db,
+export async function setSkillStageTx(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
   stage: string,
   req: SetSkillStageRequest,
 ): Promise<SkillStageView> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const s = SKILL_STAGES.find((x) => x.stage === stage);
-    if (!s) throw new ApiFailure(404, 'skill.stage_unknown');
-    const perms = await permissionsOf(tx, userId);
-    if (!grants(perms, s.permission))
-      throw new ApiFailure(403, 'auth.forbidden', { permission: s.permission });
-    if (req.skill_id && !(await published(tx, eq(skills.id, req.skill_id), req.version_no)))
-      throw new ApiFailure(409, 'skill.stage_unavailable');
-    await lockStage(tx, ws, stage);
-    await bind(tx, ctx, stage, req.skill_id, req.skill_id ? req.version_no : null);
-    return view(tx, ctx, s, perms);
-  });
+  await mustSetStage(tx, userId, stage);
+  if (req.skill_id && !(await published(tx, eq(skills.id, req.skill_id), req.version_no)))
+    throw new ApiFailure(409, 'skill.stage_unavailable');
+  await lockStage(tx, ctx.workspaceId, stage);
+  await bind(tx, ctx, stage, req.skill_id, req.skill_id ? req.version_no : null);
+  return stageView(tx, ctx, userId, stage);
 }
 
 /** 两个人同时改一个环节：后一个等前一个写完 */
@@ -214,50 +230,46 @@ async function bind(
  * 直接改这个环节的做法（06 §16.26）：照的是平台内置的，就写进团队自己的那份（没有就建一份）并换成照它；已经是团队自己的，
  * 出一个新版。内置那份不动，「恢复默认」就是换回去。
  */
-export function saveStageBody(
-  db: Db,
+export async function saveStageBodyTx(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
   stage: string,
-  req: SaveStageBodyRequest,
+  /** 照现在的正文写出新的；说了是照哪一版改的，别人先改过就不收 */
+  write: (now: string) => string,
+  base?: Pick<SaveStageBodyRequest, 'base_skill_id' | 'base_version_no'>,
 ): Promise<SkillStageView> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const s = SKILL_STAGES.find((x) => x.stage === stage);
-    if (!s) throw new ApiFailure(404, 'skill.stage_unknown');
-    const perms = await permissionsOf(tx, userId);
-    if (!grants(perms, s.permission))
-      throw new ApiFailure(403, 'auth.forbidden', { permission: s.permission });
-    if (!(await canManageSkills(tx, userId)))
-      throw new ApiFailure(403, 'auth.forbidden', { permission: 'core:projects:manage' });
-    await lockStage(tx, ws, stage);
-    const { skill: now, followsLatest } = await resolve(tx, ctx, s);
-    if (now.id !== req.base_skill_id || now.version !== req.base_version_no)
-      throw new ApiFailure(409, 'common.rev_conflict');
-    const [row] = await tx.select().from(skills).where(eq(skills.id, now.id));
-    if (row!.provenance !== 'official') {
-      const { version } = await addVersionTx(tx, ctx, now.id, { body: req.body });
-      if (!followsLatest) await bind(tx, ctx, stage, now.id, version.versionNo);
-      return view(tx, ctx, s, perms);
-    }
-    const key = `${s.builtinKey}-team`;
-    const own = await published(
-      tx,
-      and(eq(skills.skillKey, key), ne(skills.provenance, 'official')),
-      null,
-    );
-    if (own) await addVersionTx(tx, ctx, own.id, { body: req.body });
-    const skillId =
-      own?.id ??
-      (
-        await createSkillTx(tx, ctx, userId, {
-          skill_key: await freeKey(tx, key, null),
-          name: tr('skill.team_name', { name: row!.name }),
-          description: row!.description,
-          body: req.body,
-          load_mode: 'on_demand',
-        })
-      ).id;
-    await bind(tx, ctx, stage, skillId, null);
-    return view(tx, ctx, s, perms);
-  });
+  await mustSetStage(tx, userId, stage, true);
+  const s = stageOf(stage);
+  await lockStage(tx, ctx.workspaceId, stage);
+  const { skill: now, followsLatest } = await resolve(tx, ctx, s);
+  if (base && (now.id !== base.base_skill_id || now.version !== base.base_version_no))
+    throw new ApiFailure(409, 'common.rev_conflict');
+  const body = write(now.body);
+  const [row] = await tx.select().from(skills).where(eq(skills.id, now.id));
+  if (row!.provenance !== 'official') {
+    const { version } = await addVersionTx(tx, ctx, now.id, { body });
+    if (!followsLatest) await bind(tx, ctx, stage, now.id, version.versionNo);
+    return stageView(tx, ctx, userId, stage);
+  }
+  const key = `${s.builtinKey}-team`;
+  const own = await published(
+    tx,
+    and(eq(skills.skillKey, key), ne(skills.provenance, 'official')),
+    null,
+  );
+  if (own) await addVersionTx(tx, ctx, own.id, { body });
+  const skillId =
+    own?.id ??
+    (
+      await createSkillTx(tx, ctx, userId, {
+        skill_key: await freeKey(tx, key, null),
+        name: tr('skill.team_name', { name: row!.name }),
+        description: row!.description,
+        body,
+        load_mode: 'on_demand',
+      })
+    ).id;
+  await bind(tx, ctx, stage, skillId, null);
+  return stageView(tx, ctx, userId, stage);
 }

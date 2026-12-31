@@ -3,12 +3,16 @@ import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { aiSessions } from '../db/schema/index.ts';
 import { inRead, ticketsNamed, type LookupCtx } from '../service/assistant-tools.ts';
+import type { Joining } from '../service/account-service.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { inWorkspace } from '../service/iam-service.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
+import type { OplogSettings } from '../service/oplog-service.ts';
 import type { PluginSettings } from '../service/plugin-event-service.ts';
+import type { ModuleSettings } from '../service/module-service.ts';
 import type { AttentionSettings } from '../service/attention-settings.ts';
 import type { FindCodeSettings } from '../service/find-code-service.ts';
+import type { ConnectorRegistry } from '../service/plugins.ts';
 import type { Vault } from '../service/vault.ts';
 import type { AiTool, AiToolCall, AiToolWho } from './tools.ts';
 
@@ -16,6 +20,8 @@ export interface WorkToolDeps {
   db: Db;
   /** the keys stay there; this process never holds the master key (06 §16.2 D9) */
   vault: Vault;
+  /** 代码平台和收单平台的连接方式；不传用内置的 */
+  connectors?: ConnectorRegistry;
   plugins: PluginSettings | undefined;
   evidenceDir: string;
   /** 问用的是哪个模型、能不能看图；没有就当看不了 */
@@ -24,8 +30,14 @@ export interface WorkToolDeps {
   askMax?: number;
   /** 找代码的上限，修单的 AI 自己最多换几次地方（CC_AI_FIND_*）；不传用推荐默认值 */
   find?: FindCodeSettings;
+  /** 换空间要用的限流和邮件设置；没有就做不了 */
+  joining?: Joining;
+  /** 操作记录留多久（CC_OPLOG_KEEP_DAYS、CC_RECYCLE_KEEP_DAYS）；不传用推荐默认值 */
+  oplog?: OplogSettings;
   /** 什么算要本人关注（CC_AI_ATTENTION_*）；不传用推荐默认值 */
   attention?: AttentionSettings;
+  /** 插件卸载后留多久、一次调用最多多久（CC_MODULE_SNAPSHOT_DAYS 等）；不传用推荐默认值 */
+  modules?: ModuleSettings;
   /**
    * 任务交出改动前把本机代码目录的任务推回目录（AC6-7f，`computerLink`）；回被拒的原因。没有就不推（没有成员
    * 电脑的部署）
@@ -53,6 +65,7 @@ export const ctxOf = (d: WorkToolDeps, call: AiToolWho): LookupCtx => {
     ws,
     evidenceDir: d.evidenceDir,
     ...(d.attention ? { attention: d.attention } : {}),
+    ...(d.modules ? { modules: d.modules } : {}),
   };
 };
 

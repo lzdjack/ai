@@ -29,12 +29,13 @@ import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import { users, workspaceMembers } from '../src/db/schema/index.ts';
 import { insertRow } from '../src/db/write.ts';
 import { notifications, type Notifications } from '../src/realtime/notifications.ts';
-import { getAiGuard, updateAiGuard } from '../src/service/ai-guard-service.ts';
+import { getAiGuard } from '../src/service/ai-guard-service.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import { localVault } from '../src/service/vault.ts';
 import { startExecutor } from './computer-process.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
+import { saveGuard } from './ai/guard-setting.ts';
 import { scriptedModel, type Script } from './ai/model.ts';
 import type { WorkerConfig } from './ai/worker.ts';
 
@@ -493,7 +494,7 @@ describe('一期验收（06 §16.15）', { timeout: 60_000 }, () => {
   it('⑦读过工单的回合想发外部消息必须出卡：自动审查放不了，也不能选「以后都允许」', async () => {
     const who = [A.userId, A.workspaceId] as const;
     const g = await getAiGuard(db, ...who);
-    await updateAiGuard(db, ...who, {
+    await saveGuard(db, ...who, {
       rev: g.rev,
       guard: { ...g.guard, tiers: { ...g.guard.tiers, external_write: 'auto_review' } },
     });

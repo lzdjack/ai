@@ -12,8 +12,6 @@ import {
   type AiCommand,
   type AiConstraint,
   type AiConstraintList,
-  type CreateAiConstraintRequest,
-  type UpdateAiConstraintRequest,
   type AiReceipt,
   type AiRef,
   type AiSessionDetail,
@@ -28,7 +26,7 @@ import {
   type AiInboxKind,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
-import type { Db, Orm, Tx } from '../db/client.ts';
+import type { ActorCtx, Db, Orm, Tx } from '../db/client.ts';
 import type { SpokenVia } from '../db/events.ts';
 import {
   aiAgentProfiles,
@@ -46,6 +44,7 @@ import {
 import { NotFoundError } from '../db/write.ts';
 import { keyIn, spendMessage, spendRoom, type KeyWho } from './access-key-service.ts';
 import { ApiFailure } from './errors.ts';
+import { fillForms } from './ai-form-service.ts';
 import { fillLookups } from './log-lookup-service.ts';
 import { inWorkspace, readInWorkspace } from './iam-service.ts';
 import { notify } from './notify-service.ts';
@@ -66,6 +65,7 @@ import {
 import { askOf, resolveRefs, type Ask } from '../ai/refs.ts';
 import type { AiWaker } from '../ai/wake.ts';
 import { taskSummaries } from './ai-task-service.ts';
+import { fillUndos } from './action-undo-view.ts';
 import { fillTaught } from './teach-service.ts';
 
 export interface Who {
@@ -311,61 +311,70 @@ async function keyTopic(db: Db, who: KeyWho, req: CreateAiTopicRequest): Promise
   });
 }
 
+/** 开一个话题；关于同一样东西的一个人只有一个，已经有了就回到原来那个 */
+export async function openTopic(
+  tx: Tx,
+  who: Who,
+  req: CreateAiTopicRequest,
+): Promise<{ row: SessionRow; fresh: boolean }> {
+  const of = await aboutOf(tx, who, req);
+  if (!of)
+    return {
+      row: await newSession(tx, who, {
+        kind: 'topic',
+        title: req.title && maskSecrets(req.title).text,
+      }),
+      fresh: true,
+    };
+  const { workItemId, aboutKind, aboutId } = of.about;
+  const mine = async () => {
+    const [had] = await tx
+      .select()
+      .from(aiSessions)
+      .where(
+        and(
+          eq(aiSessions.kind, 'topic'),
+          eq(aiSessions.ownerUserId, who.userId),
+          workItemId
+            ? eq(aiSessions.workItemId, workItemId)
+            : and(eq(aiSessions.aboutKind, aboutKind!), eq(aiSessions.aboutId, aboutId!)),
+          isNull(aiSessions.parentSessionId),
+          isNull(aiSessions.deletedAt),
+        ),
+      );
+    return had;
+  };
+  const had = await mine();
+  if (had) return { row: had, fresh: false };
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext('cc:ai_about'), hashtext(${who.userId + (workItemId ?? aboutId)}))`,
+  );
+  const raced = await mine();
+  if (raced) return { row: raced, fresh: false };
+  const row = await newSession(tx, who, {
+    kind: 'topic',
+    title: req.title ?? of.title,
+    about: of.about,
+  });
+  return { row, fresh: true };
+}
+
+/** 列表里的一行：刚开的，或者原来就有的那个 */
+export const readAiTopic = (db: Db, who: Who, id: string): Promise<AiSessionSummary> =>
+  readInWorkspace(db, who, async (r) =>
+    summary(await sessionRow(r, who, id), (await liveState(r, id)).view),
+  );
+
 export async function createAiTopic(
   db: Db,
   who: Who,
   req: CreateAiTopicRequest,
 ): Promise<AiSessionSummary> {
   if (who.key) return keyTopic(db, { ...who, key: who.key }, req);
-  const { row, fresh } = await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
-    const of = await aboutOf(tx, who, req);
-    if (!of)
-      return {
-        row: await newSession(tx, who, {
-          kind: 'topic',
-          title: req.title && maskSecrets(req.title).text,
-        }),
-        fresh: true,
-      };
-    // 关于同一样东西的话题一个人只有一个：已经有了就回到原来那个
-    const { workItemId, aboutKind, aboutId } = of.about;
-    const mine = async () => {
-      const [had] = await tx
-        .select()
-        .from(aiSessions)
-        .where(
-          and(
-            eq(aiSessions.kind, 'topic'),
-            eq(aiSessions.ownerUserId, who.userId),
-            workItemId
-              ? eq(aiSessions.workItemId, workItemId)
-              : and(eq(aiSessions.aboutKind, aboutKind!), eq(aiSessions.aboutId, aboutId!)),
-            isNull(aiSessions.parentSessionId),
-            isNull(aiSessions.deletedAt),
-          ),
-        );
-      return had;
-    };
-    const had = await mine();
-    if (had) return { row: had, fresh: false };
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtext('cc:ai_about'), hashtext(${who.userId + (workItemId ?? aboutId)}))`,
-    );
-    const raced = await mine();
-    return raced
-      ? { row: raced, fresh: false }
-      : {
-          row: await newSession(tx, who, {
-            kind: 'topic',
-            title: req.title ?? of.title,
-            about: of.about,
-          }),
-          fresh: true,
-        };
-  });
-  if (fresh) return summary(row, null);
-  const live = await readInWorkspace(db, who, (r) => liveState(r, row.id));
-  return summary(row, live.view);
+  const { row } = await inWorkspace(db, who.userId, who.workspaceId, (tx) =>
+    openTopic(tx, who, req),
+  );
+  return readAiTopic(db, who, row.id);
 }
 
 /** 以本人身份读会话行：别人的会话、团队同事会话（owner_user_id 为空）、已删的、钥匙拿来问别的会话的都当不存在 */
@@ -462,6 +471,8 @@ export async function readAiSession(
     });
     await fillTaught(r.orm, who.userId, t);
     await fillLookups(r.orm, who.userId, t);
+    await fillForms(r.orm, who.userId, t);
+    await fillUndos(r.orm, t);
     const live = await liveState(r, sessionId);
     const tasks = await taskSummaries(r.orm, new Map([[sessionId, live.view]]));
     return {
@@ -724,36 +735,41 @@ async function firstOwnEntry(
  * 只有话题主人能发；卡已经答过、过期或作废的不发。
  */
 export async function sendAiCardToPc(
-  db: Db,
-  who: Who,
-  approvalId: string,
-): Promise<{ ok: boolean }> {
-  return inWorkspace(db, who.userId, who.workspaceId, async (tx, ctx) => {
-    const [card] = await tx
-      .select({ sessionId: aiApprovals.sessionId, what: aiApprovals.systemDescription })
-      .from(aiApprovals)
-      .innerJoin(aiSessions, eq(aiSessions.id, aiApprovals.sessionId))
-      .where(
-        and(
-          eq(aiApprovals.id, approvalId),
-          eq(aiApprovals.status, 'pending'),
-          eq(aiSessions.ownerUserId, who.userId),
-          isNull(aiSessions.deletedAt),
-        ),
-      );
-    if (!card) throw new ApiFailure(404, 'ai.card_gone');
-    await notify(tx, ctx, who.userId, {
-      eventType: SEND_TO_PC,
-      dedupeKey: `send_to_pc:${crypto.randomUUID()}`,
-      refType: 'ai_session',
-      refId: card.sessionId,
-      title: tr('notify.send_to_pc.ai_card'),
-      body: card.what,
-      alwaysPush: true,
-    });
-    return { ok: true };
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  card: { sessionId: string; name: string },
+): Promise<void> {
+  await notify(tx, ctx, userId, {
+    eventType: SEND_TO_PC,
+    dedupeKey: `send_to_pc:${crypto.randomUUID()}`,
+    refType: 'ai_session',
+    refId: card.sessionId,
+    title: tr('notify.send_to_pc.ai_card'),
+    body: card.name,
+    alwaysPush: true,
   });
 }
+
+/** 本人还在等着点的确认卡，新的在前 */
+export const waitingCardsOf = (tx: Tx, userId: string) =>
+  tx
+    .select({
+      id: aiApprovals.id,
+      sessionId: aiApprovals.sessionId,
+      name: aiApprovals.systemDescription,
+    })
+    .from(aiApprovals)
+    .innerJoin(aiSessions, eq(aiSessions.id, aiApprovals.sessionId))
+    .where(
+      and(
+        eq(aiApprovals.status, 'pending'),
+        sql`${aiApprovals.expiresAt} > clock_timestamp()`,
+        eq(aiSessions.ownerUserId, userId),
+        isNull(aiSessions.deletedAt),
+      ),
+    )
+    .orderBy(desc(aiApprovals.createdAt));
 
 /** 全部停止（D7）：我的每个会话里正在跑的回合都停下；任务和定时随 AC6、AC7 加进来 */
 /**
@@ -915,93 +931,96 @@ export async function listAiConstraints(
   });
 }
 
-/**
- * 「记住」（D12）：只收用户自己在这个话题里说过的话，原样存；点了就算确认。要只记一段时，那一段必须原样出自
- * 那句话，不让改写成用户没说过的意思。
- */
-export async function createAiConstraint(
-  db: Db,
-  who: Who,
-  body: CreateAiConstraintRequest,
-): Promise<AiConstraint> {
-  const said = await readInWorkspace(db, who, async (r) => {
-    const row = await sessionRow(r, who, body.session_id);
-    if (row.ownerUserId !== who.userId) throw new NotFoundError();
-    const u = await userEntry(r, who, row, body.entry_id);
-    return u?.said.text;
-  });
-  if (!said) throw new ApiFailure(422, 'ai.not_your_words');
-  const text = (body.text ?? said).trim();
-  if (!text || !said.includes(text)) throw new ApiFailure(422, 'ai.not_your_words');
-  if (text.includes(SECRET_MASK) || maskSecrets(text).lines.length)
-    throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'secret' });
+/** 本人还有效的要求，新的在前 */
+export const constraintsOf = (tx: Tx, userId: string) =>
+  tx
+    .select()
+    .from(constraints)
+    .where(
+      and(
+        eq(constraints.ownerUserId, userId),
+        isNull(constraints.deletedAt),
+        or(isNull(constraints.expiresAt), gt(constraints.expiresAt, new Date())),
+      ),
+    )
+    .orderBy(desc(constraints.createdAt));
+
+export function readAiConstraint(db: Db, who: Who, id: string): Promise<AiConstraint> {
   return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
-    const [c] = await tx
-      .insert(constraints)
-      .values({
-        workspaceId: who.workspaceId,
-        ownerUserId: who.userId,
-        scope: body.scope,
-        sessionId: body.scope === 'session' ? body.session_id : null,
-        text,
-        sourceSessionId: body.session_id,
-        sourceEntryId: body.entry_id,
-        confirmedBy: who.userId,
-        expiresAt: body.expires_at ? new Date(body.expires_at) : null,
-      })
-      .returning();
-    return constraintDto(c!);
+    const [c] = await tx.select().from(constraints).where(myConstraint(who.userId, id));
+    if (!c) throw new ApiFailure(404, 'constraint.not_found');
+    return constraintDto(c);
   });
 }
 
-/** 改作用范围或有效期；改成「只这个话题」时指回说这句话的话题 */
-export async function updateAiConstraint(
-  db: Db,
-  who: Who,
-  id: string,
-  body: UpdateAiConstraintRequest,
-): Promise<AiConstraint> {
-  return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
-    const [c] = await tx
-      .select()
-      .from(constraints)
-      .where(
-        and(
-          eq(constraints.id, id),
-          eq(constraints.ownerUserId, who.userId),
-          isNull(constraints.deletedAt),
-        ),
-      );
-    if (!c) throw new NotFoundError();
-    const scope = body.scope;
-    const [n] = await tx
-      .update(constraints)
-      .set({
-        scope,
-        sessionId: scope === 'session' ? (c.sessionId ?? c.sourceSessionId) : null,
-        expiresAt: body.expires_at === null ? null : new Date(body.expires_at),
-        updatedAt: new Date(),
-      })
-      .where(eq(constraints.id, id))
-      .returning();
-    return constraintDto(n!);
+/** 他在这个话题里说过的那句话；不是他说的为空 */
+export const wordsAt = (db: Db, who: Who, sessionId: string, entryId: number) =>
+  readInWorkspace(db, who, async (r) => {
+    const row = await sessionRow(r, who, sessionId);
+    return (await userEntry(r, who, row, entryId))?.said.text;
   });
+
+/**
+ * 要记的那一段（D12）：只收用户自己说过的话，原样存；只记一段时，那一段必须原样出自那句话，不让改写成用户没说过
+ * 的意思
+ */
+export function ruleWords(said: string | undefined, part: string | undefined): string {
+  const text = (part ?? said ?? '').trim();
+  if (!said || !text || !said.includes(text)) throw new ApiFailure(422, 'ai.not_your_words');
+  if (text.includes(SECRET_MASK) || maskSecrets(text).lines.length)
+    throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'secret' });
+  return text;
+}
+
+export async function addConstraint(
+  tx: Tx,
+  who: Who,
+  c: {
+    text: string;
+    scope: AiConstraint['scope'];
+    sessionId: string;
+    entryId: number;
+    expiresAt: Date | null;
+  },
+): Promise<string> {
+  const [row] = await tx
+    .insert(constraints)
+    .values({
+      workspaceId: who.workspaceId,
+      ownerUserId: who.userId,
+      scope: c.scope,
+      sessionId: c.scope === 'session' ? c.sessionId : null,
+      text: c.text,
+      sourceSessionId: c.sessionId,
+      sourceEntryId: c.entryId,
+      confirmedBy: who.userId,
+      expiresAt: c.expiresAt,
+    })
+    .returning({ id: constraints.id });
+  return row!.id;
+}
+
+const myConstraint = (userId: string, id: string) =>
+  and(eq(constraints.id, id), eq(constraints.ownerUserId, userId), isNull(constraints.deletedAt));
+
+/** 改作用范围或有效期，没说的不动；改成「只这个话题」时指回说这句话的话题 */
+export async function updateConstraint(
+  tx: Tx,
+  c: ConstraintRow,
+  patch: { scope?: AiConstraint['scope'] | undefined; expiresAt?: Date | null | undefined },
+): Promise<void> {
+  const scope = patch.scope ?? c.scope;
+  await tx
+    .update(constraints)
+    .set({
+      scope,
+      sessionId: scope === 'session' ? (c.sessionId ?? c.sourceSessionId) : null,
+      ...(patch.expiresAt === undefined ? {} : { expiresAt: patch.expiresAt }),
+      updatedAt: new Date(),
+    })
+    .where(eq(constraints.id, c.id));
 }
 
 /** 不要了：之后的回答不再带上 */
-export async function deleteAiConstraint(db: Db, who: Who, id: string): Promise<void> {
-  await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
-    const n = await tx
-      .update(constraints)
-      .set({ deletedAt: new Date() })
-      .where(
-        and(
-          eq(constraints.id, id),
-          eq(constraints.ownerUserId, who.userId),
-          isNull(constraints.deletedAt),
-        ),
-      )
-      .returning({ id: constraints.id });
-    if (!n.length) throw new NotFoundError();
-  });
-}
+export const deleteConstraint = (tx: Tx, c: Pick<ConstraintRow, 'id'>) =>
+  tx.update(constraints).set({ deletedAt: new Date() }).where(eq(constraints.id, c.id));

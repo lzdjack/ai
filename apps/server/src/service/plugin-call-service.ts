@@ -629,7 +629,9 @@ export function listCraftMappings(db: Db, userId: string, ws: string): Promise<C
 }
 
 /** The level a mapping is at must belong together: a repository's environment of a project. */
-async function levelOf(tx: Tx, r: SetCraftMappingRequest) {
+type AtLevel = Omit<SetCraftMappingRequest, 'capability'>;
+
+async function levelOf(tx: Tx, r: AtLevel) {
   if ((r.repo_id === undefined) !== (r.env_id === undefined))
     throw new ApiFailure(400, 'craft.level_invalid');
   if (r.repo_id && !r.project_id) throw new ApiFailure(400, 'craft.level_invalid');
@@ -662,41 +664,54 @@ const sameLevel = (l: { projectId: string | null; repoId: string | null; envId: 
     l.envId ? eq(craftMappings.envId, l.envId) : isNull(craftMappings.envId),
   );
 
+type CraftLevel = Awaited<ReturnType<typeof levelOf>>;
+async function mappedAt(tx: Tx, slot: CraftPluginSlot, level: CraftLevel) {
+  const [m] = await tx
+    .select()
+    .from(craftMappings)
+    .where(and(eq(craftMappings.slot, slot), sameLevel(level)));
+  return m ?? null;
+}
+
+/** Which capability a craft slot runs at exactly this level; null: none is set there. */
+export async function craftMappingAt(
+  tx: Tx,
+  slot: CraftPluginSlot,
+  req: AtLevel,
+): Promise<{ module_id: string; tool: string } | null> {
+  const m = await mappedAt(tx, slot, await levelOf(tx, req));
+  return m && { module_id: m.moduleId, tool: m.tool };
+}
+
 /** Sets (or with capability null takes away) which capability a craft slot runs at one level. */
-export function setCraftMapping(
-  db: Db,
-  s: SourceSettings,
+export async function setCraftMapping(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
   slot: CraftPluginSlot,
   req: SetCraftMappingRequest,
 ): Promise<CraftMapping | null> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const level = await levelOf(tx, req);
-    const perms = await permissionsOf(tx, userId, level.projectId ?? undefined);
-    const key = level.projectId ? MANAGE_PROJECT : MANAGE_PLUGINS;
-    if (!gate(perms, key).allowed) throw new ApiFailure(403, 'auth.forbidden', { permission: key });
-    if (req.capability) {
-      const cap = (await offered(tx, null))
-        .find((x) => x.m.moduleId === req.capability!.module_id)
-        ?.caps.find((c) => c.name === req.capability!.tool);
-      if (!cap) throw new ApiFailure(404, 'capability.not_found');
-      if (!(cap.craft ?? []).includes(slot)) throw new ApiFailure(400, 'craft.slot_not_offered');
-    }
-    const [old] = await tx
-      .select()
-      .from(craftMappings)
-      .where(and(eq(craftMappings.slot, slot), sameLevel(level)));
-    if (!req.capability) {
-      if (old) await updateRow(tx, ctx, craftMappings, old.id, { deletedAt: sql`now()` } as never);
-      return null;
-    }
-    const values = { moduleId: req.capability.module_id, tool: req.capability.tool };
-    const row = old
-      ? await updateRow(tx, ctx, craftMappings, old.id, values as never)
-      : await insertRow(tx, ctx, craftMappings, { slot, ...level, ...values } as never);
-    return wireMapping(row as typeof craftMappings.$inferSelect);
-  });
+  const level = await levelOf(tx, req);
+  const perms = await permissionsOf(tx, userId, level.projectId ?? undefined);
+  const key = level.projectId ? MANAGE_PROJECT : MANAGE_PLUGINS;
+  if (!gate(perms, key).allowed) throw new ApiFailure(403, 'auth.forbidden', { permission: key });
+  if (req.capability) {
+    const cap = (await offered(tx, null))
+      .find((x) => x.m.moduleId === req.capability!.module_id)
+      ?.caps.find((c) => c.name === req.capability!.tool);
+    if (!cap) throw new ApiFailure(404, 'capability.not_found');
+    if (!(cap.craft ?? []).includes(slot)) throw new ApiFailure(400, 'craft.slot_not_offered');
+  }
+  const old = await mappedAt(tx, slot, level);
+  if (!req.capability) {
+    if (old) await updateRow(tx, ctx, craftMappings, old.id, { deletedAt: sql`now()` } as never);
+    return null;
+  }
+  const values = { moduleId: req.capability.module_id, tool: req.capability.tool };
+  const row = old
+    ? await updateRow(tx, ctx, craftMappings, old.id, values as never)
+    : await insertRow(tx, ctx, craftMappings, { slot, ...level, ...values } as never);
+  return wireMapping(row as typeof craftMappings.$inferSelect);
 }
 
 /** The closest mapping: the repository in its environment, then the project, then the workspace. */

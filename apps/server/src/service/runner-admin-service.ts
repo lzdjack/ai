@@ -5,9 +5,6 @@
 import {
   grants,
   type CreateRunnerRequest,
-  type CreateThisComputerRequest,
-  type RenameRunnerRequest,
-  type RevokeRunnerRequest,
   type RevokeRunnerResult,
   type RunnerEnrollment,
   type RunnerHost,
@@ -17,14 +14,14 @@ import {
   type UpdateRunnerComputersRequest,
 } from '@cloudcraft/core-protocol';
 import { and, asc, eq, ne, sql } from 'drizzle-orm';
-import type { Db, Tx } from '../db/client.ts';
+import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { connectors, runnerKeys, runners, secretDeliveries } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
 import { inPersonalSpace, listRunnerRows, listRunnerSteps } from '../repo/runner-repo.ts';
 import { changed as encryptionChanged } from './encryption-service.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
-import { issueEnrollToken } from './runner-service.ts';
+import { issueEnrollToken, newEnrollToken } from './runner-service.ts';
 import { ticketNo } from './ticket-service.ts';
 
 const MANAGE = 'core:workspace:manage';
@@ -62,7 +59,7 @@ const summary = (r: Awaited<ReturnType<typeof listRunnerRows>>[number]): RunnerS
 const one = async (tx: Tx, id: string) =>
   summary((await listRunnerRows(tx)).find((x) => x.id === id)!);
 
-async function live(tx: Tx, id: string) {
+export async function live(tx: Tx, id: string) {
   const [r] = await tx.select().from(runners).where(eq(runners.id, id));
   if (!r || r.deletedAt) throw new ApiFailure(404, 'runner.not_found');
   if (r.status === 'revoked') throw new ApiFailure(409, 'runner.revoked');
@@ -76,104 +73,90 @@ export function listRunners(db: Db, userId: string, ws: string): Promise<RunnerL
   });
 }
 
-/** A new executor waiting to enroll; the token is in this answer only. */
-export function createRunner(
-  db: Db,
+/**
+ * A new executor waiting to enroll; the token is in this answer only. 「使用这台电脑」(M3j) is one of the
+ * caller's own, built into the desktop client: only in a personal space, there all work is the owner's; a
+ * team space's work stays with the team's executors (local folders in a team space come with M3k).
+ */
+export async function addRunner(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
-  req: CreateRunnerRequest,
+  req: CreateRunnerRequest & { this_computer?: boolean },
+  token = newEnrollToken(),
 ): Promise<RunnerEnrollment> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
+  if (req.this_computer && !(await inPersonalSpace(tx)))
+    throw new ApiFailure(409, 'runner.personal_space_only');
+  // 团队修单执行器登记时默认带上 computer 角色（06 §16.8 AC8c）；机器无可用 Docker 运行时不会派给它
+  const opens = req.role === 'bot' && !req.this_computer && req.computer !== false;
+  const { runnerId } = await issueEnrollToken(tx, ctx, {
+    name: runnerName(req.name),
+    roles: opens ? ['bot', 'computer'] : [req.role],
+    ...(req.this_computer ? { personalOf: userId } : {}),
+    token,
+  });
+  const runner = await one(tx, runnerId);
+  return { runner, token, expires_at: runner.enroll_expires_at! };
+}
+
+/** One executor as the page shows it, revoked or not. */
+export function getRunner(db: Db, userId: string, ws: string, id: string): Promise<RunnerSummary> {
+  return inWorkspace(db, userId, ws, async (tx) => {
     await need(tx, userId);
-    const name = req.name.trim();
-    if (!name) throw new ApiFailure(400, 'runner.name_required');
-    // 团队修单执行器登记时默认带上 computer 角色（06 §16.8 AC8c）；机器无可用 Docker 运行时不会派给它
-    const roles = req.role === 'bot' && req.computer !== false ? ['bot', 'computer'] : [req.role];
-    const { runnerId, token } = await issueEnrollToken(tx, ctx, { name, roles });
-    const runner = await one(tx, runnerId);
-    return { runner, token, expires_at: runner.enroll_expires_at! };
+    return one(tx, id);
   });
 }
 
-/**
- * 「使用这台电脑」(M3j): an executor of the caller's own, built into the desktop client, waiting to
- * enroll. Only in a personal space: there all work is the owner's; a team space's work stays with
- * the team's executors (local folders in a team space come with M3k).
- */
-export function createThisComputer(
-  db: Db,
-  userId: string,
-  ws: string,
-  req: CreateThisComputerRequest,
-): Promise<RunnerEnrollment> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    if (!(await inPersonalSpace(tx))) throw new ApiFailure(409, 'runner.personal_space_only');
-    const name = req.name.trim();
-    if (!name) throw new ApiFailure(400, 'runner.name_required');
-    const { runnerId, token } = await issueEnrollToken(tx, ctx, {
-      name,
-      roles: [req.role],
-      personalOf: userId,
+export async function renameRunner(
+  tx: Tx,
+  ctx: ActorCtx,
+  id: string,
+  req: { name: string; rev?: number },
+) {
+  await live(tx, id);
+  await updateRow(tx, ctx, runners, id, { name: runnerName(req.name) }, { expectedRev: req.rev });
+}
+
+/** The name as it is kept. */
+export function runnerName(raw: string): string {
+  const name = raw.trim();
+  if (!name) throw new ApiFailure(400, 'runner.name_required');
+  return name;
+}
+
+/** 机器已上报没有可用 Docker 运行时时，不能开「开 AI 同事电脑」，说明原因。 */
+export async function computersSettable(tx: Tx, id: string, enabled: boolean) {
+  const r = await live(tx, id);
+  if (r.scope !== 'team' || !r.runnerRoles.includes('bot'))
+    throw new ApiFailure(409, 'runner.computer_team_bot_only');
+  const host = r.host as RunnerHost | null;
+  if (enabled && r.status === 'online' && host?.computers && !host.computers.isolation)
+    throw new ApiFailure(409, 'runner.computer_unavailable', {
+      reason: host.computers.unavailable ?? 'no_runtime',
     });
-    const runner = await one(tx, runnerId);
-    return { runner, token, expires_at: runner.enroll_expires_at! };
-  });
+  return r;
 }
 
-export function renameRunner(
-  db: Db,
-  userId: string,
-  ws: string,
+/** 开关团队执行器上的「开 AI 同事电脑」（computer 角色）并可选自定义个人电脑 / 任务工作区并发上限（AC8c）。 */
+export async function updateRunnerComputers(
+  tx: Tx,
+  ctx: ActorCtx,
   id: string,
-  req: RenameRunnerRequest,
-): Promise<RunnerSummary> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    await live(tx, id);
-    const name = req.name.trim();
-    if (!name) throw new ApiFailure(400, 'runner.name_required');
-    await updateRow(tx, ctx, runners, id, { name }, { expectedRev: req.rev });
-    return one(tx, id);
-  });
-}
-
-/**
- * 开关团队执行器上的「开 AI 同事电脑」（computer 角色）并可选自定义个人电脑 / 任务工作区并发上限（AC8c）。
- * 机器已上报没有可用 Docker 运行时时，勾选会被拒并说明原因。
- */
-export function updateRunnerComputers(
-  db: Db,
-  userId: string,
-  ws: string,
-  id: string,
-  req: UpdateRunnerComputersRequest,
-): Promise<RunnerSummary> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    const r = await live(tx, id);
-    if (r.scope !== 'team' || !r.runnerRoles.includes('bot'))
-      throw new ApiFailure(409, 'runner.computer_team_bot_only');
-    const host = r.host as RunnerHost | null;
-    if (req.enabled && r.status === 'online' && host?.computers && !host.computers.isolation)
-      throw new ApiFailure(409, 'runner.computer_unavailable', {
-        reason: host.computers.unavailable ?? 'no_runtime',
-      });
-    const base = r.runnerRoles.filter((x) => x !== 'computer');
-    const nextRoles = req.enabled ? [...base, 'computer'] : base;
-    await updateRow(
-      tx,
-      ctx,
-      runners,
-      id,
-      {
-        runnerRoles: nextRoles,
-        ...(req.slots !== undefined ? { computerSlots: req.slots } : {}),
-      },
-      { expectedRev: req.rev },
-    );
-    return one(tx, id);
-  });
+  req: Omit<UpdateRunnerComputersRequest, 'rev'> & { rev?: number },
+) {
+  const r = await computersSettable(tx, id, req.enabled);
+  const base = r.runnerRoles.filter((x) => x !== 'computer');
+  await updateRow(
+    tx,
+    ctx,
+    runners,
+    id,
+    {
+      runnerRoles: req.enabled ? [...base, 'computer'] : base,
+      ...(req.slots !== undefined ? { computerSlots: req.slots } : {}),
+    },
+    { expectedRev: req.rev },
+  );
 }
 
 /**
@@ -181,67 +164,61 @@ export function updateRunnerComputers(
  * back as usual, and the flow's next step waits in the queue for any runner (06 §13.5). Drain off:
  * it takes work again. Recorded like any other change.
  */
-export function setRunnerDrain(
-  db: Db,
-  userId: string,
-  ws: string,
-  id: string,
-  drain: boolean,
-): Promise<RunnerSummary> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    const r = await live(tx, id);
-    if (r.drainMode !== drain) await updateRow(tx, ctx, runners, id, { drainMode: drain });
-    return one(tx, id);
-  });
+export async function setRunnerDrain(tx: Tx, ctx: ActorCtx, id: string, drain: boolean) {
+  const r = await live(tx, id);
+  if (r.drainMode !== drain) await updateRow(tx, ctx, runners, id, { drainMode: drain });
 }
 
 /** NOTIFY channel of an unbound runner's id: its control tunnels are closed at once. */
 export const RUNNER_REVOKED = 'cc_runner_revoked';
 
 /** 解绑: its sign-in and its keys stop working with this transaction (06 §2.10). */
-export function revokeRunner(
-  db: Db,
-  userId: string,
-  ws: string,
+export async function revokeRunner(
+  tx: Tx,
+  ctx: ActorCtx,
   id: string,
-  req: RevokeRunnerRequest,
+  rev?: number,
 ): Promise<RevokeRunnerResult> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    await live(tx, id);
-    await updateRow(
-      tx,
-      ctx,
-      runners,
-      id,
-      { status: 'revoked', authTokenHash: null, enrollTokenHash: null, enrollExpiresAt: null },
-      { expectedRev: req.rev, revertMode: 'non_revertible' },
-    );
-    const keys = await tx
-      .select({ id: runnerKeys.id })
-      .from(runnerKeys)
-      .where(and(eq(runnerKeys.runnerId, id), ne(runnerKeys.status, 'revoked')));
-    for (const k of keys)
-      await updateRow(tx, ctx, runnerKeys, k.id, {
-        status: 'revoked',
-        revokedAt: new Date(),
-        revokedReason: 'unbound',
-      });
-    // its open control tunnels are closed when this commits (runner-tunnel.ts)
-    await tx.execute(sql`select pg_notify(${RUNNER_REVOKED}, ${id})`);
-    // 这台执行器上的 AI 同事电脑一起回收并立刻断开（AC8c）
-    await tx.execute(sql`select sys_runner_computers_revoke(${ws}::uuid, ${id}::uuid)`);
-    await encryptionChanged(tx, ctx, id);
-    const exposed = await tx
-      .selectDistinct({ name: connectors.name })
-      .from(secretDeliveries)
-      .innerJoin(connectors, eq(connectors.secretId, secretDeliveries.secretId))
-      .where(and(eq(secretDeliveries.runnerId, id), eq(connectors.scope, 'workspace')))
-      .orderBy(asc(connectors.name));
-    return { ok: true, exposed: exposed.map((x) => x.name) };
-  });
+  await live(tx, id);
+  await updateRow(
+    tx,
+    ctx,
+    runners,
+    id,
+    { status: 'revoked', authTokenHash: null, enrollTokenHash: null, enrollExpiresAt: null },
+    { expectedRev: rev, revertMode: 'non_revertible' },
+  );
+  const keys = await tx
+    .select({ id: runnerKeys.id })
+    .from(runnerKeys)
+    .where(and(eq(runnerKeys.runnerId, id), ne(runnerKeys.status, 'revoked')));
+  for (const k of keys)
+    await updateRow(tx, ctx, runnerKeys, k.id, {
+      status: 'revoked',
+      revokedAt: new Date(),
+      revokedReason: 'unbound',
+    });
+  // its open control tunnels are closed when this commits (runner-tunnel.ts)
+  await tx.execute(sql`select pg_notify(${RUNNER_REVOKED}, ${id})`);
+  // 这台执行器上的 AI 同事电脑一起回收并立刻断开（AC8c）
+  await tx.execute(sql`select sys_runner_computers_revoke(${ctx.workspaceId}::uuid, ${id}::uuid)`);
+  await encryptionChanged(tx, ctx, id);
+  return { ok: true, exposed: await credentialsGiven(tx, id) };
 }
+
+/** The shared connectors whose credentials it was ever handed: worth replacing once it is gone. */
+export async function credentialsGiven(tx: Tx, id: string): Promise<string[]> {
+  const rows = await tx
+    .selectDistinct({ name: connectors.name })
+    .from(secretDeliveries)
+    .innerJoin(connectors, eq(connectors.secretId, secretDeliveries.secretId))
+    .where(and(eq(secretDeliveries.runnerId, id), eq(connectors.scope, 'workspace')))
+    .orderBy(asc(connectors.name));
+  return rows.map((x) => x.name);
+}
+
+/** What it is doing now, as the page says it. */
+export const runnerNow = one;
 
 /** 看最近的步骤. */
 export function runnerSteps(

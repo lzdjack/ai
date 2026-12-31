@@ -9,10 +9,10 @@ import type {
   UpdateOrgUnitRequest,
 } from '@cloudcraft/core-protocol';
 import { grants } from '@cloudcraft/core-protocol';
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { orgUnitMembers, orgUnits, workspaceMembers } from '../db/schema/index.ts';
-import { NotFoundError, insertRow, softDelete, updateRow } from '../db/write.ts';
+import { insertRow, softDelete, updateRow } from '../db/write.ts';
 import { publish } from './changes.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { inWorkspace, packageProjects, permissionsOf } from './iam-service.ts';
@@ -147,161 +147,198 @@ export function listOrgUnits(db: Db, userId: string, wsId: string): Promise<OrgU
   });
 }
 
-export function createOrgUnit(db: Db, userId: string, wsId: string, req: CreateOrgUnitRequest) {
-  return inWorkspace(db, userId, wsId, async (tx, ctx) => {
-    await need(tx, userId, 'core:members:manage');
-    await lockTree(tx, ctx);
-    if (req.parent_id) await liveUnit(tx, req.parent_id);
-    const u = await uniqueName(
-      insertRow(tx, ctx, orgUnits, { name: req.name.trim(), parentId: req.parent_id ?? null }),
-    );
-    await publishUnit(tx, ctx, u);
-    return toWire(u, 0);
-  });
+/** One department as the settings page shows it. */
+export function readOrgUnit(db: Db, userId: string, wsId: string, id: string) {
+  return inWorkspace(db, userId, wsId, async (tx) =>
+    toWire(await liveUnit(tx, id), (await memberCounts(tx)).get(id) ?? 0),
+  );
 }
 
-export function updateOrgUnit(
-  db: Db,
-  userId: string,
-  wsId: string,
-  id: string,
-  req: UpdateOrgUnitRequest,
-) {
-  return inWorkspace(db, userId, wsId, async (tx, ctx) => {
-    await need(tx, userId, 'core:members:manage');
-    await lockTree(tx, ctx);
-    const before = await liveUnit(tx, id);
-    if (req.parent_id) {
-      // walking up from the new parent must never reach the department itself
-      let at: string | null = req.parent_id;
-      while (at) {
-        if (at === id) throw new ApiFailure(409, 'org_unit.cycle');
-        at = (await liveUnit(tx, at)).parentId;
-      }
+/** Whether a department may be named, placed and led like this; `id` null: a new one. */
+export async function unitFits(
+  tx: Tx,
+  id: string | null,
+  req: Omit<UpdateOrgUnitRequest, 'rev'>,
+): Promise<void> {
+  const before = id ? await liveUnit(tx, id) : null;
+  if (req.parent_id) {
+    // walking up from the new parent must never reach the department itself
+    let at: string | null = req.parent_id;
+    while (at) {
+      if (at === id) throw new ApiFailure(409, 'org_unit.cycle');
+      at = (await liveUnit(tx, at)).parentId;
     }
-    if (req.lead_user_id && !(await activeMember(tx, req.lead_user_id)))
-      throw new ApiFailure(400, 'org_unit.lead_not_member');
-    await checkPackage(tx, req.default_package);
-    const u = await uniqueName(
-      updateRow(
-        tx,
-        ctx,
-        orgUnits,
-        id,
-        {
-          ...(req.name !== undefined ? { name: req.name.trim() } : {}),
-          ...(req.parent_id !== undefined ? { parentId: req.parent_id } : {}),
-          ...(req.lead_user_id !== undefined ? { leadUserId: req.lead_user_id } : {}),
-          ...(req.sort_order !== undefined ? { sortOrder: req.sort_order } : {}),
-          ...(req.default_package !== undefined ? { defaultPackage: req.default_package } : {}),
-        },
-        { expectedRev: req.rev },
+  }
+  const name = req.name?.trim() ?? before?.name ?? '';
+  const parent = req.parent_id === undefined ? (before?.parentId ?? null) : req.parent_id;
+  if (!name) throw new ApiFailure(400, 'org_unit.name_empty');
+  const [same] = await tx
+    .select({ id: orgUnits.id })
+    .from(orgUnits)
+    .where(
+      and(
+        eq(orgUnits.name, name),
+        parent ? eq(orgUnits.parentId, parent) : isNull(orgUnits.parentId),
+        isNull(orgUnits.deletedAt),
+        id ? ne(orgUnits.id, id) : undefined,
       ),
     );
-    if (
-      req.default_package !== undefined &&
-      JSON.stringify(packageProjects(before.defaultPackage)) !==
-        JSON.stringify(req.default_package.projects)
-    ) {
-      const ms = await tx
-        .select({ userId: orgUnitMembers.userId })
-        .from(orgUnitMembers)
-        .where(and(eq(orgUnitMembers.orgUnitId, id), isNull(orgUnitMembers.deletedAt), live));
-      await bumpEpoch(
-        tx,
-        ctx,
-        ms.map((m) => m.userId),
-      );
-    }
-    await publishUnit(tx, ctx, u);
-    return toWire(u, (await memberCounts(tx)).get(id) ?? 0);
-  });
+  if (same) throw new ApiFailure(409, 'org_unit.name_taken');
+  if (req.lead_user_id && !(await activeMember(tx, req.lead_user_id)))
+    throw new ApiFailure(400, 'org_unit.lead_not_member');
+  await checkPackage(tx, req.default_package);
+}
+
+export async function createOrgUnit(tx: Tx, ctx: ActorCtx, req: CreateOrgUnitRequest) {
+  await lockTree(tx, ctx);
+  await unitFits(tx, null, req);
+  const u = await uniqueName(
+    insertRow(tx, ctx, orgUnits, { name: req.name.trim(), parentId: req.parent_id ?? null }),
+  );
+  await publishUnit(tx, ctx, u);
+  return u;
+}
+
+export async function updateOrgUnit(
+  tx: Tx,
+  ctx: ActorCtx,
+  id: string,
+  req: Omit<UpdateOrgUnitRequest, 'rev'> & { rev?: number },
+) {
+  await lockTree(tx, ctx);
+  const before = await liveUnit(tx, id);
+  await unitFits(tx, id, req);
+  const u = await uniqueName(
+    updateRow(
+      tx,
+      ctx,
+      orgUnits,
+      id,
+      {
+        ...(req.name !== undefined ? { name: req.name.trim() } : {}),
+        ...(req.parent_id !== undefined ? { parentId: req.parent_id } : {}),
+        ...(req.lead_user_id !== undefined ? { leadUserId: req.lead_user_id } : {}),
+        ...(req.sort_order !== undefined ? { sortOrder: req.sort_order } : {}),
+        ...(req.default_package !== undefined ? { defaultPackage: req.default_package } : {}),
+      },
+      { expectedRev: req.rev },
+    ),
+  );
+  if (
+    req.default_package !== undefined &&
+    JSON.stringify(packageProjects(before.defaultPackage)) !==
+      JSON.stringify(req.default_package.projects)
+  )
+    await bumpEpoch(tx, ctx, await peopleIn(tx, id));
+  await publishUnit(tx, ctx, u);
+  return u;
+}
+
+/** Who is in the department now, secondments included. */
+export async function peopleIn(tx: Tx, unitId: string) {
+  const ms = await tx
+    .select({ userId: orgUnitMembers.userId })
+    .from(orgUnitMembers)
+    .where(and(eq(orgUnitMembers.orgUnitId, unitId), isNull(orgUnitMembers.deletedAt), live));
+  return ms.map((m) => m.userId);
 }
 
 /** Only an empty department can go: no live child departments, no members (secondments included). */
-export function deleteOrgUnit(db: Db, userId: string, wsId: string, id: string, rev?: number) {
-  return inWorkspace(db, userId, wsId, async (tx, ctx) => {
-    await need(tx, userId, 'core:members:manage');
-    await lockTree(tx, ctx);
-    await liveUnit(tx, id);
-    const [child] = await tx
+export async function unitEmpty(tx: Tx, id: string) {
+  const [child] = await tx
+    .select({ id: orgUnits.id })
+    .from(orgUnits)
+    .where(and(eq(orgUnits.parentId, id), isNull(orgUnits.deletedAt)))
+    .limit(1);
+  if (child || (await peopleIn(tx, id)).length) throw new ApiFailure(409, 'org_unit.not_empty');
+}
+
+export async function deleteOrgUnit(tx: Tx, ctx: ActorCtx, id: string, rev?: number) {
+  await lockTree(tx, ctx);
+  await unitEmpty(tx, id);
+  await publishUnit(tx, ctx, await softDelete(tx, ctx, orgUnits, id, { expectedRev: rev }));
+}
+
+/** The member's departments as the request writes them; run-out secondments are left out. */
+export async function memberUnits(tx: Tx, memberId: string): Promise<SetMemberOrgUnitsRequest> {
+  const have = await tx
+    .select()
+    .from(orgUnitMembers)
+    .where(and(eq(orgUnitMembers.userId, memberId), isNull(orgUnitMembers.deletedAt), live))
+    .orderBy(asc(orgUnitMembers.createdAt));
+  return {
+    primary_org_unit_id: have.find((x) => x.isPrimary)?.orgUnitId ?? null,
+    secondments: have
+      .filter((x) => !x.isPrimary)
+      .map((x) => ({ org_unit_id: x.orgUnitId, expires_at: x.expiresAt?.toISOString() ?? null })),
+  };
+}
+
+type Wanted = Map<string, { isPrimary: boolean; expiresAt: string | null }>;
+/** Whether the member may be put in these departments: each once, all of them there. */
+export async function unitsWanted(tx: Tx, req: SetMemberOrgUnitsRequest): Promise<Wanted> {
+  const want: Wanted = new Map();
+  for (const s of req.secondments) {
+    if (want.has(s.org_unit_id) || s.org_unit_id === req.primary_org_unit_id)
+      throw new ApiFailure(400, 'org_unit.member_repeated');
+    want.set(s.org_unit_id, { isPrimary: false, expiresAt: s.expires_at });
+  }
+  if (req.primary_org_unit_id)
+    want.set(req.primary_org_unit_id, { isPrimary: true, expiresAt: null });
+  const unitIds = [...want.keys()];
+  if (unitIds.length) {
+    const found = await tx
       .select({ id: orgUnits.id })
       .from(orgUnits)
-      .where(and(eq(orgUnits.parentId, id), isNull(orgUnits.deletedAt)))
-      .limit(1);
-    const [member] = await tx
-      .select({ id: orgUnitMembers.id })
-      .from(orgUnitMembers)
-      .where(and(eq(orgUnitMembers.orgUnitId, id), isNull(orgUnitMembers.deletedAt), live))
-      .limit(1);
-    if (child || member) throw new ApiFailure(409, 'org_unit.not_empty');
-    const u = await softDelete(tx, ctx, orgUnits, id, { expectedRev: rev });
-    await publishUnit(tx, ctx, u);
-  });
+      .where(and(inArray(orgUnits.id, unitIds), isNull(orgUnits.deletedAt)));
+    if (found.length !== unitIds.length) throw new ApiFailure(404, 'org_unit.not_found');
+  }
+  return want;
 }
 
 /**
  * Replaces a member's departments with one primary department (or none) and the secondments;
  * memberships left out, run-out secondments included, are removed.
  */
-export function setMemberOrgUnits(
-  db: Db,
-  userId: string,
-  wsId: string,
+export async function setMemberOrgUnits(
+  tx: Tx,
+  ctx: ActorCtx,
   memberId: string,
   req: SetMemberOrgUnitsRequest,
 ) {
-  return inWorkspace(db, userId, wsId, async (tx, ctx) => {
-    await need(tx, userId, 'core:members:manage');
-    await lockTree(tx, ctx);
-    if (!(await activeMember(tx, memberId))) throw new NotFoundError('member not found');
-    const want = new Map<string, { isPrimary: boolean; expiresAt: string | null }>();
-    for (const s of req.secondments) {
-      if (want.has(s.org_unit_id) || s.org_unit_id === req.primary_org_unit_id)
-        throw new ApiFailure(400, 'org_unit.member_repeated');
-      want.set(s.org_unit_id, { isPrimary: false, expiresAt: s.expires_at });
+  await lockTree(tx, ctx);
+  if (!(await activeMember(tx, memberId))) throw new ApiFailure(404, 'member.not_found');
+  const want = await unitsWanted(tx, req);
+  const have = await tx
+    .select()
+    .from(orgUnitMembers)
+    .where(and(eq(orgUnitMembers.userId, memberId), isNull(orgUnitMembers.deletedAt)));
+  const same = (a: Date | null, b: string | null) =>
+    (a?.getTime() ?? null) === (b ? new Date(b).getTime() : null);
+  // drop what is no longer wanted and demote first, so the one-primary index never sees two
+  for (const h of have) {
+    const w = want.get(h.orgUnitId);
+    if (!w) await softDelete(tx, ctx, orgUnitMembers, h.id);
+    else if (h.isPrimary && !w.isPrimary)
+      await updateRow(tx, ctx, orgUnitMembers, h.id, {
+        isPrimary: false,
+        expiresAt: w.expiresAt ? new Date(w.expiresAt) : null,
+      });
+  }
+  for (const [unitId, w] of want) {
+    const h = have.find((x) => x.orgUnitId === unitId);
+    const expiresAt = w.expiresAt ? new Date(w.expiresAt) : null;
+    if (!h)
+      await insertRow(tx, ctx, orgUnitMembers, {
+        orgUnitId: unitId,
+        userId: memberId,
+        isPrimary: w.isPrimary,
+        expiresAt,
+      });
+    else if (w.isPrimary !== h.isPrimary || !same(h.expiresAt, w.expiresAt)) {
+      if (h.isPrimary && !w.isPrimary) continue; // done above
+      await updateRow(tx, ctx, orgUnitMembers, h.id, { isPrimary: w.isPrimary, expiresAt });
     }
-    if (req.primary_org_unit_id)
-      want.set(req.primary_org_unit_id, { isPrimary: true, expiresAt: null });
-    const unitIds = [...want.keys()];
-    if (unitIds.length) {
-      const found = await tx
-        .select({ id: orgUnits.id })
-        .from(orgUnits)
-        .where(and(inArray(orgUnits.id, unitIds), isNull(orgUnits.deletedAt)));
-      if (found.length !== unitIds.length) throw new ApiFailure(404, 'org_unit.not_found');
-    }
-    const have = await tx
-      .select()
-      .from(orgUnitMembers)
-      .where(and(eq(orgUnitMembers.userId, memberId), isNull(orgUnitMembers.deletedAt)));
-    const same = (a: Date | null, b: string | null) =>
-      (a?.getTime() ?? null) === (b ? new Date(b).getTime() : null);
-    // drop what is no longer wanted and demote first, so the one-primary index never sees two
-    for (const h of have) {
-      const w = want.get(h.orgUnitId);
-      if (!w) await softDelete(tx, ctx, orgUnitMembers, h.id);
-      else if (h.isPrimary && !w.isPrimary)
-        await updateRow(tx, ctx, orgUnitMembers, h.id, {
-          isPrimary: false,
-          expiresAt: w.expiresAt ? new Date(w.expiresAt) : null,
-        });
-    }
-    for (const [unitId, w] of want) {
-      const h = have.find((x) => x.orgUnitId === unitId);
-      const expiresAt = w.expiresAt ? new Date(w.expiresAt) : null;
-      if (!h)
-        await insertRow(tx, ctx, orgUnitMembers, {
-          orgUnitId: unitId,
-          userId: memberId,
-          isPrimary: w.isPrimary,
-          expiresAt,
-        });
-      else if (w.isPrimary !== h.isPrimary || !same(h.expiresAt, w.expiresAt)) {
-        if (h.isPrimary && !w.isPrimary) continue; // done above
-        await updateRow(tx, ctx, orgUnitMembers, h.id, { isPrimary: w.isPrimary, expiresAt });
-      }
-    }
-    await bumpEpoch(tx, ctx, [memberId]);
-  });
+  }
+  await bumpEpoch(tx, ctx, [memberId]);
 }

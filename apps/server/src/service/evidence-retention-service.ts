@@ -3,14 +3,14 @@
 // in sys.ts deletes them during the project's purge hour (sys_purge_project_evidence).
 import {
   grants,
+  type EvidenceRetention,
   type EvidenceRetentionPreview,
   type EvidenceRetentionPreviewQuery,
   type EvidenceRetentionView,
   type EvidenceUsage,
-  type SaveEvidenceRetentionRequest,
 } from '@cloudcraft/core-protocol';
 import { eq } from 'drizzle-orm';
-import type { Tx, Db } from '../db/client.ts';
+import type { ActorCtx, Tx, Db } from '../db/client.ts';
 import { projects } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
 import { evidenceUsage } from '../repo/evidence-repo.ts';
@@ -66,29 +66,23 @@ export function previewEvidenceRetention(
   });
 }
 
-export function saveEvidenceRetention(
-  db: Db,
-  userId: string,
-  ws: string,
+export async function saveEvidenceRetention(
+  tx: Tx,
+  ctx: ActorCtx,
   projectId: string,
-  req: SaveEvidenceRetentionRequest,
-) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    if (!grants(await permissionsOf(tx, userId, projectId), MANAGE))
-      throw new ApiFailure(403, 'auth.forbidden', { permission: MANAGE });
-    await projectOf(tx, projectId);
-    await updateRow(
-      tx,
-      ctx,
-      projects,
-      projectId,
-      {
-        evidencePurge: req.purge,
-        evidenceKeepDays: req.keep_days,
-        evidenceKeepFrom: req.keep_from,
-        evidencePurgeHour: req.purge_hour,
-      } as never,
-      { expectedRev: req.rev },
-    );
-  }).then(() => evidenceRetention(db, userId, ws, projectId));
+  req: EvidenceRetention & { rev?: number },
+): Promise<void> {
+  await updateRow(
+    tx,
+    ctx,
+    projects,
+    projectId,
+    {
+      evidencePurge: req.purge,
+      evidenceKeepDays: req.keep_days,
+      evidenceKeepFrom: req.keep_from,
+      evidencePurgeHour: req.purge_hour,
+    } as never,
+    { expectedRev: req.rev },
+  );
 }

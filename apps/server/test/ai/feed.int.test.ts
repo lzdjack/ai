@@ -304,8 +304,13 @@ describe('AC7d 动态收件箱与主动检查', () => {
     // 还没保存过设置：没有建定时
     expect(await proactive(A.userId)).toBeUndefined();
 
+    // 不是管理员的不能查采集与执行器：说清楚，不悄悄去掉
+    const admin = { checks: ['stale_reviews', 'ops_health'] };
+    expect((await api(memberToken, 'PATCH', '/ai/proactive', admin)).body).toMatchObject({
+      code: 'ai.proactive.admin_only',
+    });
     const devCfg = await api<AiProactiveConfig>(memberToken, 'PATCH', '/ai/proactive', {
-      checks: ['stale_reviews', 'ops_health'],
+      checks: ['stale_reviews'],
       interval_kind: '4h',
       stale_hours: 12,
     });

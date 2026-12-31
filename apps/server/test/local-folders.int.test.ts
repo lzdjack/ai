@@ -30,12 +30,14 @@ import { pgOrchestrator } from '../src/orchestrator/flow.ts';
 import { readCode, searchCode } from '../src/service/code-search-service.ts';
 import { kernelLocal } from '../src/service/local-folders.ts';
 import { kernelConnectors } from '../src/service/plugins.ts';
-import { createThisComputer } from '../src/service/runner-admin-service.ts';
+import { inWorkspace } from '../src/service/iam-service.ts';
+import { addRunner } from '../src/service/runner-admin-service.ts';
 import {
   attachRepos,
-  createConnector,
+  insertConnector,
+  newConnector,
   remoteRepos,
-  updateConnector,
+  triedChange,
 } from '../src/service/source-service.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
@@ -117,7 +119,9 @@ interface Runner {
   secret: string;
 }
 async function thisComputer(s: Space, name: string): Promise<Runner> {
-  const made = await createThisComputer(db, s.userId, s.workspaceId, { name, role: 'bot' });
+  const made = await inWorkspace(db, s.userId, s.workspaceId, (tx, ctx) =>
+    addRunner(tx, ctx, s.userId, { name, role: 'bot', this_computer: true }),
+  );
   const keys = runnerKeys();
   const res = await server.inject({
     method: 'POST',
@@ -161,13 +165,19 @@ describe('本机代码目录（M3k）', () => {
       const allowed = [root];
       const on = await answering(mac, allowed);
       const config = { runner_id: mac.id, computer: '我的 MacBook', roots: [root] };
-      const create = (s: Space, c: object) =>
-        createConnector(db, sources, s.userId, s.workspaceId, {
-          plugin_id: KERNEL_LOCAL,
-          name: '本机代码目录',
+      const create = async (s: Space, c: object) => {
+        const type = { plugin_id: KERNEL_LOCAL, name: '本机代码目录' };
+        const who = { userId: s.userId, ws: s.workspaceId };
+        const made = await newConnector(db, sources, who, {
+          ...type,
           config: c as Record<string, unknown>,
           credential: {},
         });
+        const row = await inWorkspace(db, s.userId, s.workspaceId, (tx, ctx) =>
+          insertConnector(tx, ctx, type, made),
+        );
+        return { ...row, verify: made.verify };
+      };
 
       // a team space has none; nor someone else's computer
       const team = await seedSpace(db, 'lf-team');
@@ -337,7 +347,7 @@ describe('本机代码目录（M3k）', () => {
         code: 'local_folder.not_picked',
       });
       await expect(
-        updateConnector(db, sources, me.userId, me.workspaceId, conn.id, { config }),
+        triedChange(db, sources, { userId: me.userId, ws: me.workspaceId }, conn.id, { config }),
       ).rejects.toMatchObject({ code: 'connector.verify_failed' });
     },
   );

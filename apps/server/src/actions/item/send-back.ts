@@ -10,6 +10,7 @@ const page = ReviewRequest.properties;
 
 export const sendBack = defineAction({
   id: 'item.send_back',
+  fix: 'ticket',
   page: 'tickets',
   at_hand: 'send_back',
   description: '把已经交付的修复退回去，AI 按意见再修一轮。',

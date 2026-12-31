@@ -4,6 +4,7 @@
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import { ApiFailure } from './errors.ts';
+import { isSettingJob, type SettingWho } from './vault-settings.ts';
 import type { Vault, VaultCodeAsk, VaultLogAsk, VaultPluginCall } from './vault.ts';
 
 const MAX_BODY = 1024 * 1024;
@@ -16,6 +17,8 @@ const CODE_MS = 30_000;
 const PLACES_MS = 60_000;
 /** a service's log is waited for 25 seconds (log-search.ts) */
 const LOG_MS = 40_000;
+/** a platform asked for a setting, as long as its whole list is waited for */
+const SETTING_MS = 150_000;
 
 type Answer = { ok: unknown } | { failure: { status: number; code: string; data?: unknown } };
 
@@ -33,9 +36,18 @@ export async function serveVault(socketPath: string, v: Vault): Promise<http.Ser
         res.writeHead(status, { 'content-type': 'application/json' });
         res.end(a === undefined ? undefined : JSON.stringify(a));
       };
-      let body: { c?: VaultPluginCall; ws?: string; userId?: string; taskId?: string } & {
+      let body: {
+        c?: VaultPluginCall;
+        ws?: string;
+        userId?: string;
+        taskId?: string;
+        ticketId?: string;
+      } & {
         ask?: VaultCodeAsk;
         log?: VaultLogAsk;
+        who?: SettingWho;
+        job?: string;
+        setting?: unknown;
         query?: string;
         limit?: number;
         path?: string;
@@ -66,12 +78,23 @@ export async function serveVault(socketPath: string, v: Vault): Promise<http.Ser
                     ? () => v.remotePlaces(body.ask!)
                     : req.method === 'POST' && req.url === '/search-log' && body.log
                       ? () => v.searchLog(body.log!, left.signal)
-                      : null;
+                      : req.method === 'POST' &&
+                          req.url === '/setting' &&
+                          body.who &&
+                          isSettingJob(body.job)
+                        ? () => v.setting(body.who!, body.job as never, body.setting as never)
+                        : req.method === 'POST' && req.url === '/branch-to-take' && body.ticketId
+                          ? () => v.branchToTake(body.ws!, body.userId!, body.ticketId!)
+                          : req.method === 'POST' &&
+                              req.url === '/heads-to-hand-in' &&
+                              body.ticketId
+                            ? () => v.headsToHandIn(body.ws!, body.userId!, body.ticketId!)
+                            : null;
       // the turn was stopped: whoever is asked for it is left too
       const left = new AbortController();
       res.on('close', () => left.abort());
       if (!run) return send(404);
-      run().then(
+      (run() as Promise<unknown>).then(
         (ok) => send(200, { ok }),
         (e: unknown) => {
           if (left.signal.aborted) return;
@@ -120,9 +143,14 @@ export function vaultClient(socketPath: string): Vault {
     pluginCall: (c) => call('/plugin-call', { c }, CALL_MS),
     repoGuides: (ws, userId) => call('/repo-guides', { ws, userId }, GUIDES_MS),
     taskGit: (ws, userId, taskId) => call('/task-git', { ws, userId, taskId }, GUIDES_MS),
+    branchToTake: (ws, userId, ticketId) =>
+      call('/branch-to-take', { ws, userId, ticketId }, CODE_MS),
+    headsToHandIn: (ws, userId, ticketId) =>
+      call('/heads-to-hand-in', { ws, userId, ticketId }, CODE_MS),
     remotePlaces: (ask) => call('/remote-places', { ask }, PLACES_MS),
     searchPlace: (ask, query, limit) => call('/search-place', { ask, query, limit }, CODE_MS),
     searchLog: (log, signal) => call('/search-log', { log }, LOG_MS, signal),
+    setting: (who, job, setting) => call('/setting', { who, job, setting }, SETTING_MS) as never,
     readPlace: (ask, path, from, to) => call('/read-place', { ask, path, from, to }, CODE_MS),
   };
 }

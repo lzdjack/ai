@@ -10,7 +10,6 @@ import {
   KERNEL_LOCAL,
   type ConnectorUsage,
   type DeleteConfigQuery,
-  type DeleteProjectQuery,
   type DeleteResult,
   type ProbeNote,
   type ProjectBusyData,
@@ -40,19 +39,27 @@ import {
   secretItems,
 } from '../db/schema/index.ts';
 import { PROJECT_CHILD_TABLES } from '../db/soft-deletable.ts';
-import { insertRow, RevConflictError, softDelete, updateRow } from '../db/write.ts';
+import { insertRow, softDelete, updateRow } from '../db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { queueCodeFetch } from './code-fetch-queue.ts';
 import { ApiFailure, pgCode } from './errors.ts';
+import { tr } from './i18n.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { namedIn } from './named.ts';
 import { deleteEventOf, purgeSecret } from './oplog-service.ts';
-import { codeSourceOf, connectorOf, listsRepos, type ConnectorRegistry } from './plugins.ts';
+import {
+  codeSourceOf,
+  connectorOf,
+  listsRepos,
+  type ConnectorRegistry,
+  type Connectors,
+} from './plugins.ts';
 import { probeRepo } from './probe.ts';
 import { ticketNo } from './ticket-service.ts';
 import { assertConnectable, connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
 import { bindingOf, kernelOf, slotConnector, slotServiceOf } from './code-slots.ts';
-import { credentialOf, secretColumns } from './secrets.ts';
+import { credentialOf, secretColumns, type SecretColumns } from './secrets.ts';
 import { repoDirs } from './repo-dirs.ts';
 import { policyPatch, releaseDefaults } from './scoped-config-service.ts';
 import { assertOwnComputer } from './local-folders.ts';
@@ -166,42 +173,64 @@ function throwVerifyFailure(check: VerifyResult): never {
   throw new ApiFailure(400, 'connector.verify_failed', { error_raw: check.error_raw });
 }
 
-/** Verifies first; a connector whose credential does not work is not saved. */
-export async function createConnector(
+/** A connector that worked when it was tried, its credential sealed: ready to be written. */
+export interface NewConnector {
+  verify: VerifyResult;
+  config: Record<string, unknown>;
+  category: string;
+  sealed: SecretColumns;
+}
+
+/** Verified outside any transaction (network); a connector whose credential does not work is not saved. */
+export async function newConnector(
   db: Db,
   s: SourceSettings,
-  userId: string,
-  ws: string,
-  req: CreateConnectorRequest,
+  { userId, ws }: { userId: string; ws: string },
+  req: VerifyConnectorRequest,
+): Promise<NewConnector> {
+  const verify = await verifyConnector(db, s, userId, ws, req);
+  if (!verify.ok) throwVerifyFailure(verify);
+  return inWorkspace(db, userId, ws, async (tx) => ({
+    verify,
+    config: verify.normalized_url ? { ...req.config, url: verify.normalized_url } : req.config,
+    category: connectorOf(await connectorsIn(tx, s), req.plugin_id).manifest.category,
+    sealed: await secretColumns(tx, s.masterKey, req.credential),
+  }));
+}
+
+export async function insertConnector(
+  tx: Tx,
+  ctx: ActorCtx,
+  { plugin_id, name }: Pick<CreateConnectorRequest, 'plugin_id' | 'name'>,
+  made: NewConnector,
 ) {
-  const check = await verifyConnector(db, s, userId, ws, req);
-  if (!check.ok) throwVerifyFailure(check);
-  const config = check.normalized_url ? { ...req.config, url: check.normalized_url } : req.config;
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const plugin = connectorOf(await connectorsIn(tx, s), req.plugin_id);
-    // a plugin's connector type: the plugin it came with must be on
-    await assertConnectable(tx, plugin.manifest.id, ctx);
-    const sealed = await secretColumns(tx, s.masterKey, req.credential);
-    const secret = await insertRow(tx, ctx, secretItems, {
-      // a release provider's credential (upload key) is a workspace secret, never a bot's
-      credentialClass:
-        plugin.manifest.category === 'release' ? 'workspace_secret' : 'shared_readonly',
-      ...sealed,
-    });
-    const c = await insertRow(tx, ctx, connectors, {
-      name: req.name,
-      pluginId: plugin.manifest.id,
-      category: plugin.manifest.category,
-      config,
-      credentialClass:
-        plugin.manifest.category === 'release' ? 'workspace_secret' : 'shared_readonly',
-      secretId: secret.id,
-    });
-    return {
-      ...connectorRow(c, sealed.hint),
-      verify: check,
-      ...(check.normalized_url ? { normalized_url: check.normalized_url } : {}),
-    };
+  // a plugin's connector type: the plugin it came with must be on
+  await assertConnectable(tx, plugin_id, ctx);
+  // a release provider's credential (upload key) is a workspace secret, never a bot's
+  const credentialClass = made.category === 'release' ? 'workspace_secret' : 'shared_readonly';
+  const secret = await insertRow(tx, ctx, secretItems, { credentialClass, ...made.sealed });
+  return insertRow(tx, ctx, connectors, {
+    name,
+    pluginId: plugin_id,
+    category: made.category,
+    config: made.config,
+    credentialClass,
+    secretId: secret.id,
+  });
+}
+
+/** One shared connector as its page shows it. */
+export function getConnector(db: Db, userId: string, ws: string, id: string) {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    await need(tx, userId, 'core:connectors:manage');
+    const c = await sharedConnector(tx, id);
+    const [secret] = c.secretId
+      ? await tx
+          .select({ hint: secretItems.hint })
+          .from(secretItems)
+          .where(eq(secretItems.id, c.secretId))
+      : [];
+    return connectorRow(c, secret?.hint ?? '');
   });
 }
 
@@ -264,94 +293,154 @@ const forgetRemote = (ws: string, connectorId: string) => {
   for (const k of cache.keys()) if (k.startsWith(`${ws}:${connectorId}:`)) cache.delete(k);
 };
 
-/**
- * 编辑连接器: settings or credential changes are verified first with what will be stored (a field left
- * out keeps the stored value) and a new credential replaces the old ciphertext in place. Disabling
- * refuses with connector.in_use while repositories or release settings use it.
- */
-export async function updateConnector(
+/** 测试连接: what is stored, as it is — never sent to an address someone only typed. */
+export async function testStored(
   db: Db,
   s: SourceSettings,
-  userId: string,
-  ws: string,
+  { userId, ws }: { userId: string; ws: string },
   id: string,
-  req: UpdateConnectorRequest,
-) {
-  const reverify = req.config !== undefined || req.credential !== undefined;
-  // read what is stored, verify outside any transaction (network), then write
-  const merged = reverify
-    ? await inWorkspace(db, userId, ws, async (tx) => {
-        await need(tx, userId, 'core:connectors:manage');
-        await sharedConnector(tx, id);
-        const o = await openConnector(tx, s, id);
-        const fresh = Object.fromEntries(
-          Object.entries(req.credential ?? {}).filter(([, v]) => v !== '' && v != null),
-        );
-        const config = { ...o.config, ...(req.config ?? {}) };
-        if (o.connector.pluginId === KERNEL_LOCAL) await assertOwnComputer(tx, userId, config);
-        // 数据加密 on: a new credential comes sealed whole, and replaces the stored one
-        if (isSealed(o.credential) && Object.keys(fresh).length && !isSealed(fresh))
-          throw new ApiFailure(400, 'encryption.plaintext_refused');
-        return {
-          plugin: await pluginFor(tx, s, ws, o.connector.pluginId, config),
-          config,
-          credential: isSealed(fresh) ? fresh : { ...o.credential, ...fresh },
-          rotated: Object.keys(fresh).length > 0,
-        };
-      })
-    : null;
-  const check = merged ? await merged.plugin.verify(merged.config, merged.credential) : null;
-  if (check && !check.ok) throwVerifyFailure(check);
-  const nextConfig =
-    merged && check?.normalized_url
-      ? { ...merged.config, url: check.normalized_url }
-      : merged?.config;
-  const out = await inWorkspace(db, userId, ws, async (tx, ctx) => {
+): Promise<VerifyResult> {
+  const o = await inWorkspace(db, userId, ws, async (tx) => {
     await need(tx, userId, 'core:connectors:manage');
-    const c = await sharedConnector(tx, id);
-    if (req.status === 'disabled' && c.status !== 'disabled') {
-      const usage = await usageOf(tx, id);
-      if (usage) throw new ApiFailure(409, 'connector.in_use', usage);
-    }
-    if (merged?.rotated && c.secretId) {
-      const sealed = await secretColumns(tx, s.masterKey, merged.credential);
-      const [sec] = await tx.select().from(secretItems).where(eq(secretItems.id, c.secretId));
-      await updateRow(tx, ctx, secretItems, c.secretId, {
-        ...sealed,
-        keyEpoch: (sec?.keyEpoch ?? 0) + 1,
-      } as never);
-    }
-    const row = await updateRow(
-      tx,
-      ctx,
-      connectors,
-      id,
-      {
-        ...(req.name ? { name: req.name.trim() } : {}),
-        ...(nextConfig && (req.config || check?.normalized_url) ? { config: nextConfig } : {}),
-        // the groups chosen are the old platform's: one of the same name elsewhere was never granted.
-        // Which setting is the address only the plugin knows, so any of them counts (06 §16.20.1 第 39 条)
-        ...(nextConfig && !isDeepStrictEqual(nextConfig, c.config)
-          ? { aiAccess: { mode: 'attached', groups: [] } }
-          : {}),
-        ...(req.status ? { status: req.status } : {}),
-      } as never,
-      { expectedRev: req.rev },
+    await sharedConnector(tx, id);
+    const o = await openConnector(tx, s, id);
+    if (o.connector.pluginId === KERNEL_LOCAL) await assertOwnComputer(tx, userId, o.config);
+    return { ...o, plugin: await pluginFor(tx, s, ws, o.connector.pluginId, o.config) };
+  });
+  return o.plugin.verify(o.config, o.credential);
+}
+
+/** The settings a connector can have, key → name: its type's, and what is stored besides. null: its type does not say. */
+export function settingsOf(
+  types: Connectors,
+  c: Pick<typeof connectors.$inferSelect, 'pluginId' | 'config'>,
+): Map<string, string> | null {
+  const schema = types.get(c.pluginId)?.manifest.configSchema as
+    { properties?: Record<string, { title?: string }> } | undefined;
+  if (!schema?.properties || !Object.keys(schema.properties).length) return null;
+  return new Map([
+    ...Object.keys(c.config as object).map((k) => [k, k] as const),
+    ...Object.entries(schema.properties).map(([k, f]) => [k, f.title ?? k] as const),
+  ]);
+}
+
+/** Settings and a credential that were verified, ready to be written; the credential is sealed. */
+export interface ConnectorChange {
+  verify: VerifyResult;
+  config: Record<string, unknown>;
+  /** the settings were given, or the platform gave its address in another form */
+  given: boolean;
+  sealed: SecretColumns | null;
+}
+
+/**
+ * Verified with what will be stored — a field left out keeps the stored value — outside any transaction
+ * (network). A connector whose settings do not work is not changed. `credential` is the opened one: it
+ * stays in the process that holds the key.
+ */
+export async function triedChange(
+  db: Db,
+  s: SourceSettings,
+  { userId, ws }: { userId: string; ws: string },
+  id: string,
+  req: Pick<UpdateConnectorRequest, 'config' | 'credential'>,
+): Promise<{ change: ConnectorChange; credential: Record<string, unknown> }> {
+  const o = await inWorkspace(db, userId, ws, async (tx) => {
+    await need(tx, userId, 'core:connectors:manage');
+    await sharedConnector(tx, id);
+    const o = await openConnector(tx, s, id);
+    const fresh = Object.fromEntries(
+      Object.entries(req.credential ?? {}).filter(([, v]) => v !== '' && v != null),
     );
-    const [sec] = row.secretId
+    const config = { ...o.config, ...(req.config ?? {}) };
+    if (o.connector.pluginId === KERNEL_LOCAL) await assertOwnComputer(tx, userId, config);
+    // 数据加密 on: a new credential comes sealed whole, and replaces the stored one
+    if (isSealed(o.credential) && Object.keys(fresh).length && !isSealed(fresh))
+      throw new ApiFailure(400, 'encryption.plaintext_refused');
+    return {
+      plugin: await pluginFor(tx, s, ws, o.connector.pluginId, config),
+      config,
+      credential: isSealed(fresh) ? fresh : { ...o.credential, ...fresh },
+      rotated: Object.keys(fresh).length > 0,
+    };
+  });
+  const verify = await o.plugin.verify(o.config, o.credential);
+  if (!verify.ok) throwVerifyFailure(verify);
+  const change: ConnectorChange = {
+    verify,
+    config: verify.normalized_url ? { ...o.config, url: verify.normalized_url } : o.config,
+    given: req.config !== undefined || !!verify.normalized_url,
+    sealed: o.rotated
+      ? await inWorkspace(db, userId, ws, (tx) => secretColumns(tx, s.masterKey, o.credential))
+      : null,
+  };
+  return { change, credential: o.credential };
+}
+
+/** Disabling refuses with connector.in_use while repositories or release settings use it. */
+export async function assertCanDisable(tx: Tx, c: typeof connectors.$inferSelect) {
+  if (c.status === 'disabled') return;
+  const usage = await usageOf(tx, c.id);
+  if (usage) throw new ApiFailure(409, 'connector.in_use', usage);
+}
+
+/** 编辑连接器: a new credential replaces the old ciphertext in place. */
+export async function saveConnector(
+  tx: Tx,
+  ctx: ActorCtx,
+  id: string,
+  req: Pick<UpdateConnectorRequest, 'name' | 'status' | 'rev'>,
+  change: ConnectorChange | null,
+) {
+  const c = await sharedConnector(tx, id);
+  if (req.status === 'disabled') await assertCanDisable(tx, c);
+  if (change?.sealed && c.secretId) {
+    const [sec] = await tx.select().from(secretItems).where(eq(secretItems.id, c.secretId));
+    await updateRow(tx, ctx, secretItems, c.secretId, {
+      ...change.sealed,
+      keyEpoch: (sec?.keyEpoch ?? 0) + 1,
+    } as never);
+  }
+  return await updateRow(
+    tx,
+    ctx,
+    connectors,
+    id,
+    {
+      ...(req.name ? { name: req.name.trim() } : {}),
+      ...(change?.given ? { config: change.config } : {}),
+      // the groups chosen are the old platform's: one of the same name elsewhere was never granted.
+      // Which setting is the address only the plugin knows, so any of them counts (06 §16.20.1 第 39 条)
+      ...(change && !isDeepStrictEqual(change.config, c.config)
+        ? { aiAccess: { mode: 'attached', groups: [] } }
+        : {}),
+      ...(req.status ? { status: req.status } : {}),
+    } as never,
+    { expectedRev: req.rev },
+  );
+}
+
+export function readConnector(db: Db, userId: string, ws: string, id: string) {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const c = await sharedConnector(tx, id);
+    const [sec] = c.secretId
       ? await tx
           .select({ hint: secretItems.hint })
           .from(secretItems)
-          .where(eq(secretItems.id, row.secretId))
+          .where(eq(secretItems.id, c.secretId))
       : [];
-    return {
-      ...connectorRow(row, sec?.hint ?? ''),
-      ...(check ? { verify: check } : {}),
-      ...(check?.normalized_url ? { normalized_url: check.normalized_url } : {}),
-    };
+    return connectorRow(c, sec?.hint ?? '');
   });
-  forgetRemote(ws, id);
-  return out;
+}
+
+/** What goes with a shared connector when it is deleted — people's own accounts under it; refused while in use. */
+export async function removableConnector(tx: Tx, id: string) {
+  const usage = await usageOf(tx, id);
+  if (usage) throw new ApiFailure(409, 'connector.in_use', usage);
+  return tx
+    .select({ id: connectors.id, secretId: connectors.secretId })
+    .from(connectors)
+    .where(and(eq(connectors.parentConnectorId, id), isNull(connectors.deletedAt)));
 }
 
 /**
@@ -359,32 +448,24 @@ export async function updateConnector(
  * under it go with it in one batch, and come back with it. With purge_secret (the credential leaked)
  * the secrets are destroyed now; a restore then brings back a disabled shell to re-enter.
  */
-export function deleteConnector(
-  db: Db,
-  userId: string,
-  ws: string,
+export async function deleteConnector(
+  tx: Tx,
+  ctx: ActorCtx,
   id: string,
   q: DeleteConfigQuery = {},
 ): Promise<DeleteResult> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:connectors:manage');
-    const c = await sharedConnector(tx, id);
-    const usage = await usageOf(tx, id);
-    if (usage) throw new ApiFailure(409, 'connector.in_use', usage);
-    const batchId = crypto.randomUUID();
-    const reason = q.reason?.trim() || null;
-    for (const p of await tx
-      .select({ id: connectors.id, secretId: connectors.secretId })
-      .from(connectors)
-      .where(and(eq(connectors.parentConnectorId, id), isNull(connectors.deletedAt)))) {
-      if (q.purge_secret) await purgeSecret(tx, ctx, p.secretId);
-      await softDelete(tx, ctx, connectors, p.id, { reason, batchId });
-    }
-    if (q.purge_secret) await purgeSecret(tx, ctx, c.secretId);
-    await softDelete(tx, ctx, connectors, id, { reason, batchId });
-    forgetRemote(ws, id);
-    return { ok: true as const, event_id: await deleteEventOf(tx, id) };
-  });
+  const c = await sharedConnector(tx, id);
+  const accounts = await removableConnector(tx, id);
+  const batchId = crypto.randomUUID();
+  const reason = q.reason?.trim() || null;
+  for (const p of accounts) {
+    if (q.purge_secret) await purgeSecret(tx, ctx, p.secretId);
+    await softDelete(tx, ctx, connectors, p.id, { reason, batchId });
+  }
+  if (q.purge_secret) await purgeSecret(tx, ctx, c.secretId);
+  await softDelete(tx, ctx, connectors, id, { reason, batchId });
+  forgetRemote(ctx.workspaceId, id);
+  return { ok: true as const, event_id: await deleteEventOf(tx, id) };
 }
 
 /** A shared connector with its credential opened, whatever kind of plugin it is. */
@@ -436,10 +517,11 @@ export function remoteRepos(
 ) {
   return inWorkspace(db, userId, ws, async (tx) => {
     await need(tx, userId, 'core:projects:manage');
-    const key = `${ws}:${connectorId}:${q.search ?? ''}:${q.page}`;
+    const o = await opened(tx, s, connectorId);
+    // its version too: settings are also changed by the AI's process, which cannot clear this one's
+    const key = `${ws}:${connectorId}:${o.connector.rev}:${q.search ?? ''}:${q.page}`;
     const hit = cache.get(key);
     if (hit && !q.refresh && Date.now() - hit.at < CACHE_MS) return hit.value;
-    const o = await opened(tx, s, connectorId);
     const r = await o.plugin.listRepos(o.config, o.credential, {
       search: q.search,
       page: q.page,
@@ -491,10 +573,127 @@ export interface ConnectVia {
 
 const byWay = ({ clientSource }: ConnectVia) => (clientSource ? { clientSource } : {});
 
+const attachedAs = (tx: Tx, connectorId: string, remoteId: string) =>
+  tx
+    .select()
+    .from(repos)
+    .where(
+      and(
+        eq(repos.connectorId, connectorId),
+        eq(repos.remoteRepoId, remoteId),
+        isNull(repos.deletedAt),
+      ),
+    );
+
+/** Repositories to attach, as their platform names them now. */
+export interface RemotePick {
+  connectorId: string;
+  /** folders on a computer (M3k), not a platform's */
+  local: boolean;
+  /** what was asked for; `remote` null: attached already */
+  items: { id: string; remote: RemoteRepo | null }[];
+}
+
 /**
- * New repositories join read-only (06 §10.3: no accidental write access). The platform is asked outside
- * the writing transaction; two at a time for one repository leave one row.
+ * Asks the platform for the repositories to attach: by its ids (a page), or by names somebody said.
+ * Nothing named: refused with the ones there are to choose from.
  */
+export async function askRepos(
+  db: Db,
+  s: SourceSettings,
+  { userId, ws }: { userId: string; ws: string },
+  req: { connector_id: string; remote_ids?: string[]; named?: string[] },
+): Promise<RemotePick> {
+  const { connector_id: connectorId } = req;
+  const { o, attached } = await inWorkspace(db, userId, ws, async (tx) => {
+    await need(tx, userId, 'core:projects:manage');
+    const o = await opened(tx, s, connectorId);
+    const attached = new Set<string>();
+    for (const id of req.remote_ids ?? [])
+      if ((await attachedAs(tx, connectorId, id)).length) attached.add(id);
+    return { o, attached };
+  });
+  const list = async (search?: string) =>
+    (await o.plugin.listRepos(o.config, o.credential, { search, page: 1, perPage: 30 })).items;
+  const items: RemotePick['items'] = [];
+  for (const id of req.remote_ids ?? [])
+    items.push({
+      id,
+      remote: attached.has(id) ? null : await o.plugin.getRepo(o.config, o.credential, id),
+    });
+  for (const said of req.named ?? []) {
+    const found = await list(said.trim());
+    const all = found.length ? found : await list();
+    const { id } = namedIn(
+      all.map((r) => ({ id: r.remote_id, name: r.path })),
+      said,
+      'repo.remote',
+    );
+    items.push({ id, remote: all.find((r) => r.remote_id === id)! });
+  }
+  if (!items.length) {
+    const names = (await list()).map((r) => r.path).join(tr('ob.list_sep'));
+    throw new ApiFailure(409, 'repo.say_which', { names });
+  }
+  return { connectorId, local: o.connector.pluginId === KERNEL_LOCAL, items };
+}
+
+/** New repositories join read-only (06 §10.3: no accidental write access); two at a time for one leave one row. */
+export async function saveRepos(
+  tx: Tx,
+  ctx: ActorCtx,
+  { connectorId, local, items }: RemotePick,
+  via: ConnectVia = {},
+): Promise<string[]> {
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext('cc:attach_repos'), hashtext(${connectorId}))`,
+  );
+  const out: string[] = [];
+  for (const { id, remote: r } of items) {
+    const [existing] = await attachedAs(tx, connectorId, id);
+    const path = r?.path ?? existing?.path;
+    if (path) await via.still?.(tx, { connectorId, path });
+    if (existing) {
+      out.push(existing.id);
+      continue;
+    }
+    // removed from the workspace since it was looked up
+    if (!r) throw new ApiFailure(404, 'repo.not_found');
+    // the same repository under a new remote id (recreated or moved on the platform): known by
+    // its path, so it keeps its project and settings instead of becoming a second row
+    const [samePath] = await tx
+      .select()
+      .from(repos)
+      .where(
+        and(eq(repos.connectorId, connectorId), eq(repos.path, r.path), isNull(repos.deletedAt)),
+      );
+    if (samePath) {
+      await updateRow(tx, ctx, repos, samePath.id, {
+        ...(local ? { localPath: r.remote_id } : {}),
+        remoteRepoId: r.remote_id,
+        cloneUrl: r.clone_url,
+        defaultBranch: r.default_branch,
+      } as never);
+      out.push(samePath.id);
+      continue;
+    }
+    const row = await insertRow(tx, ctx, repos, {
+      // a folder on a computer is known by its path there too (M3k)
+      ...(local ? { sourceType: 'local', localPath: r.remote_id } : {}),
+      connectorId,
+      remoteRepoId: r.remote_id,
+      path: r.path,
+      cloneUrl: r.clone_url,
+      defaultBranch: r.default_branch,
+    });
+    out.push(row.id);
+    // fetched right away, so the first question about its code need not wait
+    if (!local) await queueCodeFetch(tx, ctx, row.id);
+  }
+  return out;
+}
+
+/** 收单时把要改的仓库接进来（find-code-attach.ts）：问平台和写库连着做 */
 export async function attachRepos(
   db: Db,
   s: SourceSettings,
@@ -503,80 +702,10 @@ export async function attachRepos(
   req: { connector_id: string; remote_ids: string[] },
   via: ConnectVia = {},
 ) {
-  const attached = (tx: Tx, id: string) =>
-    tx
-      .select()
-      .from(repos)
-      .where(
-        and(
-          eq(repos.connectorId, req.connector_id),
-          eq(repos.remoteRepoId, id),
-          isNull(repos.deletedAt),
-        ),
-      );
-  const { o, unknown } = await inWorkspace(db, userId, ws, async (tx) => {
-    await need(tx, userId, 'core:projects:manage');
-    const o = await opened(tx, s, req.connector_id);
-    const unknown: string[] = [];
-    for (const id of req.remote_ids) if (!(await attached(tx, id)).length) unknown.push(id);
-    return { o, unknown };
-  });
-  const remote = new Map<string, RemoteRepo>();
-  for (const id of unknown) remote.set(id, await o.plugin.getRepo(o.config, o.credential, id));
+  const pick = await askRepos(db, s, { userId, ws }, req);
   const write = async (tx: Tx, ctx: ActorCtx) => {
     await need(tx, userId, 'core:projects:manage');
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtext('cc:attach_repos'), hashtext(${req.connector_id}))`,
-    );
-    const out: string[] = [];
-    for (const id of req.remote_ids) {
-      const [existing] = await attached(tx, id);
-      const r = remote.get(id);
-      const path = r?.path ?? existing?.path;
-      if (path) await via.still?.(tx, { connectorId: req.connector_id, path });
-      if (existing) {
-        out.push(existing.id);
-        continue;
-      }
-      // removed from the workspace since it was looked up
-      if (!r) throw new ApiFailure(404, 'repo.not_found');
-      // the same repository under a new remote id (recreated or moved on the platform): known by
-      // its path, so it keeps its project and settings instead of becoming a second row
-      const [samePath] = await tx
-        .select()
-        .from(repos)
-        .where(
-          and(
-            eq(repos.connectorId, req.connector_id),
-            eq(repos.path, r.path),
-            isNull(repos.deletedAt),
-          ),
-        );
-      if (samePath) {
-        await updateRow(tx, ctx, repos, samePath.id, {
-          ...(o.connector.pluginId === KERNEL_LOCAL ? { localPath: r.remote_id } : {}),
-          remoteRepoId: r.remote_id,
-          cloneUrl: r.clone_url,
-          defaultBranch: r.default_branch,
-        } as never);
-        out.push(samePath.id);
-        continue;
-      }
-      const local = o.connector.pluginId === KERNEL_LOCAL;
-      const row = await insertRow(tx, ctx, repos, {
-        // a folder on a computer is known by its path there too (M3k)
-        ...(local ? { sourceType: 'local', localPath: r.remote_id } : {}),
-        connectorId: req.connector_id,
-        remoteRepoId: r.remote_id,
-        path: r.path,
-        cloneUrl: r.clone_url,
-        defaultBranch: r.default_branch,
-      });
-      out.push(row.id);
-      // fetched right away, so the first question about its code need not wait
-      if (!local) await queueCodeFetch(tx, ctx, row.id);
-    }
-    return { items: await repoRows(tx, out) };
+    return { items: await repoRows(tx, await saveRepos(tx, ctx, pick, via)) };
   };
   return inWorkspace(db, userId, ws, write, undefined, byWay(via));
 }
@@ -654,21 +783,11 @@ export function listRepos(db: Db, userId: string, ws: string) {
   }));
 }
 
-type ProbeResult =
+export type ProbeResult =
   | { ok: true; settings: RepoSettings; notes: ProbeNote[]; linkDeps: string[]; deps: ProbedDeps }
   | { ok: false; notes: ProbeNote[] };
 
 /** Reads the repo through its connector and guesses its settings and the sibling repos it links to. */
-async function detect(
-  tx: Tx,
-  s: SourceSettings,
-  repo: typeof repos.$inferSelect,
-  packageDir: string,
-): Promise<ProbeResult | null> {
-  if (!repo.connectorId || !repo.remoteRepoId) return null;
-  return detectWith(await opened(tx, s, repo.connectorId), repo, packageDir);
-}
-
 async function detectWith(
   o: Awaited<ReturnType<typeof opened>>,
   repo: typeof repos.$inferSelect,
@@ -738,16 +857,6 @@ async function saveProbe(
   );
 }
 
-async function runProbe(
-  tx: Tx,
-  ctx: ActorCtx,
-  s: SourceSettings,
-  repo: typeof repos.$inferSelect,
-  target: typeof repoTargets.$inferSelect,
-) {
-  await saveProbe(tx, ctx, target, await detect(tx, s, repo, target.packageDir));
-}
-
 /**
  * The project of a writable repo this one is linked with (it links to that repo, or that repo links
  * to it: `link:../<name>`): they only build together, so a repo made writable joins it instead of a
@@ -789,115 +898,195 @@ const slugify = (s: string) =>
     .replace(/^-|-$/g, '')
     .slice(0, 30) || 'project';
 
+const placeOf = async (tx: Tx, repoId: string) =>
+  (
+    await tx
+      .select()
+      .from(repoTargets)
+      .where(and(eq(repoTargets.repoId, repoId), isNull(repoTargets.deletedAt)))
+  )[0];
+
+export async function liveRepo(tx: Tx, id: string) {
+  const [repo] = await tx
+    .select()
+    .from(repos)
+    .where(and(eq(repos.id, id), isNull(repos.deletedAt)));
+  if (!repo) throw new ApiFailure(404, 'repo.not_found');
+  return repo;
+}
+
+/**
+ * What the repository says its settings are, read outside any transaction. null: nothing to read it
+ * through, or (`joining`) it has a project already.
+ */
+export async function readSetup(
+  db: Db,
+  s: SourceSettings,
+  { userId, ws }: { userId: string; ws: string },
+  { id, joining }: { id: string; joining?: boolean },
+): Promise<ProbeResult | null> {
+  const at = await inWorkspace(db, userId, ws, async (tx) => {
+    await need(tx, userId, 'core:projects:manage');
+    const repo = await liveRepo(tx, id);
+    const target = await placeOf(tx, id);
+    if (!repo.connectorId || !repo.remoteRepoId || (joining && target)) return null;
+    return { repo, dir: target?.packageDir ?? '.', o: await opened(tx, s, repo.connectorId) };
+  });
+  return at && detectWith(at.o, at.repo, at.dir);
+}
+
+/** 重新识别: keeps what was read; what a person typed stays over it. */
+export async function saveSetup(tx: Tx, ctx: ActorCtx, repoId: string, r: ProbeResult | null) {
+  const target = await placeOf(tx, repoId);
+  if (!target) throw new ApiFailure(409, 'repo.no_project');
+  if (!r) throw new ApiFailure(409, 'repo.no_connector');
+  await saveProbe(tx, ctx, target, r);
+}
+
+/** Settings change only what was said (manual_overrides); `reset` gives fields back to the probe. */
+export async function saveRepoSettings(
+  tx: Tx,
+  ctx: ActorCtx,
+  repoId: string,
+  { settings, reset }: { settings?: Partial<RepoSettings>; reset?: string[] },
+) {
+  const target = await placeOf(tx, repoId);
+  if (!target) throw new ApiFailure(409, 'repo.no_project');
+  const overrides: Record<string, unknown> = {
+    ...(target.manualOverrides as Record<string, unknown>),
+    ...settings,
+  };
+  for (const k of reset ?? []) delete overrides[k];
+  await updateRow(tx, ctx, repoTargets, target.id, { manualOverrides: overrides } as never);
+}
+
 /**
  * Writable: joins a project (the given one, or a new one named after the repo) and gets probed; a
- * writable repo can move to another project later.
- * Settings change only what the person typed (manual_overrides); reset_overrides gives fields back
- * to the probe. The repository is read outside the writing transaction; made writable twice at once, it
- * still gets one project.
+ * writable repo can move to another project later. Made writable twice at once, it still gets one
+ * project. `probed`: what readSetup read.
  */
-export async function updateRepo(
+export async function saveRepoAccess(
+  tx: Tx,
+  ctx: ActorCtx,
+  id: string,
+  req: Pick<UpdateRepoRequest, 'access_mode' | 'project_id' | 'rev'>,
+  probed: ProbeResult | null,
+  via: ConnectVia = {},
+) {
+  const [repo] = await tx
+    .select()
+    .from(repos)
+    .where(and(eq(repos.id, id), isNull(repos.deletedAt)))
+    .for('no key update');
+  if (!repo) throw new ApiFailure(404, 'repo.not_found');
+  if (repo.connectorId) await via.still?.(tx, { connectorId: repo.connectorId, path: repo.path });
+  let current = repo;
+  if (req.access_mode && req.access_mode !== repo.accessMode)
+    current = await updateRow(tx, ctx, repos, id, { accessMode: req.access_mode } as never, {
+      expectedRev: req.rev,
+    });
+  const target = await placeOf(tx, id);
+  // which projects are seen was settled when this transaction began: the one somebody made for this
+  // repository since is not among them, and a second one must not be made
+  const taken = !target && !req.project_id && !!(await withAllProjects(tx, () => placeOf(tx, id)));
+  if (current.accessMode === 'read_write' && !target && !taken) {
+    let projectId =
+      req.project_id ?? (probed?.ok ? await linkedProject(tx, current, probed.linkDeps) : null);
+    if (!projectId) {
+      // named after the repository; when another project has that name, after its whole path
+      // (demo/demo-web), so pickers such as 新建工单 tell them apart
+      const short = repo.path.split('/').pop()!;
+      const tries = [
+        { name: short, slug: slugify(short) },
+        ...(repo.path === short ? [] : [{ name: repo.path, slug: slugify(repo.path) }]),
+      ];
+      for (const t of tries) {
+        try {
+          // a savepoint: a taken slug must not abort the whole transaction before the retry
+          projectId = (await tx.transaction((sp) => insertRow(sp, ctx, projects, t))).id;
+          break;
+        } catch (e) {
+          if (pgCode(e) !== '23505') throw e;
+        }
+      }
+      projectId ??= (
+        await insertRow(tx, ctx, projects, {
+          name: repo.path,
+          slug: `${slugify(repo.path)}-${id.slice(0, 4)}`,
+        })
+      ).id;
+      // the creator sees the new project for the rest of this transaction (trigger
+      // cc_project_visible_to_creator, functions.sql)
+    }
+    const joined = await insertRow(tx, ctx, repoTargets, {
+      projectId,
+      repoId: id,
+      ...policyPatch((await releaseDefaults(tx)).defaults),
+    });
+    await saveProbe(tx, ctx, joined, probed);
+  }
+  // joining another project of the workspace (1 project, several repos: 06 §10.3 item 4)
+  if (target && req.project_id && req.project_id !== target.projectId)
+    await updateRow(tx, ctx, repoTargets, target.id, {
+      projectId: req.project_id,
+      // it comes after the ones already there: they keep their folder names (repo-dirs.ts)
+      createdAt: sql`now()`,
+    } as never);
+}
+
+/** 收单时把接进来的仓库改成可以改代码（find-code-attach.ts）：读仓库和写库连着做 */
+export async function makeWritable(
   db: Db,
   s: SourceSettings,
   userId: string,
   ws: string,
   id: string,
-  req: UpdateRepoRequest,
-  via: ConnectVia = {},
-) {
-  const placed = (tx: Tx) =>
-    tx
-      .select()
-      .from(repoTargets)
-      .where(and(eq(repoTargets.repoId, id), isNull(repoTargets.deletedAt)));
-  const first = await inWorkspace(db, userId, ws, async (tx) => {
-    await need(tx, userId, 'core:projects:manage');
-    const [repo] = await tx
-      .select()
-      .from(repos)
-      .where(and(eq(repos.id, id), isNull(repos.deletedAt)));
-    if (!repo) throw new ApiFailure(404, 'repo.not_found');
-    const joins =
-      (req.access_mode ?? repo.accessMode) === 'read_write' && !(await placed(tx)).length;
-    return joins && repo.connectorId && repo.remoteRepoId
-      ? { repo, o: await opened(tx, s, repo.connectorId) }
-      : null;
-  });
-  const probed = first && (await detectWith(first.o, first.repo, '.'));
+  via: ConnectVia,
+): Promise<RepoRow> {
+  const probed = await readSetup(db, s, { userId, ws }, { id, joining: true });
   const write = async (tx: Tx, ctx: ActorCtx) => {
     await need(tx, userId, 'core:projects:manage');
-    const [repo] = await tx
-      .select()
-      .from(repos)
-      .where(and(eq(repos.id, id), isNull(repos.deletedAt)))
-      .for('no key update');
-    if (!repo) throw new ApiFailure(404, 'repo.not_found');
-    if (repo.connectorId) await via.still?.(tx, { connectorId: repo.connectorId, path: repo.path });
-    let current = repo;
-    if (req.access_mode && req.access_mode !== repo.accessMode)
-      current = await updateRow(tx, ctx, repos, id, { accessMode: req.access_mode } as never, {
-        expectedRev: req.rev,
-      });
-    let [target] = await placed(tx);
-    // which projects are seen was settled when this transaction began: the one somebody made for this
-    // repository since is not among them, and a second one must not be made
-    const taken =
-      !target && !req.project_id && (await withAllProjects(tx, () => placed(tx))).length > 0;
-    if (current.accessMode === 'read_write' && !target && !taken) {
-      let projectId =
-        req.project_id ?? (probed?.ok ? await linkedProject(tx, current, probed.linkDeps) : null);
-      if (!projectId) {
-        // named after the repository; when another project has that name, after its whole path
-        // (demo/demo-web), so pickers such as 新建工单 tell them apart
-        const short = repo.path.split('/').pop()!;
-        const tries = [
-          { name: short, slug: slugify(short) },
-          ...(repo.path === short ? [] : [{ name: repo.path, slug: slugify(repo.path) }]),
-        ];
-        for (const t of tries) {
-          try {
-            // a savepoint: a taken slug must not abort the whole transaction before the retry
-            projectId = (await tx.transaction((sp) => insertRow(sp, ctx, projects, t))).id;
-            break;
-          } catch (e) {
-            if (pgCode(e) !== '23505') throw e;
-          }
-        }
-        projectId ??= (
-          await insertRow(tx, ctx, projects, {
-            name: repo.path,
-            slug: `${slugify(repo.path)}-${id.slice(0, 4)}`,
-          })
-        ).id;
-        // the creator sees the new project for the rest of this transaction (trigger
-        // cc_project_visible_to_creator, functions.sql)
-      }
-      target = await insertRow(tx, ctx, repoTargets, {
-        projectId,
-        repoId: id,
-        ...policyPatch((await releaseDefaults(tx)).defaults),
-      });
-      await saveProbe(tx, ctx, target, probed);
-    }
-    // joining another project of the workspace (1 project, several repos: 06 §10.3 item 4)
-    if (target && req.project_id && req.project_id !== target.projectId)
-      target = await updateRow(tx, ctx, repoTargets, target.id, {
-        projectId: req.project_id,
-        // it comes after the ones already there: they keep their folder names (repo-dirs.ts)
-        createdAt: sql`now()`,
-      } as never);
-    if (target && (req.settings || req.reset_overrides)) {
-      const [fresh] = await tx.select().from(repoTargets).where(eq(repoTargets.id, target.id));
-      const overrides: Record<string, unknown> = {
-        ...(fresh!.manualOverrides as Record<string, unknown>),
-        ...(req.settings ?? {}),
-      };
-      for (const k of req.reset_overrides ?? []) delete overrides[k];
-      await updateRow(tx, ctx, repoTargets, target.id, { manualOverrides: overrides } as never);
-    }
+    await saveRepoAccess(tx, ctx, id, { access_mode: 'read_write' }, probed, via);
     return (await repoRows(tx, [id]))[0]!;
   };
   return inWorkspace(db, userId, ws, write, undefined, byWay(via));
+}
+
+export const readRepo = (db: Db, userId: string, ws: string, id: string) =>
+  inWorkspace(db, userId, ws, async (tx) => {
+    await liveRepo(tx, id);
+    return (await repoRows(tx, [id]))[0]!;
+  });
+
+export type Repo = typeof repos.$inferSelect;
+export type Project = typeof projects.$inferSelect;
+
+/** The names of the projects it is in. */
+export const projectsUsing = async (tx: Tx, repoId: string) =>
+  (
+    await tx
+      .select({ name: projects.name })
+      .from(repoTargets)
+      .innerJoin(projects, eq(projects.id, repoTargets.projectId))
+      .where(
+        and(
+          eq(repoTargets.repoId, repoId),
+          isNull(repoTargets.deletedAt),
+          isNull(projects.deletedAt),
+        ),
+      )
+      .orderBy(projects.name)
+  ).map((p) => p.name);
+
+/** No ticket still open changes it. */
+export async function repoUnused(tx: Tx, id: string) {
+  const tickets = await ticketsChangingRepo(tx, id);
+  if (tickets.length)
+    throw new ApiFailure(409, 'repo.in_use', {
+      tickets,
+      n: tickets.length,
+      list: tickets.map((x) => `#${x}`).join(', '),
+    } satisfies RepoUsage);
 }
 
 /**
@@ -905,45 +1094,17 @@ export async function updateRepo(
  * batch, so 撤销 / 操作记录 bring them back together; its release settings stay and come back with it.
  * Refused with repo.in_use while a ticket not done yet still changes it.
  */
-export function deleteRepo(db: Db, userId: string, ws: string, id: string): Promise<DeleteResult> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:projects:manage');
-    const [repo] = await tx
-      .select()
-      .from(repos)
-      .where(and(eq(repos.id, id), isNull(repos.deletedAt)));
-    if (!repo) throw new ApiFailure(404, 'repo.not_found');
-    const tickets = await ticketsChangingRepo(tx, id);
-    if (tickets.length)
-      throw new ApiFailure(409, 'repo.in_use', {
-        tickets,
-        n: tickets.length,
-        list: tickets.map((x) => `#${x}`).join(', '),
-      } satisfies RepoUsage);
-    const batchId = crypto.randomUUID();
-    for (const t of await tx
-      .select({ id: repoTargets.id })
-      .from(repoTargets)
-      .where(and(eq(repoTargets.repoId, id), isNull(repoTargets.deletedAt))))
-      await softDelete(tx, ctx, repoTargets, t.id, { batchId });
-    await softDelete(tx, ctx, repos, id, { batchId });
-    if (repo.connectorId) forgetRemote(ws, repo.connectorId);
-    return { ok: true as const, event_id: await deleteEventOf(tx, id) };
-  });
-}
-
-export function probe(db: Db, s: SourceSettings, userId: string, ws: string, id: string) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:projects:manage');
-    const [repo] = await tx.select().from(repos).where(eq(repos.id, id));
-    if (!repo) throw new ApiFailure(404, 'repo.not_found');
-    for (const t of await tx
-      .select()
-      .from(repoTargets)
-      .where(and(eq(repoTargets.repoId, id), isNull(repoTargets.deletedAt))))
-      await runProbe(tx, ctx, s, repo, t);
-    return (await repoRows(tx, [id]))[0]!;
-  });
+export async function deleteRepo(tx: Tx, ctx: ActorCtx, repo: Repo): Promise<DeleteResult> {
+  const { id } = repo;
+  const batchId = crypto.randomUUID();
+  for (const t of await tx
+    .select({ id: repoTargets.id })
+    .from(repoTargets)
+    .where(and(eq(repoTargets.repoId, id), isNull(repoTargets.deletedAt))))
+    await softDelete(tx, ctx, repoTargets, t.id, { batchId });
+  await softDelete(tx, ctx, repos, id, { batchId });
+  if (repo.connectorId) forgetRemote(ctx.workspaceId, repo.connectorId);
+  return { ok: true as const, event_id: await deleteEventOf(tx, id) };
 }
 
 /**
@@ -1062,102 +1223,91 @@ const sqlList = (xs: readonly string[]) =>
     sql`, `,
   );
 
-export function deleteProject(
-  db: Db,
-  userId: string,
-  ws: string,
-  projectId: string,
-  q: DeleteProjectQuery,
-): Promise<DeleteResult> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:projects:manage');
-    const [proj] = await tx
-      .select()
-      .from(projects)
-      .where(and(eq(projects.id, projectId), isNull(projects.deletedAt)))
-      .for('update');
-    if (!proj) throw new ApiFailure(404, 'project.not_found');
-    if (proj.rev !== q.rev) throw new RevConflictError(proj.rev);
-
-    const busy = await tx.execute<{
-      id: string;
-      external_key: string | null;
-      seq_no: number | null;
-    }>(
-      sql`
-        select t.id, t.external_key, t.seq_no
-          from tickets t
-         where t.project_id = ${projectId}
-           and t.deleted_at is null
-           and t.status <> 'done'
-           and (
-             -- approved and not closed yet: its release is to come or under way (06 §17.1 item 11)
-             t.status = 'approved'
-             or exists (
-               select 1 from rounds r
-                where r.ticket_id = t.id
-                  and r.deleted_at is null
-                  and r.status in (${sqlList(ROUND_ACTIVE)})
-             )
-             or exists (
-               select 1 from release_tasks rt
-                where rt.ticket_id = t.id
-                  and rt.deleted_at is null
-                  and rt.status in (${sqlList(RELEASE_UNFINISHED)})
-             )
-             or exists (
-               select 1 from flow_instances f
-                where f.ticket_id = t.id
-                  and f.kind = 'delivery'
-                  and f.status = 'running'
-             )
+/** No ticket of it is being fixed, waits for its release or is being released. */
+export async function projectIdle(tx: Tx, projectId: string) {
+  const busy = await tx.execute<{
+    id: string;
+    external_key: string | null;
+    seq_no: number | null;
+  }>(
+    sql`
+      select t.id, t.external_key, t.seq_no
+        from tickets t
+       where t.project_id = ${projectId}
+         and t.deleted_at is null
+         and t.status <> 'done'
+         and (
+           -- approved and not closed yet: its release is to come or under way (06 §17.1 item 11)
+           t.status = 'approved'
+           or exists (
+             select 1 from rounds r
+              where r.ticket_id = t.id
+                and r.deleted_at is null
+                and r.status in (${sqlList(ROUND_ACTIVE)})
            )
-         order by t.seq_no nulls last, t.created_at`,
-    );
-    if (busy.rows.length) {
-      const tickets = busy.rows.map((r) => ({
-        id: r.id,
-        key: r.external_key ?? (r.seq_no != null ? ticketNo(r.seq_no) : r.id.slice(0, 8)),
-      }));
-      throw new ApiFailure(409, 'project.busy', { tickets } satisfies ProjectBusyData);
-    }
-
-    const batchId = crypto.randomUUID();
-    const reason = q.reason?.trim() || null;
-    for (const table of PROJECT_CHILD_TABLES) {
-      const cols = getTableColumns(table) as unknown as Record<'projectId', PgColumn>;
-      for (const row of await tx
-        .select({ id: table.id })
-        .from(table as PgTable)
-        .where(and(eq(cols.projectId, projectId), isNull(table.deletedAt))))
-        await softDelete(tx, ctx, table, row.id as string, { reason, batchId });
-    }
-    await softDelete(tx, ctx, projects, projectId, { expectedRev: q.rev, reason, batchId });
-    return { ok: true as const, event_id: await deleteEventOf(tx, projectId) };
-  });
+           or exists (
+             select 1 from release_tasks rt
+              where rt.ticket_id = t.id
+                and rt.deleted_at is null
+                and rt.status in (${sqlList(RELEASE_UNFINISHED)})
+           )
+           or exists (
+             select 1 from flow_instances f
+              where f.ticket_id = t.id
+                and f.kind = 'delivery'
+                and f.status = 'running'
+           )
+         )
+       order by t.seq_no nulls last, t.created_at`,
+  );
+  if (busy.rows.length) {
+    const tickets = busy.rows.map((r) => ({
+      id: r.id,
+      key: r.external_key ?? (r.seq_no != null ? ticketNo(r.seq_no) : r.id.slice(0, 8)),
+    }));
+    throw new ApiFailure(409, 'project.busy', { tickets } satisfies ProjectBusyData);
+  }
 }
 
-export function trialBuild(db: Db, userId: string, ws: string, projectId: string) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, 'core:projects:manage');
-    const repoSpecs = await projectRepoSpecs(tx, projectId);
-    if (!repoSpecs.length) throw new ApiFailure(409, 'project.no_repos');
-    const plan: Plan = {
-      plan_schema_version: PLAN_SCHEMA_VERSION,
-      repos: repoSpecs,
-      nodes: [
-        {
-          key: 'trial_build',
-          kind: 'auto',
-          node_kind: 'deterministic_verify',
-          config: { action: 'trial_build' },
-        },
-      ],
-    };
-    return {
-      flow_id: await pgOrchestrator.startFlow(tx, ctx, { projectId, kind: 'trial_build', plan }),
-    };
-  });
+export async function deleteProject(
+  tx: Tx,
+  ctx: ActorCtx,
+  proj: Project,
+  q: { rev?: number; reason?: string },
+): Promise<DeleteResult> {
+  const projectId = proj.id;
+  const batchId = crypto.randomUUID();
+  const reason = q.reason?.trim() || null;
+  for (const table of PROJECT_CHILD_TABLES) {
+    const cols = getTableColumns(table) as unknown as Record<'projectId', PgColumn>;
+    for (const row of await tx
+      .select({ id: table.id })
+      .from(table as PgTable)
+      .where(and(eq(cols.projectId, projectId), isNull(table.deletedAt))))
+      await softDelete(tx, ctx, table, row.id as string, { reason, batchId });
+  }
+  await softDelete(tx, ctx, projects, projectId, { expectedRev: q.rev, reason, batchId });
+  return { ok: true as const, event_id: await deleteEventOf(tx, projectId) };
+}
+
+export async function trialBuild(tx: Tx, ctx: ActorCtx, projectId: string) {
+  const repoSpecs = await projectRepoSpecs(tx, projectId);
+  if (!repoSpecs.length) throw new ApiFailure(409, 'project.no_repos');
+  const plan: Plan = {
+    plan_schema_version: PLAN_SCHEMA_VERSION,
+    repos: repoSpecs,
+    nodes: [
+      {
+        key: 'trial_build',
+        kind: 'auto',
+        node_kind: 'deterministic_verify',
+        config: { action: 'trial_build' },
+      },
+    ],
+  };
+  return {
+    flow_id: await pgOrchestrator.startFlow(tx, ctx, { projectId, kind: 'trial_build', plan }),
+  };
 }
 
 export function flowStatus(db: Db, userId: string, ws: string, flowId: string) {

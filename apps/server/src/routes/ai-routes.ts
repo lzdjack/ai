@@ -5,6 +5,7 @@ import {
   AiApprovalDecision,
   AiApprovalOutcome,
   AiCommand,
+  ActionHeaders,
   AiConstraint,
   AiConstraintList,
   AiConstraintQuery,
@@ -38,8 +39,14 @@ import {
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
-import type { Db } from '../db/client.ts';
 import type { AiWaker } from '../ai/wake.ts';
+import { newTopic, readFeed, sendCard } from '../actions/colleague/inbox.ts';
+import { confirmed, editMemory, forget, remember } from '../actions/colleague/memory.ts';
+import { checkNow, proactive } from '../actions/colleague/proactive.ts';
+import { dropRoutine, editRoutine } from '../actions/colleague/routines.ts';
+import { addRule, deleteRule, editRule } from '../actions/colleague/rules.ts';
+import type { Action, ActionHost } from '../actions/define.ts';
+import { runAction } from '../actions/run.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { aiSessionGuard } from '../service/ai-guard-service.ts';
 import { readAiTask } from '../service/ai-task-service.ts';
@@ -47,46 +54,29 @@ import {
   aiCommand,
   aiReceipt,
   decideAiCard,
-  sendAiCardToPc,
-  createAiConstraint,
   createAiTopic,
-  deleteAiConstraint,
   listAiConstraints,
-  updateAiConstraint,
+  readAiConstraint,
+  readAiTopic,
   listAiSessions,
   readAiSession,
 } from '../service/ai-colleague-service.ts';
 import {
-  deleteRoutine,
   listRoutineResults,
   listRoutines,
   readRoutine,
   seenRoutine,
-  setRoutineStatus,
 } from '../service/ai-routine-service.ts';
-import {
-  confirmMemory,
-  createMemory,
-  deleteMemory,
-  updateMemory,
-} from '../service/ai-memory-service.ts';
-import {
-  dismissFeedItem,
-  listFeed,
-  markAllFeedRead,
-  markFeedRead,
-} from '../service/ai-feed-service.ts';
-import {
-  readProactiveConfig,
-  runProactiveNow,
-  updateProactiveConfig,
-} from '../service/ai-proactive-service.ts';
+import { readMemory } from '../service/ai-memory-service.ts';
+import { dismissFeedItem, listFeed, readFeedItem } from '../service/ai-feed-service.ts';
+import { readProactiveConfig } from '../service/ai-proactive-service.ts';
 import { DEFAULT_ROUTINE_SETTINGS, type RoutineSettings } from '../service/ai-routine-service.ts';
 import { answerOffer, listOffers } from '../service/offer-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { spokenVia } from '../service/request-source.ts';
+import { pressed } from './action-routes.ts';
 import { personOrKey } from './key-auth.ts';
 
 const uuid = Type.String({ format: 'uuid' });
@@ -99,13 +89,14 @@ const Since = Type.Object({ since: Type.Optional(Type.String({ format: 'date-tim
 
 export function aiRoutes(
   app: FastifyInstance,
-  db: Db,
+  host: ActionHost,
   a: AccountSettings,
   waker: AiWaker,
   sources: SourceSettings,
   routines: RoutineSettings = DEFAULT_ROUTINE_SETTINGS,
   layouts?: Omit<LayoutContext, 'ws' | 'userId'>,
 ) {
+  const { db } = host;
   const who = (req: FastifyRequest) => {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
     const id = m ? verifyAccessToken(a, m[1]!) : null;
@@ -115,6 +106,11 @@ export function aiRoutes(
   /** 登录的人，或者拿着他的钥匙的程序（docs/10 §9.3）：只有下面用到它的几处认钥匙 */
   const speaker = (req: FastifyRequest) =>
     personOrKey(db, a, req, (req.params as Static<typeof Ws>).ws);
+  const idOf = (req: FastifyRequest) => (req.params as Static<typeof One>).id;
+  const act = (req: FastifyRequest, action: Action, args: object) => {
+    const { userId, workspaceId: ws } = who(req);
+    return runAction(host, { userId, ws }, action, { ...args }, pressed(req));
+  };
   const B = '/v1/workspaces/:ws/ai';
 
   app.get(
@@ -124,10 +120,28 @@ export function aiRoutes(
   );
   app.post(
     `${B}/sessions`,
-    { schema: { params: Ws, body: CreateAiTopicRequest, response: { 201: AiSessionSummary } } },
+    {
+      schema: {
+        params: Ws,
+        headers: ActionHeaders,
+        body: CreateAiTopicRequest,
+        response: { 201: AiSessionSummary },
+      },
+    },
     async (req, reply) => {
+      const body = req.body as CreateAiTopicRequest;
+      const w = await speaker(req);
       reply.code(201);
-      return createAiTopic(db, await speaker(req), req.body as CreateAiTopicRequest);
+      // 拿钥匙来的开的是那把钥匙自己的对话，不是本人点的
+      if (w.key) return createAiTopic(db, w, body);
+      const { work_item_id: item, title, skill_id, setup } = body;
+      const { result } = await act(req, newTopic, {
+        ...(title ? { title } : {}),
+        ...(item ? { item } : {}),
+        ...(skill_id ? { skill_id } : {}),
+        ...(setup ? { setup } : {}),
+      });
+      return readAiTopic(db, w, result.topic_id as string);
     },
   );
   app.get(`${B}/offers`, { schema: { params: Ws, response: { 200: AiOfferList } } }, async (req) =>
@@ -172,8 +186,11 @@ export function aiRoutes(
   );
   app.post(
     `${B}/approvals/:id/send-to-pc`,
-    { schema: { params: One, response: { 200: Ok } } },
-    async (req) => sendAiCardToPc(db, who(req), (req.params as Static<typeof One>).id),
+    { schema: { params: One, headers: ActionHeaders, response: { 200: Ok } } },
+    async (req) => {
+      await act(req, sendCard, { card: idOf(req) });
+      return { ok: true };
+    },
   );
   app.post(
     `${B}/approvals/:id/decision`,
@@ -213,65 +230,92 @@ export function aiRoutes(
   );
   app.post(
     `${B}/constraints`,
-    { schema: { params: Ws, body: CreateAiConstraintRequest, response: { 201: AiConstraint } } },
+    {
+      schema: {
+        params: Ws,
+        headers: ActionHeaders,
+        body: CreateAiConstraintRequest,
+        response: { 201: AiConstraint },
+      },
+    },
     async (req, reply) => {
+      const { result } = await act(req, addRule, req.body as CreateAiConstraintRequest);
       reply.code(201);
-      return createAiConstraint(db, who(req), req.body as CreateAiConstraintRequest);
+      return readAiConstraint(db, who(req), result.rule_id as string);
     },
   );
   app.patch(
     `${B}/constraints/:id`,
-    { schema: { params: One, body: UpdateAiConstraintRequest, response: { 200: AiConstraint } } },
-    async (req) =>
-      updateAiConstraint(
-        db,
-        who(req),
-        (req.params as Static<typeof One>).id,
-        req.body as UpdateAiConstraintRequest,
-      ),
+    {
+      schema: {
+        params: One,
+        headers: ActionHeaders,
+        body: UpdateAiConstraintRequest,
+        response: { 200: AiConstraint },
+      },
+    },
+    async (req) => {
+      await act(req, editRule, { rule: idOf(req), ...(req.body as UpdateAiConstraintRequest) });
+      return readAiConstraint(db, who(req), idOf(req));
+    },
   );
   app.delete(
     `${B}/constraints/:id`,
-    { schema: { params: One, response: { 204: Type.Null() } } },
+    { schema: { params: One, headers: ActionHeaders, response: { 204: Type.Null() } } },
     async (req, reply) => {
-      await deleteAiConstraint(db, who(req), (req.params as Static<typeof One>).id);
+      await act(req, deleteRule, { rule: idOf(req) });
       return reply.code(204).send();
     },
   );
   // 只有本人的记忆（§16.2 D12）；列表在 /remembered，和全队共用的一起
   app.post(
     `${B}/memories`,
-    { schema: { params: Ws, body: SaveAiMemoryRequest, response: { 201: AiMemory } } },
+    {
+      schema: {
+        params: Ws,
+        headers: ActionHeaders,
+        body: SaveAiMemoryRequest,
+        response: { 201: AiMemory },
+      },
+    },
     async (req, reply) => {
+      const { result } = await act(req, remember, req.body as SaveAiMemoryRequest);
       reply.code(201);
-      return createMemory(db, who(req), req.body as SaveAiMemoryRequest);
+      return readMemory(db, who(req), result.memory_id as string);
     },
   );
   app.patch(
     `${B}/memories/:id`,
-    { schema: { params: One, body: SaveAiMemoryRequest, response: { 200: AiMemory } } },
-    async (req) =>
-      updateMemory(
-        db,
-        who(req),
-        (req.params as Static<typeof One>).id,
-        req.body as SaveAiMemoryRequest,
-      ),
+    {
+      schema: {
+        params: One,
+        headers: ActionHeaders,
+        body: SaveAiMemoryRequest,
+        response: { 200: AiMemory },
+      },
+    },
+    async (req) => {
+      await act(req, editMemory, { memory: idOf(req), ...(req.body as SaveAiMemoryRequest) });
+      return readMemory(db, who(req), idOf(req));
+    },
   );
   app.post(
     `${B}/memories/:id/confirm`,
-    { schema: { params: One, response: { 200: AiMemory } } },
-    async (req) => confirmMemory(db, who(req), (req.params as Static<typeof One>).id),
+    { schema: { params: One, headers: ActionHeaders, response: { 200: AiMemory } } },
+    async (req) => {
+      await act(req, confirmed, { memory: idOf(req) });
+      return readMemory(db, who(req), idOf(req));
+    },
   );
   app.delete(
     `${B}/memories/:id`,
-    { schema: { params: One, response: { 204: Type.Null() } } },
+    { schema: { params: One, headers: ActionHeaders, response: { 204: Type.Null() } } },
     async (req, reply) => {
-      await deleteMemory(db, who(req), (req.params as Static<typeof One>).id);
+      await act(req, forget, { memory: idOf(req) });
       return reply.code(204).send();
     },
   );
-  // 定时（§16.2 D13，AC7a）：建只在对话里由本人确认卡；这里看、暂停继续、删除、记下看过了
+  // 定时（§16.2 D13，AC7a）：建和改内容在对话里说；这里看、暂停继续、删除、记下看过了
   app.get(
     `${B}/routines`,
     { schema: { params: Ws, response: { 200: AiRoutineList } } },
@@ -290,20 +334,25 @@ export function aiRoutes(
   );
   app.patch(
     `${B}/routines/:id`,
-    { schema: { params: One, body: UpdateAiRoutineRequest, response: { 200: AiRoutine } } },
-    async (req) =>
-      setRoutineStatus(
-        db,
-        who(req),
-        (req.params as Static<typeof One>).id,
-        (req.body as UpdateAiRoutineRequest).status,
-      ),
+    {
+      schema: {
+        params: One,
+        headers: ActionHeaders,
+        body: UpdateAiRoutineRequest,
+        response: { 200: AiRoutine },
+      },
+    },
+    async (req) => {
+      const { status } = req.body as UpdateAiRoutineRequest;
+      await act(req, editRoutine, { routine: idOf(req), status });
+      return readRoutine(db, who(req), idOf(req));
+    },
   );
   app.delete(
     `${B}/routines/:id`,
-    { schema: { params: One, response: { 204: Type.Null() } } },
+    { schema: { params: One, headers: ActionHeaders, response: { 204: Type.Null() } } },
     async (req, reply) => {
-      await deleteRoutine(db, who(req), (req.params as Static<typeof One>).id);
+      await act(req, dropRoutine, { routine: idOf(req) });
       return reply.code(204).send();
     },
   );
@@ -321,14 +370,21 @@ export function aiRoutes(
     { schema: { params: Ws, querystring: AiFeedQuery, response: { 200: AiFeedList } } },
     async (req) => listFeed(db, who(req), req.query as Static<typeof AiFeedQuery>, routines),
   );
-  app.post(`${B}/feed/read-all`, { schema: { params: Ws, response: { 200: Ok } } }, async (req) => {
-    await markAllFeedRead(db, who(req));
-    return { ok: true };
-  });
+  app.post(
+    `${B}/feed/read-all`,
+    { schema: { params: Ws, headers: ActionHeaders, response: { 200: Ok } } },
+    async (req) => {
+      await act(req, readFeed, {});
+      return { ok: true };
+    },
+  );
   app.post(
     `${B}/feed/:id/read`,
-    { schema: { params: One, response: { 200: AiFeedItem } } },
-    async (req) => markFeedRead(db, who(req), (req.params as Static<typeof One>).id),
+    { schema: { params: One, headers: ActionHeaders, response: { 200: AiFeedItem } } },
+    async (req) => {
+      await act(req, readFeed, { item: idOf(req) });
+      return readFeedItem(db, who(req), idOf(req));
+    },
   );
   app.post(
     `${B}/feed/:id/dismiss`,
@@ -345,16 +401,28 @@ export function aiRoutes(
     {
       schema: {
         params: Ws,
+        headers: ActionHeaders,
         body: UpdateAiProactiveConfigRequest,
         response: { 200: AiProactiveConfig },
       },
     },
-    async (req) =>
-      updateProactiveConfig(db, who(req), req.body as UpdateAiProactiveConfigRequest, routines),
+    async (req) => {
+      await act(req, proactive, req.body as UpdateAiProactiveConfigRequest);
+      return readProactiveConfig(db, who(req), routines);
+    },
   );
   app.post(
     `${B}/proactive/run`,
-    { schema: { params: Ws, response: { 200: RunAiProactiveResponse } } },
-    async (req) => runProactiveNow(db, who(req), routines),
+    { schema: { params: Ws, headers: ActionHeaders, response: { 200: RunAiProactiveResponse } } },
+    async (req) => {
+      const { result } = await act(req, checkNow, {});
+      const config = await readProactiveConfig(db, who(req), routines);
+      return {
+        checked_at: config.last_checked_at,
+        findings: result.found,
+        created: result.fresh,
+        config,
+      };
+    },
   );
 }

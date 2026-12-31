@@ -28,11 +28,12 @@ import {
   type Translate,
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { DidDialog, type DidCalls } from './did-list.tsx';
 import { ago } from './intake-parts.tsx';
 import { errText } from './onboarding-parts.tsx';
 import { Pick, SmallDialog } from './settings-parts.tsx';
 
-export interface AccessKeyCalls {
+export interface AccessKeyCalls extends DidCalls {
   accessKeys(): Promise<AccessKeyList>;
   createAccessKey(body: CreateAccessKeyRequest): Promise<CreatedAccessKey>;
   endAccessKey(id: string): Promise<unknown>;
@@ -73,6 +74,7 @@ export function AccessKeysCard(p: { calls: AccessKeyCalls; space: string }) {
   const [open, setOpen] = useState(false);
   const [made, setMade] = useState<CreatedAccessKey | null>(null);
   const [ending, setEnding] = useState<AccessKey | null>(null);
+  const [seeing, setSeeing] = useState<AccessKey | null>(null);
   const [busy, setBusy] = useState(false);
   const load = useCallback(
     () => calls.accessKeys().then(setList, (e) => setError(errText(e))),
@@ -122,19 +124,26 @@ export function AccessKeysCard(p: { calls: AccessKeyCalls; space: string }) {
           </span>
         </div>
         {off ? (
-          <>
-            <span className="f12 t3 st-key-state">
-              {t(`ac.key.state.${k.state}`, { n: list?.idle_days ?? 0 })}
-            </span>
-            <button
-              type="button"
-              className="cc-btn cc-btn-xs cc-btn-ghost"
-              disabled={busy}
-              onClick={() => end(k)}
-            >
-              {t('ac.key.remove')}
-            </button>
-          </>
+          <span className="f12 t3 st-key-state">
+            {t(`ac.key.state.${k.state}`, { n: list?.idle_days ?? 0 })}
+          </span>
+        ) : null}
+        <button
+          type="button"
+          className="cc-btn cc-btn-xs cc-btn-ghost"
+          onClick={() => setSeeing(k)}
+        >
+          {t('did.title')}
+        </button>
+        {off ? (
+          <button
+            type="button"
+            className="cc-btn cc-btn-xs cc-btn-ghost"
+            disabled={busy}
+            onClick={() => end(k)}
+          >
+            {t('ac.key.remove')}
+          </button>
         ) : (
           <button
             type="button"
@@ -192,6 +201,14 @@ export function AccessKeysCard(p: { calls: AccessKeyCalls; space: string }) {
             setMade(k);
             void load();
           }}
+        />
+      ) : null}
+      {seeing ? (
+        <DidDialog
+          title={t('did.key', { name: seeing.name })}
+          of={{ key_id: seeing.id }}
+          calls={calls}
+          onClose={() => setSeeing(null)}
         />
       ) : null}
       {made ? <ShownOnce made={made} onClose={() => setMade(null)} /> : null}

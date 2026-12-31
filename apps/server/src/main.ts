@@ -22,6 +22,7 @@ import { notifications } from './realtime/notifications.ts';
 import { initInstanceAdmin } from './service/account-service.ts';
 import { addressAllowed, configureOutbound } from './service/outbound.ts';
 import { modelProxy } from './service/model-proxy.ts';
+import { kernelConnectors } from './service/plugins.ts';
 import { localVault } from './service/vault.ts';
 import { serveVault, vaultClient } from './service/vault-socket.ts';
 import {
@@ -31,6 +32,8 @@ import {
   routineSettings,
   appSandboxHosts,
   appSandboxSettings,
+  joiningSettings,
+  oplogSettings,
   opsSettings,
   pluginSettings,
   pushSettings,
@@ -38,6 +41,7 @@ import {
   offerLimits,
   learningSettings,
   secondReviewSettings,
+  moduleSettings,
   sourceSettings,
   findCodeSettings,
   logLookupSettings,
@@ -85,15 +89,19 @@ const toolSet = (vault: Vault) => {
   const proxy = modelProxy(llmProxySocket(c));
   const leaseSettings = aiWorkerSettings(c);
   const find = findCodeSettings(c);
-  const connectors = sources?.connectors;
+  const connectors = sources?.connectors ?? kernelConnectors();
   return aiToolSet({
     work: {
       db,
       vault,
+      connectors,
       plugins: pluginSettings(c),
       evidenceDir,
       proxy,
       attention: routineSettings(c).attention,
+      modules: moduleSettings(c),
+      joining: joiningSettings(c),
+      oplog: oplogSettings(c),
       askMax: c.CC_AI_TASK_ASK_MAX,
       find,
     },
@@ -130,7 +138,7 @@ if (role === 'app' || role === 'all') {
       viewTimeoutMs: c.CC_LAYOUT_VIEW_TIMEOUT_MS,
       maxTickets: c.CC_LAYOUT_PREVIEW_MAX_TICKETS,
     },
-    oplog: { recycleDays: c.CC_RECYCLE_KEEP_DAYS, keepDays: c.CC_OPLOG_KEEP_DAYS },
+    oplog: oplogSettings(c),
     ops: opsSettings(c),
     modelProxy: modelProxy(llmProxySocket(c)),
     aiTools: shownTools(toolSet(vaultClient(vaultSocket))),
@@ -181,6 +189,7 @@ if (role === 'sys' || role === 'all')
       traceDays: c.CC_TRACE_KEEP_DAYS,
       draftDays: c.CC_LAYOUT_DRAFT_KEEP_DAYS,
       lookupDays: c.CC_OPLOG_KEEP_DAYS,
+      undoDays: c.CC_RECYCLE_KEEP_DAYS,
     },
     domains: {
       dnsServers: accountSettings(c).dnsServers,

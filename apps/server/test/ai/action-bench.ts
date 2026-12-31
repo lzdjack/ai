@@ -8,22 +8,19 @@ import {
   ACTION_KEY_HEADER,
   KERNEL_COMMAND,
   LAYOUT_BUTTON_TOOLS,
-  type AiGuardView,
   type AiSessionDetail,
   type ApiError,
   type CardPressResult,
   type CreateAccessKeyRequest,
   type CreatedAccessKey,
   type DeliveryCard,
-  type TicketDetail,
   type UiSpec,
 } from '@cloudcraft/core-protocol';
 import { connect, type SayOptions, type TurnEvent } from '@cloudcraft/sdk';
 import pg from 'pg';
 import type { Action, ActionCard } from '../../src/actions/define.ts';
-import { ACTIONS } from '../../src/actions/index.ts';
-import { toTest } from '../../src/actions/release/to-test.ts';
-import { cardOf } from '../../src/actions/run.ts';
+import { ACTIONS, undoAll } from '../../src/actions/index.ts';
+import { cardOf, runAction } from '../../src/actions/run.ts';
 import type { DriveDeps } from '../../src/ai/drive.ts';
 import type { AiReviewer } from '../../src/ai/guard.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
@@ -31,7 +28,6 @@ import { aiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker } from '../../src/ai/worker.ts';
 import { DO_ACTION } from '../../src/ai/action-names.ts';
 import type { AiTool, CallSource } from '../../src/ai/tools.ts';
-import { memoryTools } from '../../src/ai/memory-tools.ts';
 import { taskTools } from '../../src/ai/task-tools.ts';
 import { workTools } from '../../src/ai/work-tools.ts';
 import { buildApp } from '../../src/app.ts';
@@ -55,11 +51,18 @@ import {
   readAiSession,
 } from '../../src/service/ai-colleague-service.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
+import { ensureBuiltinSkills } from '../../src/service/skill-service.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb } from '../db.ts';
+import { demoPlatforms } from './demo-platforms.ts';
+import { SKINS } from './me-bench.ts';
+import { STAGES, type Press } from './action-stages.ts';
 import { seedSpace, serveTestPlugins, testAccounts, testSources, type Space } from '../fixtures.ts';
 import { newTicket } from '../new-ticket.ts';
 import { asked, scriptedModel, type Script } from './model.ts';
+import { demoLogs, withLogs } from './demo-logs.ts';
+import { pluginServices } from './plugins-bench.ts';
+import { demoProxy, settledProject } from './settings-bench.ts';
 
 type Args = Record<string, unknown>;
 export type Example = Action['examples'][number];
@@ -74,6 +77,8 @@ export interface DemoSpace extends Space {
   items: Map<string, string>;
   /** 例子里说到的环境、人的名字 → 编号：页面上是从下拉框里选的 */
   picked: Map<string, string>;
+  /** 准备的时候已经做过几件事 */
+  hadRuns: number;
 }
 
 /** 做完的样子：改了哪些数据，或者为什么没做 */
@@ -84,47 +89,21 @@ export interface Outcome {
 /** 表 → 少了哪些行、多了哪些行；改过的行两边各一条 */
 export type Changes = Record<string, { before: string[]; after: string[] }>;
 
-/** 页面上专门的按钮走自己的接口，一起比；没有专门接口的，按卡上的按钮比 */
-const PAGE_BUTTONS: Record<
-  string,
-  (
-    t: TicketDetail,
-    args: Args,
-    picked: Map<string, string>,
-  ) => { url: string; body: object; button: string }
-> = {
-  'release.to_test': (t, args, picked) => ({
-    button: '发布页「发测试」',
-    url: `/tickets/${t.id}/delivery/test`,
-    body: {
-      round_no: t.rounds.at(-1)!.round_no,
-      ...(args.environment ? { environment_id: picked.get(String(args.environment)) } : {}),
-      ...(args.tester ? { tester_id: picked.get(String(args.tester)) } : {}),
-    },
-  }),
-  'item.send_back': (t, args) => {
-    const r = t.rounds.at(-1)!;
-    return {
-      button: '工单页「打回」',
-      url: `/tickets/${t.id}/review`,
-      body: {
-        decision: 'reject',
-        comment: args.comment,
-        round_no: r.round_no,
-        delivery_digest: r.delivery?.delivery_digest ?? '',
-        review_rev: r.review_rev,
-      },
-    };
-  },
-};
-
 /** 说话这件事自己留下的记录，和做了什么操作无关；用钥匙说话会记下它最近一次用的时间，连推送要一张一次性的票 */
 const TALK =
   /^(access_keys|ai_(approvals|durable_sessions|inbox|outlet_claims|record_\w+|session_views|sessions)|user_changes|ws_tickets)$/;
 /** 只说明「从哪来」的几项（单独核对），和每次都不同的编号 */
 const WHERE_FROM: Record<string, string[]> = {
   audit_probe: ['txid'],
+  ai_blocked_actions: ['released_via'],
+  // 同一个密钥每次封出来的都不一样
+  secret_items: ['ciphertext', 'wrapped_dek'],
   events: ['client_source', 'seq', 'txid'],
+  ticket_requests: ['origin'],
+  memory_items: ['source_session_id'],
+  constraints: ['source_session_id', 'source_entry_id'],
+  // 页面上写的，还是对话里教的
+  shared_lessons: ['source'],
   action_runs: [
     'client_source',
     'said_via',
@@ -142,6 +121,8 @@ export const waysToTalk = (a: Action): Talk[] => [
   ...(a.at_hand ? ['at_hand' as const] : []),
   'found',
 ];
+/** 说的是单子，或者单子上提的那个问题 */
+export const onItem = (a: Action) => a.on.type === 'ticket' || a.on.type === 'request';
 const onCards = (a: Action) => LAYOUT_BUTTON_TOOLS.some((x) => x === a.at_hand);
 const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
 
@@ -149,7 +130,7 @@ const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
 export interface DemoItem {
   title: string;
   body: string;
-  state?: 'in_review' | 'approved' | 'fixing';
+  state?: 'in_review' | 'approved' | 'fixing' | 'new';
 }
 export type DemoItems = Record<string, DemoItem>;
 
@@ -210,7 +191,21 @@ const visits = {
     name: '客户回访',
     version: '1.0.0',
     permissions: [{ action: 'visits:edit', name: '改回访' }],
+    host_scopes: ['projects:read', 'tickets:read'],
     contributes: {
+      configuration: {
+        type: 'object',
+        properties: {
+          every: { type: 'number', title: '回访间隔', scope: 'workspace' },
+          key: {
+            type: 'string',
+            format: 'secret',
+            title: '回访密钥',
+            purpose: '读客户名单',
+            scope: 'workspace',
+          },
+        },
+      },
       capabilities: [
         visitsTool('list', '查回访', '看有哪些回访、约在什么时候', { read_only: true }),
         visitsTool('plan', '约回访', '给一个客户新约一次回访', {
@@ -222,6 +217,7 @@ const visits = {
       ],
     },
   },
+  deploy: { run: 'demo/visits:1', port: 8080, env: [] },
   onCall: (call: { tool?: string }) => ({
     content: [{ type: 'text', text: `客户回访 ${call.tool}：好了` }],
   }),
@@ -230,6 +226,21 @@ const visits = {
 /** 说一件事有两种说法：直接叫手边的那个工具，或者找到以后用「做操作」 */
 export type Talk = 'at_hand' | 'found';
 
+/** 做完能撤回的操作改的是这几张表 */
+const SETTINGS = [
+  'projects',
+  'environments',
+  'log_sources',
+  'repos',
+  'repo_targets',
+  'release_configs',
+  'project_skills',
+  'workflow_templates',
+  'runners',
+  'org_units',
+  'module_configs',
+];
+
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function actionBench(o: BenchOptions = {}) {
@@ -237,10 +248,13 @@ export async function actionBench(o: BenchOptions = {}) {
   const db = createDb(t.appUrl, { max: 8 });
   const workerDb = createDb(`${t.appUrl}?application_name=worker`, { max: 10 });
   const su = new pg.Pool({ connectionString: t.superUrl, max: 2 });
-  const { settings } = testAccounts();
-  const sources = testSources();
+  // 都从本机来：考一遍题库就要登录上千次
+  const { settings: accounts } = testAccounts({ ipRateLimitPerHour: 1_000_000 });
+  const sources = testSources(demoPlatforms());
   const evidenceDir = path.join(os.tmpdir(), t.name);
-  const stopPlugins = await serveTestPlugins(db, sources, [visits]);
+  let logs: Awaited<ReturnType<typeof demoLogs>> | null = null;
+  let services: Awaited<ReturnType<typeof pluginServices>> | null = null;
+  const stopPlugins = await serveTestPlugins(db, sources, [visits, SKINS]);
   const plugins = {
     hostUrl: 'http://127.0.0.1:9/v1/host',
     timeoutMs: 2000,
@@ -254,9 +268,10 @@ export async function actionBench(o: BenchOptions = {}) {
     db,
     evidenceDir,
     runner: { leaseSeconds: 30, pollMs: 100 },
-    accounts: settings,
+    accounts,
     sources,
     plugins,
+    modelProxy: demoProxy,
     ...o.app,
   });
   const url = await app.listen({ port: 0, host: '127.0.0.1' });
@@ -268,8 +283,11 @@ export async function actionBench(o: BenchOptions = {}) {
     vault: localVault(workerDb, sources, plugins),
     plugins,
     evidenceDir,
+    proxy: demoProxy,
+    connectors: sources.connectors,
+    joining: accounts,
   };
-  const tools = o.ai?.tools(deps) ?? [...workTools(deps), ...taskTools(deps), ...memoryTools(deps)];
+  const tools = o.ai?.tools(deps) ?? [...workTools(deps), ...taskTools(deps)];
   /** 审查的 AI 认不认这是人自己说的 */
   let saidSo = true;
   const worker = await startAiWorker({
@@ -285,8 +303,12 @@ export async function actionBench(o: BenchOptions = {}) {
     onError: (e) => errors.push(e),
   });
 
+  const headersOf = (userId: string, o: { key?: string; client?: LoginClient }) => ({
+    authorization: `Bearer ${signAccessToken(accounts, userId, Date.now(), o.client)}`,
+    ...(o.key ? { [ACTION_KEY_HEADER]: o.key } : {}),
+  });
   async function call(
-    s: DemoSpace,
+    s: Space,
     userId: string,
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     url: string,
@@ -294,12 +316,9 @@ export async function actionBench(o: BenchOptions = {}) {
   ) {
     const res = await app.inject({
       method,
-      url: `/v1/workspaces/${s.workspaceId}${url}`,
+      url: url.startsWith('/v1/') ? url : `/v1/workspaces/${s.workspaceId}${url}`,
       payload: o.body,
-      headers: {
-        authorization: `Bearer ${signAccessToken(settings, userId, Date.now(), o.client)}`,
-        ...(o.key ? { [ACTION_KEY_HEADER]: o.key } : {}),
-      },
+      headers: headersOf(userId, o),
     });
     return { status: res.statusCode, body: res.body ? (res.json() as unknown) : null };
   }
@@ -316,10 +335,19 @@ export async function actionBench(o: BenchOptions = {}) {
   // ---------- 演示空间 ----------
 
   let spaces = 0;
-  /** `ready`：单子都到了这个操作能做的那一步；不写就都在等审核。`own`：不用例子里的单子，用这几张 */
-  async function demoSpace(ready?: Action, own?: DemoItems): Promise<DemoSpace> {
+  /**
+   * `ready`：东西都到了这个操作能做的那一步；不写就是单子都在等审核。`own`：不用例子里的单子，用这几张；其中 `at` 那几张
+   * 到了 `at.of` 能做的那一步
+   */
+  async function demoSpace(
+    ready?: Action,
+    own?: DemoItems,
+    at?: { of: string; items: readonly string[] },
+  ): Promise<DemoSpace> {
     const slug = `demospace${++spaces}x`;
     const base = await seedSpace(db, slug);
+    await su.query("update projects set name = '商城' where id = $1", [base.projectId]);
+    const settings = !!ready && !onItem(ready);
     const { repoId, targetId } = await withWorkspaceTx(db, base, async (tx, ctx) => {
       const r = await insertRow(tx, ctx, repos, {
         sourceType: 'local',
@@ -334,18 +362,28 @@ export async function actionBench(o: BenchOptions = {}) {
         probeState: 'done',
         autoDetectedMeta: {
           default_branch: 'main',
+          package_manager: 'pnpm',
           build_command: 'pnpm build',
+          test_command: 'pnpm vitest run',
+          typecheck_command: null,
+          dist_dir: 'dist',
+          verify_strategy: 'browser_dist_replace',
           asset_url_patterns: [],
         },
       });
       return { repoId: r.id, targetId: target.id };
     });
     const items = new Map<string, string>();
+    const stage = STAGES[ready?.id ?? at?.of ?? ''];
+    accounts.smtpEnabled = !stage?.no_mail;
+    // 发布的操作从审核通过了的单子开始
+    const from = stage?.from ?? (own && at?.of.startsWith('release.') ? 'approved' : undefined);
+    const stateOf = (no: string) => (own && !at?.items.includes(no) ? own[no]!.state : from);
     // 新单子的编号从 1 往上排，先建编号大的才不会撞上
-    const nos = own
-      ? Object.keys(own).sort((a, b) => Number(b.slice(2)) - Number(a.slice(2)))
-      : itemsSaid();
-    for (const no of nos) items.set(no, await deliveredItem(base, no, own?.[no]));
+    const nos = (own ? Object.keys(own) : itemsSaid(ready)).sort(
+      (a, b) => Number(b.slice(2)) - Number(a.slice(2)),
+    );
+    for (const no of nos) items.set(no, await deliveredItem(base, no, own?.[no], stateOf(no)));
     // 说话时新建的从 100 往上排，和这几张不会撞上
     await su.query('update workspace_counters set next_val = 100 where workspace_id = $1', [
       base.workspaceId,
@@ -354,17 +392,74 @@ export async function actionBench(o: BenchOptions = {}) {
       await member(base.workspaceId, `${slug}-viewer`, base.projectId),
       await member(base.workspaceId, `${slug}-outsider`, null),
     ];
-    const picked = new Map<string, string>();
-    const approved = own
-      ? new Map([...items].filter(([no]) => own[no]!.state === 'approved'))
-      : items;
-    if (own || ready?.id === toTest.id)
+    const picked = new Map<string, string>([['demo/web', repoId]]);
+    const approved = own ? new Map([...items].filter(([no]) => stateOf(no) === 'approved')) : items;
+    if (own || settings || ready?.id.startsWith('release.'))
       await readyToTest(base, { repoId, targetId, items: approved, picked });
+    if (own || settings) await settledProject(db, su, sources, base, picked);
+    if (stage?.log_service) {
+      logs ??= await demoLogs();
+      await withLogs(db, su, sources, base, picked, logs.url);
+    }
+    if (stage?.plugin_services) {
+      services ??= await pluginServices();
+      picked.set('服务地址', services.service).set('市场地址', services.market);
+    }
+    if (stage?.ready)
+      await stage.ready({
+        s: base,
+        slug,
+        db,
+        su,
+        items: at ? new Map([...items].filter(([no]) => at.items.includes(no))) : items,
+        picked,
+        person: async (name) => picked.get(name) ?? named(base, name),
+        async press(id, args) {
+          const s = { ...base, slug, viewer, outsider, items, picked, hadRuns: 0 };
+          const r = await page(
+            s,
+            s.userId,
+            ACTIONS.find((x) => x.id === id)!,
+            args,
+          );
+          if (r.status >= 300) throw new Error(`${id}: ${JSON.stringify(r.body)}`);
+          pages.clear();
+        },
+        async send<T>(method: Parameters<typeof call>[2], url: string, body?: object, as?: string) {
+          const r = await call(base, as ?? base.userId, method, url, { ...(body && { body }) });
+          if (r.status >= 300) throw new Error(`${url}: ${JSON.stringify(r.body)}`);
+          return r.body as T;
+        },
+      });
     await putButtons(base);
+    // 自带的技能第一次用到才放进空间，先放好，不算在操作改的数据里
+    await withWorkspaceTx(db, base, ensureBuiltinSkills);
     // 主对话第一次打开才建，先都建好，不算在操作改的数据里
     for (const userId of [base.userId, viewer, outsider])
       await ensureMain(db, { userId, workspaceId: base.workspaceId });
-    return { ...base, slug, viewer, outsider, items, picked };
+    const { rowCount } = await su.query('select 1 from action_runs where workspace_id = $1', [
+      base.workspaceId,
+    ]);
+    return { ...base, slug, viewer, outsider, items, picked, hadRuns: rowCount ?? 0 };
+  }
+
+  /** 能看单子、例子里叫得出名字的人 */
+  async function named(s: Space, name: string) {
+    const { rows } = await su.query<{ id: string }>(
+      'insert into users (email, display_name) values ($1, $2) returning id',
+      [`tester-${s.workspaceId}@test.local`, name],
+    );
+    const id = rows[0]!.id;
+    await su.query('insert into workspace_members (workspace_id, user_id) values ($1, $2)', [
+      s.workspaceId,
+      id,
+    ]);
+    await su.query(
+      `insert into role_bindings (workspace_id, user_id, permission_key, scope_type, scope_id)
+       values ($1, $2, 'core:tickets:view', 'project', $3)`,
+      [s.workspaceId, id, s.projectId],
+    );
+    return id;
   }
 
   /** 单子都审核通过了，还没发；有两个测试环境、能发布的设置和一位测试 */
@@ -377,21 +472,7 @@ export async function actionBench(o: BenchOptions = {}) {
       picked: Map<string, string>;
     },
   ) {
-    const { rows: people } = await su.query<{ id: string }>(
-      'insert into users (email, display_name) values ($1, $2) returning id',
-      [`tester-${s.workspaceId}@test.local`, '王敏'],
-    );
-    const tester = people[0]!.id;
-    o.picked.set('王敏', tester);
-    await su.query('insert into workspace_members (workspace_id, user_id) values ($1, $2)', [
-      s.workspaceId,
-      tester,
-    ]);
-    await su.query(
-      `insert into role_bindings (workspace_id, user_id, permission_key, scope_type, scope_id)
-       values ($1, $2, 'core:tickets:view', 'project', $3)`,
-      [s.workspaceId, tester, s.projectId],
-    );
+    o.picked.set('王敏', await named(s, '王敏'));
     await withWorkspaceTx(db, s, async (tx, ctx) => {
       for (const [i, [envCode, name, envTier]] of (
         [
@@ -421,31 +502,21 @@ export async function actionBench(o: BenchOptions = {}) {
         providerConnectorId: c.id,
         targetRef: {},
       });
-      for (const [no, id] of o.items) {
-        const { rows } = await su.query<{ id: string }>(
-          `with t as (update tickets set status = 'approved' where id = $1)
-           select id from rounds where ticket_id = $1`,
-          [id],
-        );
-        const roundId = rows[0]!.id;
-        await insertRow(tx, ctx, roundRepoSlices, {
-          projectId: s.projectId,
-          roundId,
-          repoId: o.repoId,
-          branch: `fix/main/${no}`,
-          startSha: 'b'.repeat(40),
-          headSha: 'a'.repeat(40),
-        });
-        await insertRow(tx, ctx, reviews, {
+    });
+    for (const [no, id] of o.items) {
+      const roundId = await pushed(s, id, no, o.repoId);
+      await su.query("update tickets set status = 'approved' where id = $1", [id]);
+      await withWorkspaceTx(db, s, (tx, ctx) =>
+        insertRow(tx, ctx, reviews, {
           projectId: s.projectId,
           roundId,
           deliveryDigest: 'digest-1',
           reviewRev: 0,
           result: 'approved',
           reviewerId: s.userId,
-        });
-      }
-    });
+        }),
+      );
+    }
   }
 
   /** 装上「客户回访」，给 AI 用；空间的主人能改回访，别人只能看 */
@@ -497,11 +568,11 @@ export async function actionBench(o: BenchOptions = {}) {
     );
   }
 
-  /** 每个例子说到的单子 */
-  const itemsSaid = () => [
+  /** 例子说到的单子；不写操作就是每个操作的 */
+  const itemsSaid = (a?: Action) => [
     ...new Set(
-      ACTIONS.filter((a) => a.on.type === 'ticket').flatMap((a) =>
-        a.examples.map((e) => String((e.args as Args)[a.ref])),
+      (a ? [a] : ACTIONS).flatMap((x) =>
+        [...JSON.stringify(x.examples.map((e) => e.args)).matchAll(/"(M-\d+)"/g)].map((m) => m[1]!),
       ),
     ),
   ];
@@ -527,24 +598,25 @@ export async function actionBench(o: BenchOptions = {}) {
   }
 
   /** AI 修完、等人审核的一张单，空间的主人是修复人 */
-  async function deliveredItem(s: Space, no: string, own?: DemoItem) {
+  async function deliveredItem(
+    s: Space,
+    no: string,
+    own?: DemoItem,
+    state: DemoItem['state'] = 'in_review',
+  ) {
     const { title, body } = own ?? { title: `示例 ${no}`, body: '点了没反应' };
     const { id } = await newTicket(db, s, { title, body });
-    await su.query("update tickets set seq_no = $2, status = 'in_review' where id = $1", [
+    await su.query('update tickets set seq_no = $2 where id = $1', [
       id,
       Number(no.replace(/\D/g, '')),
     ]);
-    await su.query(
-      `update rounds set status = 'delivered', queue_reason = null, delivery_digest = 'digest-1',
-              delivery_payload = $2 where ticket_id = $1`,
-      [id, delivery(`fix/main/${no}`)],
-    );
+    if (state !== 'new') await delivered(id, no);
     await su.query(
       `insert into ticket_assignees (workspace_id, project_id, ticket_id, user_id)
        values ($1, $2, $3, $4) on conflict do nothing`,
       [s.workspaceId, s.projectId, id, s.userId],
     );
-    if (own?.state === 'fixing')
+    if (state === 'fixing')
       await su.query(
         `with t as (update tickets set status = 'fixing' where id = $1)
          update rounds set status = 'fixing', delivery_digest = null, delivery_payload = null
@@ -553,6 +625,33 @@ export async function actionBench(o: BenchOptions = {}) {
       );
     return id;
   }
+
+  /** AI 修好交上来了，等人审核 */
+  const delivered = (id: string, no: string) =>
+    su.query(
+      `with t as (update tickets set status = 'in_review' where id = $1)
+       update rounds set status = 'delivered', queue_reason = null, delivery_digest = 'digest-1',
+              delivery_payload = $2 where ticket_id = $1`,
+      [id, delivery(`fix/main/${no}`)],
+    );
+  /** 这一轮改的代码推上去了 */
+  const pushed = async (s: Space, id: string, no: string, repoId: string) => {
+    const { rows } = await su.query<{ id: string }>('select id from rounds where ticket_id = $1', [
+      id,
+    ]);
+    const roundId = rows[0]!.id;
+    await withWorkspaceTx(db, s, (tx, ctx) =>
+      insertRow(tx, ctx, roundRepoSlices, {
+        projectId: s.projectId,
+        roundId,
+        repoId,
+        branch: `fix/main/${no}`,
+        startSha: 'b'.repeat(40),
+        headSha: 'a'.repeat(40),
+      }),
+    );
+    return roundId;
+  };
 
   // ---------- 改了哪些数据 ----------
 
@@ -565,14 +664,26 @@ export async function actionBench(o: BenchOptions = {}) {
   const watched = tables.map((x) => x.name).filter((x) => !TALK.test(x));
 
   type Rows = Map<string, Set<string>>;
-  async function rowsOf(s: Space): Promise<Rows> {
+  /** 这个空间，和它的主人后来加入、新建的；准备时说好的那一个从一开始就看着 */
+  const spacesOf = async (s: DemoSpace) =>
+    (
+      await su.query<{ id: string }>(
+        `select workspace_id as id from workspace_members where user_id = $1
+         union select id from workspaces where id = any($2)`,
+        [s.userId, [s.workspaceId, s.picked.get('别的空间') ?? null]],
+      )
+    ).rows.map((x) => x.id);
+  async function rowsOf(s: DemoSpace): Promise<Rows> {
     const { rows } = await su.query<{ t: string; r: Record<string, unknown> }>(
       watched
-        .map((x) => `select '${x}' as t, to_jsonb(x) as r from "${x}" x where workspace_id = $1`)
+        .map(
+          (x) => `select '${x}' as t, to_jsonb(x) as r from "${x}" x where workspace_id = any($1)`,
+        )
+        .concat(`select 'users', to_jsonb(x) - 'last_login_at' from users x where id = $2`)
         .join(' union all '),
-      [s.workspaceId],
+      [await spacesOf(s), s.userId],
     );
-    const out: Rows = new Map(watched.map((x) => [x, new Set()]));
+    const out: Rows = new Map([...watched, 'users'].map((x) => [x, new Set()]));
     for (const { t: table, r } of rows) out.get(table)!.add(JSON.stringify(r));
     return out;
   }
@@ -581,17 +692,28 @@ export async function actionBench(o: BenchOptions = {}) {
   function plain(s: DemoSpace, table: string, row: string): string {
     const r = JSON.parse(row) as Record<string, unknown>;
     for (const k of WHERE_FROM[table] ?? []) delete r[k];
+    // 记下整行的操作记录里，同样只说明从哪来的几项
+    if (table === 'events')
+      for (const row of [r.before_snapshot, r.after_snapshot] as (Record<string, unknown> | null)[])
+        for (const k of WHERE_FROM[String(r.entity_type)] ?? []) delete row?.[k];
     const known = new Map<string, string>([
       [s.workspaceId, '<空间>'],
       [s.projectId, '<项目>'],
       [s.userId, '<本人>'],
-      ...[...s.items].map(([no, id]) => [id, `<${no}>`] as [string, string]),
+      ...[...s.items, ...s.picked].map(([no, id]) => [id, `<${no}>`] as [string, string]),
     ]);
-    return JSON.stringify(r)
-      .replace(UUID, (id) => known.get(id.toLowerCase()) ?? '<编号>')
-      .replaceAll(s.slug, '<空间>')
-      .replace(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d[^"\\]*/g, '<时间>')
-      .replace(/\b[0-9a-f]{64}\b/g, '<摘要>');
+    return (
+      JSON.stringify(r)
+        .replace(UUID, (id) => known.get(id.toLowerCase()) ?? '<编号>')
+        .replaceAll(s.slug, '<空间>')
+        .replace(/\bown-[0-9a-f]{8}\b/g, '<插件>')
+        .replace(/"custom_[0-9a-f]{8}"/g, '"<角色>"')
+        .replace(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d[^"\\]*/g, '<时间>')
+        // 操作记录的名字只写到分钟，两次做可能跨过一分钟
+        .replace(/· \d{4}-\d\d-\d\d \d\d:\d\d/g, '· <时间>')
+        .replace(/\b[0-9a-f]{64}\b/g, '<摘要>')
+        .replace(/"password_hash":"[^"]+"/g, '"password_hash":"<密码>"')
+    );
   }
 
   /** 做一件事，看它改了哪些数据 */
@@ -600,7 +722,7 @@ export async function actionBench(o: BenchOptions = {}) {
     const refused = await act();
     const after = await rowsOf(s);
     const changes: Changes = {};
-    for (const x of watched) {
+    for (const x of [...watched, 'users']) {
       const only = (a: Set<string>, b: Set<string>) =>
         [...a]
           .filter((r) => !b.has(r))
@@ -619,7 +741,28 @@ export async function actionBench(o: BenchOptions = {}) {
     r.status < 300 ? null : (r.body as ApiError).code;
 
   /** 工单页、设置页这些页面自己的按钮 */
-  const pages = new Map<string, { status: number; body: unknown }>();
+  const pages = new Map<string, Promise<Press | null>>();
+  function buttonOn(s: DemoSpace, a: Action, args: Args): Promise<Press | null> {
+    const which = [s.workspaceId, a.id, JSON.stringify(args)].join();
+    // 页面是空间的主人打开的；点几次都是同一个页面，看到的是同一份
+    if (!pages.has(which))
+      pages.set(
+        which,
+        STAGES[a.id]!.press({
+          s,
+          args,
+          picked: s.picked,
+          id: (name) => (s.items.get(String(name)) ?? s.picked.get(String(name)))!,
+          async get<T>(url: string) {
+            const seen = await call(s, s.userId, 'GET', url);
+            if (seen.status !== 200)
+              throw new Error(`no page to press on: ${JSON.stringify(seen.body)}`);
+            return seen.body as T;
+          },
+        }),
+      );
+    return pages.get(which)!;
+  }
   async function page(
     s: DemoSpace,
     userId: string,
@@ -627,14 +770,23 @@ export async function actionBench(o: BenchOptions = {}) {
     args: Args,
     o: { key?: string; client?: LoginClient } = {},
   ) {
-    const id = s.items.get(String(args[a.ref]))!;
-    // 页面上看到的那一份：单子的主人看到的
-    // 点几次都是同一个页面，看到的是同一份
-    const seen = pages.get(id) ?? (await call(s, s.userId, 'GET', `/tickets/${id}`));
-    if (seen.status !== 200) throw new Error(`no page to press on: ${JSON.stringify(seen.body)}`);
-    pages.set(id, seen);
-    const b = PAGE_BUTTONS[a.id]!(seen.body as TicketDetail, args, s.picked);
-    return call(s, userId, 'POST', b.url, { ...o, body: b.body });
+    const b = await buttonOn(s, a, args);
+    if (!b) throw new Error(`${a.id}: no button for ${JSON.stringify(args)}`);
+    if (b.file) {
+      const res = await app.inject({
+        method: 'POST',
+        url: `/v1/workspaces/${s.workspaceId}${b.url}`,
+        query: { name: b.file.name },
+        payload: b.file.bytes,
+        headers: { ...headersOf(userId, o), 'content-type': 'image/png' },
+      });
+      return { status: res.statusCode, body: res.json() as unknown };
+    }
+    return call(s, userId, b.method ?? 'POST', b.url, {
+      key: crypto.randomUUID(),
+      ...o,
+      body: b.body,
+    });
   }
 
   /** 摆在团队界面上的按钮：点的时候只说点的是哪一个 */
@@ -702,7 +854,7 @@ export async function actionBench(o: BenchOptions = {}) {
         ? { card: d.approvals[0]! }
         : answered(d) && { card: null };
     });
-    const asks = !!o.unasked || a.level === 'confirm';
+    const asks = a.level === 'confirm' || (!!o.unasked && !a.unsaid);
     if (first.card && !asks) throw new Error('asked though the person said it');
     if (first.card) {
       const c = first.card;
@@ -726,7 +878,8 @@ export async function actionBench(o: BenchOptions = {}) {
     // 出卡前就拒绝的，外面多一层「没执行」
     const no = /^toolResult: (?:<harness>\n.*blocked: )?Not done: ([a-z0-9_.]+)\./.exec(told)?.[1];
     if (told.includes('set the AI to look only')) return 'ai.read_only';
-    if (!no && !told.includes(`Done: ${a.id} `)) throw new Error(`${a.id}: ${told}`);
+    const did = `${a.level === 'person' ? 'Form ready' : 'Done'}: ${a.id} `;
+    if (!no && !told.includes(did)) throw new Error(`${a.id}: ${told}`);
     if (!no && asks && !carded) throw new Error('did not ask first');
     return no ?? null;
   }
@@ -769,30 +922,57 @@ export async function actionBench(o: BenchOptions = {}) {
     return { refused: refusedBy(a, heard, carded), events };
   }
 
-  /** 不经过模型，以这个人的身份跑一个工具 */
-  const runTool = (
+  const mainOf = async (s: Space, userId: string) =>
+    (
+      await su.query<{ id: string }>(
+        "select id from ai_sessions where workspace_id = $1 and owner_user_id = $2 and kind = 'main'",
+        [s.workspaceId, userId],
+      )
+    ).rows[0]!.id;
+
+  /** 不经过模型，以这个人的身份在他的主对话里跑一个工具 */
+  const runTool = async (
     s: Space,
     userId: string,
     name: string,
     args: object,
     key: string,
     source: CallSource = {},
+    said?: string,
   ) =>
     tools
       .find((x) => x.name === name)!
       .run(args, {
-        sessionId: crypto.randomUUID(),
+        sessionId: await mainOf(s, userId),
         userId,
         workspaceId: s.workspaceId,
         idempotencyKey: key,
         outlet: { durableSessionId: crypto.randomUUID(), token: 1, callKey: '1' },
         signal: new AbortController().signal,
         source,
+        ...(said === undefined ? {} : { said }),
       });
+
+  /** 对话里「差一步，你来填」的卡，按先后排 */
+  async function forms(s: DemoSpace, userId = s.userId) {
+    const who = { userId, workspaceId: s.workspaceId };
+    const main = (await listAiSessions(db, who)).items.find((x) => x.kind === 'main')!;
+    return (await readAiSession(db, who, main.id, {})).items.flatMap((x) => x.form ?? []);
+  }
+
+  /** 不管 AI 那边的工具，直接以 AI 的身份去做 */
+  const asAi = (s: DemoSpace, a: Action, args: Args) =>
+    runAction(deps, { userId: s.userId, ws: s.workspaceId }, a, args, {
+      key: crypto.randomUUID(),
+      clientSource: 'ai',
+    }).then(
+      () => null,
+      (e: { code?: string }) => e.code ?? String(e),
+    );
 
   /** 确认卡上写的 */
   const cardFor = (s: Space, a: Action, args: Args) =>
-    cardOf(db, { userId: s.userId, ws: s.workspaceId }, a, args);
+    cardOf(deps, { userId: s.userId, ws: s.workspaceId }, a, args);
 
   /** 工作进程崩了重跑同一次调用：编号不变。`card`：人点过同意的那张卡 */
   function rerun(
@@ -810,17 +990,26 @@ export async function actionBench(o: BenchOptions = {}) {
       c.name,
       c.args,
       key,
-      card ? { confirmed: { by: s.userId, via: 'pc', card } } : {},
+      {
+        said: { entryId: 1, via: 'pc' },
+        ...(card ? { confirmed: { by: s.userId, via: 'pc', card } } : {}),
+      },
+      wordsOf(a, args, as),
     );
   }
 
-  /** 管理员打开、关掉「AI 只能看、不能改」 */
+  /** 「AI 只能看、不能改」开着还是关着；直接改库，不算做过一次操作 */
   async function lookOnly(s: DemoSpace, on: boolean) {
-    const { rev, guard } = (await call(s, s.userId, 'GET', '/ai-guard')).body as AiGuardView;
-    const r = await call(s, s.userId, 'PUT', '/ai-guard', {
-      body: { rev, guard: { ...guard, read_only: on } },
-    });
-    if (r.status >= 300) throw new Error(`ai-guard: ${JSON.stringify(r.body)}`);
+    const guard = JSON.stringify({ read_only: on });
+    const { rowCount } = await su.query(
+      `update ai_settings set guard = coalesce(guard, '{}') || $2::jsonb where workspace_id = $1`,
+      [s.workspaceId, guard],
+    );
+    if (!rowCount)
+      await su.query('insert into ai_settings (workspace_id, guard) values ($1, $2)', [
+        s.workspaceId,
+        guard,
+      ]);
   }
 
   /** 拿一句话去找，找到的按先后排 */
@@ -829,10 +1018,47 @@ export async function actionBench(o: BenchOptions = {}) {
     return [...r.text.matchAll(/"action":"([^"]+)"/g)].map((m) => m[1]!);
   }
 
+  /** 撤回做过的一次；没撤成的给出原因 */
+  const undo = (s: Space, userId: string, runId: string, from: 'pc_ui' | 'ai' = 'pc_ui') =>
+    runAction(
+      deps,
+      { userId, ws: s.workspaceId },
+      undoAll,
+      { runs: [runId] },
+      {
+        key: crypto.randomUUID(),
+        clientSource: from,
+        ...(from === 'ai'
+          ? { confirmed: { by: userId, via: 'pc', card: { text: '', fields: [] } } }
+          : {}),
+      },
+    ).then(
+      ({ result }) => (result.left as { code: string }[])[0]?.code ?? null,
+      (e: { code?: string }) => {
+        if (!e.code) throw e;
+        return e.code;
+      },
+    );
+
+  /** 这个操作改的东西现在是什么样，撤回以后要和做之前一样；不另外写就是各项设置：没删掉的，不看改过几次、什么时候改的 */
+  async function nowOf(s: Space, a: Action) {
+    const { rows } = await su.query<{ row: object }>(
+      STAGES[a.id]!.now ??
+        SETTINGS.map(
+          (x) =>
+            `select '${x}' as t, to_jsonb(x) - '{rev,updated_at}'::text[] as row from ${x} x
+            where workspace_id = $1 and deleted_at is null`,
+        ).join(' union all ') + ' order by t, row',
+      [s.workspaceId],
+    );
+    return rows;
+  }
+
   /** 这个空间里做过的操作，连同它留下的操作记录写的是从哪来 */
-  const runs = async (s: Space) =>
+  const runs = async (s: DemoSpace) =>
     (
       await su.query<{
+        id: string;
         action: string;
         client_source: string;
         said_via: string | null;
@@ -843,17 +1069,22 @@ export async function actionBench(o: BenchOptions = {}) {
         logged: string[] | null;
         took_ms: number;
       }>(
-        `select r.action, r.client_source, r.said_via, r.entry_id is not null as words,
+        `select r.id, r.action, r.client_source, r.said_via, r.entry_id is not null as words,
                 r.confirmed_by is not null as confirmed, r.confirmed_via, r.took_ms,
                 r.access_key ->> 'name' as key_name,
                 (select array_agg(distinct e.client_source) from events e where e.request_id = r.id::text) as logged
            from action_runs r where r.workspace_id = $1 order by r.created_at`,
         [s.workspaceId],
       )
-    ).rows;
+    ).rows.slice(s.hadRuns);
 
   return {
     db,
+    /** 顶替修单的 AI：改好、推上去、交上来 */
+    async fixed(s: DemoSpace, id: string, no: string) {
+      await pushed(s, id, no, s.picked.get('demo/web')!);
+      await delivered(id, no);
+    },
     waker,
     su,
     errors,
@@ -869,22 +1100,45 @@ export async function actionBench(o: BenchOptions = {}) {
     talk,
     rerun,
     cardFor,
+    forms,
+    asAi,
     lookOnly,
+    undo,
+    nowOf,
     find,
     installVisits,
     waysToTalk,
     refusal,
     call,
     runs,
+    /** 说这个例子的时候给的参数：写不死的几项现在补上 */
+    argsOf(s: DemoSpace, a: Action, e: Example): Args {
+      const more = STAGES[a.id]!.more?.(s.picked);
+      // 没有要补的给原来那一份：卡上的按钮是照它认的
+      return more ? { ...(e.args as Args), ...more } : (e.args as Args);
+    },
+    /** 看得见单子的人就能做，还是要有权限 */
+    anyone: (a: Action) => !!STAGES[a.id]!.anyone,
+    own: (a: Action) => !!STAGES[a.id]!.own,
+    unlogged: (a: Action) => !!STAGES[a.id]!.unlogged || !!STAGES[a.id]!.asks,
+    asks: (a: Action) => !!STAGES[a.id]!.asks,
+    held: (a: Action) => !!STAGES[a.id]!.held,
+    once: (a: Action) => STAGES[a.id]!.once,
     /** 这个操作在页面上有哪几种按钮 */
     waysToPress: (a: Action) =>
       [
-        ...(PAGE_BUTTONS[a.id] ? [{ name: '页面上的按钮', press: page }] : []),
+        ...(STAGES[a.id]!.no_button ? [] : [{ name: '页面上的按钮', press: page }]),
         ...(onCards(a) ? [{ name: '卡上的按钮', press: card }] : []),
       ] as const,
+    /** 页面上有没有和这个例子对应的按钮 */
+    anywhere: async (s: DemoSpace, a: Action, args: Args) =>
+      !!(await buttonOn(s, a, args))?.url.startsWith('/v1/'),
+    onPage: async (s: DemoSpace, a: Action, args: Args) => !!(await buttonOn(s, a, args)),
     async stop() {
       await worker.stop(1000);
       await stopPlugins();
+      await logs?.close();
+      await services?.close();
       await notes.close();
       await app.close();
       await workerDb.close();

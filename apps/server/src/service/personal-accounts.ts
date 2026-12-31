@@ -12,6 +12,7 @@ import type {
   SavePersonalAccountRequest,
   Sealed,
   SealedToRunners,
+  VerifyResult,
 } from '@cloudcraft/core-protocol';
 import {
   isCodeSource,
@@ -23,7 +24,7 @@ import {
   SEALED_RUNNERS,
 } from '@cloudcraft/core-protocol';
 import { and, asc, eq, inArray, isNull, isNotNull, ne } from 'drizzle-orm';
-import type { Db, Tx } from '../db/client.ts';
+import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { connectors, credentialEnvelopes, runnerKeys, secretItems } from '../db/schema/index.ts';
 import { insertRow, updateRow } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
@@ -32,7 +33,7 @@ import { purgeSecret } from './oplog-service.ts';
 import { connectorOf } from './plugins.ts';
 import { moduleRows } from './module-keys.ts';
 import { sealedGit } from './sealed-git.ts';
-import { credentialOf, liveWorkspaceKey, secretColumns } from './secrets.ts';
+import { credentialOf, liveWorkspaceKey, secretColumns, type SecretColumns } from './secrets.ts';
 import type { SourceSettings } from './source-service.ts';
 import { connectorsIn, typeOwners } from './workspace-connectors.ts';
 
@@ -297,8 +298,7 @@ const verifyWith = (
 export async function checkPersonalAccount(
   db: Db,
   s: SourceSettings,
-  userId: string,
-  ws: string,
+  { userId, ws }: { userId: string; ws: string },
   connectorId: string,
 ): Promise<PersonalAccountCheck> {
   const { parent, account, sealed, plugin } = await inWorkspace(db, userId, ws, async (tx) => {
@@ -339,93 +339,109 @@ export async function checkPersonalAccount(
 }
 
 /** 移除: the stored account is gone for good, its password with it. */
-export function removePersonalAccount(db: Db, userId: string, ws: string, connectorId: string) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const old = await personalAccountOf(tx, connectorId, userId);
-    if (!old) throw new ApiFailure(404, 'account.not_set');
-    await purgeSecret(tx, ctx, old.secret.id);
-    await updateRow(tx, ctx, connectors, old.c.id, { deletedAt: new Date() } as never, {
-      action: 'soft_delete',
-      revertMode: 'non_revertible',
-    });
-    return { ok: true as const };
+export async function removePersonalAccount(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  connectorId: string,
+): Promise<void> {
+  const old = await personalAccountOf(tx, connectorId, userId);
+  if (!old) throw new ApiFailure(404, 'account.not_set');
+  await purgeSecret(tx, ctx, old.secret.id);
+  await updateRow(tx, ctx, connectors, old.c.id, { deletedAt: new Date() } as never, {
+    action: 'soft_delete',
+    revertMode: 'non_revertible',
   });
 }
 
-/** Verifies the account against the system first (01: 「登录成功 · 能发布」), then stores it sealed. */
-export async function savePersonalAccount(
+/** 试过登录的账号，封好了等着存；`cols` 空的是只封给执行器的（数据加密） */
+export interface TriedAccount {
+  verify: VerifyResult;
+  cols: SecretColumns | null;
+}
+
+/** Verifies the account against the system first (01: 「登录成功 · 能发布」); storing it is `savePersonalAccount`. */
+export async function tryPersonalAccount(
   db: Db,
   s: SourceSettings,
-  userId: string,
-  ws: string,
-  connectorId: string,
-  req: SavePersonalAccountRequest,
-) {
-  const { parent, plugin } = await inWorkspace(db, userId, ws, async (tx) => {
-    const parent = await sharedConnector(tx, connectorId);
-    return { parent, plugin: connectorOf(await connectorsIn(tx, s), parent.pluginId) };
+  { userId, ws }: { userId: string; ws: string },
+  { id, credential }: SavePersonalAccountRequest & { id: string },
+): Promise<TriedAccount> {
+  const toRunners = sealedToRunners(credential);
+  const { parent, plugin, targets } = await inWorkspace(db, userId, ws, async (tx) => {
+    const parent = await sharedConnector(tx, id);
+    const plugin = connectorOf(await connectorsIn(tx, s), parent.pluginId);
+    if (!plugin.manifest.personalAuthSchema)
+      throw new ApiFailure(400, 'account.not_supported', { plugin_id: plugin.manifest.id });
+    if (toRunners && !(await liveWorkspaceKey(tx))) throw new ApiFailure(409, 'encryption.off');
+    // 数据加密: checked on an executor it is sealed to, with the copy sealed to that one
+    const targets = toRunners && (await checkTargets(tx, parent.pluginId, toRunners));
+    return { parent, plugin, targets };
   });
-  if (!plugin.manifest.personalAuthSchema)
-    throw new ApiFailure(400, 'account.not_supported', { plugin_id: plugin.manifest.id });
   const config = parent.config as Record<string, unknown>;
-  const toRunners = sealedToRunners(req.credential);
-  // 数据加密: checked on an executor it is sealed to, with the copy sealed to that one
-  const targets = toRunners
-    ? await inWorkspace(db, userId, ws, async (tx) => {
-        if (!(await liveWorkspaceKey(tx))) throw new ApiFailure(409, 'encryption.off');
-        return checkTargets(tx, parent.pluginId, toRunners);
-      })
-    : null;
   // network outside any transaction
-  const check = targets
+  const verify = targets
     ? await verifySealed(plugin, config, targets)
-    : await verifyWith(plugin, config, req.credential);
-  if (!check.ok) throw new ApiFailure(400, 'account.verify_failed', { error_raw: check.error_raw });
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const sealed = toRunners ? await runnerColumns(tx, toRunners, req.credential) : null;
-    const cols = sealed
-      ? sealed.cols
-      : await secretColumns(tx, s.masterKey, req.credential, { personal: true });
-    const old = await personalAccountOf(tx, connectorId, userId);
-    let secretId: string;
-    if (old) {
-      await updateRow(tx, ctx, secretItems, old.secret.id, {
-        ...cols,
-        keyEpoch: old.secret.keyEpoch + 1,
-      } as never);
-      await tx.delete(credentialEnvelopes).where(eq(credentialEnvelopes.secretId, old.secret.id));
-      await updateRow(tx, ctx, connectors, old.c.id, {
-        config: { identity: check.identity },
-      } as never);
-      secretId = old.secret.id;
-    } else {
-      const secret = await insertRow(tx, ctx, secretItems, {
-        credentialClass: 'personal_exec',
-        ownerUserId: userId,
-        ...cols,
-      });
-      secretId = secret.id;
-      await insertRow(tx, ctx, connectors, {
-        name: parent.name,
-        pluginId: parent.pluginId,
-        category: parent.category,
-        // only who the account is; the base URL stays on the shared connector
-        config: { identity: check.identity },
-        credentialClass: 'personal_exec',
-        scope: 'user',
-        ownerUserId: userId,
-        parentConnectorId: connectorId,
-        secretId: secret.id,
-      });
-    }
-    for (const e of toRunners ?? [])
-      await insertRow(tx, ctx, credentialEnvelopes, {
-        secretId,
-        runnerKeyId: e.key_id,
-        secretClassSnap: 'personal_exec',
-        targetKeyRole: sealed!.roles.get(e.key_id)!,
-        envelope: e.envelope,
-      });
-    return { connector_id: connectorId, identity: check.identity, verify: check };
-  });
+    : await verifyWith(plugin, config, credential);
+  if (!verify.ok)
+    throw new ApiFailure(400, 'account.verify_failed', { error_raw: verify.error_raw });
+  const cols = toRunners
+    ? null
+    : await inWorkspace(db, userId, ws, (tx) =>
+        secretColumns(tx, s.masterKey, credential, { personal: true }),
+      );
+  return { verify, cols };
+}
+
+export async function savePersonalAccount(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  parent: typeof connectors.$inferSelect,
+  { credential }: SavePersonalAccountRequest,
+  { verify, cols }: TriedAccount,
+): Promise<void> {
+  const toRunners = cols ? null : sealedToRunners(credential);
+  const sealed = toRunners ? await runnerColumns(tx, toRunners, credential) : null;
+  const secretCols = cols ?? sealed!.cols;
+  const old = await personalAccountOf(tx, parent.id, userId);
+  let secretId: string;
+  if (old) {
+    await updateRow(tx, ctx, secretItems, old.secret.id, {
+      ...secretCols,
+      keyEpoch: old.secret.keyEpoch + 1,
+    } as never);
+    await tx.delete(credentialEnvelopes).where(eq(credentialEnvelopes.secretId, old.secret.id));
+    await updateRow(tx, ctx, connectors, old.c.id, {
+      config: { identity: verify.identity },
+    } as never);
+    secretId = old.secret.id;
+  } else {
+    const secret = await insertRow(tx, ctx, secretItems, {
+      credentialClass: 'personal_exec',
+      ownerUserId: userId,
+      ...secretCols,
+    });
+    secretId = secret.id;
+    await insertRow(tx, ctx, connectors, {
+      name: parent.name,
+      pluginId: parent.pluginId,
+      category: parent.category,
+      // only who the account is; the base URL stays on the shared connector
+      config: { identity: verify.identity },
+      credentialClass: 'personal_exec',
+      scope: 'user',
+      ownerUserId: userId,
+      parentConnectorId: parent.id,
+      secretId: secret.id,
+    });
+  }
+  for (const e of toRunners ?? [])
+    await insertRow(tx, ctx, credentialEnvelopes, {
+      secretId,
+      runnerKeyId: e.key_id,
+      secretClassSnap: 'personal_exec',
+      targetKeyRole: sealed!.roles.get(e.key_id)!,
+      envelope: e.envelope,
+    });
 }

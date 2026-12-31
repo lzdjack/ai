@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { llmProxySocket, type Config } from '@cloudcraft/config';
 import type { ComputerIsolation } from '@cloudcraft/core-protocol';
-import type { AccountSettings } from './account-service.ts';
+import type { AccountSettings, Joining } from './account-service.ts';
 import type { ComputerToolSettings } from '../ai/computer-tools.ts';
 import type { LogLookupSettings } from '../ai/log-tools.ts';
 import type { ServerComputers } from './computer-service.ts';
@@ -18,6 +18,7 @@ import {
 import type { K8sProviderSettings } from './k8s-provider.ts';
 import { extraCaOf, type EgressProxySettings } from './egress-proxy.ts';
 import { ENV_CONTROLLER_DEFAULTS, type EnvControllerSettings } from './env-controller.ts';
+import type { OplogSettings } from './oplog-service.ts';
 import type { OpsSettings } from './ops-service.ts';
 import type { RoutineSettings } from './ai-routine-service.ts';
 import { smtpMailer, smtpSecurity, type SmtpOptions } from './mailer.ts';
@@ -29,6 +30,7 @@ import { kernelConnectors } from './plugins.ts';
 import type { LearningLimits, LearningSettings } from './learning-service.ts';
 import type { OfferLimits } from './offer-service.ts';
 import type { SecondReviewSettings } from './second-review-service.ts';
+import type { ModuleSettings } from './module-service.ts';
 import type { SourceSettings } from './source-service.ts';
 import type { SameSettings } from './same-settings.ts';
 import type { FindCodeSettings } from './find-code-service.ts';
@@ -46,25 +48,34 @@ export const smtpOptions = (c: Config): SmtpOptions => ({
     : {}),
 });
 
+/** 加入空间、改密码要用的几项；AI 进程也要，那里没有签名用的密钥 */
+export const joiningSettings = (c: Config): Joining => ({
+  smtpEnabled: c.CC_SMTP_ENABLED,
+  rateLimitPerHour: c.CC_AUTH_RATE_LIMIT_PER_HOUR,
+  ipRateLimitPerHour: c.CC_AUTH_IP_RATE_LIMIT_PER_HOUR,
+  domainJoin: {
+    requestDays: c.CC_DOMAIN_JOIN_REQUEST_DAYS,
+    retryDays: c.CC_DOMAIN_JOIN_RETRY_DAYS,
+  },
+});
+export const oplogSettings = (c: Config): OplogSettings => ({
+  recycleDays: c.CC_RECYCLE_KEEP_DAYS,
+  keepDays: c.CC_OPLOG_KEEP_DAYS,
+});
+
 export function accountSettings(c: Config, over: Partial<AccountSettings> = {}): AccountSettings {
   return {
     authSecret: c.CC_AUTH_SECRET,
     otpPepper: c.CC_OTP_PEPPER,
-    rateLimitPerHour: c.CC_AUTH_RATE_LIMIT_PER_HOUR,
-    ipRateLimitPerHour: c.CC_AUTH_IP_RATE_LIMIT_PER_HOUR,
+    ...joiningSettings(c),
     loginLock: { failures: c.CC_LOGIN_LOCK_FAILURES, minutes: c.CC_LOGIN_LOCK_MINUTES },
     mailer: smtpMailer(smtpOptions(c)),
     publicUrl: c.CC_PUBLIC_URL ?? `http://127.0.0.1:${c.CC_APP_PORT}`,
     deploymentUrl: c.CC_PUBLIC_URL ?? null,
     deployMode: c.CC_DEPLOY_MODE,
     registerMode: c.CC_REGISTER_MODE,
-    smtpEnabled: c.CC_SMTP_ENABLED,
     adminSessionHours: c.CC_ADMIN_SESSION_HOURS,
     auditExportMax: c.CC_AUDIT_EXPORT_MAX_ROWS,
-    domainJoin: {
-      requestDays: c.CC_DOMAIN_JOIN_REQUEST_DAYS,
-      retryDays: c.CC_DOMAIN_JOIN_RETRY_DAYS,
-    },
     groupInviteDays: c.CC_GROUP_INVITE_DAYS,
     accessKeyIdleDays: c.CC_ACCESS_KEY_IDLE_DAYS,
     ssoAllowHttp: c.CC_SSO_ALLOW_HTTP,
@@ -74,6 +85,13 @@ export function accountSettings(c: Config, over: Partial<AccountSettings> = {}):
     ...over,
   };
 }
+
+/** 插件卸载后留多久、一次调用最多多久、外部市场多久读一次 */
+export const moduleSettings = (c: Config): ModuleSettings => ({
+  moduleSnapshotDays: c.CC_MODULE_SNAPSHOT_DAYS,
+  callTimeoutMs: c.CC_PLUGIN_STEP_TIMEOUT_MS,
+  marketSyncHours: c.CC_MARKET_SYNC_HOURS,
+});
 
 /**
  * Master key of the credential store (the key file dev:up and prod:up create, 07 §4.5), the core's own
@@ -86,9 +104,7 @@ export function sourceSettings(c: Config): SourceSettings {
     masterKey: Buffer.from(fs.readFileSync(keyFile, 'utf8').trim(), 'base64'),
     connectors: kernelConnectors(),
     presetMarket: c.CC_PLUGIN_MARKET.trim() || null,
-    moduleSnapshotDays: c.CC_MODULE_SNAPSHOT_DAYS,
-    callTimeoutMs: c.CC_PLUGIN_STEP_TIMEOUT_MS,
-    marketSyncHours: c.CC_MARKET_SYNC_HOURS,
+    ...moduleSettings(c),
     artifactLinkBase: c.CC_PUBLIC_URL ?? `http://127.0.0.1:${c.CC_APP_PORT}`,
     repoGroups: {
       maxPages: c.CC_REPO_GROUPS_MAX_PAGES,

@@ -54,7 +54,7 @@ import type { AccessKeyCalls } from './access-keys.tsx';
 
 export interface PlatformCalls extends AccessKeyCalls {
   runners(): Promise<RunnerSummary[]>;
-  createRunner(body: CreateRunnerRequest): Promise<RunnerEnrollment>;
+  createRunner(body: CreateRunnerRequest, key?: string): Promise<RunnerEnrollment>;
   /** 执行器连的地址 (01 §14.5) */
   runnerConnect(): Promise<RunnerConnectInfo>;
   saveRunnerConnect(url: string | null): Promise<RunnerConnectInfo>;
@@ -71,6 +71,7 @@ export interface PlatformCalls extends AccessKeyCalls {
     connectorId: string,
     credential: Record<string, unknown>,
     keyIds?: string[],
+    key?: string,
   ): Promise<unknown>;
   /** 数据加密 on: the executors that would use a personal account for this connector */
   accountRunners?(connectorId: string): Promise<ReleaseRunnerKey[]>;
@@ -79,7 +80,7 @@ export interface PlatformCalls extends AccessKeyCalls {
   capabilities(): Promise<MyCapabilities>;
   ai(): Promise<AiSettingsView>;
   saveAi(body: UpdateAiSettingsRequest): Promise<AiSettingsView>;
-  setGateway(body: SetAiGatewayRequest): Promise<AiSettingsView>;
+  setGateway(body: SetAiGatewayRequest, key?: string): Promise<AiSettingsView>;
   tryAi(): Promise<AiTryResult>;
   /** 看截图：打开前先让模型认一张小图 */
   setAiVision(body: SetAiVisionRequest): Promise<AiVisionResult>;

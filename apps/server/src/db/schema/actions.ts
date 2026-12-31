@@ -63,3 +63,25 @@ export const actionRuns = workspaceTable(
   ],
   { audit: false, mixedProject: true, appendOnly: true },
 );
+
+/**
+ * 做完能撤回、但只有本人读得到的数据（通知设置、语言外观、记忆、要求）改之前和改之后各是什么样，撤回时写回去。这些内容不进操作记录，
+ * 别人也读不到这张表；留的天数和回收站一样。
+ */
+export const actionUndos = workspaceTable(
+  'action_undos',
+  {
+    /** 哪一次操作：action_runs 的编号；那一行在做完以后才写，所以没有外键 */
+    runId: uuid().notNull(),
+    ownerUserId: uuid()
+      .notNull()
+      .references(() => users.id),
+    tableName: text().notNull(),
+    rowId: uuid().notNull(),
+    /** 新建的没有 */
+    before: jsonb().$type<Record<string, unknown>>(),
+    after: jsonb().$type<Record<string, unknown>>().notNull(),
+  },
+  (t) => [index('action_undos_run_idx').on(t.workspaceId, t.runId)],
+  { audit: false, ownerColumn: 'owner_user_id', definerAccess: true },
+);

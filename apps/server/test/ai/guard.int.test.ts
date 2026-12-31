@@ -34,30 +34,20 @@ import {
   readAiSession,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
-import {
-  aiSessionGuard,
-  getAiGuard,
-  listAiBlocked,
-  releaseAiBlocked,
-  setMyAiCapabilities,
-  updateAiGuard,
-} from '../../src/service/ai-guard-service.ts';
+import { aiSessionGuard, getAiGuard, listAiBlocked } from '../../src/service/ai-guard-service.ts';
 import { runPhonePushes } from '../../src/service/device-service.ts';
 import { listNotifications, updateNotifySettings } from '../../src/service/notify-service.ts';
 import type { PushChannelAdapter } from '../../src/service/push-channels.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testSources } from '../fixtures.ts';
+import { releaseAiBlocked, setMyAiReach } from '../ai-setting.ts';
+import { saveGuard } from './guard-setting.ts';
 import { asked, scriptedModel, type Script } from './model.ts';
 
 let t: TestDb;
 let db: Db;
 let waker: AiWaker;
 /** 在电脑上点「只放这一次」 */
-const onPc = {
-  waker: { wake: (id: string) => waker.wake(id) } as AiWaker,
-  via: 'pc' as const,
-  strongAuth: false,
-};
 let A: Who;
 let B: Who;
 let main: string;
@@ -315,13 +305,7 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
       ['tidy three', 'not asked for', true],
     ]);
 
-    const released = await releaseAiBlocked(
-      db,
-      A.userId,
-      A.workspaceId,
-      blocked.items[0]!.id,
-      onPc,
-    );
+    const released = await releaseAiBlocked(db, A.userId, A.workspaceId, blocked.items[0]!.id);
     expect(released.released).toBe(true);
     const asked = reviews.length;
     await turn({ calls: [[tidy('three')]] });
@@ -336,7 +320,7 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
   it('能力开关关了直接拦、不能放行；不能撤回的要验证本人；成员只看自己的被拦记录', async () => {
     let g = await getAiGuard(db, A.userId, A.workspaceId);
     const caps = g.guard.capabilities;
-    g = await updateAiGuard(db, A.userId, A.workspaceId, {
+    g = await saveGuard(db, A.userId, A.workspaceId, {
       rev: g.rev,
       guard: { ...g.guard, capabilities: { ...caps, external_messages: false } },
     });
@@ -348,21 +332,21 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
       reason: '空间关掉了「发外部消息」',
       can_release: false,
     });
-    await expect(releaseAiBlocked(db, A.userId, A.workspaceId, b!.id, onPc)).rejects.toMatchObject({
+    await expect(releaseAiBlocked(db, A.userId, A.workspaceId, b!.id)).rejects.toMatchObject({
       status: 409,
     });
 
-    await updateAiGuard(db, A.userId, A.workspaceId, {
+    await saveGuard(db, A.userId, A.workspaceId, {
       rev: g.rev,
       guard: { ...g.guard, capabilities: caps },
     });
-    await setMyAiCapabilities(db, A.userId, A.workspaceId, { off: ['external_messages'] });
+    await setMyAiReach(db, A.userId, A.workspaceId, { external_messages: false });
     await turn({ calls: [[mail('d@x')]] });
     [b] = (await listAiBlocked(db, A.userId, A.workspaceId, { kind: 'rule' })).items;
     expect(b!.reason).toBe('本人关掉了「发外部消息」');
-    expect((await setMyAiCapabilities(db, A.userId, A.workspaceId, { off: [] })).my_off).toEqual(
-      [],
-    );
+    expect(
+      (await setMyAiReach(db, A.userId, A.workspaceId, { external_messages: true })).my_off,
+    ).toEqual([]);
     expect(sent).not.toContain('c@x');
     expect(sent).not.toContain('d@x');
 
@@ -384,11 +368,11 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
 
     // 普通成员看不到别人的被拦记录，也放不了
     expect((await listAiBlocked(db, B.userId, B.workspaceId, {})).items).toEqual([]);
-    await expect(releaseAiBlocked(db, B.userId, B.workspaceId, b!.id, onPc)).rejects.toMatchObject({
+    await expect(releaseAiBlocked(db, B.userId, B.workspaceId, b!.id)).rejects.toMatchObject({
       status: 404,
     });
     await expect(
-      updateAiGuard(db, B.userId, B.workspaceId, { rev: 0, guard: g.guard }),
+      saveGuard(db, B.userId, B.workspaceId, { rev: 0, guard: g.guard }),
     ).rejects.toMatchObject({ status: 403 });
 
     const week = (await getAiGuard(db, A.userId, A.workspaceId)).week;
@@ -508,9 +492,11 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
     expect((await notices(A)).filter((x) => !x.read_at)).toEqual([]);
 
     // 关掉「推送到这台手机」：铃铛里还有，手机不推
-    await updateNotifySettings(db, testSources(), A.userId, A.workspaceId, {
-      kinds: [{ key: 'ai_approval', mobile: false }],
-    });
+    await withWorkspaceTx(db, A, (tx, ctx) =>
+      updateNotifySettings(tx, ctx, testSources().connectors, A.userId, {
+        kinds: [{ key: 'ai_approval', mobile: false }],
+      }),
+    );
     before = await say({ calls: [[mail('quiet@x')]] });
     c = await card();
     expect(await flush()).toEqual([]);
@@ -522,7 +508,7 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
   it('一次回答改满了上限就停下来问人，只看的不算；说「接着做」重新算', async () => {
     const g = await getAiGuard(db, A.userId, A.workspaceId);
     expect(g.guard).toMatchObject({ read_only: false, max_changes: 20 });
-    await updateAiGuard(db, A.userId, A.workspaceId, {
+    await saveGuard(db, A.userId, A.workspaceId, {
       rev: g.rev,
       guard: { ...g.guard, max_changes: 2 },
     });
@@ -552,7 +538,7 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
   it('「AI 只能看、不能改」：能看，什么都改不了，放行规则和「只放这一次」都不算；只有管理员能开关', async () => {
     const g = await getAiGuard(db, A.userId, A.workspaceId);
     const turnOn = (read_only: boolean, who: Who, rev: number) =>
-      updateAiGuard(db, who.userId, who.workspaceId, { rev, guard: { ...g.guard, read_only } });
+      saveGuard(db, who.userId, who.workspaceId, { rev, guard: { ...g.guard, read_only } });
     await expect(turnOn(true, B, g.rev)).rejects.toMatchObject({ status: 403 });
 
     // 先留一条能「只放这一次」的
@@ -576,9 +562,10 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
       reason: '管理员打开了「AI 只能看、不能改」',
       can_release: false,
     });
-    await expect(
-      releaseAiBlocked(db, A.userId, A.workspaceId, later!.id, onPc),
-    ).rejects.toMatchObject({ status: 409, code: 'ai.read_only' });
+    await expect(releaseAiBlocked(db, A.userId, A.workspaceId, later!.id)).rejects.toMatchObject({
+      status: 409,
+      code: 'ai.read_only',
+    });
 
     await turnOn(false, A, rev);
     await turn({ calls: [[mail('a@x')]] });

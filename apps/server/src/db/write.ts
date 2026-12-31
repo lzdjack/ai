@@ -217,6 +217,8 @@ export interface DeleteOptions {
   batchId?: string | null;
   /** written with it */
   patch?: Row;
+  /** the create it takes back */
+  revertOf?: string;
 }
 
 /** Tables with deleted_by / delete_reason / delete_batch_id (revert-policy.ts SOFT_DELETABLE). */
@@ -240,6 +242,7 @@ export function softDelete<T extends TenantTable>(
     expectedRev: o.expectedRev,
     action: 'soft_delete',
     revertMode: 'soft_undelete',
+    revertOf: o.revertOf,
     batchOpId: o.batchId,
   });
 }

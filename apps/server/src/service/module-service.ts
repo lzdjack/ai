@@ -12,7 +12,6 @@ import {
   MODULE_GROUPS,
   reviewOf,
   secretFieldsOf,
-  settingFilled,
   SEALED,
   isSealed,
   type AddModuleRecordRequest,
@@ -91,10 +90,10 @@ import {
   type Person,
 } from './install-policy.ts';
 import { recordPage, wireRecord } from './module-records.ts';
-import { saveSettingsIn, settingFields, settingsFor } from './plugin-settings-service.ts';
+import { saveSettingsIn, unfilled, type SealedFields } from './plugin-settings-service.ts';
 import { bumpEpoch } from './org-service.ts';
 import { mcpUrlAllowed } from './mcp-client.ts';
-import { credentialOf, secretColumns } from './secrets.ts';
+import { credentialOf, secretColumns, type SecretColumns } from './secrets.ts';
 import { executorsSeen, pluginExecutors } from '../repo/runner-repo.ts';
 import {
   customOffers,
@@ -153,7 +152,13 @@ export function manifestHash(full: PluginManifest): string {
   return sha256(canonical(m));
 }
 
-const snapshotExpiry = (s: SourceSettings, row: ModuleEntity) =>
+/** The deployment's settings a plugin's lifecycle goes by; no keys among them. */
+export type ModuleSettings = Pick<
+  SourceSettings,
+  'moduleSnapshotDays' | 'callTimeoutMs' | 'marketSyncHours'
+>;
+
+const snapshotExpiry = (s: ModuleSettings, row: ModuleEntity) =>
   row.uninstalledAt
     ? new Date(row.uninstalledAt.getTime() + (s.moduleSnapshotDays ?? SNAPSHOT_DAYS) * 86_400_000)
     : null;
@@ -169,7 +174,7 @@ async function connectedPlugins(tx: Tx): Promise<Set<string>> {
   return new Set(rows.map((r) => owners.get(r.id) ?? r.id));
 }
 
-function stateOf(s: SourceSettings, row: ModuleEntity | null, offered: boolean) {
+function stateOf(s: ModuleSettings, row: ModuleEntity | null, offered: boolean) {
   // a plugin taken off its market cannot act; its history stays readable
   if (row?.status === 'enabled') return offered ? 'enabled' : 'disabled';
   if (row?.status === 'disabled') return 'disabled';
@@ -180,7 +185,7 @@ function stateOf(s: SourceSettings, row: ModuleEntity | null, offered: boolean) 
  * What the market offers this workspace, seen through workspace_modules. `only`: just that plugin,
  * without reading the whole public catalog.
  */
-async function modulesOf(tx: Tx, s: SourceSettings, only?: string): Promise<Map<string, Module>> {
+async function modulesOf(tx: Tx, s: ModuleSettings, only?: string): Promise<Map<string, Module>> {
   const own = await customOffers(tx, only);
   const offers = new Map([...own].map(([id, x]) => [id, x.manifest]));
   const rows = new Map((await moduleRows(tx)).map((m) => [m.moduleId, m]));
@@ -213,7 +218,7 @@ async function modulesOf(tx: Tx, s: SourceSettings, only?: string): Promise<Map<
   return out;
 }
 
-async function moduleOf(tx: Tx, s: SourceSettings, id: string): Promise<Module> {
+async function moduleOf(tx: Tx, s: ModuleSettings, id: string): Promise<Module> {
   const m = (await modulesOf(tx, s, id)).get(id);
   if (!m) throw new ApiFailure(404, 'module.not_found');
   return m;
@@ -299,7 +304,7 @@ function flowTools(m: Module): ModuleRow['flow_tools'] {
 }
 
 function toWire(
-  s: SourceSettings,
+  s: ModuleSettings,
   m: Module,
   { perms, v, who, markets, executors }: Seen,
 ): ModuleRow {
@@ -365,7 +370,7 @@ const upgradable = (m: Module) =>
   !!m.row && installedHere(m) && !!m.offer && manifestHash(m.offer) !== m.row.manifestSha256;
 
 /** What the version on offer brings that this workspace's admin has to agree to first (06 §12.7 第 2 条). */
-export async function reviewOn(tx: Tx, s: SourceSettings, id: string) {
+export async function reviewOn(tx: Tx, s: ModuleSettings, id: string) {
   const m = await moduleOf(tx, s, id);
   return upgradable(m) ? reviewOf(manifestOf(m.row!), m.offer!) : [];
 }
@@ -395,6 +400,9 @@ function upgradeEnvOf(m: Module) {
   }));
   return env.some((e) => e.added) ? env : null;
 }
+
+/** The variables the version on offer adds. */
+const addedEnv = (m: Module) => (upgradeEnvOf(m) ?? []).filter((e) => e.added).map((e) => e.name);
 
 /** The workspace's own address is for those who manage plugins. */
 function serviceOf(
@@ -491,101 +499,145 @@ async function serviceChoice(
   return { runBy, serviceUrl: url, runnerId: null };
 }
 
+/** The environment an executor starts the service with, as it is kept; null: it needs none. */
+export type SealedEnv = SecretColumns | null;
+
 /**
  * The environment an executor starts the service with (M3t): every variable of the deployment notes,
- * sealed as a workspace secret; a new secret each time it is set, the one before removed. Left out when
- * the service already ran on an executor: the values kept. Not run on an executor: none.
+ * sealed as a workspace secret (`envToKeep`); a new secret each time it is set, the one before removed.
+ * Left out when the service already ran on an executor: the values kept. Not run on an executor: none.
  */
 async function deployEnvOf(
   tx: Tx,
   ctx: ActorCtx,
-  s: SourceSettings,
   m: Module,
   choice: ServiceChoice,
-  values: Record<string, string> | undefined,
-  sealedEnv?: CredentialEnvelope,
+  env: SealedEnv | undefined,
 ): Promise<string | null> {
   const was = m.row?.deploySecretId ?? null;
-  if (choice.runBy !== 'executor') {
-    if (was) await softDelete(tx, ctx, secretItems, was);
-    return null;
+  const names = envNames(m);
+  if (choice.runBy === 'executor' && env === undefined) {
+    if (m.row?.runBy === 'executor' && (was || !names.length)) return was;
+    if (names.length)
+      throw new ApiFailure(400, 'module.deploy_env_required', { names: names.join(', ') });
   }
-  const names = (deployOf(m)?.env ?? []).map((e) => e.name);
-  if (!sealedEnv && values === undefined && m.row?.runBy === 'executor' && (was || !names.length))
-    return was;
-  return storeEnv(tx, ctx, s, was, names, values, sealedEnv);
+  return storeEnv(tx, ctx, was, choice.runBy === 'executor' ? (env ?? null) : null);
 }
 
-/**
- * The environment after an upgrade (06 §12.6 第 4 条): the values kept plus those of the variables the new
- * version adds, every one of which has to be given; what it no longer lists is dropped. Kept values
- * sealed on a client (数据加密) cannot be added to here: then all of them come sealed anew.
- */
-async function upgradedEnv(
-  tx: Tx,
-  ctx: ActorCtx,
-  s: SourceSettings,
-  m: Module,
-  req: UpgradeModuleRequest,
-): Promise<string | null> {
-  const was = m.row!.deploySecretId;
-  const { deploy_env: values, sealed_deploy_env: sealedEnv } = req;
-  const given = values !== undefined || sealedEnv !== undefined;
-  if (m.row!.runBy !== 'executor' || m.pkg?.kind !== 'mcp') {
-    if (given) throw new ApiFailure(400, 'module.deploy_env_not_run');
-    return was;
-  }
-  if (!given && !upgradeEnvOf(m)) return was;
-  const names = (mcpOf(m.pkg).deploy?.env ?? []).map((e) => e.name);
-  const [secret] = was ? await tx.select().from(secretItems).where(eq(secretItems.id, was)) : [];
-  const old = secret && !sealedEnv ? credentialOf(s.masterKey, secret) : null;
-  const kept = Object.entries(
-    old && !isSealed(old) ? ((old.env ?? {}) as Record<string, string>) : {},
-  ).filter(([k]) => names.includes(k));
-  return storeEnv(
-    tx,
-    ctx,
-    s,
-    was,
-    names,
-    sealedEnv ? values : { ...Object.fromEntries(kept), ...values },
-    sealedEnv,
-  );
-}
+const envNames = (m: Module) => (deployOf(m)?.env ?? []).map((e) => e.name);
 
-/** Stores the values of the variables named, all of them and no others, in place of the secret `was`. */
-async function storeEnv(
-  tx: Tx,
-  ctx: ActorCtx,
-  s: SourceSettings,
-  was: string | null,
-  names: string[],
-  values: Record<string, string> | undefined,
-  /** 数据加密 on: `{ env }` sealed on the client; its names are checked there */
-  sealedEnv?: CredentialEnvelope,
-): Promise<string | null> {
-  if (sealedEnv && values !== undefined) throw new ApiFailure(400, 'module.deploy_env_twice');
-  const given = values ?? {};
-  if (!sealedEnv) {
-    const strays = Object.keys(given).filter((k) => !names.includes(k));
-    if (strays.length)
-      throw new ApiFailure(400, 'module.deploy_env_not_declared', { names: strays.join(', ') });
-    const missing = names.filter((n) => !given[n]);
-    if (missing.length)
-      throw new ApiFailure(400, 'module.deploy_env_required', { names: missing.join(', ') });
-  }
-  const cols =
-    sealedEnv || names.length
-      ? await secretColumns(tx, s.masterKey, sealedEnv ? { [SEALED]: sealedEnv } : { env: given })
-      : null;
+async function storeEnv(tx: Tx, ctx: ActorCtx, was: string | null, env: SealedEnv) {
   if (was) await softDelete(tx, ctx, secretItems, was);
-  if (!cols) return null;
-  return (await insertRow(tx, ctx, secretItems, { credentialClass: 'workspace_secret', ...cols }))
+  if (!env) return null;
+  return (await insertRow(tx, ctx, secretItems, { credentialClass: 'workspace_secret', ...env }))
     .id;
 }
 
+/** What a person filled in for the service's environment, and what it is for. */
+export interface EnvAsk {
+  id: string;
+  /** who runs it after this; left out: as now */
+  run_by?: RunBy;
+  /** the executor it is to run on */
+  runner_id?: string;
+  /** upgrading: the variables of the version on offer, on top of the values kept */
+  upgrade?: boolean;
+  deploy_env?: Record<string, string>;
+  sealed_deploy_env?: CredentialEnvelope;
+}
+
+/**
+ * The values of the variables of the deployment notes, all of them and no others, sealed; done where the
+ * master key is, before the write. Upgrading (06 §12.6 第 4 条): the values kept plus those of the
+ * variables the new version adds; what it no longer lists is dropped. Kept values sealed on a client
+ * (数据加密) cannot be added to here: then all of them come sealed anew. undefined: nothing to change.
+ */
+export function envToKeep(
+  db: Db,
+  s: SourceSettings,
+  { userId, ws }: { userId: string; ws: string },
+  { id, run_by, runner_id, upgrade, deploy_env: values, sealed_deploy_env: sealedEnv }: EnvAsk,
+): Promise<SealedEnv | undefined> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    await actorPerms(tx, userId, MANAGE);
+    const m = await moduleOf(tx, s, id);
+    const given = values !== undefined || sealedEnv !== undefined;
+    if (upgrade) {
+      if (m.row?.runBy !== 'executor' || m.pkg?.kind !== 'mcp') {
+        if (given) throw new ApiFailure(400, 'module.deploy_env_not_run');
+        return undefined;
+      }
+      if (!given && !upgradeEnvOf(m)) return undefined;
+    } else if (!given || (run_by ?? m.row?.runBy) !== 'executor') return undefined;
+    // the executor first: which values it needs is asked only once it can run there
+    else await serviceChoice(tx, m, ws, 'executor', null, runner_id ?? m.row?.runnerId);
+    if (sealedEnv && values !== undefined) throw new ApiFailure(400, 'module.deploy_env_twice');
+    const names = upgrade ? (mcpOf(m.pkg!).deploy?.env ?? []).map((e) => e.name) : envNames(m);
+    // 数据加密 on: `{ env }` sealed on the client; its names are checked there
+    if (sealedEnv) return secretColumns(tx, s.masterKey, { [SEALED]: sealedEnv });
+    const all = { ...(upgrade ? await keptEnv(tx, s.masterKey, m, names) : {}), ...values };
+    const strays = Object.keys(all).filter((k) => !names.includes(k));
+    if (strays.length)
+      throw new ApiFailure(400, 'module.deploy_env_not_declared', { names: strays.join(', ') });
+    const missing = names.filter((n) => !all[n]);
+    if (missing.length)
+      throw new ApiFailure(400, 'module.deploy_env_required', { names: missing.join(', ') });
+    return names.length ? secretColumns(tx, s.masterKey, { env: all }) : null;
+  });
+}
+
+async function keptEnv(tx: Tx, masterKey: Buffer, m: Module, names: string[]) {
+  const was = m.row!.deploySecretId;
+  const [secret] = was ? await tx.select().from(secretItems).where(eq(secretItems.id, was)) : [];
+  const old = secret ? credentialOf(masterKey, secret) : null;
+  const env = old && !isSealed(old) ? ((old.env ?? {}) as Record<string, string>) : {};
+  return Object.fromEntries(Object.entries(env).filter(([k]) => names.includes(k)));
+}
+
+/** A plugin as whoever acts on it by name or id sees it. */
+export interface PluginSeen {
+  /** its row here once it was installed, else its package: what an action is recorded on */
+  id: string;
+  moduleId: string;
+  name: string;
+  state: ModuleState;
+  origin: ModuleOrigin;
+  market: string | null;
+  row: ModuleEntity | null;
+  /** what is in force here once installed, else what is on offer */
+  shown: PluginManifest;
+  offer: PluginManifest | null;
+  upgradable: boolean;
+  flowTools: NonNullable<ModuleRow['flow_tools']>;
+  /** made here and seen by the caller: they may go on editing it */
+  custom: ModuleRow['custom'];
+  pkg: CustomEntity | null;
+}
+
+/** The plugins the caller sees in the market; `only`: just the one of that id. */
+export async function pluginsSeen(tx: Tx, userId: string, only?: string): Promise<PluginSeen[]> {
+  const { v, markets } = await seenBy(tx, userId);
+  return [...(await modulesOf(tx, {}, only)).values()]
+    .filter((m) => listedFor(m, v))
+    .map((m) => ({
+      id: (m.row ?? m.pkg)!.id,
+      moduleId: m.id,
+      name: shownOf(m).name,
+      state: m.state,
+      origin: originOf(!!m.pkg?.verified, m.pkg, v),
+      market: marketOf(m.pkg, markets)?.name ?? null,
+      row: m.row,
+      shown: shownOf(m),
+      offer: m.offer,
+      upgradable: upgradable(m),
+      flowTools: flowTools(m) ?? [],
+      custom: customOf(m.pkg, v),
+      pkg: m.pkg,
+    }));
+}
+
 /** One plugin as its manager sees it, in the caller's transaction. */
-export const moduleState = async (tx: Tx, s: SourceSettings, id: string) =>
+export const moduleState = async (tx: Tx, s: ModuleSettings, id: string) =>
   (await moduleOf(tx, s, id)).state;
 
 /** The executors a plugin's service may be run on (M3t), for whoever manages plugins. */
@@ -658,7 +710,7 @@ function standingOf(cursor: string): Standing {
 /** The market, a page at a time. Every member sees it; what they may do is in the gates. */
 export function listModules(
   db: Db,
-  s: SourceSettings,
+  s: ModuleSettings,
   userId: string,
   ws: string,
   q: ModuleListQuery = {},
@@ -739,7 +791,7 @@ export function listModules(
 /** One plugin as the list would show it: the open one, whichever page it is on. */
 export function getModule(
   db: Db,
-  s: SourceSettings,
+  s: ModuleSettings,
   userId: string,
   ws: string,
   id: string,
@@ -749,6 +801,23 @@ export function getModule(
     const m = await moduleOf(tx, s, id);
     if (!listedFor(m, seen.v)) throw new ApiFailure(404, 'module.not_found');
     return toWire(s, m, seen);
+  });
+}
+
+/**
+ * The plugin after a change, for whoever made it; null: uninstalled, and no longer on the market. Unlike
+ * `getModule` it does not ask whether the caller would find it there.
+ */
+export function moduleAfter(
+  db: Db,
+  s: ModuleSettings,
+  userId: string,
+  ws: string,
+  id: string,
+): Promise<ModuleRow | null> {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const m = (await modulesOf(tx, s, id)).get(id);
+    return m ? toWire(s, m, await seenBy(tx, userId)) : null;
   });
 }
 
@@ -778,7 +847,7 @@ async function codeHosts(tx: Tx): Promise<string[]> {
  */
 export function recommendModules(
   db: Db,
-  s: SourceSettings,
+  s: ModuleSettings,
   userId: string,
   ws: string,
 ): Promise<RecommendedModuleList> {
@@ -887,33 +956,22 @@ type Write = (
 }>;
 
 /** Runs one lifecycle write: permission, locks, the write, the audit event, the change push. */
-const lifecycle = (
-  db: Db,
-  s: SourceSettings,
-  userId: string,
-  ws: string,
-  id: string,
-  write: Write,
-): Promise<ModuleRow> =>
-  inWorkspace(db, userId, ws, (tx, ctx) => lifecycleIn(tx, ctx, s, userId, id, write));
-
-async function lifecycleIn(
+async function lifecycle(
   tx: Tx,
   ctx: ActorCtx,
-  s: SourceSettings,
+  s: ModuleSettings,
   userId: string,
   id: string,
   write: Write,
-): Promise<ModuleRow> {
+): Promise<ModuleEntity> {
   await actorPerms(tx, userId, MANAGE);
   await lockModules(tx, ctx);
   await lockRoles(tx, ctx);
-  await written(tx, ctx, s, id, write);
-  return toWire(s, await moduleOf(tx, s, id), await seenBy(tx, userId));
+  return written(tx, ctx, s, id, write);
 }
 
 /** The write, its audit event and the change push; the caller holds the locks. */
-async function written(tx: Tx, ctx: ActorCtx, s: SourceSettings, id: string, write: Write) {
+async function written(tx: Tx, ctx: ActorCtx, s: ModuleSettings, id: string, write: Write) {
   const m = await moduleOf(tx, s, id);
   const done = await write(tx, ctx, m);
   await recordEvent(tx, ctx, {
@@ -940,6 +998,7 @@ async function written(tx: Tx, ctx: ActorCtx, s: SourceSettings, id: string, wri
     rev: done.row.rev,
     row: { module_id: id, status: done.row.status },
   });
+  return done.row;
 }
 
 const offered = (m: Module): PluginManifest => {
@@ -960,39 +1019,42 @@ function assertDeclared(m: PluginManifest, scopes: readonly HostScope[]) {
  * them (06 §12.6 第 3 条).
  */
 export const installModule = (
-  db: Db,
-  s: SourceSettings,
-  userId: string,
-  ws: string,
-  id: string,
-  req: InstallModuleRequest,
-): Promise<ModuleRow> => lifecycle(db, s, userId, ws, id, installing(s, userId, id, req, true));
-
-/**
- * The same in the caller's transaction (the wizard's one-click install, a package saved by who may
- * install it): on for everybody, its settings filled in later in 「插件设置」 — a call still checks them.
- * A package saved here brings the host scopes its maker agreed to in the manifest editor.
- */
-export const installIn = (
   tx: Tx,
   ctx: ActorCtx,
-  s: SourceSettings,
+  s: ModuleSettings,
+  userId: string,
+  id: string,
+  req: InstallModuleRequest,
+  sealed: Sealed = { fields: {} },
+): Promise<ModuleEntity> =>
+  lifecycle(tx, ctx, s, userId, id, installing(userId, id, req, sealed, true));
+
+/** What a person filled in while installing, sealed: the settings by their key, the environment. */
+export interface Sealed {
+  fields: SealedFields;
+  env?: SealedEnv;
+}
+
+/**
+ * The same for a package saved by who may install it: on for everybody, its settings filled in later in
+ * 「插件设置」 — a call still checks them. It brings the host scopes its maker agreed to in the manifest
+ * editor.
+ */
+export const installSaved = (
+  tx: Tx,
+  ctx: ActorCtx,
+  s: ModuleSettings,
   userId: string,
   id: string,
   req: InstallModuleRequest = {},
-): Promise<ModuleRow> => lifecycleIn(tx, ctx, s, userId, id, installing(s, userId, id, req, false));
+): Promise<ModuleEntity> =>
+  lifecycle(tx, ctx, s, userId, id, installing(userId, id, req, { fields: {} }, false));
 
 const installing =
-  (
-    s: SourceSettings,
-    userId: string | null,
-    id: string,
-    req: InstallModuleRequest,
-    filled: boolean,
-  ): Write =>
+  (userId: string, id: string, req: InstallModuleRequest, sealed: Sealed, filled: boolean): Write =>
   async (tx, ctx, m) => {
     // a package is installed only by those it is shown to
-    if (m.pkg && userId && !installedHere(m) && !visibleTo(m.pkg, await viewerOf(tx, userId)))
+    if (m.pkg && !installedHere(m) && !visibleTo(m.pkg, await viewerOf(tx, userId)))
       throw new ApiFailure(404, 'module.not_found');
     const manifest = offered(m);
     if (installedHere(m)) throw new ApiFailure(409, 'module.already_installed');
@@ -1008,15 +1070,7 @@ const installing =
       req.service_url,
       req.runner_id,
     );
-    const deploySecretId = await deployEnvOf(
-      tx,
-      ctx,
-      s,
-      m,
-      service,
-      req.deploy_env,
-      req.sealed_deploy_env,
-    );
+    const deploySecretId = await deployEnvOf(tx, ctx, m, service, sealed.env);
     const deployHosts = deployHostsOf(service.runBy, req.deploy_hosts ?? []);
     // the secrets agreed to, each named by the manifest (06 §12.7 第 8 条)
     const secrets = req.secrets ?? (filled ? [] : secretFieldsOf(manifest).map((f) => f.key));
@@ -1053,13 +1107,13 @@ const installing =
     const row = m.row
       ? await updateRow(tx, ctx, workspaceModules, m.row.id, values)
       : await insertRow(tx, ctx, workspaceModules, { moduleId: id, ...values });
-    if (userId && req.settings && Object.keys(req.settings).length)
-      await saveSettingsIn(tx, ctx, s.masterKey, userId, id, {
+    if (req.settings && Object.keys(req.settings).length)
+      await saveSettingsIn(tx, ctx, sealed.fields, userId, id, {
         scope: 'workspace',
         values: req.settings,
       });
     // what was kept from an earlier install counts as filled in
-    if (filled) await assertWorkspaceFilled(tx, s, row);
+    if (filled) await assertWorkspaceFilled(tx, row);
     const denies = kept ? await restoreDenies(tx, ctx, kept.denies) : [];
     return {
       row,
@@ -1077,11 +1131,8 @@ const installing =
   };
 
 /** 400 naming the required 本空间填 settings left empty. */
-async function assertWorkspaceFilled(tx: Tx, s: SourceSettings, row: ModuleEntity) {
-  const now = await settingsFor(tx, s.masterKey, row, null, null);
-  const missing = settingFields(row).filter(
-    (f) => f.scope === 'workspace' && f.required && !settingFilled(now[f.key]),
-  );
+async function assertWorkspaceFilled(tx: Tx, row: ModuleEntity) {
+  const missing = await unfilled(tx, row);
   if (missing.length)
     throw new ApiFailure(400, 'module.settings_required', {
       keys: missing.map((f) => f.key),
@@ -1091,14 +1142,14 @@ async function assertWorkspaceFilled(tx: Tx, s: SourceSettings, row: ModuleEntit
 
 /** 谁能用上 changed: roles and departments named anew, or between 自动装好 and 可安装. */
 export function setInstallPolicy(
-  db: Db,
-  s: SourceSettings,
+  tx: Tx,
+  ctx: ActorCtx,
+  s: ModuleSettings,
   userId: string,
-  ws: string,
   id: string,
   req: SetInstallPolicyRequest,
-): Promise<ModuleRow> {
-  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+): Promise<ModuleEntity> {
+  return lifecycle(tx, ctx, s, userId, id, async (tx, ctx, m) => {
     if (!m.row || !installedHere(m)) throw new ApiFailure(409, 'module.not_installed');
     await assertPolicy(tx, req.policy);
     const before = policyOf(m.row);
@@ -1125,28 +1176,21 @@ export function setInstallPolicy(
  * long, how many at once and how many a minute its calls may be. Limits left out stay; null: the defaults.
  */
 export function setModuleRuntime(
-  db: Db,
-  s: SourceSettings,
+  tx: Tx,
+  ctx: ActorCtx,
+  s: ModuleSettings,
   userId: string,
-  ws: string,
   id: string,
   req: SetModuleRuntimeRequest,
-): Promise<ModuleRow> {
-  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+  env?: SealedEnv,
+): Promise<ModuleEntity> {
+  return lifecycle(tx, ctx, s, userId, id, async (tx, ctx, m) => {
     if (!m.row || !installedHere(m)) throw new ApiFailure(409, 'module.not_installed');
     const runBy = req.run_by ?? (m.row.runBy as RunBy);
     const url = runBy === 'self' ? (req.service_url ?? m.row.serviceUrl) : req.service_url;
     const runner = runBy === 'executor' ? (req.runner_id ?? m.row.runnerId) : req.runner_id;
     const service = await serviceChoice(tx, m, ctx.workspaceId, runBy, url, runner);
-    const deploySecretId = await deployEnvOf(
-      tx,
-      ctx,
-      s,
-      m,
-      service,
-      req.deploy_env,
-      req.sealed_deploy_env,
-    );
+    const deploySecretId = await deployEnvOf(tx, ctx, m, service, env);
     const deployHosts = deployHostsOf(
       service.runBy,
       req.deploy_hosts ?? (service.runBy === 'executor' ? m.row.deployHosts : []),
@@ -1193,38 +1237,41 @@ export function setModuleRuntime(
   });
 }
 
+/** The caller's own 「装给自己」 of a plugin; null: not installed for themselves. */
+export async function installedForMe(tx: Tx, userId: string, id: string) {
+  const [mine] = await tx
+    .select()
+    .from(moduleUserInstalls)
+    .where(
+      and(
+        eq(moduleUserInstalls.moduleId, id),
+        eq(moduleUserInstalls.userId, userId),
+        isNull(moduleUserInstalls.deletedAt),
+      ),
+    );
+  return mine ?? null;
+}
+
 /**
  * 可安装: a member installs it for themselves, or takes it off again (06 §12.6 第 3 条). Only an installed,
  * enabled plugin whose policy names them; it needs no key, what it may do still goes by their roles.
  */
-export function installForMe(
-  db: Db,
-  s: SourceSettings,
+export async function installForMe(
+  tx: Tx,
+  ctx: ActorCtx,
+  s: ModuleSettings,
   userId: string,
-  ws: string,
   id: string,
   on: boolean,
-): Promise<ModuleRow> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const m = await moduleOf(tx, s, id);
-    if (!m.row || m.state !== 'enabled') throw new ApiFailure(409, 'module.not_installed');
-    const p = policyOf(m.row);
-    if (p.mode !== 'self' || !named(p, await personOf(tx, userId)))
-      throw new ApiFailure(403, 'module.not_for_me');
-    const [mine] = await tx
-      .select()
-      .from(moduleUserInstalls)
-      .where(
-        and(
-          eq(moduleUserInstalls.moduleId, id),
-          eq(moduleUserInstalls.userId, userId),
-          isNull(moduleUserInstalls.deletedAt),
-        ),
-      );
-    if (on && !mine) await insertRow(tx, ctx, moduleUserInstalls, { moduleId: id, userId });
-    if (!on && mine) await softDelete(tx, ctx, moduleUserInstalls, mine.id);
-    return toWire(s, await moduleOf(tx, s, id), await seenBy(tx, userId));
-  });
+): Promise<void> {
+  const m = await moduleOf(tx, s, id);
+  if (!m.row || m.state !== 'enabled') throw new ApiFailure(409, 'module.not_installed');
+  const p = policyOf(m.row);
+  if (p.mode !== 'self' || !named(p, await personOf(tx, userId)))
+    throw new ApiFailure(403, 'module.not_for_me');
+  const mine = await installedForMe(tx, userId, id);
+  if (on && !mine) await insertRow(tx, ctx, moduleUserInstalls, { moduleId: id, userId });
+  if (!on && mine) await softDelete(tx, ctx, moduleUserInstalls, mine.id);
 }
 
 /** Connectors are stopped and removed in 设置 → 连接器 first, so nothing in use goes dark here. */
@@ -1234,14 +1281,14 @@ async function assertNotConnected(tx: Tx, id: string) {
 
 /** Enabled ⇄ disabled; roles and bindings stay as they are. */
 export function setModuleState(
-  db: Db,
-  s: SourceSettings,
+  tx: Tx,
+  ctx: ActorCtx,
+  s: ModuleSettings,
   userId: string,
-  ws: string,
   id: string,
   req: SetModuleStateRequest,
-): Promise<ModuleRow> {
-  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+): Promise<ModuleEntity> {
+  return lifecycle(tx, ctx, s, userId, id, async (tx, ctx, m) => {
     if (!m.row || m.row.status === 'uninstalled') throw new ApiFailure(409, 'module.not_installed');
     if (req.state === 'enabled') offered(m);
     else await assertNotConnected(tx, id);
@@ -1263,14 +1310,14 @@ export function setModuleState(
 
 /** Grants go, their snapshot stays for CC_MODULE_SNAPSHOT_DAYS; the plugin's records stay. */
 export function uninstallModule(
-  db: Db,
-  s: SourceSettings,
+  tx: Tx,
+  ctx: ActorCtx,
+  s: ModuleSettings,
   userId: string,
-  ws: string,
   id: string,
   rev?: number,
-): Promise<ModuleRow> {
-  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+): Promise<ModuleEntity> {
+  return lifecycle(tx, ctx, s, userId, id, async (tx, ctx, m) => {
     if (!m.row || m.row.status === 'uninstalled') throw new ApiFailure(409, 'module.not_installed');
     await assertNotConnected(tx, id);
     const { snapshot, holders } = await takeGrants(tx, ctx, id, m.row.manifestSha256);
@@ -1300,22 +1347,14 @@ export function uninstallModule(
  * Host API scopes go the same way: dropped ones are taken back, new ones wait for the review.
  */
 export const upgradeModule = (
-  db: Db,
-  s: SourceSettings,
-  userId: string,
-  ws: string,
-  id: string,
-  req: UpgradeModuleRequest,
-): Promise<ModuleRow> => lifecycle(db, s, userId, ws, id, upgrading(s, id, req));
-
-/** The same in the caller's transaction. */
-export const upgradeIn = (
   tx: Tx,
   ctx: ActorCtx,
-  s: SourceSettings,
+  s: ModuleSettings,
   userId: string,
   id: string,
-): Promise<ModuleRow> => lifecycleIn(tx, ctx, s, userId, id, upgrading(s, id));
+  req: UpgradeModuleRequest = {},
+  env?: SealedEnv,
+): Promise<ModuleEntity> => lifecycle(tx, ctx, s, userId, id, upgrading(id, req, env));
 
 /**
  * What only waits after an upgrade (pendingKeys, scopes to approve); anything else a version brings that
@@ -1324,7 +1363,7 @@ export const upgradeIn = (
 const WAITS = new Set(['permission', 'host_scope', 'capability']);
 
 const upgrading =
-  (s: SourceSettings, id: string, req: UpgradeModuleRequest = {}): Write =>
+  (id: string, req: UpgradeModuleRequest, env: SealedEnv | undefined): Write =>
   async (tx, ctx, m) => {
     const { rev, approve = false } = req;
     if (!m.row || m.row.status === 'uninstalled') throw new ApiFailure(409, 'module.not_installed');
@@ -1342,7 +1381,11 @@ const upgrading =
       [...manifestKeys(manifestOf(m.row)).keys()].filter((k) => !next.has(k)),
     );
     const { snapshot, holders } = await takeGrants(tx, ctx, id, sha, dropped);
-    const deploySecretId = await upgradedEnv(tx, ctx, s, m, req);
+    // the values kept go on with a version that adds none; one that does brings them all (envToKeep)
+    if (env === undefined && upgradeEnvOf(m))
+      throw new ApiFailure(400, 'module.deploy_env_required', { names: addedEnv(m).join(', ') });
+    const deploySecretId =
+      env === undefined ? m.row.deploySecretId : await storeEnv(tx, ctx, m.row.deploySecretId, env);
     const row = await updateRow(
       tx,
       ctx,
@@ -1394,14 +1437,14 @@ const upgrading =
  * only). Tools left out stay as they are; saving marks every tool there is now as seen.
  */
 export function setAiTools(
-  db: Db,
-  s: SourceSettings,
+  tx: Tx,
+  ctx: ActorCtx,
+  s: ModuleSettings,
   userId: string,
-  ws: string,
   id: string,
   req: SetAiToolsRequest,
-): Promise<ModuleRow> {
-  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+): Promise<ModuleEntity> {
+  return lifecycle(tx, ctx, s, userId, id, async (tx, ctx, m) => {
     if (m.state !== 'enabled' || !m.row)
       throw new ApiFailure(
         409,
@@ -1438,14 +1481,14 @@ export function setAiTools(
  * waived: the keys, the install policy and the project are checked for each step as before.
  */
 export function setNoConfirm(
-  db: Db,
-  s: SourceSettings,
+  tx: Tx,
+  ctx: ActorCtx,
+  s: ModuleSettings,
   userId: string,
-  ws: string,
   id: string,
   req: SetNoConfirmRequest,
-): Promise<ModuleRow> {
-  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+): Promise<ModuleEntity> {
+  return lifecycle(tx, ctx, s, userId, id, async (tx, ctx, m) => {
     if (m.state !== 'enabled' || !m.row)
       throw new ApiFailure(
         409,
@@ -1484,14 +1527,14 @@ export function setNoConfirm(
  * plugin may call the Host API scopes. Scopes left out at install are approved here too.
  */
 export function approvePermissions(
-  db: Db,
-  s: SourceSettings,
+  tx: Tx,
+  ctx: ActorCtx,
+  s: ModuleSettings,
   userId: string,
-  ws: string,
   id: string,
   req: ApproveModulePermissionsRequest,
-): Promise<ModuleRow> {
-  return lifecycle(db, s, userId, ws, id, async (tx, ctx, m) => {
+): Promise<ModuleEntity> {
+  return lifecycle(tx, ctx, s, userId, id, async (tx, ctx, m) => {
     if (m.state !== 'enabled' || !m.row)
       throw new ApiFailure(
         409,
@@ -1551,7 +1594,7 @@ function needRead(m: Module, perms: ReadonlySet<string>) {
 
 export function listRecords(
   db: Db,
-  s: SourceSettings,
+  s: ModuleSettings,
   userId: string,
   ws: string,
   id: string,
@@ -1567,32 +1610,30 @@ export function listRecords(
 }
 
 /** Writing goes under one of the plugin's writing keys, refused at layer 0 while it is disabled. */
-export function addRecord(
-  db: Db,
-  s: SourceSettings,
+export async function addRecord(
+  tx: Tx,
+  ctx: ActorCtx,
+  s: ModuleSettings,
   userId: string,
-  ws: string,
   id: string,
   req: AddModuleRecordRequest,
 ): Promise<ModuleRecordRow> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const m = await moduleOf(tx, s, id);
-    const key = extKey(id, req.action);
-    if (isReadKey(key)) throw new ApiFailure(400, 'module.action_read_only');
-    const { projectId, perms } = await recordScope(tx, userId, req.ticket_id);
-    need(m, key, perms);
-    const [row] = await tx
-      .insert(moduleRecords)
-      .values({
-        workspaceId: ctx.workspaceId,
-        moduleId: id,
-        projectId,
-        ticketId: req.ticket_id ?? null,
-        entityType: req.entity_type,
-        data: req.data,
-        createdBy: userId,
-      })
-      .returning();
-    return wireRecord(row!);
-  });
+  const m = await moduleOf(tx, s, id);
+  const key = extKey(id, req.action);
+  if (isReadKey(key)) throw new ApiFailure(400, 'module.action_read_only');
+  const { projectId, perms } = await recordScope(tx, userId, req.ticket_id);
+  need(m, key, perms);
+  const [row] = await tx
+    .insert(moduleRecords)
+    .values({
+      workspaceId: ctx.workspaceId,
+      moduleId: id,
+      projectId,
+      ticketId: req.ticket_id ?? null,
+      entityType: req.entity_type,
+      data: req.data,
+      createdBy: userId,
+    })
+    .returning();
+  return wireRecord(row!);
 }

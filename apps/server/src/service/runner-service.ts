@@ -121,12 +121,15 @@ const sha256hex = (s: string | Buffer) => crypto.createHash('sha256').update(s).
 /** Valid for 15 minutes, shown once (06 §5.3a). Who may issue one is checked by the caller (P2). */
 export const ENROLL_TOKEN_MINUTES = 15;
 
+export const newEnrollToken = () =>
+  ENROLL_TOKEN_PREFIX + crypto.randomBytes(32).toString('base64url');
+
 export async function issueEnrollToken(
   tx: Tx,
   ctx: ActorCtx,
-  o: { name: string; roles?: string[]; personalOf?: string },
+  o: { name: string; roles?: string[]; personalOf?: string; token?: string },
 ): Promise<{ runnerId: string; token: string }> {
-  const token = ENROLL_TOKEN_PREFIX + crypto.randomBytes(32).toString('base64url');
+  const token = o.token ?? newEnrollToken();
   const r = await insertRow(tx, ctx, runners, {
     name: o.name,
     runnerRoles: o.roles ?? ['bot'],

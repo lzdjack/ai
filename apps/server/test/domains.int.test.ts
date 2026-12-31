@@ -417,7 +417,7 @@ describe('同域同事自动加入（M3o，06 §10.1）', () => {
     // withdrawn, then asked again
     const lt = li.tokens.access_token;
     expect(((await me(lt, 'DELETE')).body as Join).status).toBe('withdrawn');
-    expect((await me(lt, 'DELETE')).body.code).toBe('domain_join.none');
+    expect((await me(lt, 'DELETE')).body.code).toBe('domain_join.not_waiting');
     const again = (await me(lt, 'POST')).body as Join;
     expect(again.status).toBe('pending');
     expect(again.id).not.toBe(li.domain_join!.id);

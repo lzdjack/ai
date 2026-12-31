@@ -10,6 +10,7 @@ import type {
   CreatedAccessKey,
   ActionList,
   CardPressResult,
+  DidList,
   AiTaskDetail,
   LogCheck,
   LogLookupEntries,
@@ -187,6 +188,7 @@ import type {
 } from '@cloudcraft/core-protocol';
 import type {
   AiCalls,
+  DidCalls,
   IntakeCalls,
   InviteCalls,
   NotifyCalls,
@@ -360,6 +362,16 @@ export async function call<T>(
   return json as T;
 }
 
+/** 做过的事：看清单、撤回（docs/10 §6.8） */
+const didCalls = (ws: string): DidCalls => ({
+  didList: (of) =>
+    call<DidList>('GET', `/v1/workspaces/${ws}/action-runs?${new URLSearchParams(of)}`),
+  undoRuns: (runs) => call<DidList>('POST', `/v1/workspaces/${ws}/action-runs/undo`, { runs }),
+});
+
+/** 这次操作的编号；没有就由服务端自己起 */
+const withKey = (key?: string) => (key ? { [ACTION_KEY_HEADER]: key } : undefined);
+
 /** The change stream of a workspace (06 §3.7), opened with a one-time ticket good for 15 seconds. */
 export async function streamUrl(workspaceId: string): Promise<string> {
   const { ticket } = await call<{ ticket: string }>('POST', '/v1/ws-ticket', {
@@ -451,12 +463,12 @@ export const api = {
   // 同域同事自动加入: withdraw the request waiting for an admin
   withdrawDomainJoin: () => call<DomainJoin>('DELETE', '/v1/me/domain-join'),
   otherSessions: () => call<MySessions>('GET', '/v1/me/sessions').then((r) => r.others),
-  async changePassword(body: ChangePasswordRequest) {
+  async changePassword(body: ChangePasswordRequest, key?: string) {
     // a token about to expire is renewed first: no refresh may overlap the change
     await call('GET', '/v1/me');
     await refreshing;
     const run = async () => {
-      const r = await raw('POST', '/v1/me/password', body);
+      const r = await raw('POST', '/v1/me/password', body, true, withKey(key));
       if (!r.ok) return failure(r, await r.text());
       const t = (await r.json()) as TokenPair;
       save(
@@ -527,11 +539,14 @@ export function onboardingCalls(ws: string): OnboardingCalls {
         ...v,
         credential: await sealedCredential(ws, 'connector', v.credential),
       }),
-    createConnector: async (v) =>
-      call<ConnectorRow>('POST', `${w}/connectors`, {
-        ...v,
-        credential: await sealedCredential(ws, 'connector', v.credential),
-      }),
+    verifyStored: (id) => call<VerifyResult>('POST', `${w}/connectors/${id}/verify`),
+    createConnector: async (v, key) =>
+      call<ConnectorRow>(
+        'POST',
+        `${w}/connectors`,
+        { ...v, credential: await sealedCredential(ws, 'connector', v.credential) },
+        withKey(key),
+      ),
     updateConnector: async (id, body) =>
       call<ConnectorRow>('PATCH', `${w}/connectors/${id}`, {
         ...body,
@@ -584,11 +599,12 @@ export function onboardingCalls(ws: string): OnboardingCalls {
       call<EnvironmentRow>('POST', `${w}/projects/${id}/environments`, v),
     envAccounts: (id) =>
       call<Page<EnvAccountRow>>('GET', `${w}/projects/${id}/env-accounts`).then((r) => r.items),
-    createEnvAccount: async (id, env, body) =>
+    createEnvAccount: async (id, env, body, key) =>
       call(
         'POST',
         `${w}/projects/${id}/environments/${env}/accounts`,
         await sealedEnvSecret(ws, body),
+        withKey(key),
       ),
     tryEnvAccount: async (id, env, body) =>
       call(
@@ -596,8 +612,13 @@ export function onboardingCalls(ws: string): OnboardingCalls {
         `${w}/projects/${id}/environments/${env}/accounts/try`,
         await sealedEnvSecret(ws, body),
       ),
-    updateEnvAccount: async (id, account, body) =>
-      call('PATCH', `${w}/projects/${id}/env-accounts/${account}`, await sealedEnvSecret(ws, body)),
+    updateEnvAccount: async (id, account, body, key) =>
+      call(
+        'PATCH',
+        `${w}/projects/${id}/env-accounts/${account}`,
+        await sealedEnvSecret(ws, body),
+        withKey(key),
+      ),
     deleteEnvAccount: (id, account) =>
       call<unknown>('DELETE', `${w}/projects/${id}/env-accounts/${account}`),
     healthCheck: () => call<HealthCheckResponse>('POST', `${w}/onboarding/health-check`),
@@ -629,7 +650,7 @@ export function onboardingCalls(ws: string): OnboardingCalls {
     installModule: (id, host_scopes) =>
       call<ModuleRow>('POST', `${w}/modules/${encodeURIComponent(id)}/install`, { host_scopes }),
     uninstallModule: (id, rev) =>
-      call<ModuleRow>(
+      call<unknown>(
         'DELETE',
         `${w}/modules/${encodeURIComponent(id)}${rev === null ? '' : `?rev=${rev}`}`,
       ),
@@ -747,14 +768,15 @@ export function orgCalls(ws: string): OrgCalls {
     setMemberRoles: (user, role_ids) =>
       call<unknown>('PUT', `${w}/members/${user}/roles`, { role_ids }),
     setMemberOrgUnits: (user, body) => call<unknown>('PUT', `${w}/members/${user}/org-units`, body),
-    invite: (body) => call<CreatedInvitation>('POST', `${w}/invitations`, body),
+    invite: (body, key) => call<CreatedInvitation>('POST', `${w}/invitations`, body, withKey(key)),
     handover: (user) => call<MemberHandover>('GET', `${w}/members/${user}/handover`),
     deactivate: (user, successor_user_id) =>
       call<unknown>('POST', `${w}/members/${user}/deactivate`, { successor_user_id }),
     // the server refuses it elsewhere too; offered only where the instance mails nothing
     resetLink:
       boot?.deploy_mode === 'self_hosted' && !boot.smtp_enabled
-        ? (user) => call<ResetLink>('POST', `${w}/members/${user}/reset-link`)
+        ? (user, key) =>
+            call<ResetLink>('POST', `${w}/members/${user}/reset-link`, undefined, withKey(key))
         : undefined,
   };
 }
@@ -777,7 +799,7 @@ export function platformCalls(ws: string): PlatformCalls {
   const w = `/v1/workspaces/${ws}`;
   return {
     runners: () => call<Page<RunnerSummary>>('GET', `${w}/runners`).then((r) => r.items),
-    createRunner: (body) => call<RunnerEnrollment>('POST', `${w}/runners`, body),
+    createRunner: (body, key) => call<RunnerEnrollment>('POST', `${w}/runners`, body, withKey(key)),
     runnerConnect: () => call<RunnerConnectInfo>('GET', `${w}/runners/connect`),
     saveRunnerConnect: (url) => call<RunnerConnectInfo>('PUT', `${w}/runners/connect`, { url }),
     checkRunnerConnect: (url) =>
@@ -793,10 +815,13 @@ export function platformCalls(ws: string): PlatformCalls {
       call<{ items: RunnerStep[] }>('GET', `${w}/runners/${id}/steps`).then((r) => r.items),
     opsMetrics: () => call<OpsMetrics>('GET', `${w}/ops/metrics`),
     accounts: () => call<Page<PersonalAccountRow>>('GET', `${w}/me/accounts`).then((r) => r.items),
-    saveAccount: async (id, credential, keyIds) =>
-      call<unknown>('PUT', `${w}/me/accounts/${id}`, {
-        credential: await sealedPersonal(ws, id, credential, keyIds),
-      }),
+    saveAccount: async (id, credential, keyIds, key) =>
+      call<unknown>(
+        'PUT',
+        `${w}/me/accounts/${id}`,
+        { credential: await sealedPersonal(ws, id, credential, keyIds) },
+        withKey(key),
+      ),
     accountRunners: (id) =>
       call<ReleaseRunnerKeyList>('GET', `${w}/encryption/release-runners?connector_id=${id}`).then(
         (r) => r.items,
@@ -806,7 +831,8 @@ export function platformCalls(ws: string): PlatformCalls {
     capabilities: () => call<MyCapabilities>('GET', `${w}/me/capabilities`),
     ai: () => call<AiSettingsView>('GET', `${w}/ai-settings`),
     saveAi: (body) => call<AiSettingsView>('PATCH', `${w}/ai-settings`, body),
-    setGateway: (body) => call<AiSettingsView>('PUT', `${w}/ai-settings/gateway`, body),
+    setGateway: (body, key) =>
+      call<AiSettingsView>('PUT', `${w}/ai-settings/gateway`, body, withKey(key)),
     tryAi: () => call<AiTryResult>('POST', `${w}/ai-settings/try`),
     setAiVision: (body) => call<AiVisionResult>('PUT', `${w}/ai-settings/vision`, body),
     engineRoutes: () => call<EngineRouteList>('GET', `${w}/engine-routes`),
@@ -831,6 +857,7 @@ export function platformCalls(ws: string): PlatformCalls {
       call<AiBlockedItem>('POST', `${w}/ai-guard/blocked/${id}/release`, {
         ...(strongAuth ? { strong_auth: true } : {}),
       }),
+    ...didCalls(ws),
     accessKeys: () => call<AccessKeyList>('GET', `${w}/access-keys`),
     createAccessKey: (body) => call<CreatedAccessKey>('POST', `${w}/access-keys`, body),
     endAccessKey: (id) => call('DELETE', `${w}/access-keys/${id}`),
@@ -891,7 +918,7 @@ export function pluginCalls(ws: string): PluginCalls {
         'GET',
         `${w}/modules/${encodeURIComponent(id)}/settings${projectId ? `?project_id=${projectId}` : ''}`,
       ),
-    saveSettings: async (id, body) =>
+    saveSettings: async (id, body, key) =>
       call<PluginSettingsView>(
         'PUT',
         `${w}/modules/${encodeURIComponent(id)}/settings`,
@@ -900,6 +927,7 @@ export function pluginCalls(ws: string): PluginCalls {
             (v) => v.fields.filter((f) => f.secret).map((f) => f.key),
           ),
         ),
+        withKey(key),
       ),
   };
 }
@@ -972,7 +1000,7 @@ export function marketCalls(ws: string): MarketCalls {
         departments: units.items.map((u) => ({ id: u.id, name: u.name })),
       };
     },
-    uninstall: (id, rev) => call<ModuleRow>('DELETE', `${of(id)}${at(rev)}`),
+    uninstall: (id, rev) => call<ModuleRow | undefined>('DELETE', `${of(id)}${at(rev)}`),
     markets: () => call<PluginMarketList>('GET', mk),
     addMarket: (body) => call<PluginMarket>('POST', mk, body),
     syncMarket: (id) => call<PluginMarket>('POST', `${mk}/${encodeURIComponent(id)}/sync`),
@@ -1130,6 +1158,7 @@ export function aiCalls(ws: string): AiCalls {
       return call<AiSessionDetail>('GET', `${a}/sessions/${id}${qs ? `?${qs}` : ''}`);
     },
     command: (c) => call<AiReceipt>('POST', `${a}/commands`, c),
+    ...didCalls(ws),
     press: (ref, key) =>
       call<CardPressResult>(
         'POST',
@@ -1158,7 +1187,8 @@ export function aiCalls(ws: string): AiCalls {
     takeOver: (id) => call<ComputerView>('POST', `${a}/computers/${id}/takeover`),
     computerInput: (id, input) => call<unknown>('POST', `${a}/computers/${id}/input`, input),
     handBack: (id) => call<unknown>('POST', `${a}/computers/${id}/handback`),
-    deviceCode: () => call<ComputerDeviceCode>('POST', `${a}/computers/device-code`),
+    deviceCode: (key) =>
+      call<ComputerDeviceCode>('POST', `${a}/computers/device-code`, undefined, withKey(key)),
     removeComputer: (id) => call<unknown>('DELETE', `${a}/computers/${id}`),
     aiGuard: () => call<AiGuardView>('GET', `/v1/workspaces/${ws}/ai-guard`),
     task: (id) => call<AiTaskDetail>('GET', `${a}/sessions/${id}/task`),

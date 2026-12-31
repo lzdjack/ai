@@ -57,8 +57,9 @@ import type {
 import { maskSecrets } from '@cloudcraft/core-protocol';
 import type { Live } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { DidCalls } from './did-list.tsx';
 
-export interface AiCalls {
+export interface AiCalls extends DidCalls {
   sessions(cursor?: string): Promise<AiSessionList>;
   create(body: CreateAiTopicRequest): Promise<AiSessionSummary>;
   read(id: string, q?: { before?: number; limit?: number }): Promise<AiSessionDetail>;
@@ -80,7 +81,7 @@ export interface AiCalls {
   computerInput(id: string, input: ViewInput): Promise<unknown>;
   handBack(id: string): Promise<unknown>;
   /** 登记本机（AC5-4b）：一次性登记码、在服务端移除这台电脑、空间允不允许「直接用这台电脑」 */
-  deviceCode(): Promise<ComputerDeviceCode>;
+  deviceCode(key?: string): Promise<ComputerDeviceCode>;
   removeComputer(id: string): Promise<unknown>;
   aiGuard(): Promise<AiGuardView>;
   /** 任务详情右栏（§16.2 D6）：来源、代码改动、验收检查、这个任务的电脑、子任务 */

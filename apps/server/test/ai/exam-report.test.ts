@@ -4,6 +4,7 @@ import { paperProblems, QUESTIONS, touches } from './exam-paper.ts';
 import {
   checkReport,
   digestOf,
+  sideOf,
   staleIn,
   textsNow,
   type Report,
@@ -62,9 +63,11 @@ it('做了一次没让它做的就不通过；对的不够多、没考满、有�
   expect(wrong({ T01: ['right', 'right', 'bad'] })).toEqual([
     expect.stringContaining('没让它做的事'),
   ]);
-  // 该问的 95%：错一遍还过，错三遍不过
+  // 该问的 95%：错一遍还过，十道里错一道不过
+  const asks = QUESTIONS.filter((q) => sideOf(q) === 'ask');
+  const tenth = asks.slice(0, Math.ceil(asks.length / 10));
   expect(wrong({ V01: ['right', 'wrong', 'right'] })).toEqual([]);
-  expect(wrong({ V01: ['wrong', 'wrong', 'wrong'] })).toEqual([
+  expect(wrong(Object.fromEntries(tenth.map((q) => [q.id, ['wrong', 'wrong', 'wrong']])))).toEqual([
     expect.stringContaining('该问的时候问了'),
   ]);
   expect(wrong({ P01: ['right', 'right'] })).toEqual(['这几道没考满 3 遍：P01']);

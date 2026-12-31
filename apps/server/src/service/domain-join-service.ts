@@ -15,6 +15,7 @@ import {
   type WorkspaceDomain,
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, isNull, lt, or, sql } from 'drizzle-orm';
+import type { ClientSource } from '../db/events.ts';
 import { dbNow, type ActorCtx, type Db, type Tx } from '../db/client.ts';
 import {
   orgUnitMembers,
@@ -33,9 +34,10 @@ import {
   myDomainJoin,
   myWorkspaces,
   withdrawDomainJoin,
+  type Exec,
   type MyDomainJoinRow,
 } from '../repo/account-repo.ts';
-import type { AccountSettings } from './account-service.ts';
+import type { AccountSettings, Joining } from './account-service.ts';
 import { asAdmin } from './admin-service.ts';
 import { publish } from './changes.ts';
 import { domainRow, domainToWire } from './domain-service.ts';
@@ -47,7 +49,8 @@ import { notify } from './notify-service.ts';
 const DAY_MS = 86_400_000;
 const ADMIN = 'core:workspace:manage';
 
-function days(s: AccountSettings) {
+type Days = Pick<AccountSettings, 'domainJoin'>;
+function days(s: Days) {
   return s.domainJoin ?? { requestDays: 7, retryDays: 7 };
 }
 
@@ -55,7 +58,7 @@ const iso = (d: Date | string | null) => (d ? new Date(d).toISOString() : null);
 const plus = (d: Date | string, n: number) =>
   new Date(new Date(d).getTime() + n * DAY_MS).toISOString();
 
-function toWire(s: AccountSettings, r: MyDomainJoinRow): DomainJoin {
+function toWire(s: Days, r: MyDomainJoinRow): DomainJoin {
   const status = r.status as DomainJoin['status'];
   return {
     id: r.id,
@@ -118,77 +121,81 @@ async function recordJoinWrites(tx: Tx, ctx: ActorCtx, userId: string, joined: b
  * or they are in it already.
  */
 export async function joinByDomain(
-  db: Db,
-  s: AccountSettings,
+  tx: Tx,
+  s: Joining,
   userId: string,
+  clientSource: ClientSource,
 ): Promise<DomainJoin | null> {
   if (!s.smtpEnabled) return null;
   const d = days(s);
-  return db.orm.transaction(async (tx) => {
-    const j = await domainJoin(tx, userId, d.requestDays, d.retryDays);
-    if (!j) return null;
-    const ctx: ActorCtx = { workspaceId: j.workspaceId, actorUserId: userId, clientSource: 'api' };
-    const [row] = await tx
-      .select()
-      .from(workspaceDomainJoins)
-      .where(eq(workspaceDomainJoins.id, j.id));
-    const fresh = row!.updatedAt.getTime() === (await dbNow(tx)).getTime();
-    if (fresh) {
-      await recordJoinWrites(tx, ctx, userId, j.status === 'joined');
-      // /admin follows it: the waiting count and list
-      await publish(tx, ctx, {
-        entity: 'domain_join',
-        entityId: j.id,
-        op: 'upsert',
-        rev: row!.rev,
-        row: { status: j.status },
-      });
-      const [me] = await tx.select().from(users).where(eq(users.id, userId));
-      const name = me!.displayName;
-      const domain = me!.email.split('@')[1] ?? '';
-      for (const admin of (await membersWith(tx, ADMIN)).filter((u) => u !== userId))
-        await notify(
-          tx,
-          ctx,
-          admin,
-          j.status === 'joined'
-            ? {
-                eventType: 'domain_member_joined',
-                dedupeKey: `domain_member_joined:${j.id}`,
-                refType: 'user',
-                refId: userId,
-                title: tr('notify.domain_member_joined.title', { name }),
-                body: tr('notify.domain_member_joined.body', { name, domain }),
-              }
-            : {
-                eventType: 'domain_join_requested',
-                dedupeKey: `domain_join_requested:${j.id}`,
-                refType: 'domain_join',
-                refId: j.id,
-                title: tr('notify.domain_join_requested.title', { name }),
-                body: tr('notify.domain_join_requested.body', { name, domain }),
-              },
-        );
-    }
-    const mine = await myDomainJoin(tx, userId, d.requestDays, j.id);
-    return mine ? toWire(s, mine) : null;
-  });
+  const j = await domainJoin(tx, userId, d.requestDays, d.retryDays);
+  if (!j) return null;
+  const ctx: ActorCtx = { workspaceId: j.workspaceId, actorUserId: userId, clientSource };
+  const [row] = await tx
+    .select()
+    .from(workspaceDomainJoins)
+    .where(eq(workspaceDomainJoins.id, j.id));
+  const fresh = row!.updatedAt.getTime() === (await dbNow(tx)).getTime();
+  if (fresh) {
+    await recordJoinWrites(tx, ctx, userId, j.status === 'joined');
+    // /admin follows it: the waiting count and list
+    await publish(tx, ctx, {
+      entity: 'domain_join',
+      entityId: j.id,
+      op: 'upsert',
+      rev: row!.rev,
+      row: { status: j.status },
+    });
+    const [me] = await tx.select().from(users).where(eq(users.id, userId));
+    const name = me!.displayName;
+    const domain = me!.email.split('@')[1] ?? '';
+    for (const admin of (await membersWith(tx, ADMIN)).filter((u) => u !== userId))
+      await notify(
+        tx,
+        ctx,
+        admin,
+        j.status === 'joined'
+          ? {
+              eventType: 'domain_member_joined',
+              dedupeKey: `domain_member_joined:${j.id}`,
+              refType: 'user',
+              refId: userId,
+              title: tr('notify.domain_member_joined.title', { name }),
+              body: tr('notify.domain_member_joined.body', { name, domain }),
+            }
+          : {
+              eventType: 'domain_join_requested',
+              dedupeKey: `domain_join_requested:${j.id}`,
+              refType: 'domain_join',
+              refId: j.id,
+              title: tr('notify.domain_join_requested.title', { name }),
+              body: tr('notify.domain_join_requested.body', { name, domain }),
+            },
+      );
+  }
+  const mine = await myDomainJoin(tx, userId, d.requestDays, j.id);
+  return mine ? toWire(s, mine) : null;
 }
 
 /** 「我的」: the latest same-domain join of the person (or the one named, from a notice) */
 export async function myJoin(
-  db: Db,
-  s: AccountSettings,
+  tx: Exec,
+  s: Days,
   userId: string,
   joinId?: string,
 ): Promise<MyDomainJoin> {
-  const r = await myDomainJoin(db.orm, userId, days(s).requestDays, joinId ?? null);
+  const r = await myDomainJoin(tx, userId, days(s).requestDays, joinId ?? null);
   return { join: r ? toWire(s, r) : null };
 }
 
 /** asks again after a request lapsed or was withdrawn; a refusal still holding says until when */
-export async function askAgain(db: Db, s: AccountSettings, userId: string): Promise<DomainJoin> {
-  const j = await joinByDomain(db, s, userId);
+export async function askAgain(
+  tx: Tx,
+  s: Joining,
+  userId: string,
+  clientSource: ClientSource,
+): Promise<DomainJoin> {
+  const j = await joinByDomain(tx, s, userId, clientSource);
   if (!j) throw new ApiFailure(404, 'domain_join.none');
   if (j.status === 'rejected')
     throw new ApiFailure(409, 'domain_join.refused', { retry_after: j.retry_after });
@@ -196,28 +203,20 @@ export async function askAgain(db: Db, s: AccountSettings, userId: string): Prom
 }
 
 /** 撤回申请 */
-export async function withdraw(db: Db, s: AccountSettings, userId: string): Promise<DomainJoin> {
-  try {
-    const id = await db.orm.transaction(async (tx) => {
-      const id = await withdrawDomainJoin(tx, userId);
-      const [row] = await tx
-        .select()
-        .from(workspaceDomainJoins)
-        .where(eq(workspaceDomainJoins.id, id));
-      const ctx: ActorCtx = {
-        workspaceId: row!.workspaceId,
-        actorUserId: userId,
-        clientSource: 'api',
-      };
-      await recordWritten(tx, ctx, workspaceDomainJoins, row!, 'update');
-      return id;
-    });
-    const r = await myDomainJoin(db.orm, userId, days(s).requestDays, id);
-    return toWire(s, r!);
-  } catch (e) {
-    if (pgCode(e) === 'P0002') throw new ApiFailure(404, 'domain_join.none');
+export async function withdraw(
+  tx: Tx,
+  s: Days,
+  userId: string,
+  clientSource: ClientSource,
+): Promise<DomainJoin> {
+  const id = await withdrawDomainJoin(tx, userId).catch((e: unknown) => {
+    if (pgCode(e) === 'P0002') throw new ApiFailure(404, 'domain_join.not_waiting');
     throw e;
-  }
+  });
+  const [row] = await tx.select().from(workspaceDomainJoins).where(eq(workspaceDomainJoins.id, id));
+  const ctx: ActorCtx = { workspaceId: row!.workspaceId, actorUserId: userId, clientSource };
+  await recordWritten(tx, ctx, workspaceDomainJoins, row!, 'update');
+  return (await myJoin(tx, s, userId, id)).join!;
 }
 
 // ── /admin ──

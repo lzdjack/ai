@@ -39,7 +39,12 @@ import { tr } from './i18n.ts';
 import { membersWith } from './iam-service.ts';
 import { notify, settleRequestNotices } from './notify-service.ts';
 import { filesOf, requestTitle } from './request-ticket.ts';
-import { attachRepos, updateRepo, type ConnectVia, type SourceSettings } from './source-service.ts';
+import {
+  attachRepos,
+  makeWritable,
+  type ConnectVia,
+  type SourceSettings,
+} from './source-service.ts';
 
 export const FIND_CODE_ATTACH_WORK = 'find_code_attach';
 /** 一次要访问代码平台好几回，租约放长一点；进程断了，过了这么久换一个接着做 */
@@ -223,7 +228,7 @@ async function connect(
     const [row] = (await attachRepos(db, s, actor, ws, req, via)).items;
     return { step: 'write', repo_id: row!.id, path: row!.path };
   }
-  const row = await updateRepo(db, s, actor, ws, a.repo_id!, { access_mode: 'read_write' }, via);
+  const row = await makeWritable(db, s, actor, ws, a.repo_id!, via);
   return { step: 'ticket', project_id: row.project_id ?? undefined };
 }
 

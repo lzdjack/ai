@@ -26,10 +26,10 @@ import {
 } from '../../src/service/ai-colleague-service.ts';
 import { listAiRoles } from '../../src/service/ai-roles-service.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
-import { saveStageBody } from '../../src/service/skill-stages.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testAccounts, testSources } from '../fixtures.ts';
+import { saveStageBody } from '../skills.ts';
 import { asked, scriptedModel } from './model.ts';
 
 let t: TestDb;

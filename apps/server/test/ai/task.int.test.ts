@@ -11,12 +11,10 @@ import { computerTools } from '../../src/ai/computer-tools.ts';
 import { coreTools } from '../../src/ai/core-tools.ts';
 import { layoutTools } from '../../src/ai/layout-tools.ts';
 import { logTools } from '../../src/ai/log-tools.ts';
-import { memoryTools } from '../../src/ai/memory-tools.ts';
 import { recallTools } from '../../src/ai/recall-tools.ts';
 import { routineTools } from '../../src/ai/routine-tools.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { taskTools } from '../../src/ai/task-tools.ts';
-import { teachTools } from '../../src/ai/teach-tools.ts';
 import { forTask, type AiTool } from '../../src/ai/tools.ts';
 import { workTools } from '../../src/ai/work-tools.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
@@ -58,8 +56,6 @@ const everyTool = (d: WorkToolDeps): AiTool[] => [
   ...layoutTools(d, 2000),
   ...taskTools(d),
   ...routineTools(d, () => []),
-  ...memoryTools(d),
-  ...teachTools(d),
   ...recallTools(d, 0),
   ...logTools(d, { maxHours: 1, perRound: 1, maxItems: 1 }),
   ...computerTools(d.db),
@@ -73,6 +69,7 @@ const HIDDEN = [
   'draft_layout',
   'save_layout',
   'teach',
+  'remember',
   'suggest_skill',
   'setup_status',
   'ticket_stats',
@@ -256,7 +253,7 @@ describe('AI 同事的任务', () => {
     expect(tasks).toHaveLength(1);
   });
 
-  it('任务会话看不到用不到的 16 个工具（§16.24），主对话一个不少；模型照样去调也做不成', async () => {
+  it('任务会话看不到用不到的 17 个工具（§16.24），主对话一个不少；模型照样去调也做不成', async () => {
     const offered = async (id: string, said: string) => {
       await say(id, { calls: [], say: said });
       await settled(id, said);

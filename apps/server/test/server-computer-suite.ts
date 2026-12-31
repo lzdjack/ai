@@ -12,7 +12,7 @@ import { throughOutlet } from '../src/ai/outlet.ts';
 import type { AiSessionLease } from '../src/ai/sessions.ts';
 import { buildApp } from '../src/app.ts';
 import { createDb, type Db } from '../src/db/client.ts';
-import { updateAiEgress } from '../src/service/ai-egress-service.ts';
+import { updateAiEgress } from './ai-setting.ts';
 import { startEgressProxy, type EgressProxy } from '../src/service/egress-proxy.ts';
 import { refOf, type EnvProvider } from '@cloudcraft/docker-sandbox';
 import { egressCa } from '../src/service/egress-tls.ts';

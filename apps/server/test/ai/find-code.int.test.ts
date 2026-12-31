@@ -47,7 +47,7 @@ import { insertRow, updateRow } from '../../src/db/write.ts';
 import { reapExpiredLeases } from '../../src/orchestrator/effects.ts';
 import { findTokensToday, remoteKey } from '../../src/repo/find-code-repo.ts';
 import { notifications, type Notifications } from '../../src/realtime/notifications.ts';
-import { setAiVision } from '../../src/service/ai-settings-service.ts';
+import { setAiVision } from '../ai-setting.ts';
 import { createTask } from '../../src/service/ai-task-service.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
 import { runAttaching } from '../../src/service/find-code-attach.ts';

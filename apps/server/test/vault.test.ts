@@ -44,6 +44,8 @@ describe('凭据宿主', () => {
         if (c.target.tool === 'gone') throw new ApiFailure(403, 'capability.not_found');
         return { result: { content: [{ type: 'text', text: 'done' }] }, error: null };
       },
+      branchToTake: async () => 'ai/t',
+      headsToHandIn: async () => ({}) as never,
       repoGuides: async () => [{ label: 'r/README.md', text: 'hi' }],
       taskGit: async (_ws, _u, taskId) =>
         taskId === 't'
@@ -53,6 +55,9 @@ describe('凭据宿主', () => {
         a.place === 'p'
           ? { looked: true, items: [{ path: 'a.ts', line: limit, text: query }] }
           : null,
+      setting: () => {
+        throw new Error('not asked here');
+      },
       readPlace: async () => ({ looked: false, reason: 'timeout' }),
       remotePlaces: async () => ({ items: [], complete: false }),
       // answers only once the one asking has left

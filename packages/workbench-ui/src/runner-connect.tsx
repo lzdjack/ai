@@ -243,13 +243,15 @@ export function ConnectDialog(p: {
   info: RunnerConnectInfo | null;
   /** the page's list, polled: the machine shows up there */
   runners: RunnerSummary[] | null;
+  /** 对话里的表单卡先填好的几项，和登记时用的操作编号 */
+  start?: { key: string; name?: string; role?: 'bot' | 'release' };
   onMade: () => void;
   onClose: () => void;
 }) {
   const t = useT();
   const base = p.info?.url ?? trimUrl(p.browserUrl);
-  const [name, setName] = useState('');
-  const [role, setRole] = useState<'bot' | 'release'>('bot');
+  const [name, setName] = useState(p.start?.name ?? '');
+  const [role, setRole] = useState<'bot' | 'release'>(p.start?.role ?? 'bot');
   const [url, setUrl] = useState(base);
   const [editing, setEditing] = useState(false);
   const [system, setSystem] = useState<RunnerSystem>('linux');
@@ -298,7 +300,11 @@ export function ConnectDialog(p: {
     setError(null);
     try {
       const old = made;
-      const m = await p.platform.createRunner({ name: name.trim(), role });
+      const m = await p.platform.createRunner(
+        { name: name.trim(), role },
+        // 换新令牌是再登记一台，不能还用那个编号
+        old ? undefined : p.start?.key,
+      );
       setMade(m);
       setMadeAt(Date.now());
       setCopied(false);

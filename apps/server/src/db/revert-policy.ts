@@ -33,7 +33,13 @@ export const RESTORE_FIELDS: Readonly<Record<string, readonly string[]>> = {
     'evidence_purge_hour',
     'no_owner_policy',
     'fallback_owner_user_id',
+    'log_settings',
   ],
+  // whether the AI may look in it; where it is was tried before it was saved and is not rewound
+  log_sources: ['enabled', 'name', 'environment_id', 'timezone'],
+  // edits not published yet; the published ones go back by version (VERSION_FIELDS)
+  workflow_templates: ['name', 'draft'],
+  skills: ['draft'],
   // a plugin's settings (「插件设置」); a secret comes back only while it was not cleared
   module_configs: ['config_json'],
   environments: ['name', 'env_tier', 'entry_url', 'sort_order'],
@@ -50,6 +56,10 @@ export const RESTORE_FIELDS: Readonly<Record<string, readonly string[]>> = {
   ],
   // where a repository is released on its provider
   release_configs: ['target_ref'],
+  // the projects it opens to its people (default_package) are access, not rewound
+  org_units: ['name', 'parent_id', 'lead_user_id', 'sort_order'],
+  // what it may do (roles) and its keys are not rewound
+  runners: ['name', 'drain_mode'],
   // the limits and the model are not rewound: the next change sets them
   ai_settings: ['prompt', 'browser_repro', 'learn_from_feedback', 'join_same'],
   // collect_since is the trigger's cursor: never rewound
@@ -66,6 +76,8 @@ export const RESTORE_FIELDS: Readonly<Record<string, readonly string[]>> = {
   // which custom fields come with its reports (06 §4.8), which repositories the AI may look in (06
   // §16.20.1 第 39 条); settings and credentials are not rewound
   connectors: ['ticket_fields', 'field_unmatched', 'ai_access'],
+  // what it says; whether it is in use is decided by a person each time and is not rewound
+  shared_lessons: ['text', 'match'],
 };
 
 /**

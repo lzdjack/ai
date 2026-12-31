@@ -143,8 +143,12 @@ describe('可搭界面', () => {
     for (const r of [
       call('PUT', 'board', put, member),
       call('DELETE', 'board', undefined, member),
-      call('GET', 'board/source', undefined, member),
       call('POST', 'board/revert', { version_no: 1, base_version_no: 1 }, member),
+    ]) {
+      expect(await r).toMatchObject({ status: 403, body: { code: 'auth.forbidden' } });
+    }
+    for (const r of [
+      call('GET', 'board/source', undefined, member),
       call('POST', 'board/preview', { spec, as_user: A.userId }, member),
     ]) {
       expect(await r).toMatchObject({ status: 403, body: { code: 'layout.forbidden' } });

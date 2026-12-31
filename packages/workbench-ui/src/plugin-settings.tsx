@@ -19,7 +19,12 @@ import { PluginMark } from './plugin-slots.tsx';
 
 export interface PluginSettingsCalls {
   settings(moduleId: string, projectId?: string): Promise<PluginSettingsView>;
-  saveSettings(moduleId: string, body: SavePluginSettingsRequest): Promise<PluginSettingsView>;
+  /** key: 对话里「差一步，你来填」那张卡的编号；没有就是平常存一次 */
+  saveSettings(
+    moduleId: string,
+    body: SavePluginSettingsRequest,
+    key?: string,
+  ): Promise<PluginSettingsView>;
 }
 
 /** What a field holds in the form: text for inputs, a flag for a switch; null: a secret to clear. */
@@ -66,6 +71,8 @@ export function PluginSettingsDrawer(p: {
   plugin: Pick<PluginViewItem, 'module_id' | 'module_name' | 'icon'>;
   /** the project a ticket belongs to: its level shows too */
   projectId?: string;
+  /** 从对话里的卡打开的：先停在要填的那一层，存好就关上 */
+  start?: { key: string; scope: PluginSettingScope; onSaved: () => void };
   onClose: () => void;
 }) {
   const t = useT();
@@ -84,14 +91,19 @@ export function PluginSettingsDrawer(p: {
         setView(v);
         // the first level the caller may change, else the first there is
         const scopes = scopesOf(v);
-        setScope(scopes.find((s) => levelOf(v, s)?.editable) ?? scopes[0] ?? 'workspace');
+        setScope(
+          scopes.find((s) => s === p.start?.scope) ??
+            scopes.find((s) => levelOf(v, s)?.editable) ??
+            scopes[0] ??
+            'workspace',
+        );
       },
       (e: unknown) => live && setError(errText(e)),
     );
     return () => {
       live = false;
     };
-  }, [p.calls, p.plugin.module_id, p.projectId]);
+  }, [p.calls, p.plugin.module_id, p.projectId, p.start?.scope]);
 
   const fields = useMemo(() => view?.fields.filter((f) => f.scope === scope) ?? [], [view, scope]);
   const level = view ? levelOf(view, scope) : null;
@@ -106,17 +118,22 @@ export function PluginSettingsDrawer(p: {
     setBusy(true);
     setError(null);
     p.calls
-      .saveSettings(p.plugin.module_id, {
-        scope,
-        ...(scope === 'project' && p.projectId ? { project_id: p.projectId } : {}),
-        values: changes,
-      })
+      .saveSettings(
+        p.plugin.module_id,
+        {
+          scope,
+          ...(scope === 'project' && p.projectId ? { project_id: p.projectId } : {}),
+          values: changes,
+        },
+        p.start?.key,
+      )
       // read again with the project: the answer to a save carries only the level saved
       .then(() => p.calls.settings(p.plugin.module_id, p.projectId))
       .then(
         (v) => {
           setView(v);
           setSaved(true);
+          p.start?.onSaved();
         },
         (e: unknown) => setError(errText(e)),
       )

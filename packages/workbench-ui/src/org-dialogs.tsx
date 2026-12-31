@@ -100,12 +100,17 @@ export function InviteDialog(p: {
   unitId: string | null;
   /** to preset the role most members hold */
   members: Member[];
+  /** what the AI filled in (docs/10 §6.6) */
+  start?: { key: string; email?: string; role_key?: string };
   onClose: () => void;
+  /** closed after the link was shown */
+  onDone?: () => void;
 }) {
   const t = useT();
   const choices = p.roles.filter((r) => !r.is_owner);
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(p.start?.email ?? '');
   const [role, setRole] = useState<string>(() => {
+    if (p.start?.role_key) return p.start.role_key;
     const held = (k: string) =>
       p.members.filter((m) => m.status === 'active' && m.roles.includes(k)).length;
     return [...choices].sort((a, b) => held(b.key) - held(a.key))[0]?.key ?? '';
@@ -115,16 +120,20 @@ export function InviteDialog(p: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const close = made && p.onDone ? p.onDone : p.onClose;
   const create = async () => {
     setBusy(true);
     setError(null);
     try {
       setMade(
-        await p.calls.invite({
-          role_key: role,
-          ...(email.trim() ? { email: email.trim() } : {}),
-          ...(unit ? { org_unit_id: unit } : {}),
-        }),
+        await p.calls.invite(
+          {
+            role_key: role,
+            ...(email.trim() ? { email: email.trim() } : {}),
+            ...(unit ? { org_unit_id: unit } : {}),
+          },
+          p.start?.key,
+        ),
       );
     } catch (e) {
       setError(errText(e));
@@ -142,14 +151,14 @@ export function InviteDialog(p: {
       }
       title={t('org.inv.title')}
       sub={t('org.inv.sub')}
-      onClose={p.onClose}
+      onClose={close}
       footer={
         made ? (
           <>
             <span className="f11 t3 grow">
               {t('org.inv.until', { at: dayTime(made.expires_at) })}
             </span>
-            <button type="button" className="cc-btn cc-btn-sm cc-btn-pri" onClick={p.onClose}>
+            <button type="button" className="cc-btn cc-btn-sm cc-btn-pri" onClick={close}>
               {t('org.done')}
             </button>
           </>
@@ -1010,9 +1019,11 @@ export function CloneRoleDialog(p: {
 
 /** A one-time reset link for a member, made on opening: shown only here, 30 minutes, works once. */
 export function ResetLinkDialog(p: {
-  member: Member;
+  member: Pick<Member, 'user_id' | 'display_name' | 'email'>;
   make: (userId: string) => Promise<ResetLink>;
   onClose: () => void;
+  /** closed after the link was shown */
+  onDone?: () => void;
 }) {
   const t = useT();
   const m = p.member;
@@ -1020,6 +1031,7 @@ export function ResetLinkDialog(p: {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const { make } = p;
+  const close = link && p.onDone ? p.onDone : p.onClose;
   useEffect(() => {
     let alive = true;
     make(m.user_id).then(
@@ -1032,7 +1044,7 @@ export function ResetLinkDialog(p: {
   }, [make, m.user_id]);
   return (
     <>
-      <div className="cc-scrim" onClick={p.onClose} />
+      <div className="cc-scrim" onClick={close} />
       <div className="cc-dialog cc-dialog-sm org-dlg org-reset" role="dialog" aria-modal="true">
         <div className="row g12">
           <Avatar

@@ -4,6 +4,7 @@
 import {
   AI_CAPABILITIES,
   AI_GUARD_DEFAULTS,
+  type AiGuard,
   type AiAllowRule,
   type AiBlockedItem,
   type AiBlockedList,
@@ -12,12 +13,9 @@ import {
   type AiGuardView,
   type AiSessionGuard,
   type AiSettledCard,
-  type SetMyAiCapabilitiesRequest,
-  type SetMyCodeHostWriteRequest,
-  type UpdateAiGuardRequest,
 } from '@cloudcraft/core-protocol';
 import { and, desc, eq, gte, inArray, isNull, sql, type SQL } from 'drizzle-orm';
-import type { Db, Tx } from '../db/client.ts';
+import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   aiAgentProfiles,
   aiAllowRules,
@@ -30,9 +28,8 @@ import {
 } from '../db/schema/index.ts';
 import { settleLaterNotice } from '../ai/card-notice.ts';
 import { codeHostWriteOn, guardOf, LATER, laterOf, laterWords, READ_ONLY } from '../ai/guard.ts';
-import type { AiWaker } from '../ai/wake.ts';
 import { NotFoundError, recordEvent, updateRow } from '../db/write.ts';
-import { canEdit, need, rowToChange } from './ai-settings-service.ts';
+import { canEdit, rowToChange } from './ai-settings-service.ts';
 import { codeHostsOf } from './egress-proxy.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
@@ -83,101 +80,91 @@ async function view(tx: Tx, userId: string): Promise<AiGuardView> {
   };
 }
 
-export async function updateAiGuard(
-  db: Db,
-  userId: string,
-  ws: string,
-  req: UpdateAiGuardRequest,
-): Promise<AiGuardView> {
-  const a = req.guard.auto_review;
-  if (a.stop_in_window > a.stop_window) throw new ApiFailure(400, 'ai.guard_window');
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    const { s } = await rowToChange(tx, ctx);
-    await updateRow(
-      tx,
-      ctx,
-      aiSettings,
-      s.id,
-      { guard: { ...req.guard, auto_review: { ...a, model: a.model.trim() } } },
-      { expectedRev: req.rev },
-    );
-    return view(tx, userId);
-  });
+/** 只改给了的几项 */
+export type AiGuardChange = Partial<Pick<AiGuard, 'read_only' | 'max_changes'>> & {
+  capabilities?: Partial<AiGuard['capabilities']>;
+  tiers?: Partial<AiGuard['tiers']>;
+  auto_review?: Partial<AiGuard['auto_review']>;
+};
+
+/** 改完是什么样 */
+export function changedGuard(now: AiGuard, c: AiGuardChange): AiGuard {
+  const review = { ...now.auto_review, ...c.auto_review };
+  if (review.stop_in_window > review.stop_window) throw new ApiFailure(400, 'ai.guard_window');
+  return {
+    read_only: c.read_only ?? now.read_only,
+    max_changes: c.max_changes ?? now.max_changes,
+    capabilities: { ...now.capabilities, ...c.capabilities },
+    tiers: { ...now.tiers, ...c.tiers },
+    auto_review: { ...review, model: review.model.trim() },
+  };
 }
 
-/** 我的账号：给自己再关掉几项；空间关掉的本来就用不了 */
-export async function setMyAiCapabilities(
-  db: Db,
-  userId: string,
-  ws: string,
-  req: SetMyAiCapabilitiesRequest,
-): Promise<AiGuardView> {
-  return inWorkspace(db, userId, ws, async (tx) => {
-    const off = AI_CAPABILITIES.filter((c) => req.off.includes(c));
-    await tx
-      .insert(aiAgentProfiles)
-      .values({
-        workspaceId: ws,
-        kind: 'personal',
-        userId,
-        displayName: '',
-        settings: { capabilities_off: off },
-      })
-      .onConflictDoUpdate({
-        target: [aiAgentProfiles.workspaceId, aiAgentProfiles.userId],
-        targetWhere: sql`kind = 'personal'`,
-        set: {
-          settings: sql`${aiAgentProfiles.settings} || ${JSON.stringify({ capabilities_off: off })}::jsonb`,
-          updatedAt: sql`now()`,
-        },
-      });
-    return view(tx, userId);
-  });
+export async function updateAiGuard(
+  tx: Tx,
+  ctx: ActorCtx,
+  c: AiGuardChange,
+  rev?: number,
+): Promise<void> {
+  const { s } = await rowToChange(tx, ctx);
+  await updateRow(
+    tx,
+    ctx,
+    aiSettings,
+    s.id,
+    { guard: changedGuard(await guardOf(tx), c) },
+    { expectedRev: rev },
+  );
 }
+
+/** 我的账号里 AI 替本人做事的范围：自己关掉的几项，和能不能在个人电脑上往代码仓库网站写 */
+export interface MyReach {
+  off: AiCapability[];
+  codeHostWrite: boolean;
+}
+export const myReach = async (tx: Tx, userId: string): Promise<MyReach> => ({
+  off: await myOff(tx, userId),
+  codeHostWrite: await codeHostWriteOn(tx, userId),
+});
 
 /**
- * 我的账号：让 AI 同事在我的个人电脑上往代码仓库网站写（§16.13，AC4d-3c）。个人电脑里是本人的登录，只有本人能开；
- * 打开要勾「我知道」，开关记进安全审计，打开后每次写都记进出网记录。出口代理缓存着规则，下一轮生效。
+ * 我的账号：给自己再关掉几项（空间关掉的本来就用不了），和让 AI 同事在我的个人电脑上往代码仓库网站写（§16.13，AC4d-3c：
+ * 个人电脑里是本人的登录，只有本人能开，打开后每次写都记进出网记录；出口代理缓存着规则，下一轮生效）。改了什么记进安全审计。
  */
-export async function setMyCodeHostWrite(
-  db: Db,
+export async function setMyReach(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
-  req: SetMyCodeHostWriteRequest,
-): Promise<AiGuardView> {
-  if (req.on && !req.acknowledged) throw new ApiFailure(400, 'ai.code_host_write_unacknowledged');
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const before = await codeHostWriteOn(tx, userId);
-    if (before !== req.on) {
-      const [row] = await tx
-        .insert(aiAgentProfiles)
-        .values({
-          workspaceId: ws,
-          kind: 'personal',
-          userId,
-          displayName: '',
-          settings: { code_host_write: req.on },
-        })
-        .onConflictDoUpdate({
-          target: [aiAgentProfiles.workspaceId, aiAgentProfiles.userId],
-          targetWhere: sql`kind = 'personal'`,
-          set: {
-            settings: sql`${aiAgentProfiles.settings} || ${JSON.stringify({ code_host_write: req.on })}::jsonb`,
-            updatedAt: sql`now()`,
-          },
-        })
-        .returning({ id: aiAgentProfiles.id });
-      await recordEvent(tx, ctx, {
-        category: 'security_audit',
-        action: 'update',
-        entityType: 'ai_agent_profiles',
-        entityId: row!.id,
-        before: { code_host_write: before },
-        after: { code_host_write: req.on },
-      });
-    }
-    return view(tx, userId);
+  to: MyReach,
+): Promise<void> {
+  const now = await myReach(tx, userId);
+  const shown = (r: MyReach) => ({ capabilities_off: r.off, code_host_write: r.codeHostWrite });
+  if (JSON.stringify(shown(now)) === JSON.stringify(shown(to))) return;
+  const [row] = await tx
+    .insert(aiAgentProfiles)
+    .values({
+      workspaceId: ctx.workspaceId,
+      kind: 'personal',
+      userId,
+      displayName: '',
+      settings: shown(to),
+    })
+    .onConflictDoUpdate({
+      target: [aiAgentProfiles.workspaceId, aiAgentProfiles.userId],
+      targetWhere: sql`kind = 'personal'`,
+      set: {
+        settings: sql`${aiAgentProfiles.settings} || ${JSON.stringify(shown(to))}::jsonb`,
+        updatedAt: sql`now()`,
+      },
+    })
+    .returning({ id: aiAgentProfiles.id });
+  await recordEvent(tx, ctx, {
+    category: 'security_audit',
+    action: 'update',
+    entityType: 'ai_agent_profiles',
+    entityId: row!.id,
+    before: shown(now),
+    after: shown(to),
   });
 }
 
@@ -214,29 +201,36 @@ async function rules(tx: Tx, userId: string, admin: boolean): Promise<AiAllowRul
   }));
 }
 
-/** 收回一条放行规则：本人或能管空间的人 */
-export async function revokeAiAllowRule(
-  db: Db,
-  userId: string,
-  ws: string,
-  id: string,
-): Promise<AiGuardView> {
-  return inWorkspace(db, userId, ws, async (tx) => {
-    const admin = await canEdit(tx, userId);
-    const done = await tx
-      .update(aiAllowRules)
-      .set({ revokedAt: sql`now()`, revokedBy: userId, updatedAt: sql`now()` })
-      .where(
-        and(
-          eq(aiAllowRules.id, id),
-          isNull(aiAllowRules.revokedAt),
-          isNull(aiAllowRules.deletedAt),
-          admin ? undefined : eq(aiAllowRules.ownerUserId, userId),
-        ),
-      )
-      .returning({ id: aiAllowRules.id });
-    if (!done.length) throw new ApiFailure(404, 'ai.rule_not_found');
-    return view(tx, userId);
+/** 他能收回的放行规则：自己的；能管空间的人是全部 */
+export async function revocableRules(tx: Tx, userId: string, lock = false) {
+  const q = tx
+    .select()
+    .from(aiAllowRules)
+    .where(
+      and(
+        isNull(aiAllowRules.revokedAt),
+        isNull(aiAllowRules.deletedAt),
+        (await canEdit(tx, userId)) ? undefined : eq(aiAllowRules.ownerUserId, userId),
+      ),
+    )
+    .orderBy(desc(aiAllowRules.createdAt));
+  return lock ? q.for('update') : q;
+}
+
+/** 收回一条放行规则：以后 AI 再做这个动作照样先问 */
+export async function revokeAiAllowRule(tx: Tx, ctx: ActorCtx, id: string): Promise<void> {
+  const [r] = await tx
+    .update(aiAllowRules)
+    .set({ revokedAt: sql`now()`, revokedBy: ctx.actorUserId, updatedAt: sql`now()` })
+    .where(eq(aiAllowRules.id, id))
+    .returning();
+  await recordEvent(tx, ctx, {
+    category: 'security_audit',
+    action: 'soft_delete',
+    entityType: 'ai_allow_rules',
+    entityId: id,
+    before: { action: r!.action },
+    after: null,
   });
 }
 
@@ -334,17 +328,93 @@ function reasonText(reason: string): string {
 }
 
 /**
- * 只放这一次：AI 下次做一模一样的动作时放行一次，用掉就没了。修单时先没做的（§16.20.1 U3）放行后马上叫醒当时那个
- * 会话去做；空间要求验证本人的那一档、手机上看不全的，和确认卡一样管。
+ * 被拦下、还能放行的，新的在前，自己看得到的那些；页面点的那一条（`id`）不管能不能放都给，由 assertReleasable 说
+ * 为什么不能。`name`：人和 AI 说的是做什么、对什么做
  */
-export async function releaseAiBlocked(
+export async function releasable(tx: Tx, userId: string, id: string | null, lock = false) {
+  const b = aiBlockedActions;
+  const admin = await canEdit(tx, userId);
+  const q = tx
+    .select()
+    .from(b)
+    .where(
+      and(
+        admin ? undefined : eq(b.ownerUserId, userId),
+        id
+          ? eq(b.id, id)
+          : and(
+              isNull(b.releasedAt),
+              inArray(b.kind, RELEASABLE),
+              gte(b.createdAt, new Date(Date.now() - BLOCKED_DAYS * DAY_MS)),
+            ),
+      ),
+    )
+    .orderBy(desc(b.createdAt), desc(b.id));
+  const rows = await (lock ? q.for('update') : q);
+  return rows.map((r) => {
+    const item = blockedItem(r, null, null, userId, admin);
+    return { ...r, detail: item.detail, name: [r.action, item.detail].filter(Boolean).join(' · ') };
+  });
+}
+type Releasable = Awaited<ReturnType<typeof releasable>>[number];
+
+/** 现在能不能放：修单时先没做的，空间要求验证本人的那一档和确认卡一样管 */
+export async function assertReleasable(tx: Tx, userId: string, b: Releasable, strongAuth: boolean) {
+  if (!blockedItem(b, null, null, userId, await canEdit(tx, userId)).can_release)
+    throw new ApiFailure(409, 'ai.cannot_release');
+  if (b.releasedAt) return;
+  if ((await guardOf(tx)).read_only) throw new ApiFailure(409, 'ai.read_only');
+  if (b.kind === 'later' && !strongAuth && (await laterStrongAuth(tx, b.tier)))
+    throw new ApiFailure(409, 'ai.later_strong_auth');
+}
+
+/**
+ * 只放这一次：AI 下次做一模一样的动作时放行一次，用掉就没了。修单时先没做的（§16.20.1 U3）放行后要叫醒当时那个
+ * 会话去做，返回它；手机上看不全的不能在手机上点。
+ */
+export async function releaseBlocked(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  { id, kind, releasedAt }: Releasable,
+  via: 'pc' | 'mobile',
+): Promise<string | null> {
+  if (releasedAt) return null;
+  const [r] = await tx.select().from(aiBlockedActions).where(eq(aiBlockedActions.id, id));
+  const later = kind === 'later';
+  if (later && via === 'mobile' && laterPcOnly(r!)) throw new ApiFailure(409, 'ai.later_on_pc');
+  const [b] = await tx
+    .update(aiBlockedActions)
+    .set({
+      releasedAt: sql`now()`,
+      releasedBy: userId,
+      releasedVia: via,
+      updatedAt: sql`now()`,
+    })
+    .where(eq(aiBlockedActions.id, id))
+    .returning();
+  await recordEvent(tx, ctx, {
+    category: 'security_audit',
+    action: 'update',
+    entityType: 'ai_blocked_actions',
+    entityId: id,
+    before: null,
+    after: { action: b!.action },
+    revertMode: 'non_revertible',
+  });
+  if (!later) return null;
+  await settleLaterNotice(tx, ctx.workspaceId, b!);
+  return doLater(tx, b!);
+}
+
+/** 放行以后页面上的那一条 */
+export function aiBlockedItem(
   db: Db,
   userId: string,
   ws: string,
   id: string,
-  o: { waker: AiWaker; via: 'pc' | 'mobile'; strongAuth: boolean },
 ): Promise<AiBlockedItem> {
-  const { item, wake } = await inWorkspace(db, userId, ws, async (tx) => {
+  return inWorkspace(db, userId, ws, async (tx) => {
     const admin = await canEdit(tx, userId);
     const [r] = await tx
       .select({ b: aiBlockedActions, title: aiSessions.title, user: users.displayName })
@@ -358,33 +428,8 @@ export async function releaseAiBlocked(
         ),
       );
     if (!r) throw new ApiFailure(404, 'ai.blocked_not_found');
-    const item = blockedItem(r.b, r.title, r.user, userId, admin);
-    if (!item.can_release) throw new ApiFailure(409, 'ai.cannot_release');
-    if (item.released) return { item, wake: null };
-    if ((await guardOf(tx)).read_only) throw new ApiFailure(409, 'ai.read_only');
-    const later = r.b.kind === 'later';
-    if (later && o.via === 'mobile' && laterPcOnly(r.b))
-      throw new ApiFailure(409, 'ai.later_on_pc');
-    if (later && !o.strongAuth && (await laterStrongAuth(tx, r.b.tier)))
-      throw new ApiFailure(409, 'ai.later_strong_auth');
-    const [b] = await tx
-      .update(aiBlockedActions)
-      .set({
-        releasedAt: sql`now()`,
-        releasedBy: userId,
-        releasedVia: o.via,
-        updatedAt: sql`now()`,
-      })
-      .where(and(eq(aiBlockedActions.id, id), isNull(aiBlockedActions.releasedAt)))
-      .returning();
-    if (b && later) await settleLaterNotice(tx, ws, b);
-    return {
-      item: blockedItem(b ?? r.b, r.title, r.user, userId, admin),
-      wake: b && later ? await doLater(tx, b) : null,
-    };
+    return blockedItem(r.b, r.title, r.user, userId, admin);
   });
-  if (wake) o.waker.wake(wake);
-  return item;
 }
 
 /**

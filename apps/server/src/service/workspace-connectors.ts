@@ -7,13 +7,14 @@ import {
   connectorTypesOf,
   isCodeSource,
   KERNEL_GIT,
+  type ConnectorManifest,
   type PluginManifest,
 } from '@cloudcraft/core-protocol';
 import type { ActorCtx, Tx } from '../db/client.ts';
 import { currentWorkspace, installedRows, mcpOf, signedTarget } from './custom-plugins.ts';
 import { ApiFailure } from './errors.ts';
 import { lockModules, moduleRows } from './module-keys.ts';
-import type { ConnectorRegistry, Connectors } from './plugins.ts';
+import { kernelConnectors, type ConnectorRegistry, type Connectors } from './plugins.ts';
 import { keyHolders, sealedGit } from './sealed-git.ts';
 import { liveWorkspaceKey } from './secrets.ts';
 import { typeConnectors } from './service-connectors.ts';
@@ -28,6 +29,30 @@ export interface ConnectorSources {
   connectorTimeoutMs?: number;
 }
 
+/** The enabled plugins that may bring connector types. */
+async function connectorPlugins(tx: Tx) {
+  const enabled = new Set(
+    (await moduleRows(tx)).filter((m) => m.status === 'enabled').map((m) => m.moduleId),
+  );
+  return (await installedRows(tx)).filter(
+    (r) => r.kind === 'mcp' && enabled.has(r.moduleId) && mcpOf(r).declared,
+  );
+}
+
+/** What each connector type says of itself, for whoever does not call one (no master key needed). */
+export async function connectorManifests(
+  tx: Tx,
+  own: Connectors,
+): Promise<Map<string, Pick<ConnectorManifest, 'capabilities'>>> {
+  const out = new Map<string, Pick<ConnectorManifest, 'capabilities'>>(
+    (await connectorPlugins(tx)).flatMap((r) =>
+      connectorTypesOf(r.manifestJson as PluginManifest).map((t) => [t.id, t] as const),
+    ),
+  );
+  for (const [id, p] of own) out.set(id, p.manifest);
+  return out;
+}
+
 /**
  * This workspace's connectors (the transaction's): a type the deployment has wins over a plugin's of
  * the same id. A plugin's types count only while it is enabled and its manifest is its author's word
@@ -40,12 +65,7 @@ export async function connectorsIn(tx: Tx, s: ConnectorSources): Promise<Connect
   const git = out.get(KERNEL_GIT);
   if (key && git && isCodeSource(git))
     out.set(KERNEL_GIT, sealedGit(git, await keyHolders(tx, key.id)));
-  const enabled = new Set(
-    (await moduleRows(tx)).filter((m) => m.status === 'enabled').map((m) => m.moduleId),
-  );
-  const rows = (await installedRows(tx)).filter(
-    (r) => r.kind === 'mcp' && enabled.has(r.moduleId) && mcpOf(r).declared,
-  );
+  const rows = await connectorPlugins(tx);
   if (!rows.length) return out;
   const ws = await currentWorkspace(tx);
   for (const r of rows) {
@@ -59,6 +79,10 @@ export async function connectorsIn(tx: Tx, s: ConnectorSources): Promise<Connect
   }
   return out;
 }
+
+/** 只看装了哪几种连接器、各要填什么，不去连它们，所以用不到主密钥 */
+export const typesIn = (tx: Tx, connectors: ConnectorRegistry = kernelConnectors()) =>
+  connectorsIn(tx, { masterKey: Buffer.alloc(0), connectors });
 
 /** The plugin each of the workspace's connector types belongs to: itself for a deployment's own. */
 export async function typeOwners(tx: Tx): Promise<Map<string, string>> {

@@ -111,7 +111,8 @@ export type PriorityMapping = Static<typeof PriorityMapping>;
 
 /** Raw environment name → environments.env_code; `default` is the 默认复现环境. */
 export const EnvFieldMapping = Type.Object({
-  default: Type.Union([Type.String(), Type.Null()]),
+  // null first: a request's null is else turned into '' to fit the string
+  default: Type.Union([Type.Null(), Type.String()]),
   values: Type.Record(Type.String(), Type.String()),
 });
 export type EnvFieldMapping = Static<typeof EnvFieldMapping>;

@@ -21,7 +21,7 @@ import {
   type UpdateNotifySettings,
   SEND_TO_PC,
 } from '@cloudcraft/core-protocol';
-import { and, desc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Lease, Tx } from '../db/client.ts';
 import { withLeaseTx } from '../db/client.ts';
 import { connectors, notifications, notifySettings, users, workItems } from '../db/schema/index.ts';
@@ -34,7 +34,8 @@ import { tr } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
 import { manifestOf, moduleRows } from './module-keys.ts';
 import { CONFIRM_REF, confirmCards } from './module-records.ts';
-import type { SourceSettings } from './source-service.ts';
+import { namedIn } from './named.ts';
+import type { ConnectorRegistry } from './plugins.ts';
 
 export const NOTIFY_DIGEST = 'notify_digest';
 const DEFAULT_TZ = 'Asia/Shanghai';
@@ -472,43 +473,59 @@ async function settle(
   }
 }
 
-export function markNotificationRead(db: Db, userId: string, wsId: string, id: string) {
-  return inWorkspace(db, userId, wsId, async (tx, ctx) => {
-    const [n] = await tx.select().from(notifications).where(eq(notifications.id, id));
-    if (!n) throw new ApiFailure(404, 'notification.not_found');
-    const rows = n.burstKey
-      ? await tx.select().from(notifications).where(eq(notifications.burstKey, n.burstKey))
-      : [n];
-    await markRead(tx, ctx, userId, rows);
-    return { ok: true };
-  });
+/** 标成已读：一条（同一阵里合成一条的一起），或者没读的全部 */
+export async function readNotices(tx: Tx, ctx: ActorCtx, userId: string, one: Notice | null) {
+  const rows = await tx
+    .select()
+    .from(notifications)
+    .where(
+      !one
+        ? and(isNull(notifications.readAt), isNull(notifications.deletedAt))
+        : one.burstKey
+          ? eq(notifications.burstKey, one.burstKey)
+          : eq(notifications.id, one.id),
+    );
+  await markRead(tx, ctx, userId, rows);
+  return rows.length;
 }
+export type Notice = typeof notifications.$inferSelect;
 
-/** 「全部已读」 */
-export function markAllNotificationsRead(db: Db, userId: string, wsId: string) {
-  return inWorkspace(db, userId, wsId, async (tx, ctx) => {
-    const rows = await tx
-      .select()
-      .from(notifications)
-      .where(and(isNull(notifications.readAt), isNull(notifications.deletedAt)));
-    await markRead(tx, ctx, userId, rows);
-    return { ok: true };
-  });
+/** 页面给编号；人和 AI 说的是标题，在最近没读的里面找 */
+export async function noticeNamed(tx: Tx, said: string): Promise<Notice> {
+  if (/^[0-9a-f-]{36}$/i.test(said)) {
+    const [n] = await tx.select().from(notifications).where(eq(notifications.id, said));
+    if (!n) throw new ApiFailure(404, 'notification.not_found');
+    return n;
+  }
+  const unread = await tx
+    .select()
+    .from(notifications)
+    .where(
+      and(
+        isNull(notifications.readAt),
+        isNull(notifications.deletedAt),
+        // 合成一条的只算打头的那条
+        or(isNull(notifications.burstKey), notifications.burstHead),
+      ),
+    )
+    .orderBy(desc(notifications.createdAt))
+    .limit(200);
+  return namedIn(
+    unread.map((n) => ({ ...n, name: n.title })),
+    said,
+    'notification.named',
+  );
 }
 
 /** 「发条测试通知」: a notice to oneself that pops up whatever the switches say. */
-export function sendTestNotification(db: Db, userId: string, wsId: string) {
-  return inWorkspace(db, userId, wsId, async (tx, ctx) => {
-    await notify(tx, ctx, userId, {
-      eventType: 'notify_test',
-      dedupeKey: `notify_test:${crypto.randomUUID()}`,
-      title: tr('notify.test.title'),
-      body: tr('notify.test.body'),
-      alwaysPush: true,
-    });
-    return { ok: true };
+export const sendTestNotification = (tx: Tx, ctx: ActorCtx, userId: string) =>
+  notify(tx, ctx, userId, {
+    eventType: 'notify_test',
+    dedupeKey: `notify_test:${crypto.randomUUID()}`,
+    title: tr('notify.test.title'),
+    body: tr('notify.test.body'),
+    alwaysPush: true,
   });
-}
 
 // ---------- 设置 → 通知 ----------
 
@@ -523,7 +540,7 @@ interface KindRow {
 }
 
 /** Core kinds, then those of enabled plugins and of connectors in use in the workspace (06 §12). */
-async function kindsOf(tx: Tx, s: SourceSettings): Promise<KindRow[]> {
+async function kindsOf(tx: Tx, reg: ConnectorRegistry): Promise<KindRow[]> {
   const out: KindRow[] = NOTIFY_KINDS.map((k) => ({
     key: k.key,
     source: 'core',
@@ -539,7 +556,7 @@ async function kindsOf(tx: Tx, s: SourceSettings): Promise<KindRow[]> {
     .where(and(eq(connectors.status, 'enabled'), isNull(connectors.deletedAt)))
     .orderBy(connectors.pluginId);
   for (const { pluginId } of enabled)
-    for (const k of s.connectors.get(pluginId)?.manifest.notifyKinds ?? [])
+    for (const k of reg.get(pluginId)?.manifest.notifyKinds ?? [])
       out.push({
         key: `ext:${pluginId}:${k.key}`,
         source: 'plugin',
@@ -580,48 +597,77 @@ function view(p: Prefs, kinds: KindRow[]): NotifySettingsView {
   };
 }
 
-export function notifySettingsOf(db: Db, s: SourceSettings, userId: string, wsId: string) {
-  return inWorkspace(db, userId, wsId, async (tx) =>
-    view(await prefsOf(tx, userId), await kindsOf(tx, s)),
-  );
+export async function notifySettingsOf(tx: Tx, reg: ConnectorRegistry, userId: string) {
+  return view(await prefsOf(tx, userId), await kindsOf(tx, reg));
+}
+
+/** 通知叫什么：自带的在词条里，插件的它自己写着 */
+export const kindName = (k: Pick<NotifyKindSetting, 'key' | 'name'>) =>
+  k.name ?? tr(`notify.kind.${k.key}.name`);
+
+/** 改完会是什么样；做不成的抛出原因。哪类通知，页面给它的编号，人说的是名字 */
+export async function plannedNotify(
+  tx: Tx,
+  reg: ConnectorRegistry,
+  userId: string,
+  req: UpdateNotifySettings,
+) {
+  const p = await prefsOf(tx, userId);
+  const kinds = await kindsOf(tx, reg);
+  if (req.timezone !== undefined && !validZone(req.timezone))
+    throw new ApiFailure(400, 'notify.bad_timezone');
+  const next = structuredClone(p.kinds);
+  for (const k of req.kinds ?? []) {
+    const known =
+      kinds.find((x) => x.key === k.key) ??
+      namedIn(
+        kinds.map((x) => ({ ...x, id: x.key, name: kindName(x) })),
+        k.key,
+        'notify.kind',
+      );
+    if (known.locked && (k.desktop === false || k.mobile === false))
+      throw new ApiFailure(409, 'notify.kind_locked', { key: known.key });
+    next[known.key] = {
+      ...next[known.key],
+      ...(k.desktop === undefined ? {} : { desktop: k.desktop }),
+      ...(k.mobile === undefined ? {} : { mobile: k.mobile }),
+    };
+  }
+  const after = {
+    ...p,
+    timezone: req.timezone ?? p.timezone,
+    dndEnabled: req.dnd_enabled ?? p.dndEnabled,
+    dndStart: req.dnd_start ?? p.dndStart,
+    dndEnd: req.dnd_end ?? p.dndEnd,
+    digestHour: req.digest_hour ?? p.digestHour,
+    burstWindowSec: req.burst_window_sec ?? p.burstWindowSec,
+    kinds: next,
+  };
+  return { now: view(p, kinds), after: view(after, kinds), next };
+}
+
+/** 第一次改之前先有一行推荐的默认值，撤回时写回它 */
+export async function ensureNotifySettings(tx: Tx, ctx: ActorCtx, userId: string) {
+  const { rowId } = await prefsOf(tx, userId);
+  return rowId ?? (await insertRow(tx, ctx, notifySettings, { userId })).id;
 }
 
 /** Only the person changes their own settings; a locked kind cannot be switched off. */
-export function updateNotifySettings(
-  db: Db,
-  s: SourceSettings,
+export async function updateNotifySettings(
+  tx: Tx,
+  ctx: ActorCtx,
+  reg: ConnectorRegistry,
   userId: string,
-  wsId: string,
   req: UpdateNotifySettings,
 ) {
-  return inWorkspace(db, userId, wsId, async (tx, ctx) => {
-    const p = await prefsOf(tx, userId);
-    const kinds = await kindsOf(tx, s);
-    if (req.timezone !== undefined && !validZone(req.timezone))
-      throw new ApiFailure(400, 'notify.bad_timezone');
-    const next = structuredClone(p.kinds);
-    for (const k of req.kinds ?? []) {
-      const known = kinds.find((x) => x.key === k.key);
-      if (!known) throw new ApiFailure(400, 'notify.unknown_kind', { key: k.key });
-      if (known.locked && (k.desktop === false || k.mobile === false))
-        throw new ApiFailure(409, 'notify.kind_locked', { key: k.key });
-      next[k.key] = {
-        ...next[k.key],
-        ...(k.desktop === undefined ? {} : { desktop: k.desktop }),
-        ...(k.mobile === undefined ? {} : { mobile: k.mobile }),
-      };
-    }
-    const patch = {
-      ...(req.timezone === undefined ? {} : { timezone: req.timezone }),
-      ...(req.dnd_enabled === undefined ? {} : { dndEnabled: req.dnd_enabled }),
-      ...(req.dnd_start === undefined ? {} : { dndStart: req.dnd_start }),
-      ...(req.dnd_end === undefined ? {} : { dndEnd: req.dnd_end }),
-      ...(req.digest_hour === undefined ? {} : { digestHour: req.digest_hour }),
-      ...(req.burst_window_sec === undefined ? {} : { burstWindowSec: req.burst_window_sec }),
-      kinds: next,
-    };
-    if (p.rowId) await updateRow(tx, ctx, notifySettings, p.rowId, patch as never);
-    else await insertRow(tx, ctx, notifySettings, { userId, ...patch } as never);
-    return view(await prefsOf(tx, userId), kinds);
+  const { next } = await plannedNotify(tx, reg, userId, req);
+  await updateRow(tx, ctx, notifySettings, await ensureNotifySettings(tx, ctx, userId), {
+    ...(req.timezone === undefined ? {} : { timezone: req.timezone }),
+    ...(req.dnd_enabled === undefined ? {} : { dndEnabled: req.dnd_enabled }),
+    ...(req.dnd_start === undefined ? {} : { dndStart: req.dnd_start }),
+    ...(req.dnd_end === undefined ? {} : { dndEnd: req.dnd_end }),
+    ...(req.digest_hour === undefined ? {} : { digestHour: req.digest_hour }),
+    ...(req.burst_window_sec === undefined ? {} : { burstWindowSec: req.burst_window_sec }),
+    kinds: next,
   });
 }

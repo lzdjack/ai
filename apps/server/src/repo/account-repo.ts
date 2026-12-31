@@ -3,7 +3,7 @@
 import { sql } from 'drizzle-orm';
 import type { Db, Tx } from '../db/client.ts';
 
-type Exec = Db['orm'] | Tx;
+export type Exec = Db['orm'] | Tx;
 
 /** Counts one hit per key in this hour's window; returns the highest count among the keys. */
 export async function hitRateLimit(db: Exec, keyHashes: string[]): Promise<number> {
@@ -115,6 +115,10 @@ export async function acceptInvitation(tx: Tx, userId: string, hash: string): Pr
   );
   return r.rows[0]!.ws;
 }
+
+/** 进过别的空间以后回到这次操作所在的空间：接着写的记录还是这里的 */
+export const enter = (tx: Tx, userId: string, workspaceId: string) =>
+  tx.execute(sql`select app_enter(${userId}::uuid, ${workspaceId}::uuid)`);
 
 /** 同域加入 (M3o): what app_domain_join did; null when no workspace takes the address */
 export async function domainJoin(
@@ -307,4 +311,12 @@ export async function assignUserSeq(
     sql`select workspace_id, user_id from sys_assign_user_seq(${limit})`,
   );
   return r.rows;
+}
+
+/** 正在做这件事的人的时区 */
+export async function zoneOfMe(tx: Exec): Promise<string> {
+  const r = await tx.execute<{ timezone: string }>(sql`
+    select timezone from users
+    where id = nullif(current_setting('app.current_user_id', true), '')::uuid`);
+  return r.rows[0]?.timezone ?? 'Asia/Shanghai';
 }

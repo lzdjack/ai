@@ -82,6 +82,8 @@ GENERATORS = [
     ("gen-mobile-server-logs.py",),  # 依赖 se_parts_m（SE10）
     ("gen-unattended.py",),         # 依赖 shell_pc、pages_pc、se_parts（SE1 不停下来问）
     ("gen-ai-limits.py",),          # 依赖 shell_pc、pages_pc、se_parts、se_parts_m（AL1b 发测试确认、只能看、停下来）
+    ("gen-ai-forms.py",),           # 依赖 shell_pc、se_parts、se_parts_m（AL3c 差一步，你来填）
+    ("gen-ai-undo.py",),            # 依赖 shell_pc、se_parts、se_parts_m（AL3b 撤回和一起撤回）
     ("gen-mobile-unattended.py",),  # 依赖 se_parts_m（SE1）
     ("gen-mobile-learning.py",),    # 依赖 se_parts_m（教它一次、AI 记住的）
     ("gen-mobile-one-line.py",),    # 依赖 se_parts_m（说一句就行、没联网时新建）
@@ -105,6 +107,8 @@ RENDERS = [
     ("v5/pc-ai-stop.html", "", "pages/PC-AI同事-任务已停止"),
     ("v5/pc-ai-cards.html", "", "pages/PC-AI同事-确认卡"),
     ("v5/pc-ai-limits.html", "", "pages/PC-AI同事-发测试确认和停下来"),
+    ("v5/pc-ai-forms.html", "", "pages/PC-AI同事-差一步你来填"),
+    ("v5/pc-ai-undo.html", "", "pages/PC-AI同事-撤回和一起撤回", 1440, 1100),
     ("v5/pc-ai-routine.html", "", "pages/PC-AI同事-定时"),
     ("v5/pc-ai-routine-new.html", "", "pages/PC-AI同事-建定时"),
     ("v5/pc-ai-uis.html", "", "pages/PC-AI同事-结果卡零件"),
@@ -352,6 +356,8 @@ RENDERS = [
     ("v5/m-ai-topics.html", "", "pages/移动端-AI同事-话题与任务", 1440, 1000),
     ("v5/m-ai-cards.html", "", "pages/移动端-AI同事-确认卡", 1440, 1000),
     ("v5/m-ai-limits.html", "", "pages/移动端-AI同事-发测试确认和停下来", 1440, 1000),
+    ("v5/m-ai-forms.html", "", "pages/移动端-AI同事-差一步你来填", 1440, 1000),
+    ("v5/m-ai-undo.html", "", "pages/移动端-AI同事-撤回和一起撤回", 1440, 1000),
     ("v5/m-ai-routine.html", "", "pages/移动端-AI同事-定时", 1440, 1000),
     ("v5/m-ai-uis.html", "", "pages/移动端-AI同事-结果卡零件", 1440, 1000),
     ("v5/m-ai-memory.html", "", "pages/移动端-AI同事-AI记住的", 1440, 1000),

@@ -5,9 +5,9 @@ import crypto from 'node:crypto';
 import {
   AI_LIMIT_DEFAULTS,
   grants,
+  type AiLimits,
   type AiSettingsView,
   type AiTryResult,
-  type AiVisionResult,
   type CredentialEnvelope,
   type SetAiGatewayRequest,
   type SetAiVisionRequest,
@@ -206,35 +206,89 @@ export async function getAiSettings(
   return inWorkspace(db, userId, ws, (tx) => view(tx, userId, info));
 }
 
+/** 现在用的说明、开关和上限；没改过的空间是默认的 */
+export async function aiSettingsNow(tx: Tx) {
+  const s = (await rowOf(tx))?.s;
+  return {
+    prompt: s?.prompt ?? '',
+    browser_repro: s?.browserRepro ?? true,
+    learn_from_feedback: s?.learnFromFeedback ?? true,
+    join_same: s?.joinSame ?? true,
+    limits: { ...AI_LIMIT_DEFAULTS, ...s?.limits },
+  };
+}
+
+/** 只改给了的几项 */
+export type AiSettingsChange = Omit<UpdateAiSettingsRequest, 'rev' | 'limits'> & {
+  rev?: number;
+  limits?: Partial<AiLimits>;
+};
+
 export async function updateAiSettings(
-  db: Db,
-  proxy: ModelProxy | undefined,
-  userId: string,
-  ws: string,
-  req: UpdateAiSettingsRequest,
-): Promise<AiSettingsView> {
-  const info = await infoOf(proxy);
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    const { s } = await rowToChange(tx, ctx);
+  tx: Tx,
+  ctx: ActorCtx,
+  req: AiSettingsChange,
+): Promise<void> {
+  const { s } = await rowToChange(tx, ctx);
+  await updateRow(
+    tx,
+    ctx,
+    aiSettings,
+    s.id,
+    {
+      ...(req.prompt !== undefined ? { prompt: req.prompt.trim() } : {}),
+      ...(req.browser_repro !== undefined ? { browserRepro: req.browser_repro } : {}),
+      ...(req.join_same !== undefined ? { joinSame: req.join_same } : {}),
+      ...(req.learn_from_feedback !== undefined
+        ? { learnFromFeedback: req.learn_from_feedback }
+        : {}),
+      ...(req.limits ? { limits: { ...AI_LIMIT_DEFAULTS, ...s.limits, ...req.limits } } : {}),
+    },
+    { expectedRev: req.rev },
+  );
+}
+
+type Gateway = NonNullable<SetAiGatewayRequest['gateway']>;
+// at another address or in another protocol every model is tested again before it sees screenshots
+const untested = { visionModels: null };
+
+/** What the settings held is destroyed, and what the last try said goes with the model it was about. */
+async function forgetGateway(
+  tx: Tx,
+  ctx: ActorCtx,
+  { s, secret }: Awaited<ReturnType<typeof rowToChange>>,
+  replaced: boolean,
+) {
+  await tx.update(aiSettings).set({ lastTry: null }).where(eq(aiSettings.id, s.id));
+  if (secret && replaced)
     await updateRow(
       tx,
       ctx,
-      aiSettings,
-      s.id,
-      {
-        ...(req.prompt !== undefined ? { prompt: req.prompt.trim() } : {}),
-        ...(req.browser_repro !== undefined ? { browserRepro: req.browser_repro } : {}),
-        ...(req.join_same !== undefined ? { joinSame: req.join_same } : {}),
-        ...(req.learn_from_feedback !== undefined
-          ? { learnFromFeedback: req.learn_from_feedback }
-          : {}),
-        ...(req.limits ? { limits: { ...AI_LIMIT_DEFAULTS, ...s.limits, ...req.limits } } : {}),
-      },
-      { expectedRev: req.rev },
+      secretItems,
+      secret.id,
+      { ciphertext: null, wrappedDek: null, rotationState: 'revoked_purged' } as never,
+      { revertMode: 'non_revertible' },
     );
-    return view(tx, userId, info);
-  });
+}
+
+/** Back to the model this server was set up with. */
+export async function useServerModel(
+  tx: Tx,
+  ctx: ActorCtx,
+  info: ModelProxyInfo | null,
+  rev?: number,
+) {
+  if (!info?.model) throw new ApiFailure(409, 'ai.no_server_model');
+  const now = await rowToChange(tx, ctx);
+  await updateRow(
+    tx,
+    ctx,
+    aiSettings,
+    now.s.id,
+    { api: null, baseUrl: null, model: null, secretId: null, ...(now.secret && untested) },
+    { expectedRev: rev },
+  );
+  await forgetGateway(tx, ctx, now, true);
 }
 
 /**
@@ -243,158 +297,138 @@ export async function updateAiSettings(
  * the key again; the model's name alone does not.
  */
 export async function setAiGateway(
-  db: Db,
-  proxy: ModelProxy | undefined,
-  userId: string,
-  ws: string,
-  req: SetAiGatewayRequest,
-): Promise<AiSettingsView> {
-  const info = await infoOf(proxy);
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    const { s, secret } = await rowToChange(tx, ctx);
-    const g = req.gateway;
-    // at another address or in another protocol every model is tested again before it sees screenshots
-    const untested = { visionModels: null };
-    const drop = () =>
-      updateRow(
-        tx,
-        ctx,
-        secretItems,
-        secret!.id,
-        { ciphertext: null, wrappedDek: null, rotationState: 'revoked_purged' } as never,
-        { revertMode: 'non_revertible' },
-      );
-    if (!g) {
-      if (!info?.model) throw new ApiFailure(409, 'ai.no_server_model');
-      await updateRow(
-        tx,
-        ctx,
-        aiSettings,
-        s.id,
-        { api: null, baseUrl: null, model: null, secretId: null, ...(secret && untested) },
-        { expectedRev: req.rev },
-      );
-      await tx.update(aiSettings).set({ lastTry: null }).where(eq(aiSettings.id, s.id));
-      if (secret) await drop();
-      return view(tx, userId, info);
-    }
-    const baseUrl = g.base_url.trim().replace(/\/+$/, '');
-    const model = g.model.trim();
-    if (!model) throw new ApiFailure(400, 'ai.model_required');
-    const key = g.api_key?.trim();
-    if (!key) {
-      if (!secret?.ciphertext || s.baseUrl !== baseUrl || s.api !== g.api)
-        throw new ApiFailure(400, 'ai.key_required');
-      await updateRow(tx, ctx, aiSettings, s.id, { model }, { expectedRev: req.rev });
-    } else {
-      if (!info) throw new ApiFailure(503, 'ai.proxy_offline');
-      const secretId = crypto.randomUUID();
-      const envelope = sealToRunner(info.key.public_key, info.key.fingerprint, secretId, {
-        api: g.api,
-        base_url: baseUrl,
-        api_key: key,
-      });
-      await insertRow(tx, ctx, secretItems, {
-        id: secretId,
-        credentialClass: 'llm_gateway',
-        ciphertext: JSON.stringify(envelope),
-        hint: key.length >= 8 ? key.slice(-4) : '',
-      });
-      await updateRow(
-        tx,
-        ctx,
-        aiSettings,
-        s.id,
-        {
-          api: g.api,
-          baseUrl,
-          model,
-          secretId,
-          ...((s.api !== g.api || s.baseUrl !== baseUrl) && untested),
-        },
-        { expectedRev: req.rev },
-      );
-      if (secret) await drop();
-    }
-    await tx.update(aiSettings).set({ lastTry: null }).where(eq(aiSettings.id, s.id));
-    return view(tx, userId, info);
-  });
-}
-
-/** 再试一下: one short request to the model in use; the answer is kept for everyone to see. */
-export async function tryAiGateway(
-  db: Db,
-  proxy: ModelProxy | undefined,
-  userId: string,
-  ws: string,
-): Promise<AiTryResult> {
-  const gateway = await inWorkspace(db, userId, ws, async (tx) => {
-    await need(tx, userId);
-    return gatewayOf(tx);
-  });
-  if (!proxy) throw new ApiFailure(503, 'ai.proxy_offline');
-  let r;
-  try {
-    r = await proxy.try(gateway ? { gateway } : {});
-  } catch {
-    throw new ApiFailure(503, 'ai.proxy_offline');
+  tx: Tx,
+  ctx: ActorCtx,
+  info: ModelProxyInfo | null,
+  g: Gateway,
+  rev?: number,
+): Promise<void> {
+  const now = await rowToChange(tx, ctx);
+  const { s, secret } = now;
+  const baseUrl = g.base_url.trim().replace(/\/+$/, '');
+  const model = g.model.trim();
+  if (!model) throw new ApiFailure(400, 'ai.model_required');
+  const key = g.api_key?.trim();
+  if (!key) {
+    if (!secret?.ciphertext || s.baseUrl !== baseUrl || s.api !== g.api)
+      throw new ApiFailure(400, 'ai.key_required');
+    await updateRow(tx, ctx, aiSettings, s.id, { model }, { expectedRev: rev });
+    return forgetGateway(tx, ctx, now, false);
   }
-  const result: AiTryResult = { ...r, at: new Date().toISOString() };
-  await inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const { s } = await rowToChange(tx, ctx);
-    // a check, not a change of the settings: no revision, no record
-    await tx.update(aiSettings).set({ lastTry: result }).where(eq(aiSettings.id, s.id));
+  if (!info) throw new ApiFailure(503, 'ai.proxy_offline');
+  const secretId = crypto.randomUUID();
+  const envelope = sealToRunner(info.key.public_key, info.key.fingerprint, secretId, {
+    api: g.api,
+    base_url: baseUrl,
+    api_key: key,
   });
-  return result;
+  await insertRow(tx, ctx, secretItems, {
+    id: secretId,
+    credentialClass: 'llm_gateway',
+    ciphertext: JSON.stringify(envelope),
+    hint: key.length >= 8 ? key.slice(-4) : '',
+  });
+  await updateRow(
+    tx,
+    ctx,
+    aiSettings,
+    s.id,
+    {
+      api: g.api,
+      baseUrl,
+      model,
+      secretId,
+      ...((s.api !== g.api || s.baseUrl !== baseUrl) && untested),
+    },
+    { expectedRev: rev },
+  );
+  await forgetGateway(tx, ctx, now, true);
 }
 
-/**
- * 看截图: whether tickets' pictures go to this model. Turned on only once the model read a small picture
- * right; kept for its protocol and address, so with another of either it is off and tested again.
- */
-export async function setAiVision(
+/** Which model service is in use; null: the server's own. */
+export async function gatewayNow(tx: Tx) {
+  const r = await rowOf(tx);
+  return own(r) ? { api: r!.s.api!, base_url: r!.s.baseUrl!, model: r!.s.model! } : null;
+}
+
+type Who = { userId: string; ws: string };
+
+/** 现在用的模型的名字；用服务器默认的是 null */
+export const modelNow = async (tx: Tx) => (await gatewayOf(tx))?.model ?? null;
+
+/** 再试一下: one short request to the model in use. */
+export async function triedModel(
   db: Db,
   proxy: ModelProxy | undefined,
-  userId: string,
-  ws: string,
-  req: SetAiVisionRequest,
-): Promise<AiVisionResult> {
-  const model = req.model.trim();
+  { userId, ws }: Who,
+): Promise<AiTryResult> {
+  const gateway = await inWorkspace(db, userId, ws, gatewayOf);
+  if (!proxy) throw new ApiFailure(503, 'ai.proxy_offline');
+  const r = await proxy.try(gateway ? { gateway } : {}).catch(() => {
+    throw new ApiFailure(503, 'ai.proxy_offline');
+  });
+  return { ...r, at: new Date().toISOString() };
+}
+
+/** The answer is kept for everyone to see: a check, not a change of the settings — no revision, no record. */
+export async function keepTry(tx: Tx, ctx: ActorCtx, lastTry: AiTryResult) {
+  const { s } = await rowToChange(tx, ctx);
+  await tx.update(aiSettings).set({ lastTry }).where(eq(aiSettings.id, s.id));
+}
+
+/** 能看截图的模型，照现在用的这个服务算 */
+export async function visionNow(tx: Tx): Promise<string[]> {
+  const r = await rowOf(tx);
+  const place = placeOf(r, null);
+  return (r?.s.visionModels ?? [])
+    .filter((v) => (place ? samePlace(v, place) : v.address.startsWith('server:')))
+    .map((v) => v.model);
+}
+
+/** 看截图: turned on only once the model read a small picture right; asked outside any transaction. */
+export async function triedVision(
+  db: Db,
+  proxy: ModelProxy | undefined,
+  { userId, ws }: Who,
+  { model: said, on }: SetAiVisionRequest,
+) {
+  const model = said.trim();
   if (!model) throw new ApiFailure(400, 'ai.model_required');
   const info = await infoOf(proxy);
   if (!proxy || !info) throw new ApiFailure(503, 'ai.proxy_offline');
   const { gateway, place } = await inWorkspace(db, userId, ws, async (tx) => {
-    await need(tx, userId);
     const r = await rowOf(tx);
     return { gateway: own(r), place: placeOf(r, info) };
   });
   if (!place) throw new ApiFailure(409, 'ai.no_server_model');
-  const tried = req.on
+  const tried = on
     ? await proxy
         .try({ ...(gateway ? { gateway: { ...gateway, model } } : { model }), look: true })
         .catch(() => {
           throw new ApiFailure(503, 'ai.proxy_offline');
         })
     : null;
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId);
-    const { s, secret } = await rowToChange(tx, ctx);
-    // the connection was changed while the model looked at the picture
-    if (!samePlace(placeOf({ s, secret }, info), place))
-      throw new ApiFailure(409, 'ai.connection_changed');
-    if (!tried || tried.ok) {
-      const others = (s.visionModels ?? []).filter(
-        (v) => !(samePlace(v, place) && v.model === model),
-      );
-      await updateRow(tx, ctx, aiSettings, s.id, {
-        visionModels: req.on ? [...others, { ...place, model }] : others,
-      });
-    }
-    return {
-      settings: await view(tx, userId, info),
-      error: tried?.error ?? null,
-      said: tried?.said ?? null,
-    };
+  return { info, place, tried };
+}
+
+/**
+ * Whether tickets' pictures go to this model. Kept for its protocol and address, so with another of
+ * either it is off and tested again.
+ */
+export async function saveVision(
+  tx: Tx,
+  ctx: ActorCtx,
+  { model: said, on }: SetAiVisionRequest,
+  { info, place, tried }: Awaited<ReturnType<typeof triedVision>>,
+) {
+  const model = said.trim();
+  const { s, secret } = await rowToChange(tx, ctx);
+  // the connection was changed while the model looked at the picture
+  if (!samePlace(placeOf({ s, secret }, info), place))
+    throw new ApiFailure(409, 'ai.connection_changed');
+  if (tried && !tried.ok) return;
+  const others = (s.visionModels ?? []).filter((v) => !(samePlace(v, place) && v.model === model));
+  await updateRow(tx, ctx, aiSettings, s.id, {
+    visionModels: on ? [...others, { ...place, model }] : others,
   });
 }

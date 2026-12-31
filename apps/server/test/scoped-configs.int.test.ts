@@ -335,7 +335,7 @@ describe('配置下发与锁定 (06 §2.3 scoped_configs)', () => {
       provider_connector_id: null,
       main_reviewers: users_(uid.zhao),
     });
-    expect(off).toMatchObject({ status: 200, body: { id: null } });
+    expect(off).toMatchObject({ status: 200, body: { ok: true } });
     expect(await itemOf()).toMatchObject({
       config: null,
       policies: { ...before.policies, main_reviewers: users_(uid.zhao) },

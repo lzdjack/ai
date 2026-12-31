@@ -16,10 +16,7 @@ import { cardSkill } from '../src/service/ai-routine-service.ts';
 import {
   addSkillVersion,
   configureSkills,
-  createSkill,
   roundSkills,
-  rolloutSkill,
-  saveSkillDraft,
   setProjectSkill,
   skillDetail,
   workspaceSkillList,
@@ -27,13 +24,18 @@ import {
 import {
   listSkillStages,
   resolveStageSkill,
-  saveStageBody,
-  setSkillStage,
   type SkillStageKey,
 } from '../src/service/skill-stages.ts';
 import { localVault } from '../src/service/vault.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testSources, type Space } from './fixtures.ts';
+import {
+  createSkill,
+  rolloutSkill,
+  saveSkillDraft,
+  saveStageBody,
+  setSkillStage,
+} from './skills.ts';
 
 let t: TestDb;
 let db: Db;
@@ -68,7 +70,7 @@ const make = (name: string, o: { draft?: boolean; body?: string; description?: s
 const list = () => workspaceSkillList(db, S.userId, S.workspaceId, async () => []);
 const itemOf = async (id: string) => (await list()).items.find((x) => x.id === id)!;
 const enable = (id: string) =>
-  setProjectSkill(db, S.userId, S.workspaceId, S.projectId, id, { enabled: true });
+  withWorkspaceTx(db, S, (tx, ctx) => setProjectSkill(tx, ctx, S.projectId, id, { enabled: true }));
 /** 一轮修单的那一步拿到的：加载的（rules）和目录里列的 */
 const fixStep = async (mounted: string[] = []) => {
   const graph = {

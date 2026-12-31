@@ -26,7 +26,6 @@ import {
   repos,
   roundRepoSlices,
   rounds,
-  ticketAssignees,
   tickets,
 } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
@@ -39,13 +38,7 @@ import { inWorkspace } from './iam-service.ts';
 import { settleTicketNotices } from './notify-service.ts';
 import { preparedBranch } from './runner-service.ts';
 import { opened, projectRepoSpecs, type SourceSettings } from './source-service.ts';
-import {
-  deliverKey,
-  startRound,
-  ticketDetail,
-  ticketSummary,
-  type TicketRecord,
-} from './ticket-service.ts';
+import { deliverKey, fixes, startRound, ticketSummary } from './ticket-service.ts';
 import { graphOfVersion } from './workflow-service.ts';
 
 type Ticket = typeof tickets.$inferSelect;
@@ -67,11 +60,7 @@ async function current(tx: Tx, userId: string, ticketId: string): Promise<Curren
     .from(tickets)
     .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)));
   if (!t) throw new ApiFailure(404, 'ticket.not_found');
-  const [mine] = await tx
-    .select({ id: ticketAssignees.id })
-    .from(ticketAssignees)
-    .where(and(eq(ticketAssignees.ticketId, ticketId), eq(ticketAssignees.userId, userId)));
-  if (!mine) throw new ApiFailure(403, 'takeover.not_assignee');
+  if (!(await fixes(tx, userId, ticketId))) throw new ApiFailure(403, 'takeover.not_assignee');
   const [row] = await tx
     .select({ round: rounds, flow: flowInstances })
     .from(rounds)
@@ -88,30 +77,50 @@ async function current(tx: Tx, userId: string, ticketId: string): Promise<Curren
   return { t, ...row, plan: row.flow.plan as Plan };
 }
 
-/** The same, locked: what happened since it was read decides. */
-async function locked(tx: Tx, userId: string, ticketId: string): Promise<Current> {
-  const { flow, round } = await current(tx, userId, ticketId);
-  await tx.execute(sql`
-    select id from work_items where singleton_key = ${deliverKey(round.id)}
-       and status in ('queued', 'leased') for update`);
-  await tx.execute(sql`select id from flow_instances where id = ${flow.id} for update`);
+/**
+ * Locks the round a ticket runs, in the order the write-backs take them; a ticket that runs none, or
+ * whose round changed meanwhile, says so when it is read again.
+ */
+export async function lockRound(tx: Tx, ticketId: string): Promise<void> {
+  const [round] = await tx
+    .select({ id: rounds.id, flowId: rounds.flowInstanceId })
+    .from(rounds)
+    .innerJoin(
+      tickets,
+      and(eq(tickets.id, rounds.ticketId), eq(tickets.currentRound, rounds.roundNo)),
+    )
+    .where(and(eq(rounds.ticketId, ticketId), isNull(rounds.deletedAt)));
+  if (round) {
+    await tx.execute(sql`
+      select id from work_items where singleton_key = ${deliverKey(round.id)}
+         and status in ('queued', 'leased') for update`);
+    await tx.execute(sql`select id from flow_instances where id = ${round.flowId} for update`);
+  }
   await tx.execute(sql`select id from tickets where id = ${ticketId} for update`);
-  await tx.execute(sql`select id from rounds where id = ${round.id} for update`);
-  const now = await current(tx, userId, ticketId);
-  if (now.round.id !== round.id) throw new ApiFailure(409, 'takeover.not_running');
-  return now;
+  if (round) await tx.execute(sql`select id from rounds where id = ${round.id} for update`);
 }
 
 /** A round the Bot works on: what may be taken over. */
-function takeable(c: Current) {
+export async function takeable(tx: Tx, userId: string, ticketId: string): Promise<Current> {
+  const c = await current(tx, userId, ticketId);
   if (c.round.executorType === 'human') throw new ApiFailure(409, 'takeover.already');
   if (c.flow.status !== 'running') throw new ApiFailure(409, 'takeover.not_running');
+  return c;
 }
 
 /** A round a person took over. */
-function taken(c: Current) {
+export async function taken(tx: Tx, userId: string, ticketId: string): Promise<Current> {
+  const c = await current(tx, userId, ticketId);
   if (c.round.executorType !== 'human' || !c.round.takeoverBranch)
     throw new ApiFailure(409, 'takeover.not_taken');
+  return c;
+}
+
+/** The Bot's round, which its fixer may stop. */
+export async function stoppable(tx: Tx, userId: string, ticketId: string): Promise<Current> {
+  const c = await current(tx, userId, ticketId);
+  if (c.round.executorType === 'human') throw new ApiFailure(409, 'ticket.stop_taken');
+  return c;
 }
 
 async function publishTicket(tx: Tx, ctx: ActorCtx, t: Ticket) {
@@ -164,42 +173,49 @@ async function plannedBranch(plan: Plan, head: HeadReader): Promise<string> {
   return branch;
 }
 
-/** 「我来接手」: the Bot stops at once, what it still writes back is refused. */
-export async function takeOver(
+/** The branch taking over would go on with; asked of the code platform, so outside a transaction. */
+export async function branchToTake(
   db: Db,
   sources: SourceSettings,
   userId: string,
   ws: string,
   ticketId: string,
-): Promise<TicketRecord> {
+): Promise<string> {
   const seen = await inWorkspace(db, userId, ws, async (tx) => {
-    const c = await current(tx, userId, ticketId);
-    takeable(c);
+    const c = await takeable(tx, userId, ticketId);
     const branch = await preparedBranch(tx, c.flow.id, c.plan);
     return { c, branch, head: branch ? null : await headReader(tx, sources, c.plan) };
   });
-  const branch = seen.branch ?? (await plannedBranch(seen.c.plan, seen.head!));
-  await inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const c = await locked(tx, userId, ticketId);
-    takeable(c);
-    await cancelWork(tx, { singletonKey: deliverKey(c.round.id) });
-    await updateRow(tx, ctx, rounds, c.round.id, {
-      status: 'fixing',
-      helpReason: null,
-      executorType: 'human',
-      origin: 'human_takeover',
-      fenceToken: c.round.fenceToken + 1,
-      takenOverBy: userId,
-      takenOverAt: new Date(),
-      // preparing may have finished in the meantime
-      takeoverBranch: (await preparedBranch(tx, c.flow.id, c.plan)) ?? branch,
-    } as never);
-    await pgOrchestrator.signal(tx, ctx, c.flow.id, { type: 'hold' });
-    const t = await updateRow(tx, ctx, tickets, ticketId, { status: 'fixing' } as never);
-    await settleTicketNotices(tx, ctx, ticketId, { events: ['round_needs_help'] });
-    await publishTicket(tx, ctx, t);
-  });
-  return ticketDetail(db, userId, ws, ticketId);
+  return seen.branch ?? (await plannedBranch(seen.c.plan, seen.head!));
+}
+
+/** 「我来接手」: the Bot stops at once, what it still writes back is refused. Locked by lockRound. */
+export async function takeOverIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  ticketId: string,
+  planned: string,
+): Promise<string> {
+  const c = await takeable(tx, userId, ticketId);
+  // preparing may have finished in the meantime
+  const branch = (await preparedBranch(tx, c.flow.id, c.plan)) ?? planned;
+  await cancelWork(tx, { singletonKey: deliverKey(c.round.id) });
+  await updateRow(tx, ctx, rounds, c.round.id, {
+    status: 'fixing',
+    helpReason: null,
+    executorType: 'human',
+    origin: 'human_takeover',
+    fenceToken: c.round.fenceToken + 1,
+    takenOverBy: userId,
+    takenOverAt: new Date(),
+    takeoverBranch: branch,
+  } as never);
+  await pgOrchestrator.signal(tx, ctx, c.flow.id, { type: 'hold' });
+  const t = await updateRow(tx, ctx, tickets, ticketId, { status: 'fixing' } as never);
+  await settleTicketNotices(tx, ctx, ticketId, { events: ['round_needs_help'] });
+  await publishTicket(tx, ctx, t);
+  return branch;
 }
 
 /**
@@ -265,8 +281,7 @@ export async function takeoverInfo(
   ticketId: string,
 ): Promise<TakeoverInfo> {
   const x = await inWorkspace(db, userId, ws, async (tx) => {
-    const c = await current(tx, userId, ticketId);
-    taken(c);
+    const c = await taken(tx, userId, ticketId);
     return {
       c,
       files: await botFiles(tx, c),
@@ -311,43 +326,35 @@ export async function takeoverInfo(
   };
 }
 
-/** 「提交人工交付」: what the person pushed goes through the machine gate. */
-export async function selfDeliver(
+/** What the person who took over may hand over now, and the step it goes on from. */
+export async function handable(tx: Tx, userId: string, ticketId: string, restartNode?: string) {
+  const c = await taken(tx, userId, ticketId);
+  if (c.round.takenOverBy !== userId) throw new ApiFailure(403, 'takeover.not_taker');
+  if (c.flow.status !== 'running') throw new ApiFailure(409, 'takeover.not_running');
+  const runs = await tx
+    .select({ status: nodeRuns.status })
+    .from(nodeRuns)
+    .where(eq(nodeRuns.flowInstanceId, c.flow.id));
+  // after a failed check the review may still be open: the hand-over closes it
+  if (c.round.status === 'fixing' && runs.some(isActive))
+    throw new ApiFailure(409, 'takeover.checking');
+  const choices = await choicesOf(tx, c.round);
+  const at = restartNode ?? choices.default;
+  if (!choices.nodes.some((n) => n.key === at && n.selectable))
+    throw new ApiFailure(422, 'takeover.restart_invalid', { node_key: at });
+  return { ...c, at: at! };
+}
+
+/** What the person pushed, by repository; read from the code platform, so outside a transaction. */
+export async function headsToHandIn(
   db: Db,
   sources: SourceSettings,
   userId: string,
   ws: string,
   ticketId: string,
-  req: SelfDeliveryRequest,
-): Promise<TicketRecord> {
-  const text = {
-    root_cause: req.root_cause.trim(),
-    summary: req.summary.trim(),
-    verification: req.verification.trim(),
-  };
-  if (!text.root_cause || !text.summary || !text.verification)
-    throw new ApiFailure(400, 'takeover.text_required');
-  /** what the person may hand over now, and the step it goes on from */
-  const ready = async (tx: Tx, c: Current) => {
-    taken(c);
-    if (c.round.takenOverBy !== userId) throw new ApiFailure(403, 'takeover.not_taker');
-    if (c.flow.status !== 'running') throw new ApiFailure(409, 'takeover.not_running');
-    const runs = await tx
-      .select({ status: nodeRuns.status })
-      .from(nodeRuns)
-      .where(eq(nodeRuns.flowInstanceId, c.flow.id));
-    // after a failed check the review may still be open: the hand-over closes it
-    if (c.round.status === 'fixing' && runs.some(isActive))
-      throw new ApiFailure(409, 'takeover.checking');
-    const choices = await choicesOf(tx, c.round);
-    const at = req.restart_node_key ?? choices.default;
-    if (!choices.nodes.some((n) => n.key === at && n.selectable))
-      throw new ApiFailure(422, 'takeover.restart_invalid', { node_key: at });
-    return at!;
-  };
+): Promise<Record<string, string>> {
   const x = await inWorkspace(db, userId, ws, async (tx) => {
-    const c = await current(tx, userId, ticketId);
-    await ready(tx, c);
+    const c = await handable(tx, userId, ticketId);
     return { c, head: await headReader(tx, sources, c.plan) };
   });
   const branch = x.c.round.takeoverBranch!;
@@ -360,22 +367,37 @@ export async function selfDeliver(
     if (head === undefined || (head && head !== (await x.head(r.id, r.ref)))) changed = true;
   }
   if (!changed) throw new ApiFailure(422, 'takeover.no_changes', { branch });
-  await inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const c = await locked(tx, userId, ticketId);
-    const at = await ready(tx, c);
-    const plan = humanPlan(c.plan, branch, at, { ...text, heads });
-    await updateRow(tx, ctx, flowInstances, c.flow.id, { plan } as never);
-    await updateRow(tx, ctx, rounds, c.round.id, { status: 'fixing', helpReason: null } as never);
-    const t = await updateRow(tx, ctx, tickets, ticketId, { status: 'fixing' } as never);
-    await settleTicketNotices(tx, ctx, ticketId, { events: ['round_needs_help'] });
-    const prepare = plan.nodes.find((n) => n.node_kind === 'host_prepare');
-    await pgOrchestrator.signal(tx, ctx, c.flow.id, {
-      type: 'rework',
-      toNodeKey: prepare?.key ?? at,
-    });
-    await publishTicket(tx, ctx, t);
+  return heads;
+}
+
+/** 「提交人工交付」: what the person pushed goes through the machine gate. */
+export async function handInIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  ticketId: string,
+  req: SelfDeliveryRequest,
+  heads: Record<string, string>,
+): Promise<void> {
+  const text = {
+    root_cause: req.root_cause.trim(),
+    summary: req.summary.trim(),
+    verification: req.verification.trim(),
+  };
+  if (!text.root_cause || !text.summary || !text.verification)
+    throw new ApiFailure(400, 'takeover.text_required');
+  const { at, ...c } = await handable(tx, userId, ticketId, req.restart_node_key);
+  const plan = humanPlan(c.plan, c.round.takeoverBranch!, at, { ...text, heads });
+  await updateRow(tx, ctx, flowInstances, c.flow.id, { plan } as never);
+  await updateRow(tx, ctx, rounds, c.round.id, { status: 'fixing', helpReason: null } as never);
+  const t = await updateRow(tx, ctx, tickets, ticketId, { status: 'fixing' } as never);
+  await settleTicketNotices(tx, ctx, ticketId, { events: ['round_needs_help'] });
+  const prepare = plan.nodes.find((n) => n.node_kind === 'host_prepare');
+  await pgOrchestrator.signal(tx, ctx, c.flow.id, {
+    type: 'rework',
+    toNodeKey: prepare?.key ?? at,
   });
-  return ticketDetail(db, userId, ws, ticketId);
+  await publishTicket(tx, ctx, t);
 }
 
 /**
@@ -410,39 +432,35 @@ export function humanPlan(plan: Plan, branch: string, at: string, delivery: Huma
 }
 
 /** 「放弃接手，退回 AI 重跑」: this round stops, the next one goes on on the same branch. */
-export async function cancelTakeover(
-  db: Db,
+export async function giveBackIn(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
   ticketId: string,
-): Promise<TicketRecord> {
-  await inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const c = await locked(tx, userId, ticketId);
-    taken(c);
-    const [project] = await tx.select().from(projects).where(eq(projects.id, c.t.projectId));
-    const repoSpecs = await projectRepoSpecs(tx, c.t.projectId);
-    if (!repoSpecs.length) throw new ApiFailure(409, 'project.no_repos');
-    await cancelWork(tx, { singletonKey: deliverKey(c.round.id) });
-    await updateRow(tx, ctx, rounds, c.round.id, {
-      status: 'stopped',
-      fenceToken: c.round.fenceToken + 1,
-    } as never);
-    await pgOrchestrator.signal(tx, ctx, c.flow.id, { type: 'cancel' });
-    const t = await updateRow(tx, ctx, tickets, ticketId, {
-      status: 'fixing',
-      currentRound: c.t.currentRound + 1,
-    } as never);
-    await startRound(tx, ctx, {
-      ticket: t,
-      project: project!,
-      repoSpecs,
-      roundNo: t.currentRound,
-      cause: 'manual_restart',
-      branch: c.round.takeoverBranch!,
-    });
-    await publishTicket(tx, ctx, t);
+): Promise<void> {
+  const c = await taken(tx, userId, ticketId);
+  const [project] = await tx.select().from(projects).where(eq(projects.id, c.t.projectId));
+  const repoSpecs = await projectRepoSpecs(tx, c.t.projectId);
+  if (!repoSpecs.length) throw new ApiFailure(409, 'project.no_repos');
+  await cancelWork(tx, { singletonKey: deliverKey(c.round.id) });
+  await updateRow(tx, ctx, rounds, c.round.id, {
+    status: 'stopped',
+    fenceToken: c.round.fenceToken + 1,
+  } as never);
+  await pgOrchestrator.signal(tx, ctx, c.flow.id, { type: 'cancel' });
+  const t = await updateRow(tx, ctx, tickets, ticketId, {
+    status: 'fixing',
+    currentRound: c.t.currentRound + 1,
+  } as never);
+  await startRound(tx, ctx, {
+    ticket: t,
+    project: project!,
+    repoSpecs,
+    roundNo: t.currentRound,
+    cause: 'manual_restart',
+    branch: c.round.takeoverBranch!,
   });
-  return ticketDetail(db, userId, ws, ticketId);
+  await publishTicket(tx, ctx, t);
 }
 
 /**
@@ -450,84 +468,67 @@ export async function cancelTakeover(
  * 需要协助 saying so, until someone starts again or takes another way out. A round a person took
  * over is given up instead (「放弃接手」).
  */
-export async function stopRound(
-  db: Db,
+export async function stopIn(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
   ticketId: string,
-): Promise<TicketRecord> {
-  await inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const c = await locked(tx, userId, ticketId);
-    if (c.round.executorType === 'human') throw new ApiFailure(409, 'ticket.stop_taken');
-    await cancelWork(tx, { singletonKey: deliverKey(c.round.id) });
-    await updateRow(tx, ctx, rounds, c.round.id, {
-      status: 'stopped',
-      helpReason: ROUND_STOPPED,
-      fenceToken: c.round.fenceToken + 1,
-    } as never);
-    if (c.flow.status === 'running')
-      await pgOrchestrator.signal(tx, ctx, c.flow.id, { type: 'cancel' });
-    const t = await updateRow(tx, ctx, tickets, ticketId, { status: 'needs_help' } as never);
-    await publishTicket(tx, ctx, t);
-  });
-  return ticketDetail(db, userId, ws, ticketId);
+): Promise<void> {
+  const c = await stoppable(tx, userId, ticketId);
+  await cancelWork(tx, { singletonKey: deliverKey(c.round.id) });
+  await updateRow(tx, ctx, rounds, c.round.id, {
+    status: 'stopped',
+    helpReason: ROUND_STOPPED,
+    fenceToken: c.round.fenceToken + 1,
+  } as never);
+  if (c.flow.status === 'running')
+    await pgOrchestrator.signal(tx, ctx, c.flow.id, { type: 'cancel' });
+  const t = await updateRow(tx, ctx, tickets, ticketId, { status: 'needs_help' } as never);
+  await publishTicket(tx, ctx, t);
+}
+
+/** A round somebody stopped, which starts again from the start. */
+export async function restartable(tx: Tx, userId: string, t: Ticket): Promise<void> {
+  if (!(await fixes(tx, userId, t.id))) throw new ApiFailure(403, 'takeover.not_assignee');
+  const [round] = await tx
+    .select()
+    .from(rounds)
+    .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)));
+  if (
+    t.status !== 'needs_help' ||
+    round?.status !== 'stopped' ||
+    round.helpReason !== ROUND_STOPPED
+  )
+    throw new ApiFailure(409, 'ticket.restart_not_stopped');
 }
 
 /**
  * 「重新开始」after 「停止本轮」: the next round starts from the start, on the branch the ticket last
  * pushed (a new one when nothing was pushed yet).
  */
-export async function restartStopped(
-  db: Db,
-  userId: string,
-  ws: string,
-  ticketId: string,
-): Promise<TicketRecord> {
-  await inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const [t] = await tx
-      .select()
-      .from(tickets)
-      .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)))
-      .for('update');
-    if (!t) throw new ApiFailure(404, 'ticket.not_found');
-    const [mine] = await tx
-      .select({ id: ticketAssignees.id })
-      .from(ticketAssignees)
-      .where(and(eq(ticketAssignees.ticketId, ticketId), eq(ticketAssignees.userId, userId)));
-    if (!mine) throw new ApiFailure(403, 'takeover.not_assignee');
-    const [round] = await tx
-      .select()
-      .from(rounds)
-      .where(and(eq(rounds.ticketId, ticketId), eq(rounds.roundNo, t.currentRound)));
-    if (
-      t.status !== 'needs_help' ||
-      round?.status !== 'stopped' ||
-      round.helpReason !== ROUND_STOPPED
-    )
-      throw new ApiFailure(409, 'ticket.restart_not_stopped');
-    const [project] = await tx.select().from(projects).where(eq(projects.id, t.projectId));
-    const repoSpecs = await projectRepoSpecs(tx, t.projectId);
-    if (!repoSpecs.length) throw new ApiFailure(409, 'project.no_repos');
-    const [coded] = await tx
-      .select({ branch: roundRepoSlices.branch })
-      .from(roundRepoSlices)
-      .innerJoin(rounds, eq(rounds.id, roundRepoSlices.roundId))
-      .where(eq(rounds.ticketId, ticketId))
-      .orderBy(desc(rounds.roundNo))
-      .limit(1);
-    const fresh = await updateRow(tx, ctx, tickets, ticketId, {
-      status: 'fixing',
-      currentRound: t.currentRound + 1,
-    } as never);
-    await startRound(tx, ctx, {
-      ticket: fresh,
-      project: project!,
-      repoSpecs,
-      roundNo: fresh.currentRound,
-      cause: 'manual_restart',
-      ...(coded?.branch ? { branch: coded.branch } : { fresh: true }),
-    });
-    await publishTicket(tx, ctx, fresh);
+export async function restartIn(tx: Tx, ctx: ActorCtx, userId: string, t: Ticket): Promise<void> {
+  await restartable(tx, userId, t);
+  const [project] = await tx.select().from(projects).where(eq(projects.id, t.projectId));
+  const repoSpecs = await projectRepoSpecs(tx, t.projectId);
+  if (!repoSpecs.length) throw new ApiFailure(409, 'project.no_repos');
+  const [coded] = await tx
+    .select({ branch: roundRepoSlices.branch })
+    .from(roundRepoSlices)
+    .innerJoin(rounds, eq(rounds.id, roundRepoSlices.roundId))
+    .where(eq(rounds.ticketId, t.id))
+    .orderBy(desc(rounds.roundNo))
+    .limit(1);
+  const fresh = await updateRow(tx, ctx, tickets, t.id, {
+    status: 'fixing',
+    currentRound: t.currentRound + 1,
+  } as never);
+  await startRound(tx, ctx, {
+    ticket: fresh,
+    project: project!,
+    repoSpecs,
+    roundNo: fresh.currentRound,
+    cause: 'manual_restart',
+    ...(coded?.branch ? { branch: coded.branch } : { fresh: true }),
   });
-  return ticketDetail(db, userId, ws, ticketId);
+  await publishTicket(tx, ctx, fresh);
 }

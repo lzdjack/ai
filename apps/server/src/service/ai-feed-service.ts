@@ -52,7 +52,8 @@ function dto(r: Row): AiFeedItem {
   };
 }
 
-const mine = (who: Who) => and(eq(aiFeedItems.userId, who.userId), isNull(aiFeedItems.deletedAt));
+const mine = (who: Pick<Who, 'userId'>) =>
+  and(eq(aiFeedItems.userId, who.userId), isNull(aiFeedItems.deletedAt));
 
 const withinRetention = () =>
   sql`${aiFeedItems.createdAt} >= now() - make_interval(days => ${FEED_RETENTION_DAYS})`;
@@ -116,55 +117,66 @@ async function clearUnseen(tx: Tx, who: Who, scheduleId: string) {
     });
 }
 
-/** 标记单条动态已读：同步清零它那条定时没看的次数 */
-export async function markFeedRead(db: Db, who: Who, id: string): Promise<AiFeedItem> {
+/** 最近 30 天的动态，新的在前；`unread` 只要没读的 */
+export const feedOf = (tx: Tx, who: Pick<Who, 'userId'>, unread: boolean) =>
+  tx
+    .select({ id: aiFeedItems.id, name: aiFeedItems.title })
+    .from(aiFeedItems)
+    .where(and(mine(who), withinRetention(), unread ? isNull(aiFeedItems.readAt) : undefined))
+    .orderBy(desc(aiFeedItems.createdAt));
+
+export function readFeedItem(db: Db, who: Who, id: string): Promise<AiFeedItem> {
   return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const [row] = await tx
       .select()
       .from(aiFeedItems)
       .where(and(eq(aiFeedItems.id, id), mine(who)));
-    if (!row) throw new ApiFailure(404, 'not_found');
-    const [updated] = row.readAt
-      ? [row]
-      : await tx
-          .update(aiFeedItems)
-          .set({ readAt: sql`now()`, updatedAt: sql`now()` })
-          .where(eq(aiFeedItems.id, id))
-          .returning();
-    if (row.scheduleId) await clearUnseen(tx, who, row.scheduleId);
-    await changedFeed(tx, who, id);
-    return dto(updated!);
+    if (!row) throw new ApiFailure(404, 'feed.not_found');
+    return dto(row);
   });
 }
 
-/** 全部标为已读：同时清零本人全部定时（含主动检查）没看的次数 */
-export async function markAllFeedRead(db: Db, who: Who): Promise<void> {
-  await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
+/** 标记单条动态已读：同步清零它那条定时没看的次数 */
+export async function markFeedRead(tx: Tx, who: Who, id: string): Promise<void> {
+  const [row] = await tx
+    .select()
+    .from(aiFeedItems)
+    .where(and(eq(aiFeedItems.id, id), mine(who)));
+  if (!row) throw new ApiFailure(404, 'feed.not_found');
+  if (!row.readAt)
     await tx
       .update(aiFeedItems)
       .set({ readAt: sql`now()`, updatedAt: sql`now()` })
-      .where(and(mine(who), isNull(aiFeedItems.readAt)));
-    const cleared = await tx
-      .update(schedules)
-      .set({ unseenRuns: 0, updatedAt: sql`now()` })
-      .where(
-        and(
-          eq(schedules.ownerUserId, who.userId),
-          isNull(schedules.deletedAt),
-          sql`${schedules.unseenRuns} > 0`,
-        ),
-      )
-      .returning({ id: schedules.id });
-    for (const s of cleared) {
-      await tx.insert(userChanges).values({
-        workspaceId: who.workspaceId,
-        userId: who.userId,
-        kind: 'routine_updated',
-        refId: s.id,
-      });
-    }
-    await changedFeed(tx, who, null);
-  });
+      .where(eq(aiFeedItems.id, id));
+  if (row.scheduleId) await clearUnseen(tx, who, row.scheduleId);
+  await changedFeed(tx, who, id);
+}
+
+/** 全部标为已读：同时清零本人全部定时（含主动检查）没看的次数 */
+export async function markAllFeedRead(tx: Tx, who: Who): Promise<void> {
+  await tx
+    .update(aiFeedItems)
+    .set({ readAt: sql`now()`, updatedAt: sql`now()` })
+    .where(and(mine(who), isNull(aiFeedItems.readAt)));
+  const cleared = await tx
+    .update(schedules)
+    .set({ unseenRuns: 0, updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(schedules.ownerUserId, who.userId),
+        isNull(schedules.deletedAt),
+        sql`${schedules.unseenRuns} > 0`,
+      ),
+    )
+    .returning({ id: schedules.id });
+  for (const s of cleared)
+    await tx.insert(userChanges).values({
+      workspaceId: who.workspaceId,
+      userId: who.userId,
+      kind: 'routine_updated',
+      refId: s.id,
+    });
+  await changedFeed(tx, who, null);
 }
 
 /** 暂时忽略一条主动检查发现（24 小时内同指纹不再重复提醒，并标为已读） */

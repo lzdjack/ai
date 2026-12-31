@@ -8,13 +8,12 @@ import {
   isTestRelease,
   workflowChain,
   type ReleasePolicyField,
-  type ReleaseConfigRequest,
   type ReleaseSettingsView,
   withSchemaDefaults,
 } from '@cloudcraft/core-protocol';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
 import { Value } from 'typebox/value';
-import type { Db, Tx } from '../db/client.ts';
+import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import {
   connectors,
   projects,
@@ -25,10 +24,9 @@ import {
   type ActorPolicy,
 } from '../db/schema/index.ts';
 import { insertRow, softDelete, updateRow } from '../db/write.ts';
-import { ApiFailure, pgCode } from './errors.ts';
+import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
-import { releaseProviderOf } from './plugins.ts';
-import { connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
+import { releaseProviderOf, type Connectors } from './plugins.ts';
 import { effective, type ProbedDeps } from './source-service.ts';
 import {
   policiesOf,
@@ -161,17 +159,17 @@ function checkEnvMap(v: unknown) {
 /** The release settings as they are kept, checked against the connector's own fields. */
 async function releaseTarget(
   tx: Tx,
-  reg: ConnectorSources,
+  reg: Connectors,
   connectorId: string,
   target: Record<string, unknown>,
-) {
+): Promise<ReleaseAt> {
   const [conn] = await tx
     .select()
     .from(connectors)
     .where(and(eq(connectors.id, connectorId), isNull(connectors.deletedAt)));
   if (!conn) throw new ApiFailure(404, 'connector.not_found');
   if (conn.status !== 'enabled') throw new ApiFailure(409, 'connector.disabled');
-  const plugin = releaseProviderOf(await connectorsIn(tx, reg), conn.pluginId);
+  const plugin = releaseProviderOf(reg, conn.pluginId);
   // the connector's own fields are checked against its schema, its defaults filled in
   const { env_map: envMap, ...own } = target;
   checkEnvMap(envMap);
@@ -192,78 +190,110 @@ async function releaseTarget(
       throw new ApiFailure(400, 'release_config.target_invalid', { fields: [...new Set(bad)] });
   }
   return {
-    providerConnectorId: conn.id,
-    targetRef: envMap === undefined ? fields : { ...fields, env_map: envMap },
+    connector: conn,
+    target: envMap === undefined ? fields : { ...fields, env_map: envMap },
   };
 }
 
-/** Saves one repository's settings; without a release connector its release settings are taken off. */
-export function saveReleaseConfig(
-  db: Db,
-  reg: ConnectorSources,
-  userId: string,
-  ws: string,
-  projectId: string,
-  req: ReleaseConfigRequest,
-) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    if (!grants(await permissionsOf(tx, userId, projectId), MANAGE))
-      throw new ApiFailure(403, 'auth.forbidden', { permission: MANAGE });
-    const [project] = await tx.select().from(projects).where(eq(projects.id, projectId));
-    if (!project) throw new ApiFailure(404, 'project.not_found');
-    const [target] = await tx
-      .select()
-      .from(repoTargets)
-      .where(
-        and(
-          eq(repoTargets.projectId, projectId),
-          eq(repoTargets.repoId, req.repo_id),
-          isNull(repoTargets.deletedAt),
-        ),
-      );
-    if (!target) throw new ApiFailure(404, 'repo.not_found');
-    const release = req.provider_connector_id
-      ? await releaseTarget(tx, reg, req.provider_connector_id, req.target_ref ?? {})
-      : null;
-    // a field the workspace locked keeps its value
-    const { defaults, locked } = await releaseDefaults(tx);
-    const policies: Partial<Record<ReleasePolicyField, ActorPolicy>> = {};
-    for (const f of POLICY_FIELDS) {
-      const p = req[f];
-      if (!p) continue;
-      if (locked.includes(f)) {
-        if (!samePolicy(p, defaults[f]))
-          throw new ApiFailure(409, 'release_config.locked', { field: f });
-        continue;
-      }
-      await checkPolicy(tx, f, p);
-      policies[f] = p;
-    }
-    await updateRow(tx, ctx, repoTargets, target.id, {
-      ...(req.test_branch === undefined ? {} : { testBranch: req.test_branch }),
-      ...policyPatch(policies),
-    } as never);
-    const [old] = await tx
-      .select()
-      .from(releaseConfigs)
-      .where(and(eq(releaseConfigs.repoTargetId, target.id), isNull(releaseConfigs.deletedAt)));
-    if (!release) {
-      const off = req.provider_connector_id === null;
-      if (old && off) await softDelete(tx, ctx, releaseConfigs, old.id);
-      return { id: off ? null : (old?.id ?? null), repo_target_id: target.id };
-    }
-    try {
-      const rc = old
-        ? await updateRow(tx, ctx, releaseConfigs, old.id, release as never)
-        : await insertRow(tx, ctx, releaseConfigs, {
-            projectId,
-            repoTargetId: target.id,
-            ...release,
-          });
-      return { id: rc.id, repo_target_id: target.id };
-    } catch (e) {
-      if (pgCode(e) === '23503') throw new ApiFailure(404, 'connector.not_found');
-      throw e;
-    }
-  });
+/** Where a repository is released: the connector, and what it is told. */
+export interface ReleaseAt {
+  connector: typeof connectors.$inferSelect;
+  target: Record<string, unknown>;
 }
+type Policies = Partial<Record<ReleasePolicyField, ActorPolicy>>;
+
+/** The project's repositories, and where each is released now (null: only merged). */
+export async function releasedRepos(tx: Tx, projectId: string) {
+  const rows = await tx
+    .select({ target: repoTargets, repo: repos, config: releaseConfigs, connector: connectors })
+    .from(repoTargets)
+    .innerJoin(repos, eq(repos.id, repoTargets.repoId))
+    .leftJoin(
+      releaseConfigs,
+      and(eq(releaseConfigs.repoTargetId, repoTargets.id), isNull(releaseConfigs.deletedAt)),
+    )
+    .leftJoin(connectors, eq(connectors.id, releaseConfigs.providerConnectorId))
+    .where(
+      and(
+        eq(repoTargets.projectId, projectId),
+        isNull(repoTargets.deletedAt),
+        isNull(repos.deletedAt),
+      ),
+    )
+    .orderBy(asc(repos.path));
+  return rows.map((x) => ({ ...x, id: x.repo.id, name: x.repo.path }));
+}
+export type ReleasedRepo = Awaited<ReturnType<typeof releasedRepos>>[number];
+
+/** A change checked and worked out, not written yet; what is left out stays as it is. */
+export async function planRelease(
+  tx: Tx,
+  reg: Connectors,
+  now: ReleasedRepo,
+  change: {
+    /** null: not released, only merged */
+    connectorId?: string | null;
+    target?: Record<string, unknown>;
+    testBranch?: string | null;
+    policies: Policies;
+  },
+) {
+  const { connectorId } = change;
+  const release: ReleaseAt | null | undefined =
+    typeof connectorId === 'string'
+      ? await releaseTarget(tx, reg, connectorId, change.target ?? {})
+      : connectorId;
+  // a field the workspace locked keeps its value
+  const { defaults, locked } = await releaseDefaults(tx);
+  const policies: Policies = {};
+  for (const f of POLICY_FIELDS) {
+    const p = change.policies[f];
+    if (!p) continue;
+    if (locked.includes(f)) {
+      if (!samePolicy(p, defaults[f]))
+        throw new ApiFailure(409, 'release_config.locked', { field: f });
+      continue;
+    }
+    await checkPolicy(tx, f, p);
+    policies[f] = p;
+  }
+  return {
+    now,
+    release,
+    testBranch: change.testBranch === undefined ? now.target.testBranch : change.testBranch,
+    policies: { ...policiesOf(now.target), ...policies },
+    write: policies,
+  };
+}
+export type ReleasePlan = Awaited<ReturnType<typeof planRelease>>;
+
+/** Writes it; without a release connector the release settings are taken off. */
+export async function saveRelease(tx: Tx, ctx: ActorCtx, plan: ReleasePlan) {
+  const { target, config } = plan.now;
+  await updateRow(tx, ctx, repoTargets, target.id, {
+    testBranch: plan.testBranch,
+    ...policyPatch(plan.write),
+  } as never);
+  if (plan.release === undefined) return;
+  if (!plan.release) {
+    if (config) await softDelete(tx, ctx, releaseConfigs, config.id);
+    return;
+  }
+  const to = { providerConnectorId: plan.release.connector.id, targetRef: plan.release.target };
+  if (config) await updateRow(tx, ctx, releaseConfigs, config.id, to as never);
+  else
+    await insertRow(tx, ctx, releaseConfigs, {
+      projectId: target.projectId,
+      repoTargetId: target.id,
+      ...to,
+    });
+}
+
+/** The words the connector's own fields are shown under. */
+export const targetTitles = (reg: Connectors, pluginId: string): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(
+      (releaseProviderOf(reg, pluginId).manifest.targetSchema as TargetSchema)?.properties ?? {},
+    ).flatMap(([k, v]) => (v.title ? [[k, v.title] as const] : [])),
+  );
+type TargetSchema = { properties?: Record<string, { title?: string }> } | undefined;

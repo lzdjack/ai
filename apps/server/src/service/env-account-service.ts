@@ -35,13 +35,14 @@ import { accountAdded } from './account-added.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
 import { activeUseOf, deleteEventOf, purgeSecret } from './oplog-service.ts';
-import { secretColumns } from './secrets.ts';
+import { secretColumns, type SecretColumns } from './secrets.ts';
 import { need, projectRepoSpecs, repoRows, type SourceSettings } from './source-service.ts';
 
 const MANAGE = 'core:projects:manage';
 export const ENV_LOGIN = 'env_login';
 
 type AccountRow = typeof envAccounts.$inferSelect;
+export type EnvAccount = AccountRow;
 
 function rowOf(a: AccountRow, hint: string): EnvAccountRow {
   return {
@@ -164,108 +165,119 @@ export function listEnvAccounts(db: Db, userId: string, ws: string, projectId: s
   }));
 }
 
-/** Saves the account and lets the Bot try it right away (「保存并识别账号」). */
-export function createEnvAccount(
-  db: Db,
-  s: SourceSettings,
-  userId: string,
-  ws: string,
-  projectId: string,
-  envId: string,
-  req: CreateEnvAccountRequest,
-) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, MANAGE);
-    await environmentOf(tx, projectId, envId);
-    given(req, true);
-    checkInput(req.credential_type, req.account_name, req.secret);
-    const secret = await insertRow(tx, ctx, secretItems, {
-      credentialClass: 'workspace_secret',
-      ...(await seal(tx, s, req)),
-    });
-    const [{ n }] = (await tx
-      .select({ n: sql<number>`count(*)::int` })
-      .from(envAccounts)
-      .where(eq(envAccounts.environmentId, envId))) as [{ n: number }];
-    const a = await insertRow(tx, ctx, envAccounts, {
-      projectId,
-      environmentId: envId,
-      roleName: req.role_name.trim(),
-      accountName: req.credential_type === 'password' ? req.account_name!.trim() : null,
-      credentialType: req.credential_type,
-      secretId: secret.id,
-      dataPermission: req.data_permission,
-      expiresAt: req.secret === undefined ? null : expiryOf(req.credential_type, req.secret),
-      sortOrder: n,
-    } as never);
-    const flowId = await startLogin(tx, ctx, projectId, await targetsOf(tx, [a.id]));
-    await accountAdded(tx, ctx, envId);
-    return { account: rowOf(a, ''), flow_id: flowId };
+/** One account as the page shows it. */
+export function getEnvAccount(db: Db, userId: string, ws: string, id: string) {
+  return inWorkspace(db, userId, ws, async (tx) => {
+    const [a] = await accountRows(tx, eq(envAccounts.id, id));
+    if (!a) throw new ApiFailure(404, 'env_account.not_found');
+    return a;
   });
 }
 
-/**
- * Changes an account; a new secret replaces the old ciphertext in place (the old one is gone, 06
- * §2.11) and the Bot tries the account again.
- */
-export function updateEnvAccount(
-  db: Db,
-  s: SourceSettings,
-  userId: string,
-  ws: string,
+type AccountInput = Partial<CreateEnvAccountRequest> | UpdateEnvAccountRequest;
+
+/** What was typed fits the account; gives what is to be sealed, null when no new secret came. */
+export function accountSecret(req: AccountInput, old?: EnvAccount) {
+  const type = req.credential_type ?? old?.credentialType;
+  if (!type) throw new ApiFailure(400, 'env_account.method_required');
+  const fresh = given(req, type !== old?.credentialType);
+  checkInput(type, req.account_name ?? old?.accountName, req.secret);
+  if (!fresh) return null;
+  return req.sealed_secret ? { [SEALED]: req.sealed_secret } : { secret: req.secret! };
+}
+
+/** Saves the account and lets the Bot try it right away (「保存并识别账号」). */
+export async function createEnvAccount(
+  tx: Tx,
+  ctx: ActorCtx,
   projectId: string,
-  id: string,
-  req: UpdateEnvAccountRequest,
+  envId: string,
+  req: Omit<CreateEnvAccountRequest, 'sealed_secret'>,
+  sealed: SecretColumns,
 ) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, MANAGE);
-    const [old] = await tx
-      .select()
-      .from(envAccounts)
-      .where(
-        and(
-          eq(envAccounts.id, id),
-          eq(envAccounts.projectId, projectId),
-          isNull(envAccounts.deletedAt),
-        ),
-      );
-    if (!old) throw new ApiFailure(404, 'env_account.not_found');
-    const type = req.credential_type ?? old.credentialType;
-    const fresh = given(req, type !== old.credentialType);
-    const name = type === 'password' ? (req.account_name ?? old.accountName) : null;
-    checkInput(type, name, req.secret);
-    if (fresh) {
-      const sealed = await seal(tx, s, req);
-      const [sec] = await tx.select().from(secretItems).where(eq(secretItems.id, old.secretId));
-      await updateRow(tx, ctx, secretItems, old.secretId, {
-        ...sealed,
-        keyEpoch: (sec?.keyEpoch ?? 0) + 1,
-      } as never);
-    }
-    const a = await updateRow(tx, ctx, envAccounts, id, {
-      ...(req.role_name ? { roleName: req.role_name.trim() } : {}),
-      ...(req.data_permission ? { dataPermission: req.data_permission } : {}),
-      credentialType: type,
-      accountName: name?.trim() ?? null,
-      ...(fresh
-        ? {
-            expiresAt: req.secret === undefined ? null : expiryOf(type, req.secret),
-            loginState: 'unchecked',
-            loginAt: null,
-            loginError: null,
-            identity: null,
-          }
-        : {}),
-    } as never);
-    const retry = fresh || (req.account_name !== undefined && type === 'password');
-    const flowId = retry ? await startLogin(tx, ctx, projectId, await targetsOf(tx, [id])) : null;
-    const [{ hint }] = (await tx
-      .select({ hint: secretItems.hint })
-      .from(secretItems)
-      .where(eq(secretItems.id, a.secretId))) as [{ hint: string }];
-    await accountAdded(tx, ctx, a.environmentId);
-    return { account: rowOf(a, hint), flow_id: flowId };
+  await environmentOf(tx, projectId, envId);
+  const secret = await insertRow(tx, ctx, secretItems, {
+    credentialClass: 'workspace_secret',
+    ...sealed,
+    hint: '',
   });
+  const [{ n }] = (await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(envAccounts)
+    .where(eq(envAccounts.environmentId, envId))) as [{ n: number }];
+  const a = await insertRow(tx, ctx, envAccounts, {
+    projectId,
+    environmentId: envId,
+    roleName: req.role_name.trim(),
+    accountName: req.credential_type === 'password' ? req.account_name!.trim() : null,
+    credentialType: req.credential_type,
+    secretId: secret.id,
+    dataPermission: req.data_permission,
+    expiresAt: req.secret === undefined ? null : expiryOf(req.credential_type, req.secret),
+    sortOrder: n,
+  } as never);
+  const flowId = await startLogin(tx, ctx, projectId, await targetsOf(tx, [a.id]));
+  await accountAdded(tx, ctx, envId);
+  return { id: a.id, flow_id: flowId };
+}
+
+/**
+ * Changes an account; a new secret (`sealed`) replaces the old ciphertext in place (the old one is gone,
+ * 06 §2.11) and the Bot tries the account again.
+ */
+export async function updateEnvAccount(
+  tx: Tx,
+  ctx: ActorCtx,
+  old: EnvAccount,
+  req: Omit<UpdateEnvAccountRequest, 'sealed_secret'>,
+  sealed: SecretColumns | null,
+) {
+  const type = req.credential_type ?? old.credentialType;
+  const name = type === 'password' ? (req.account_name ?? old.accountName) : null;
+  if (sealed) {
+    const [sec] = await tx.select().from(secretItems).where(eq(secretItems.id, old.secretId));
+    await updateRow(tx, ctx, secretItems, old.secretId, {
+      ...sealed,
+      hint: '',
+      keyEpoch: (sec?.keyEpoch ?? 0) + 1,
+    } as never);
+  }
+  const a = await updateRow(tx, ctx, envAccounts, old.id, {
+    ...(req.role_name ? { roleName: req.role_name.trim() } : {}),
+    ...(req.data_permission ? { dataPermission: req.data_permission } : {}),
+    credentialType: type,
+    accountName: name?.trim() ?? null,
+    ...(sealed
+      ? {
+          expiresAt: req.secret === undefined ? null : expiryOf(type, req.secret),
+          loginState: 'unchecked',
+          loginAt: null,
+          loginError: null,
+          identity: null,
+        }
+      : {}),
+  } as never);
+  const retry = !!sealed || (req.account_name !== undefined && type === 'password');
+  const flowId = retry
+    ? await startLogin(tx, ctx, old.projectId, await targetsOf(tx, [old.id]))
+    : null;
+  await accountAdded(tx, ctx, a.environmentId);
+  return { flow_id: flowId };
+}
+
+/** The project's live accounts, each with the environment it signs in to. */
+export const accountsOf = (tx: Tx, projectId: string) =>
+  tx
+    .select({ a: envAccounts, environment: environments.name })
+    .from(envAccounts)
+    .innerJoin(environments, eq(environments.id, envAccounts.environmentId))
+    .where(and(eq(envAccounts.projectId, projectId), isNull(envAccounts.deletedAt)))
+    .orderBy(asc(environments.sortOrder), asc(envAccounts.sortOrder), asc(envAccounts.createdAt));
+
+/** No release on its environment is under way. */
+export async function accountUnused(tx: Tx, a: EnvAccount) {
+  const releases = await activeUseOf(tx, 'env_accounts', a);
+  if (releases) throw new ApiFailure(409, 'oplog.entity_in_use', { releases });
 }
 
 /**
@@ -273,47 +285,26 @@ export function updateEnvAccount(
  * with oplog.entity_in_use while a release on its environment is under way; with purge_secret (the
  * password leaked) the secret is destroyed now and a restore brings back an account to re-enter.
  */
-export function deleteEnvAccount(
-  db: Db,
-  userId: string,
-  ws: string,
-  projectId: string,
-  id: string,
+export async function deleteEnvAccount(
+  tx: Tx,
+  ctx: ActorCtx,
+  a: EnvAccount,
   q: DeleteConfigQuery = {},
 ): Promise<DeleteResult> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, MANAGE);
-    const [a] = await tx
-      .select()
-      .from(envAccounts)
-      .where(and(eq(envAccounts.id, id), eq(envAccounts.projectId, projectId)));
-    if (!a || a.deletedAt) throw new ApiFailure(404, 'env_account.not_found');
-    const busy = await activeUseOf(tx, 'env_accounts', a);
-    if (busy) throw new ApiFailure(409, 'oplog.entity_in_use', { releases: busy });
-    if (q.purge_secret) await purgeSecret(tx, ctx, a.secretId);
-    await softDelete(tx, ctx, envAccounts, id, { reason: q.reason?.trim() || null });
-    return { ok: true as const, event_id: await deleteEventOf(tx, id) };
-  });
+  if (q.purge_secret) await purgeSecret(tx, ctx, a.secretId);
+  await softDelete(tx, ctx, envAccounts, a.id, { reason: q.reason?.trim() || null });
+  return { ok: true as const, event_id: await deleteEventOf(tx, a.id) };
 }
 
 /** The Bot tries the project's accounts again (all of them, or the given ones). */
-export function checkEnvAccounts(
-  db: Db,
-  userId: string,
-  ws: string,
-  projectId: string,
-  ids?: string[],
-) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, MANAGE);
-    const all = await tx
-      .select({ id: envAccounts.id })
-      .from(envAccounts)
-      .where(and(eq(envAccounts.projectId, projectId), isNull(envAccounts.deletedAt)));
-    const pick = all.map((x) => x.id).filter((x) => !ids || ids.includes(x));
-    if (!pick.length) throw new ApiFailure(409, 'env_account.none');
-    return { flow_id: await startLogin(tx, ctx, projectId, await targetsOf(tx, pick)) };
-  });
+export async function checkEnvAccounts(tx: Tx, ctx: ActorCtx, projectId: string, ids?: string[]) {
+  const all = await tx
+    .select({ id: envAccounts.id })
+    .from(envAccounts)
+    .where(and(eq(envAccounts.projectId, projectId), isNull(envAccounts.deletedAt)));
+  const pick = all.map((x) => x.id).filter((x) => !ids || ids.includes(x));
+  if (!pick.length) throw new ApiFailure(409, 'env_account.none');
+  return { flow_id: await startLogin(tx, ctx, projectId, await targetsOf(tx, pick)) };
 }
 
 /**
@@ -433,7 +424,7 @@ export async function setupFacts(tx: Tx): Promise<HealthCheckResponse['facts']> 
     .select({ name: connectors.name, status: connectors.status })
     .from(connectors)
     .where(and(eq(connectors.scope, 'workspace'), isNull(connectors.deletedAt)))
-    .orderBy(asc(connectors.createdAt));
+    .orderBy(asc(connectors.createdAt), asc(connectors.name));
   const repoList = await repoRows(tx);
   const rw = repoList.filter((r) => r.access_mode === 'read_write');
   const envs = await tx
@@ -463,59 +454,56 @@ export async function setupFacts(tx: Tx): Promise<HealthCheckResponse['facts']> 
  * 「AI 体检」(01 §11 step 4): what is known without running anything, and per project one flow that
  * signs in with every account (if it has any) and then trial-builds its repos (if they are probed).
  */
-export function healthCheck(db: Db, userId: string, ws: string): Promise<HealthCheckResponse> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await need(tx, userId, MANAGE);
-    const startedAt = new Date().toISOString();
-    const facts = await setupFacts(tx);
-    const projectIds = (
-      await tx.select({ id: projects.id }).from(projects).where(isNull(projects.deletedAt))
-    ).map((x) => x.id);
-    const flows: HealthCheckResponse['flows'] = [];
-    for (const projectId of projectIds) {
-      const accounts = await tx
-        .select({ id: envAccounts.id })
-        .from(envAccounts)
-        .where(and(eq(envAccounts.projectId, projectId), isNull(envAccounts.deletedAt)));
-      const [hasTarget] = await tx
-        .select({ id: repoTargets.id })
-        .from(repoTargets)
-        .where(and(eq(repoTargets.projectId, projectId), isNull(repoTargets.deletedAt)))
-        .limit(1);
-      const nodes: PlanNode[] = [];
-      if (accounts.length)
-        nodes.push(
-          loginNode(
-            await targetsOf(
-              tx,
-              accounts.map((a) => a.id),
-            ),
+export async function healthCheck(tx: Tx, ctx: ActorCtx): Promise<HealthCheckResponse> {
+  const startedAt = new Date().toISOString();
+  const facts = await setupFacts(tx);
+  const projectIds = (
+    await tx.select({ id: projects.id }).from(projects).where(isNull(projects.deletedAt))
+  ).map((x) => x.id);
+  const flows: HealthCheckResponse['flows'] = [];
+  for (const projectId of projectIds) {
+    const accounts = await tx
+      .select({ id: envAccounts.id })
+      .from(envAccounts)
+      .where(and(eq(envAccounts.projectId, projectId), isNull(envAccounts.deletedAt)));
+    const [hasTarget] = await tx
+      .select({ id: repoTargets.id })
+      .from(repoTargets)
+      .where(and(eq(repoTargets.projectId, projectId), isNull(repoTargets.deletedAt)))
+      .limit(1);
+    const nodes: PlanNode[] = [];
+    if (accounts.length)
+      nodes.push(
+        loginNode(
+          await targetsOf(
+            tx,
+            accounts.map((a) => a.id),
           ),
-        );
-      let repoSpecs: Plan['repos'] = [];
-      if (hasTarget)
-        try {
-          repoSpecs = await projectRepoSpecs(tx, projectId);
-          nodes.push({
-            key: 'trial_build',
-            kind: 'auto',
-            node_kind: 'deterministic_verify',
-            config: { action: 'trial_build' },
-          });
-        } catch {
-          // not probed yet: reported under facts.repos.not_probed, nothing to build
-        }
-      if (!nodes.length) continue;
-      const plan: Plan = { plan_schema_version: PLAN_SCHEMA_VERSION, nodes, repos: repoSpecs };
-      flows.push({
-        project_id: projectId,
-        flow_id: await pgOrchestrator.startFlow(tx, ctx, {
-          projectId,
-          kind: 'health_check',
-          plan,
-        }),
-      });
-    }
-    return { started_at: startedAt, facts, flows };
-  });
+        ),
+      );
+    let repoSpecs: Plan['repos'] = [];
+    if (hasTarget)
+      try {
+        repoSpecs = await projectRepoSpecs(tx, projectId);
+        nodes.push({
+          key: 'trial_build',
+          kind: 'auto',
+          node_kind: 'deterministic_verify',
+          config: { action: 'trial_build' },
+        });
+      } catch {
+        // not probed yet: reported under facts.repos.not_probed, nothing to build
+      }
+    if (!nodes.length) continue;
+    const plan: Plan = { plan_schema_version: PLAN_SCHEMA_VERSION, nodes, repos: repoSpecs };
+    flows.push({
+      project_id: projectId,
+      flow_id: await pgOrchestrator.startFlow(tx, ctx, {
+        projectId,
+        kind: 'health_check',
+        plan,
+      }),
+    });
+  }
+  return { started_at: startedAt, facts, flows };
 }

@@ -17,6 +17,16 @@ const live = isNull(sharedLessons.deletedAt);
 const inProject = (projectId: string | null) =>
   projectId ? eq(sharedLessons.projectId, projectId) : isNull(sharedLessons.projectId);
 
+/** 在用的和等点头的 */
+export const currentLessons = (tx: AnyTx): Promise<Lesson[]> =>
+  tx
+    .select()
+    .from(sharedLessons)
+    .where(
+      and(inArray(sharedLessons.status, ['active', 'pending']), isNull(sharedLessons.deletedAt)),
+    )
+    .orderBy(sharedLessons.createdAt);
+
 export async function lessonById(tx: AnyTx, id: string): Promise<Lesson | undefined> {
   const [row] = await tx
     .select()
