@@ -76,12 +76,12 @@ export function useOpened(): {
     toast: now
       ? createPortal(
           <div className="wb-said">
-            <div className="cc-toast is-open" role="status">
+            <div className="cc-toast is-open is-ai" role="status">
               <SparkleIcon width={14} height={14} />
               <span>{t('aic.open.did', { name: now.name })}</span>
               <button
                 type="button"
-                className="f12 w6 wb-link rv-plain"
+                className="cc-btn cc-btn-xs cc-btn-sec"
                 onClick={() => {
                   setNow(null);
                   now.back();

@@ -210,7 +210,7 @@ export function AiCard(p: {
       ) : null}
       {c.total !== null ? (
         <div className="row g6 f13 w6 aic-warn aic-card-line">
-          <AlertIcon width={14} height={14} />
+          <WarnIcon width={14} height={14} />
           {t('aic.card.total', { n: c.total })}
         </div>
       ) : null}
