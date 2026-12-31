@@ -19,6 +19,7 @@ import {
   refusing,
   type WorkToolDeps,
 } from './as-owner.ts';
+import { AHEAD_RULE } from './role-rules.ts';
 import { referenceTools } from './reference-tools.ts';
 import type { ActionClass } from './guard.ts';
 import { defineAiTool, type AiTool } from './tools.ts';
@@ -35,7 +36,10 @@ const lookupTool = (l: Lookup, d: WorkToolDeps) =>
     describe: () => l.name,
     ...(l.name === 'read_ticket'
       ? {
-          ahead: (who, a) => ticketsAsked(ctxOf(d, who), a.words, a.topicOf, a.tickets),
+          ahead: {
+            rule: AHEAD_RULE,
+            look: (who, a) => ticketsAsked(ctxOf(d, who), a.words, a.topicOf, a.tickets),
+          },
         }
       : {}),
     async run(a, call) {

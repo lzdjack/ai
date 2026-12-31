@@ -26,6 +26,7 @@ import { DO_ACTION, FIND_ACTION } from './action-names.ts';
 import { ctxOf, ownerOf, Refused, refusing, sessionOf, type WorkToolDeps } from './as-owner.ts';
 import type { ActionClass } from './guard.ts';
 import { mayFind } from './key-rules.ts';
+import { FOUND_RULE } from './role-rules.ts';
 import { defineAiTool, type AiTool, type AiToolCall, type AiToolWho } from './tools.ts';
 
 /** 说「刚才做的」的，要知道是哪次对话 */
@@ -205,6 +206,11 @@ const foundOf = (x: Found) =>
         arguments: x.plugin.c.input_schema ?? { type: 'object' },
       };
 
+/** 先替它找的时候，只看那句话的开头这么多字：贴进来的日志不算 */
+const WORDS = 200;
+/** 一次最多找到这么多个 */
+const FOUND = 6;
+
 const findAction = (d: WorkToolDeps) =>
   defineAiTool({
     name: FIND_ACTION,
@@ -220,9 +226,28 @@ const findAction = (d: WorkToolDeps) =>
     }),
     effect: 'read',
     describe: (a) => a.text,
+    // 在手边的已经是工具了，不再占地方
+    ahead: {
+      rule: FOUND_RULE,
+      look: async (who, asked) => {
+        const found = await searchActions(
+          ctxOf(d, who),
+          asked.words.slice(0, WORDS),
+          asked.actions,
+          (x) => mayFind(who.key, x.id) && !('own' in x && x.own.at_hand),
+        );
+        return found.length ? [material({ actions: found.map(foundOf) })] : [];
+      },
+    },
     async run(a, call) {
-      const all = await searchActions(ctxOf(d, call), a.text, !(await inTask(d, call)));
-      const found = all.filter((x) => mayFind(call.key, x.id));
+      const task = await inTask(d, call);
+      const found = await searchActions(
+        ctxOf(d, call),
+        a.text,
+        FOUND,
+        // 自带的操作在任务会话里用不到
+        (x) => mayFind(call.key, x.id) && !(task && 'own' in x),
+      );
       return {
         text: found.length
           ? `${material({ actions: found.map(foundOf) })}\nThese are the closest in wording. If none is what the person wants, look once more in other words, then say there is no such feature here and what comes closest.`

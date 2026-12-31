@@ -10,13 +10,7 @@ import { inWorkspace } from '../service/iam-service.ts';
 import type { Db, Orm } from '../db/client.ts';
 import { aiTasks, constraints, projects, skills, tickets, users } from '../db/schema/index.ts';
 import { keyBackground, mayRemember, offers } from './key-rules.ts';
-import {
-  AHEAD_RULE,
-  LAYOUT_RULE,
-  PERSONAL_RULE,
-  routineBackground,
-  teamPart,
-} from './role-rules.ts';
+import { LAYOUT_RULE, PERSONAL_RULE, routineBackground, teamPart } from './role-rules.ts';
 import { TASK_BACKGROUND } from './task-brief.ts';
 import { ticketName } from '../service/ticket-action.ts';
 import type { AiWorkerSettings } from './settings.ts';
@@ -204,22 +198,32 @@ async function readBackground(
 }
 
 /**
- * 先查好的单子（docs/10 §4.2）：现在是什么情况，不带别人写的字。只给和人说话的会话：任务、定时、分诊照自己的说明查
+ * 先查好的（docs/10 §4.2、§12.3）：话里说到的单子现在怎么样、最像的几个操作。只给和人说话的会话：任务、定时、分诊
+ * 照自己的说明查。一样一段
  */
-async function askedTickets(
-  space: { ws: string; ahead: AiTool | undefined },
+async function lookedAhead(
+  space: { ws: string; ahead: AiTool[] },
   who: AiToolSession,
-  most: number,
+  s: AiWorkerSettings,
   words: string,
-): Promise<string> {
-  const { ahead: tool } = space;
-  if (!tool?.ahead || !who.ownerUserId || !['main', 'topic'].includes(who.kind)) return '';
-  if (who.key && !offers(who.key, tool)) return '';
-  const found = await tool.ahead(
-    { sessionId: who.id, userId: who.ownerUserId, workspaceId: space.ws, key: who.key },
-    { words, topicOf: who.workItemId, tickets: most },
+): Promise<string[]> {
+  const { id: sessionId, ownerUserId: userId, key } = who;
+  if (!userId || !['main', 'topic'].includes(who.kind)) return [];
+  const asked = {
+    words,
+    topicOf: who.workItemId,
+    tickets: s.askedTickets,
+    actions: s.askedActions,
+  };
+  const all = await Promise.all(
+    space.ahead
+      .filter((t) => !key || offers(key, t))
+      .map(async ({ ahead }) => {
+        const found = await ahead!.look({ sessionId, userId, workspaceId: space.ws, key }, asked);
+        return found.length ? `${ahead!.rule.text}\n${found.join('\n')}` : '';
+      }),
   );
-  return found.length ? `${AHEAD_RULE.text}\n${found.join('\n')}` : '';
+  return all.filter(Boolean);
 }
 
 /** 问的那句话 */
@@ -235,7 +239,7 @@ export function backgroundHook(
   s: AiWorkerSettings,
   inTx: <T>(fn: (tx: Orm) => Promise<T>) => Promise<T>,
   session: (id: ConversationId) => Promise<AiToolSession>,
-  space: { db: Db; ws: string; layout: boolean; ahead: AiTool | undefined },
+  space: { db: Db; ws: string; layout: boolean; ahead: AiTool[] },
 ) {
   async function skillFor(who: AiToolSession): Promise<StageSkill | undefined> {
     // 任务会话里没有 draft_layout（§16.24）；定时的会话照「定时任务」那份
@@ -251,7 +255,7 @@ export function backgroundHook(
     {
       turn: number | undefined;
       text: Promise<Background>;
-      tickets: Promise<string>;
+      ahead: Promise<string[]>;
       skill: Promise<StageSkill | undefined>;
       shown?: StageSkill;
       askedAt?: number;
@@ -270,16 +274,14 @@ export function backgroundHook(
         const text = teamLessons(space.db, space.ws, who, said, s.lessonItems).then((team) =>
           inTx((tx) => readBackground(tx, who, s, said, team)),
         );
-        const tickets = askedTickets(space, who, s.askedTickets, words);
-        kept.set(api.conversationId, (now = { turn, skill: skillFor(who), text, tickets }));
-        Promise.all([now.text, now.skill, now.tickets]).catch(() =>
-          kept.delete(api.conversationId),
-        );
+        const ahead = lookedAhead(space, who, s, words);
+        kept.set(api.conversationId, (now = { turn, skill: skillFor(who), text, ahead }));
+        Promise.all([now.text, now.skill, now.ahead]).catch(() => kept.delete(api.conversationId));
       }
-      const [{ standing, tasks }, skill, tickets] = await Promise.all([
+      const [{ standing, tasks }, skill, ahead] = await Promise.all([
         now.text,
         now.skill,
-        now.tickets,
+        now.ahead,
       ]);
       const routine = (await session(api.conversationId)).kind === 'routine_run';
       now.shown = routine ? undefined : skill;
@@ -311,7 +313,7 @@ export function backgroundHook(
                 ? teamPart(skill)
                 : `${LAYOUT_RULE.text} (v${skill.version}):\n${flat(skill.body)}`,
           ),
-          ...note(tickets),
+          ...ahead.flatMap(note),
           ...messages.slice(at),
         ],
       };
