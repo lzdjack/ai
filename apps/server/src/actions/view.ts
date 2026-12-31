@@ -4,6 +4,8 @@ import type { Tx } from '../db/client.ts';
 import { tr, type Locale } from '../service/i18n.ts';
 import { manifestOf } from '../service/module-keys.ts';
 import { toolsGivenToAi } from '../service/plugin-call-service.ts';
+import { offActionsOf } from '../ai/guard.ts';
+import { canEdit } from '../service/ai-settings-service.ts';
 import { ACTIONS } from './index.ts';
 import { titleOf } from './run.ts';
 
@@ -14,6 +16,8 @@ export async function listActions(tx: Tx, userId: string, l: Locale): Promise<Ac
     level_name: t(`action.level.${x}`),
     level_note: t(note),
   });
+  const off = await offActionsOf(tx);
+  const admin = await canEdit(tx, userId);
   const own = ACTIONS.map((a): ActionView => ({
     id: a.id,
     title: titleOf(a.id, l),
@@ -25,6 +29,8 @@ export async function listActions(tx: Tx, userId: string, l: Locale): Promise<Ac
     says: a.examples.map((e) => e.say),
     who: t(`action.${a.id}.who`),
     ...level(a.level),
+    off: off.includes(a.id),
+    can_switch: admin,
   }));
   const plugins = (await toolsGivenToAi(tx, userId)).map(({ id, m, c, direct }): ActionView => {
     const { name, permissions } = manifestOf(m);
@@ -40,6 +46,8 @@ export async function listActions(tx: Tx, userId: string, l: Locale): Promise<Ac
       says: [],
       who: key ? `${name} · ${key.name}` : t('action.plugin.who'),
       ...(direct ? level('direct', 'action.plugin.direct.note') : level('confirm')),
+      off: false,
+      can_switch: false,
     };
   });
   return { items: [...own, ...plugins], next_cursor: null, has_more: false };

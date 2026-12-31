@@ -114,6 +114,8 @@ export interface PlatformCalls extends AccessKeyCalls {
   aiRoles(): Promise<AiRoleView[]>;
   /** 能做的操作（10 §3.5） */
   actions(): Promise<ActionView[]>;
+  /** 让不让 AI 做某一个，回来的是整份清单 */
+  switchAction(id: string, on: boolean): Promise<ActionView[]>;
   saveStageBody(stage: string, body: SaveStageBodyRequest): Promise<SkillStageView>;
   setSkillStage(stage: string, body: SetSkillStageRequest): Promise<SkillStageView>;
   saveTeamAgent(body: UpdateTeamAgentRequest): Promise<TeamAgentView>;

@@ -66,6 +66,8 @@ export interface ConfirmEvent {
   type: 'confirm';
   text: string;
   fields: { label: string; value: string }[];
+  /** 好几件事一起确认时，一件件写明；只有一件时是空的。approve 是全都做，前一件没做成后面的就停下 */
+  items: { text: string; fields: { label: string; value: string }[] }[];
   expires_at: string;
   /** 这把钥匙能不能答；不能的在本人的手机或电脑上点 */
   can_answer: boolean;
@@ -336,6 +338,7 @@ class Conversation implements Cloudcraft {
       type: 'confirm',
       text: c.description,
       fields: c.fields,
+      items: c.items.map((x) => ({ text: x.description, fields: x.fields })),
       expires_at: c.expires_at,
       can_answer: can_confirm && !c.strong_auth,
       answered,

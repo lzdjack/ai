@@ -449,6 +449,31 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.aic-item {
+  align-items: flex-start;
+  padding: 9px 0;
+  cursor: pointer;
+}
+.aic-item + .aic-item,
+.aic-item-more {
+  border-top: 1px solid var(--hair);
+}
+.aic-item > .cc-checkbox {
+  margin-top: 1px;
+}
+.aic-item.is-off > .aic-row-txt {
+  opacity: 0.5;
+}
+.aic-item-hd {
+  align-items: flex-start;
+}
+.aic-item-hd > .cc-tag {
+  flex: none;
+}
+.aic-item-more {
+  padding: 9px 0 0 28px;
+  text-align: left;
+}
 .aic-card-line svg {
   flex: none;
 }

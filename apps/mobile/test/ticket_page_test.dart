@@ -667,6 +667,8 @@ class TicketServer implements HttpClientAdapter {
         'taint_sources': <Object>[],
         'can_remember': false,
         'review_failed': false,
+        'items': <Object>[],
+        'total': null,
       });
     }
   }

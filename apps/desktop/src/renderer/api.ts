@@ -878,6 +878,8 @@ export function platformCalls(ws: string): PlatformCalls {
     skill: (id) => call<SkillDetail>('GET', `${w}/skills/${id}`),
     requestStats: (days) => call<RequestStats>('GET', `${w}/requests/stats?days=${days}`),
     actions: () => call<ActionList>('GET', `${w}/actions`).then((r) => r.items),
+    switchAction: (id, on) =>
+      call<ActionList>('PUT', `${w}/actions/${id}/ai`, { on }).then((r) => r.items),
     aiRoles: () => call<AiRoleList>('GET', `${w}/ai-roles`).then((r) => r.items),
     saveStageBody: (stage, body) =>
       call<SkillStageView>('PUT', `${w}/skill-stages/${encodeURIComponent(stage)}/body`, body),

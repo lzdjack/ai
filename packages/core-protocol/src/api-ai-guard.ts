@@ -18,6 +18,8 @@ export const AiGuard = Type.Object(
     read_only: Type.Boolean(),
     /** 一次回答里改满这么多处就停下来，等人说要不要接着做（docs/10 §6.4） */
     max_changes: Type.Integer({ minimum: 1, maximum: 200 }),
+    /** 一次回答里要改到这么多处，不管哪一档都先问人，写明一共几处（docs/10 §4.7） */
+    ask_from: Type.Integer({ minimum: 2, maximum: 200 }),
     /** 空间级开关；关掉的谁都不能用 */
     capabilities: Type.Object(
       {
@@ -58,6 +60,7 @@ export type AiGuard = Static<typeof AiGuard>;
 export const AI_GUARD_DEFAULTS: AiGuard = {
   read_only: false,
   max_changes: 20,
+  ask_from: 10,
   capabilities: { computer: true, external_messages: true, local_run: true, local_direct: false },
   tiers: {
     read: 'direct',

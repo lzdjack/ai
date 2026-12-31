@@ -1,5 +1,5 @@
 // 设置 → 全局 AI →「能做的操作」（docs/10 §3.5，设计图 PC-设置-全局AI-能做的操作）：说一句话 AI 就能替人做的事，按页面分组、
-// 能搜索，插件的按插件分。说明就是发给 AI 的那一份，跟着功能一起更新，只能看。
+// 能搜索，插件的按插件分。说明就是发给 AI 的那一份，跟着功能一起更新，不能改；不想让 AI 做的可以关掉。
 import type { ActionView } from '@cloudcraft/core-protocol';
 import {
   BookIcon,
@@ -37,6 +37,7 @@ export function AiActionsDrawer(p: { platform: PlatformCalls; onClose: () => voi
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [open, setOpen] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   useEffect(() => {
     p.platform.actions().then(setItems, (e) => setError(errText(e)));
   }, [p.platform]);
@@ -46,6 +47,14 @@ export function AiActionsDrawer(p: { platform: PlatformCalls; onClose: () => voi
     return () => document.removeEventListener('keydown', esc);
   }, [p.onClose]);
 
+  const turn = (id: string, on: boolean) => {
+    setSaving(true);
+    setError(null);
+    p.platform
+      .switchAction(id, on)
+      .then(setItems, (e) => setError(errText(e)))
+      .finally(() => setSaving(false));
+  };
   const found = actionsFound(items ?? [], q);
   const pages = [...new Map(found.map((a) => [a.page.key, a]))];
   // 插件的清单里还没写的几项不列
@@ -116,7 +125,11 @@ export function AiActionsDrawer(p: { platform: PlatformCalls; onClose: () => voi
                             <span className="f12 t3 ell">{a.description}</span>
                           ) : null}
                         </span>
-                        <span className={`cc-tag cc-tag-${TONE[a.level]}`}>{a.level_name}</span>
+                        {a.off ? (
+                          <span className="cc-tag cc-tag-n">{t('air.act.is_off')}</span>
+                        ) : (
+                          <span className={`cc-tag cc-tag-${TONE[a.level]}`}>{a.level_name}</span>
+                        )}
                         {open === a.id ? (
                           <ChevronDownIcon width={14} height={14} />
                         ) : (
@@ -130,6 +143,23 @@ export function AiActionsDrawer(p: { platform: PlatformCalls; onClose: () => voi
                           {fact('says', a.says.map((s) => t('air.act.say', { say: s })).join('\n'))}
                           {fact('who', a.who)}
                           {fact('level', a.level_note)}
+                          {a.plugin ? null : (
+                            <div className="row g10 air-act-on">
+                              <span className="col g2 grow air-cell">
+                                <span className="f13 w6">{t('air.act.on')}</span>
+                                <span className="f12 t3">{t('air.act.on.sub')}</span>
+                              </span>
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={!a.off}
+                                aria-label={`${t('air.act.on')} ${a.title}`}
+                                className={`cc-switch${a.off ? '' : ' on'}`}
+                                disabled={!a.can_switch || saving}
+                                onClick={() => turn(a.id, a.off)}
+                              />
+                            </div>
+                          )}
                         </div>
                       ) : null}
                     </div>

@@ -430,7 +430,14 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
 
   /// Only the first answer to a card counts, from the phone or the computer (06 §16.10). [remember]: 以后都允许;
   /// [strong]: the person was checked on this phone (face or fingerprint) for a card that can't be undone.
-  Future<AiApprovalOutcome> decide(String cardId, bool approve, {bool remember = false, bool strong = false}) async {
+  /// [skip]: the items of the card the person left out.
+  Future<AiApprovalOutcome> decide(
+    String cardId,
+    bool approve, {
+    bool remember = false,
+    bool strong = false,
+    List<String> skip = const [],
+  }) async {
     final AiApprovalOutcome out;
     try {
       out = await _ai.postWorkspacesAiApprovalsByIdDecision(
@@ -440,6 +447,7 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
           decision: approve ? AiApprovalDecisionDecision.approved : AiApprovalDecisionDecision.denied,
           remember: remember ? true : null,
           strongAuth: strong ? true : null,
+          skip: skip.isEmpty ? null : skip,
         ),
       );
     } on Object catch (e) {

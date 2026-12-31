@@ -150,6 +150,24 @@ export function AiGuardCards({ g }: { g: AiGuardState }) {
             {t('aig.max_changes.unit')}
           </span>
         </div>
+        <div className="row g12 aig-row">
+          <div className="col grow aig-txt">
+            <span className="f13 w6">{t('aig.ask_from')}</span>
+            <span className="f12 t3">{t('aig.ask_from.sub')}</span>
+          </div>
+          <span className="row g6 f13 aig-stop">
+            <NumberBox
+              key={`${v.rev}:a`}
+              label={t('aig.ask_from')}
+              value={guard.ask_from}
+              min={2}
+              max={200}
+              disabled={!edit}
+              onSave={(x) => set({ ask_from: x })}
+            />
+            {t('aig.max_changes.unit')}
+          </span>
+        </div>
       </Card>
       <Card style={{ padding: '12px 16px 4px' }}>
         <Head title={t('aig.caps')} sub={t('aig.caps.sub')} />
@@ -276,6 +294,7 @@ export function AiGuardCards({ g }: { g: AiGuardState }) {
 function NumberBox(p: {
   label: string;
   value: number;
+  min?: number;
   max: number;
   disabled: boolean;
   onSave: (v: number) => void;
@@ -291,7 +310,7 @@ function NumberBox(p: {
       onChange={(e) => setText(e.target.value.replace(/\D/g, '').slice(0, 3))}
       onBlur={() => {
         const x = Number(text);
-        if (Number.isInteger(x) && x >= 1 && x <= p.max && x !== p.value) p.onSave(x);
+        if (Number.isInteger(x) && x >= (p.min ?? 1) && x <= p.max && x !== p.value) p.onSave(x);
         else setText(String(p.value));
       }}
     />

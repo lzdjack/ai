@@ -1077,6 +1077,14 @@
   line-height: 1.6;
   white-space: pre-line;
 }
+.air-act-on {
+  margin-top: 5px;
+  padding: 9px 0 4px;
+  border-top: 1px solid var(--hair);
+}
+.air-act-on > .cc-switch {
+  flex: none;
+}
 .air-fact-k {
   flex: none;
   width: 76px;

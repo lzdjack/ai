@@ -74,6 +74,8 @@ export const aiSettings = workspaceTable(
     visionModels: jsonb().$type<AiVisionModel[]>(),
     /** AI 同事能做什么（06 §16.2 D10）；null：推荐默认值 AI_GUARD_DEFAULTS */
     guard: jsonb().$type<AiGuard>(),
+    /** 不让 AI 做的操作，按编号（docs/10 §3.5） */
+    offActions: jsonb().$type<string[]>().notNull().default([]),
     /** 服务端电脑的出网规则（06 §16.2 D9，AC4d-3）；null：没有规则，上传上限用默认值 */
     egress: jsonb().$type<AiEgressStored>(),
   },

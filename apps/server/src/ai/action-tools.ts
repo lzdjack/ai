@@ -16,7 +16,7 @@ import {
   resultOf,
   runUse,
 } from '../service/assistant-plugins.ts';
-import { material } from '../service/assistant-tools.ts';
+import { inRead, material, type LookupCtx } from '../service/assistant-tools.ts';
 import { sha256 } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { tr } from '../service/i18n.ts';
@@ -24,7 +24,7 @@ import type { TaughtRecord } from '../service/teach-service.ts';
 import { needPlugins } from '../service/plugin-call-service.ts';
 import { DO_ACTION, FIND_ACTION } from './action-names.ts';
 import { ctxOf, ownerOf, Refused, refusing, sessionOf, type WorkToolDeps } from './as-owner.ts';
-import type { ActionClass } from './guard.ts';
+import { offActionsOf, type ActionClass } from './guard.ts';
 import { mayFind } from './key-rules.ts';
 import { FOUND_RULE } from './role-rules.ts';
 import { defineAiTool, type AiTool, type AiToolCall, type AiToolWho } from './tools.ts';
@@ -186,6 +186,13 @@ const inTask = async (d: WorkToolDeps, who: AiToolWho) =>
   (await sessionOf(d, who))?.kind === 'task';
 
 const SAYS_CHARS = 1_000;
+/** 管理员不让 AI 做的照样找得到，不然它会说没有这个功能 */
+const turnedOff = (x: Found) => ({
+  action: x.id,
+  about: titleOf(x.id, 'zh-CN'),
+  turned_off: 'an admin has turned this off for the AI; the person can still do it on the page',
+});
+const offNow = (c: LookupCtx) => inRead(c, offActionsOf);
 const foundOf = (x: Found) =>
   'own' in x
     ? {
@@ -230,17 +237,19 @@ const findAction = (d: WorkToolDeps) =>
     ahead: {
       rule: FOUND_RULE,
       look: async (who, asked) => {
+        const off = await offNow(ctxOf(d, who));
         const found = await searchActions(
           ctxOf(d, who),
           asked.words.slice(0, WORDS),
           asked.actions,
-          (x) => mayFind(who.key, x.id) && !('own' in x && x.own.at_hand),
+          (x) => mayFind(who.key, x.id) && !off.includes(x.id) && !('own' in x && x.own.at_hand),
         );
         return found.length ? [material({ actions: found.map(foundOf) })] : [];
       },
     },
     async run(a, call) {
       const task = await inTask(d, call);
+      const off = await offNow(ctxOf(d, call));
       const found = await searchActions(
         ctxOf(d, call),
         a.text,
@@ -250,7 +259,7 @@ const findAction = (d: WorkToolDeps) =>
       );
       return {
         text: found.length
-          ? `${material({ actions: found.map(foundOf) })}\nThese are the closest in wording. If none is what the person wants, look once more in other words, then say there is no such feature here and what comes closest.`
+          ? `${material({ actions: found.map((x) => (off.includes(x.id) ? turnedOff(x) : foundOf(x))) })}\nThese are the closest in wording. If none is what the person wants, look once more in other words, then say there is no such feature here and what comes closest.`
           : 'Nothing found. Look once more in other words; if there is still nothing, tell the person there is no such feature here and what comes closest. Do not act as if it was done.',
       };
     },

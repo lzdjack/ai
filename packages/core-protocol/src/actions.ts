@@ -43,8 +43,19 @@ export const ActionView = Type.Object({
   level_name: Type.String(),
   /** 要不要确认，写成一句话 */
   level_note: Type.String(),
+  /** 不让 AI 做了；人自己点按钮不受影响 */
+  off: Type.Boolean(),
+  /** 我能不能开关它；插件的在插件详情里勾 */
+  can_switch: Type.Boolean(),
 });
 export type ActionView = Static<typeof ActionView>;
+
+/** PUT …/actions/:id/ai：让不让 AI 做这一个 */
+export const SwitchActionRequest = Type.Object(
+  { on: Type.Boolean() },
+  { additionalProperties: false },
+);
+export type SwitchActionRequest = Static<typeof SwitchActionRequest>;
 
 /** GET …/actions：同一页的排在一起 */
 export const ActionList = Page(ActionView);

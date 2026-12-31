@@ -3,9 +3,6 @@
 import {
   AI_TURN_END_ENTRY,
   type AiSessionView,
-  type AiActionTier,
-  type AiCardField,
-  type AiTaintSource,
   type AiTurnEnd,
   type UserChangeKind,
 } from '@cloudcraft/core-protocol';
@@ -18,16 +15,11 @@ import {
   type Harness,
   type LiveState,
 } from '@cloudcraft/durable-session';
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { Orm } from '../db/client.ts';
-import {
-  aiApprovals,
-  aiDurableSessions,
-  aiSessions,
-  aiSessionViews,
-  aiTasks,
-} from '../db/schema/index.ts';
+import { aiDurableSessions, aiSessions, aiSessionViews, aiTasks } from '../db/schema/index.ts';
 import { sessionChanged } from '../repo/ai-repo.ts';
+import { pendingCards } from './approvals.ts';
 import type { AiSessionLease } from './sessions.ts';
 import { endReason } from './turn-end.ts';
 
@@ -150,26 +142,7 @@ export class SessionView {
         .update(aiTasks)
         .set({ lastActivityAt: sql`now()` })
         .where(and(eq(aiTasks.sessionId, sessionId), eq(aiTasks.status, 'active')));
-      const cards = await tx
-        .select({
-          id: aiApprovals.id,
-          description: aiApprovals.systemDescription,
-          tool_name: aiApprovals.toolName,
-          tier: aiApprovals.tier,
-          fields: aiApprovals.fields,
-          rationale: aiApprovals.aiRationale,
-          createdAt: aiApprovals.createdAt,
-          risk_level: aiApprovals.riskLevel,
-          mobile_allowed: aiApprovals.mobileAllowed,
-          strong_auth: aiApprovals.strongAuth,
-          taint_sources: aiApprovals.taintSources,
-          can_remember: aiApprovals.canRemember,
-          review_failed: aiApprovals.reviewFailed,
-          expiresAt: aiApprovals.expiresAt,
-        })
-        .from(aiApprovals)
-        .where(and(eq(aiApprovals.sessionId, sessionId), eq(aiApprovals.status, 'pending')))
-        .orderBy(asc(aiApprovals.createdAt));
+      const cards = await pendingCards(tx, sessionId);
       const view: AiSessionView = {
         turn: now.run && { ...now.run, state: cards.length ? 'waiting' : 'running' },
         last_end: now.end,
@@ -177,14 +150,7 @@ export class SessionView {
           turn_input: id,
           inbox_id: this.#inboxIds.get(id) ?? null,
         })),
-        approvals: cards.map(({ expiresAt, createdAt, taint_sources, tier, fields, ...x }) => ({
-          ...x,
-          tier: tier as AiActionTier,
-          fields: fields as AiCardField[],
-          created_at: createdAt.toISOString(),
-          taint_sources: taint_sources as AiTaintSource[],
-          expires_at: expiresAt.toISOString(),
-        })),
+        approvals: cards,
       };
       const text = JSON.stringify(view);
       if (text === this.#written) return;

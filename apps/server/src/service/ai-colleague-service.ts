@@ -751,19 +751,22 @@ export async function sendAiCardToPc(
   });
 }
 
-/** 本人还在等着点的确认卡，新的在前 */
+/** 本人还在等着点的确认卡，新的在前；好几件事的一张写全每一件 */
 export const waitingCardsOf = (tx: Tx, userId: string) =>
   tx
     .select({
       id: aiApprovals.id,
       sessionId: aiApprovals.sessionId,
-      name: aiApprovals.systemDescription,
+      name: sql<string>`coalesce((
+        select string_agg(b.system_description, ${tr('ai.routine.sep')}::text order by b.batch_no) from ai_approvals b
+         where b.batch_id = ${aiApprovals.id}), ${aiApprovals.systemDescription})`,
     })
     .from(aiApprovals)
     .innerJoin(aiSessions, eq(aiSessions.id, aiApprovals.sessionId))
     .where(
       and(
         eq(aiApprovals.status, 'pending'),
+        eq(aiApprovals.batchNo, 0),
         sql`${aiApprovals.expiresAt} > clock_timestamp()`,
         eq(aiSessions.ownerUserId, userId),
         isNull(aiSessions.deletedAt),
@@ -795,6 +798,7 @@ export async function decideAiCard(
       via,
       remember: !who.key && d.remember,
       strongAuth: !who.key && d.strong_auth,
+      skip: d.skip,
     });
   });
   if (out.ok) {

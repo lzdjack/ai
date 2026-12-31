@@ -79,8 +79,8 @@ export const AI_APPROVAL_ORIGINS = ['foreground', 'background'] as const;
 export const AI_APPROVAL_STATUSES = ['pending', 'approved', 'denied', 'expired', 'voided'] as const;
 export type AiApprovalStatus = (typeof AI_APPROVAL_STATUSES)[number];
 export const AI_APPROVAL_VIA = ['pc', 'mobile', 'sdk', 'auto_review', 'rule'] as const;
-/** ai_approvals.void_reason：用户插了话；回合停了 */
-export const AI_VOID_REASONS = ['interjected', 'stopped'] as const;
+/** ai_approvals.void_reason：用户插了话；回合停了；同一步里前面那件没做成 */
+export const AI_VOID_REASONS = ['interjected', 'stopped', 'earlier_failed'] as const;
 export type AiVoidReason = (typeof AI_VOID_REASONS)[number];
 
 /** 回合没答完就结束的原因：前几个是人、熔断或设置叫停的，后面是跑不下去了 */
@@ -189,6 +189,14 @@ export interface AiSessionView {
     taint_sources: AiTaintSource[];
     can_remember: boolean;
     review_failed: boolean;
+    items: {
+      id: string;
+      description: string;
+      tier: AiActionTier;
+      fields: { label: string; value: string }[];
+      strong_auth: boolean;
+    }[];
+    total: number | null;
   }[];
 }
 

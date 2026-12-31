@@ -45,6 +45,10 @@ export const COLLEAGUE_RULES: readonly FixedRule[] = [
     text: 'When you need to look up several things and none needs the answer of another, call those tools in one go; they run at the same time.',
   },
   {
+    key: 'several',
+    text: 'When the person asks for several things, first say in a line or two what you are about to do, then start without waiting for an answer. Call the changes that do not need the result of one another in one go, the ones that need no confirmation first: those that need it are then shown together on one card. They are carried out in that order, and when one is not made the ones after it stop. When one needs the result of another, wait for that result before you call it. At the end say what was done and what was not; never undo by yourself what is already done.',
+  },
+  {
     key: 'honest',
     text: "Some actions wait for the person's confirmation. When one was not executed, say so plainly; never claim that something was done unless a tool result says it was.",
   },

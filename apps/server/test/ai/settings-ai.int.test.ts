@@ -1,10 +1,42 @@
 // 全局 AI 的说明、安全规则、放行规则：各过一遍共用的检查，再看几条特别的规矩。
+import type { AiSettingsView } from '@cloudcraft/core-protocol';
 import { expect, it } from 'vitest';
 import { changeAiSettings, changeAiGuard, revokeAiRule } from '../../src/actions/settings/ai.ts';
+import { switchAiAction } from '../../src/actions/index.ts';
 import { checkActions, useBench } from './action-checks.ts';
 
 const bench = useBench();
-checkActions([changeAiSettings, changeAiGuard, revokeAiRule]);
+checkActions([changeAiSettings, changeAiGuard, switchAiAction, revokeAiRule]);
+
+it('不让 AI 做的那一个：找得到但写着关了，叫了也不做，等人点的时候关掉的也不做；人点按钮照常，别的照做', async () => {
+  const b = bench();
+  const s = await b.demoSpace(changeAiGuard);
+  const sw = (on: boolean, userId = s.userId) =>
+    b.talk(s, userId, switchAiAction, { action: '改 AI 的说明、开关和上限', on });
+  const change = { learn_from_feedback: false };
+  expect(await sw(false, s.viewer)).toBe('auth.forbidden');
+
+  // 出了卡还没点就关掉了
+  expect(
+    await b.talk(s, s.userId, changeAiSettings, change, {
+      unasked: {
+        by: 'pc',
+        card: () =>
+          b.call(s, s.userId, 'PUT', `/actions/${changeAiSettings.id}/ai`, { body: { on: false } }),
+      },
+    }),
+  ).toBe('ai.action_off');
+  expect(await b.talk(s, s.userId, changeAiSettings, change)).toBe('ai.action_off');
+  expect(await b.find(s, s.userId, '别让 AI 从打回里自己学了')).toContain(changeAiSettings.id);
+  // 别的不受影响，人自己点按钮也不受影响
+  expect(await b.talk(s, s.userId, changeAiGuard, { max_changes: 5 })).toBeNull();
+  const { rev } = (await b.call(s, s.userId, 'GET', '/ai-settings')).body as AiSettingsView;
+  const pressed = await b.call(s, s.userId, 'PATCH', '/ai-settings', { body: { ...change, rev } });
+  expect(pressed.status).toBe(200);
+
+  expect(await sw(true)).toBeNull();
+  expect(await b.talk(s, s.userId, changeAiSettings, { learn_from_feedback: true })).toBeNull();
+}, 60_000);
 
 it('「AI 只能看」打开以后，AI 自己关不掉，人在页面上能关；没有权限的只能收回自己的规则', async () => {
   const b = bench();

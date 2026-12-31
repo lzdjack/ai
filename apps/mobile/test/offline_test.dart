@@ -268,6 +268,8 @@ Map<String, Object?> _aiDetail(String id) => {
         'taint_sources': <Object>[],
         'can_remember': false,
         'review_failed': false,
+        'items': <Object>[],
+        'total': null,
       },
   ],
   'items': [
@@ -638,6 +640,8 @@ void main() {
           'taint_sources': <Object>[],
           'can_remember': false,
           'review_failed': false,
+          'items': <Object>[],
+          'total': null,
         },
       ],
       'items': [

@@ -27,7 +27,16 @@ import {
   users,
 } from '../db/schema/index.ts';
 import { settleLaterNotice } from '../ai/card-notice.ts';
-import { codeHostWriteOn, guardOf, LATER, laterOf, laterWords, READ_ONLY } from '../ai/guard.ts';
+import {
+  codeHostWriteOn,
+  guardOf,
+  LATER,
+  laterOf,
+  laterWords,
+  offAction,
+  offActionsOf,
+  READ_ONLY,
+} from '../ai/guard.ts';
 import { NotFoundError, recordEvent, updateRow } from '../db/write.ts';
 import { canEdit, rowToChange } from './ai-settings-service.ts';
 import { codeHostsOf } from './egress-proxy.ts';
@@ -81,7 +90,7 @@ async function view(tx: Tx, userId: string): Promise<AiGuardView> {
 }
 
 /** 只改给了的几项 */
-export type AiGuardChange = Partial<Pick<AiGuard, 'read_only' | 'max_changes'>> & {
+export type AiGuardChange = Partial<Pick<AiGuard, 'read_only' | 'max_changes' | 'ask_from'>> & {
   capabilities?: Partial<AiGuard['capabilities']>;
   tiers?: Partial<AiGuard['tiers']>;
   auto_review?: Partial<AiGuard['auto_review']>;
@@ -94,6 +103,7 @@ export function changedGuard(now: AiGuard, c: AiGuardChange): AiGuard {
   return {
     read_only: c.read_only ?? now.read_only,
     max_changes: c.max_changes ?? now.max_changes,
+    ask_from: c.ask_from ?? now.ask_from,
     capabilities: { ...now.capabilities, ...c.capabilities },
     tiers: { ...now.tiers, ...c.tiers },
     auto_review: { ...review, model: review.model.trim() },
@@ -114,6 +124,23 @@ export async function updateAiGuard(
     s.id,
     { guard: changedGuard(await guardOf(tx), c) },
     { expectedRev: rev },
+  );
+}
+
+export const isActionOff = async (tx: Tx, action: string): Promise<boolean> =>
+  (await offActionsOf(tx)).includes(action);
+
+/** 某一个操作让不让 AI 做（docs/10 §3.5） */
+export async function setActionOff(tx: Tx, ctx: ActorCtx, action: string, off: boolean) {
+  const { s } = await rowToChange(tx, ctx);
+  if (s.offActions.includes(action) === off) return;
+  await updateRow(
+    tx,
+    ctx,
+    aiSettings,
+    s.id,
+    { offActions: off ? [...s.offActions, action] : s.offActions.filter((x) => x !== action) },
+    { expectedRev: s.rev },
   );
 }
 
@@ -322,6 +349,8 @@ function reasonText(reason: string): string {
   if (reason === READ_ONLY.reason) return tr('aig.reason.read_only');
   if (reason === LATER.reason || reason === laterOf({ outside: true }).reason)
     return tr(`aig.reason.${reason}`);
+  const action = offAction(reason);
+  if (action) return tr('aig.reason.action_off', { name: tr(`action.${action}.title`) });
   const m = /^capability_off\.(workspace|person)\.(\w+)$/.exec(reason);
   if (!m) return reason;
   return tr(`aig.reason.${m[1]}`, { capability: tr(`aig.cap.${m[2]}`) });

@@ -26,6 +26,8 @@ import {
 } from '@cloudcraft/core-protocol';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import type pg from 'pg';
+import { ACTIONS } from '../../src/actions/index.ts';
+import { titleOf } from '../../src/actions/run.ts';
 import { withWorkspaceTx, type Db } from '../../src/db/client.ts';
 import {
   connectors,
@@ -768,6 +770,11 @@ const BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
       },
     };
   },
+  'settings.ai_action': ({ args }) => ({
+    method: 'PUT',
+    url: `/actions/${ACTIONS.find((a) => [a.id, titleOf(a.id, 'zh-CN')].includes(String(args.action)))!.id}/ai`,
+    body: { on: args.on },
+  }),
   'settings.revoke_ai_rule': ({ args, id }) => ({
     method: 'DELETE',
     url: `/ai-guard/rules/${id(args.rule)}`,
@@ -832,6 +839,10 @@ const MORE: Record<string, Partial<Stage>> = {
       }),
   },
   'settings.test_connector': { asks: true },
+  // 又让它做的那个，先是关着的
+  'settings.ai_action': {
+    ready: ({ press }) => press('settings.ai_action', { action: 'release.to_test', on: false }),
+  },
   'settings.check_code': { asks: true },
   'settings.check_log': { asks: true, log_service: true },
   'settings.add_log': { log_service: true },

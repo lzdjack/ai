@@ -3,6 +3,7 @@
 import type {
   AiActionTier,
   AiApprovalCard,
+  AiCardItem,
   AiItem,
   AiSessionGuard,
   AiSettledCard,
@@ -73,6 +74,73 @@ const validText = (t: Translate, expiresAt: string) => {
 const sourcesText = (t: Translate, c: AiApprovalCard) =>
   c.taint_sources.map((s) => t(`aic.taint.${s}`)).join(t('rt.dot'));
 
+/** 一张卡里先列这么多件，其余的点开看 */
+const SHOWN = 5;
+
+const CardFields = ({ fields }: { fields: AiApprovalCard['fields'] }) =>
+  fields.length ? (
+    <div className="aic-fields">
+      {fields.map((f, i) => (
+        <Fragment key={i}>
+          <span className="f13 t3">{f.label}</span>
+          <span className="f13 aic-field-v">{f.value}</span>
+        </Fragment>
+      ))}
+    </div>
+  ) : null;
+
+/** 好几件事一张卡（10 §4.7）：每件一行，不想做的去掉勾 */
+function CardItems(p: {
+  items: AiCardItem[];
+  skip: string[];
+  disabled: boolean;
+  onSkip: (skip: string[]) => void;
+}) {
+  const t = useT();
+  const [all, setAll] = useState(false);
+  const shown = all ? p.items : p.items.slice(0, SHOWN);
+  return (
+    <div className="col">
+      <span className="f12 t3">{t('aic.card.items')}</span>
+      {shown.map((x) => {
+        const on = !p.skip.includes(x.id);
+        return (
+          <label key={x.id} className={`row g10 aic-item${on ? '' : ' is-off'}`}>
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={on}
+              className={`cc-checkbox${on ? ' is-checked' : ''}`}
+              disabled={p.disabled}
+              onClick={() => p.onSkip(on ? [...p.skip, x.id] : p.skip.filter((id) => id !== x.id))}
+            >
+              {on ? <CheckIcon width={10} height={10} strokeWidth={3} /> : null}
+            </button>
+            <span className="col g4 grow aic-row-txt">
+              <span className="row g8 aic-item-hd">
+                <span className="f13 w6 grow aic-card-what">{x.description}</span>
+                {x.strong_auth ? (
+                  <span className="cc-tag cc-tag-r">{t('aic.card.strong_item')}</span>
+                ) : null}
+              </span>
+              {on ? <CardFields fields={x.fields} /> : null}
+            </span>
+          </label>
+        );
+      })}
+      {shown.length < p.items.length ? (
+        <button
+          type="button"
+          className="f13 w6 wb-link rv-plain aic-item-more"
+          onClick={() => setAll(true)}
+        >
+          {t('aic.card.more_items', { n: p.items.length - shown.length })}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 /** 等人确认的卡：要做什么、字段是系统写的，AI 自己的话单独标「AI 说明」 */
 export function AiCard(p: {
   card: AiApprovalCard;
@@ -83,13 +151,19 @@ export function AiCard(p: {
   const c = p.card;
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [skip, setSkip] = useState<string[]>([]);
+  const several = c.items.length > 0;
+  const chosen = c.items.filter((x) => !skip.includes(x.id));
+  // 要验证本人的都去掉了，就不用验证
+  const strongAuth = several ? chosen.some((x) => x.strong_auth) : c.strong_auth;
+  const title = several ? t('aic.card.title_n', { n: c.items.length }) : c.description;
   const tainted = c.taint_sources.length > 0;
   const go = async (decision: AiDecision['decision'], remember = false) => {
     setBusy(true);
     setNote(null);
     try {
       let strong = false;
-      if (decision === 'approved' && c.strong_auth) {
+      if (decision === 'approved' && strongAuth) {
         const v = verifyMe
           ? await verifyMe(t('aic.card.verify_reason', { what: c.description }))
           : 'unavailable';
@@ -102,6 +176,7 @@ export function AiCard(p: {
           decision,
           ...(remember ? { remember: true } : {}),
           ...(strong ? { strong_auth: true } : {}),
+          ...(decision === 'approved' && skip.length ? { skip } : {}),
         }),
       );
     } catch {
@@ -115,7 +190,7 @@ export function AiCard(p: {
     <div className={`card aic-card${tainted ? ' is-taint' : ''}`}>
       <div className="row g10 aic-card-hd">
         <span className={`aic-card-ic ${ic.c}`}>{ic.i}</span>
-        <span className="f15 w7 grow aic-card-what">{c.description}</span>
+        <span className="f15 w7 grow aic-card-what">{title}</span>
         <span className="f12 t3 aic-card-when">
           {hm(c.created_at)}
           {t('rt.dot')}
@@ -133,16 +208,17 @@ export function AiCard(p: {
           </span>
         </div>
       ) : null}
-      {c.fields.length ? (
-        <div className="aic-fields">
-          {c.fields.map((f, i) => (
-            <Fragment key={i}>
-              <span className="f13 t3">{f.label}</span>
-              <span className="f13 aic-field-v">{f.value}</span>
-            </Fragment>
-          ))}
+      {c.total !== null ? (
+        <div className="row g6 f13 w6 aic-warn aic-card-line">
+          <AlertIcon width={14} height={14} />
+          {t('aic.card.total', { n: c.total })}
         </div>
       ) : null}
+      {several ? (
+        <CardItems items={c.items} skip={skip} disabled={busy} onSkip={setSkip} />
+      ) : (
+        <CardFields fields={c.fields} />
+      )}
       {c.review_failed ? (
         <div className="row g6 f12 t2 aic-card-line">
           <ShieldIcon width={13} height={13} />
@@ -178,18 +254,21 @@ export function AiCard(p: {
         ) : null}
         <button
           type="button"
-          className={`cc-btn cc-btn-sm ${c.strong_auth ? 'cc-btn-danger-solid' : 'cc-btn-pri'}`}
-          disabled={busy}
+          className={`cc-btn cc-btn-sm ${strongAuth ? 'cc-btn-danger-solid' : 'cc-btn-pri'}`}
+          disabled={busy || (several && !chosen.length)}
           onClick={() => void go('approved')}
         >
           {t(
-            c.strong_auth
+            strongAuth
               ? 'aic.card.approve_strong'
-              : c.can_remember
-                ? 'aic.card.approve_once'
-                : c.tier === 'external_write'
-                  ? 'aic.card.approve_send'
-                  : 'aic.card.approve',
+              : several
+                ? 'aic.card.approve_n'
+                : c.can_remember
+                  ? 'aic.card.approve_once'
+                  : c.tier === 'external_write'
+                    ? 'aic.card.approve_send'
+                    : 'aic.card.approve',
+            { n: chosen.length },
           )}
         </button>
       </div>

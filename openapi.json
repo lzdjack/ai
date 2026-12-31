@@ -1661,6 +1661,74 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/actions/{id}/ai": {
+      "put": {
+        "operationId": "putWorkspacesActionsByIdAi",
+        "tags": [
+          "actions"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 160
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchActionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/admin-handoff": {
       "post": {
         "operationId": "postWorkspacesAdminHandoff",
@@ -19693,7 +19761,9 @@
           "who",
           "level",
           "level_name",
-          "level_note"
+          "level_note",
+          "off",
+          "can_switch"
         ],
         "properties": {
           "id": {
@@ -19759,6 +19829,12 @@
           },
           "level_note": {
             "type": "string"
+          },
+          "off": {
+            "type": "boolean"
+          },
+          "can_switch": {
+            "type": "boolean"
           }
         }
       },
@@ -20017,7 +20093,9 @@
           "strong_auth",
           "taint_sources",
           "can_remember",
-          "review_failed"
+          "review_failed",
+          "items",
+          "total"
         ],
         "properties": {
           "id": {
@@ -20086,6 +20164,16 @@
           },
           "review_failed": {
             "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiCardItem"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "nullable": true
           }
         }
       },
@@ -20107,6 +20195,15 @@
           },
           "strong_auth": {
             "type": "boolean"
+          },
+          "skip": {
+            "type": "array",
+            "maxItems": 200,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         }
       },
@@ -20263,6 +20360,44 @@
           },
           "value": {
             "type": "string"
+          }
+        }
+      },
+      "AiCardItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "description",
+          "tier",
+          "fields",
+          "strong_auth"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": {
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "read",
+              "workspace",
+              "beyond",
+              "external_write",
+              "irreversible"
+            ],
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiCardField"
+            }
+          },
+          "strong_auth": {
+            "type": "boolean"
           }
         }
       },
@@ -21368,6 +21503,7 @@
         "required": [
           "read_only",
           "max_changes",
+          "ask_from",
           "capabilities",
           "tiers",
           "auto_review"
@@ -21379,6 +21515,11 @@
           "max_changes": {
             "type": "integer",
             "minimum": 1,
+            "maximum": 200
+          },
+          "ask_from": {
+            "type": "integer",
+            "minimum": 2,
             "maximum": 200
           },
           "capabilities": {
@@ -39263,6 +39404,18 @@
             "type": "integer"
           }
         }
+      },
+      "SwitchActionRequest": {
+        "type": "object",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "TaughtLesson": {
         "type": "object",
