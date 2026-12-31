@@ -50,8 +50,8 @@ const sha = (parts: string[]) =>
 const hoursSince = (from: Date, now: Date) =>
   Math.max(1, Math.floor((now.getTime() - from.getTime()) / HOUR_MS));
 
-const ticketRef = (seqNo: number | null, externalKey: string | null) => {
-  const no = ticketNo(seqNo);
+const ticketRef = (t: { no: string | null }, externalKey: string | null) => {
+  const no = ticketNo(t);
   return { ref: `ticket:${no}`, no, ...(externalKey ? { source_no: externalKey } : {}) };
 };
 
@@ -90,7 +90,7 @@ async function staleReviews(
   const rows = await tx
     .select({
       id: tickets.id,
-      seqNo: tickets.seqNo,
+      no: tickets.no,
       externalKey: tickets.externalKey,
       title: tickets.title,
       priority: tickets.priority,
@@ -130,7 +130,7 @@ async function staleReviews(
       longest_wait_hours: stale[0]!.hours,
     },
     items: stale.slice(0, ROWS).map((x) => ({
-      ...ticketRef(x.seqNo, x.externalKey),
+      ...ticketRef(x, x.externalKey),
       title: x.title,
       priority: x.priority,
       round: x.currentRound,
@@ -150,7 +150,7 @@ async function stuckTasks(
   const help = await tx
     .select({
       id: tickets.id,
-      seqNo: tickets.seqNo,
+      no: tickets.no,
       externalKey: tickets.externalKey,
       title: tickets.title,
       updatedAt: tickets.updatedAt,
@@ -223,7 +223,7 @@ async function stuckTasks(
     keys.push(`ticket:${h.id}:needs_help`);
     items.push({
       kind: 'ticket',
-      ...ticketRef(h.seqNo, h.externalKey),
+      ...ticketRef(h, h.externalKey),
       title: h.title,
       state: 'needs_help',
       hours_since_update: hoursSince(h.updatedAt, now),
@@ -256,7 +256,7 @@ async function pendingReleases(
       status: releaseTasks.status,
       triggeredBy: releaseTasks.triggeredBy,
       updatedAt: releaseTasks.updatedAt,
-      ticketSeqNo: tickets.seqNo,
+      ticketNo: tickets.no,
       ticketExternalKey: tickets.externalKey,
       ticketTitle: tickets.title,
       ticketCreatedBy: tickets.createdBy,
@@ -325,7 +325,7 @@ async function pendingReleases(
     counts: { failed: hit.filter((r) => r.status === 'failed').length },
     items: hit.slice(0, ROWS).map((r) => ({
       release: `R-${r.seqNo}`,
-      ...ticketRef(r.ticketSeqNo, r.ticketExternalKey),
+      ...ticketRef({ no: r.ticketNo }, r.ticketExternalKey),
       title: r.ticketTitle,
       environment: r.envName,
       state:

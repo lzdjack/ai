@@ -53,7 +53,7 @@ export async function aiRunsSince(tx: Tx, since: string, ticketId?: string) {
     at: Date | string;
   }>(sql`
     select t.id as ticket_id,
-           coalesce(t.external_key, 'M-' || t.seq_no::text, '') as ticket_no, t.title, r.round_no,
+           coalesce(t.external_key, t.no, '') as ticket_no, t.title, r.round_no,
            coalesce(n.structured_output->>'model', '') as model,
            coalesce((n.structured_output->'usage'->>'input')::bigint, 0)::float8 as input,
            coalesce((n.structured_output->'usage'->>'output')::bigint, 0)::float8 as output,

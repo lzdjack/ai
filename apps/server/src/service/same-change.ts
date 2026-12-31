@@ -94,9 +94,7 @@ export async function sameAs(
     .orderBy(tickets.id)
     .for('update');
   const t = rows.find((x) => x.id === ticketId);
-  const o = rows.find(
-    (x) => x.id !== ticketId && `M-${x.seqNo}` === a.ticket_no.trim().toUpperCase(),
-  );
+  const o = rows.find((x) => x.id !== ticketId && x.no === a.ticket_no.trim().toUpperCase());
   if (!mine || !t || t.status !== 'fixing') return { refused: 'this ticket is not being fixed' };
   if (!o || o.projectId !== t.projectId)
     return { refused: 'only a ticket the task brief says may be the same can be named' };
@@ -122,7 +120,7 @@ export async function sameAs(
     },
   ];
   await mergeTx(tx, ctx, t, mine, into, { by: 'fix', evidence });
-  return { no: `M-${o.seqNo}` };
+  return { no: o.no ?? '' };
 }
 
 /**

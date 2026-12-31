@@ -56,7 +56,6 @@ import {
   type Connectors,
 } from './plugins.ts';
 import { probeRepo } from './probe.ts';
-import { ticketNo } from './ticket-service.ts';
 import { assertConnectable, connectorsIn, type ConnectorSources } from './workspace-connectors.ts';
 import { bindingOf, kernelOf, slotConnector, slotServiceOf } from './code-slots.ts';
 import { credentialOf, secretColumns, type SecretColumns } from './secrets.ts';
@@ -1093,7 +1092,7 @@ export async function repoUnused(tx: Tx, id: string) {
     throw new ApiFailure(409, 'repo.in_use', {
       tickets,
       n: tickets.length,
-      list: tickets.map((x) => `#${x}`).join(', '),
+      list: tickets.join(', '),
     } satisfies RepoUsage);
 }
 
@@ -1236,10 +1235,10 @@ export async function projectIdle(tx: Tx, projectId: string) {
   const busy = await tx.execute<{
     id: string;
     external_key: string | null;
-    seq_no: number | null;
+    no: string | null;
   }>(
     sql`
-      select t.id, t.external_key, t.seq_no
+      select t.id, t.external_key, t.no
         from tickets t
        where t.project_id = ${projectId}
          and t.deleted_at is null
@@ -1271,7 +1270,7 @@ export async function projectIdle(tx: Tx, projectId: string) {
   if (busy.rows.length) {
     const tickets = busy.rows.map((r) => ({
       id: r.id,
-      key: r.external_key ?? (r.seq_no != null ? ticketNo(r.seq_no) : r.id.slice(0, 8)),
+      key: r.external_key ?? r.no ?? r.id.slice(0, 8),
     }));
     throw new ApiFailure(409, 'project.busy', { tickets } satisfies ProjectBusyData);
   }

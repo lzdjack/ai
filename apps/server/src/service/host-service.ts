@@ -164,7 +164,7 @@ async function ticketOf(tx: Tx, id: string) {
 
 const wireTicket = (t: typeof tickets.$inferSelect): HostTicket => ({
   id: t.id,
-  no: ticketNo(t.seqNo),
+  no: ticketNo(t),
   title: t.title,
   status: t.status,
   priority: t.priority,

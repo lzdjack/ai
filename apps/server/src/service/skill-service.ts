@@ -697,7 +697,7 @@ const RUNNING = ['queued', 'fixing', 'needs_help'];
 async function roundsUsing(tx: Tx, skillId: string): Promise<SkillRoundUse[]> {
   const r = await tx.execute<{
     ticket_id: string;
-    seq_no: number | null;
+    no: string | null;
     round_no: number;
     status: string;
     created_at: string | Date;
@@ -705,7 +705,7 @@ async function roundsUsing(tx: Tx, skillId: string): Promise<SkillRoundUse[]> {
     version_no: number;
   }>(sql`
     select * from (
-      select distinct on (r.id) r.ticket_id, t.seq_no, r.round_no, r.status, r.created_at,
+      select distinct on (r.id) r.ticket_id, t.no, r.round_no, r.status, r.created_at,
         x->>'version_id' as version_id, (x->>'version_no')::int as version_no
       from rounds r
       join tickets t on t.id = r.ticket_id and t.deleted_at is null
@@ -716,7 +716,7 @@ async function roundsUsing(tx: Tx, skillId: string): Promise<SkillRoundUse[]> {
     ) u order by created_at desc limit 20`);
   return r.rows.map((x) => ({
     ticket_id: x.ticket_id,
-    ticket_no: ticketNo(x.seq_no),
+    ticket_no: ticketNo(x),
     round_no: x.round_no,
     version_id: x.version_id,
     version_no: x.version_no,

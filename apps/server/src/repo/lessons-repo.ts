@@ -467,7 +467,7 @@ export async function rememberedTotals(tx: Tx, r: Reader) {
 export async function ticketRefs(tx: Tx, ids: string[]): Promise<Map<string, string>> {
   if (!ids.length) return new Map();
   const { rows } = await tx.execute<{ id: string; no: string }>(sql`
-    select id, coalesce(external_key, 'M-' || seq_no) as no from tickets
+    select id, coalesce(external_key, no) as no from tickets
      where id = any(${uuids([...new Set(ids)])}) and deleted_at is null`);
   return new Map(rows.map((r) => [r.id, r.no]));
 }

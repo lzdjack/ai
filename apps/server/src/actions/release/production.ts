@@ -39,7 +39,7 @@ export const mergeMain = defineAction({
   check: (tx, userId, t) => refusalFrom(() => mainMergeReady(tx, userId, t)),
   async run(tx, ctx, userId, t) {
     await mergeMainIn(tx, ctx, userId, t);
-    return { item: ticketNo(t.seqNo) };
+    return { item: ticketNo(t) };
   },
   async card(tx, userId, t) {
     const { plan, version } = await mainMergeReady(tx, userId, t);
@@ -72,7 +72,7 @@ export const toProduction = defineAction({
   check: (tx, userId, t) => refusalFrom(() => prodReady(tx, userId, t)),
   async run(tx, ctx, userId, t) {
     await releaseProdIn(tx, ctx, userId, t);
-    return { item: ticketNo(t.seqNo) };
+    return { item: ticketNo(t) };
   },
   async card(tx, userId, t) {
     const { plan, env, version, merges } = await prodReady(tx, userId, t);
@@ -129,7 +129,7 @@ export const retryStep = defineAction({
   check: (tx, userId, t, a) => refusalFrom(() => retryable(tx, userId, t, a?.node_key)),
   async run(tx, ctx, userId, t, a) {
     await retryIn(tx, ctx, userId, t, a.node_key, a.already_done);
-    return { item: ticketNo(t.seqNo) };
+    return { item: ticketNo(t) };
   },
   async card(tx, userId, t, a) {
     const { step, repo, env, run } = await retryable(tx, userId, t, a.node_key);

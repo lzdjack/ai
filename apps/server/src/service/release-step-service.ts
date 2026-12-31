@@ -178,7 +178,7 @@ async function trialTarget(tx: Tx, flow: Flow, c: ReturnType<typeof cfgOf>) {
 async function portBranchOf(tx: Tx, flow: Flow, run: Run, target: string) {
   const [t] = await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId!));
   const [round] = await tx.select().from(rounds).where(eq(rounds.id, flow.roundId!));
-  return `${PORT_PREFIX}${ticketNo(t!.seqNo)}-r${round!.roundNo}-${run.attemptNo}-${target}`;
+  return `${PORT_PREFIX}${ticketNo(t!)}-r${round!.roundNo}-${run.attemptNo}-${target}`;
 }
 
 /**
@@ -247,7 +247,7 @@ export async function prepareDeliveryStep(
         base_ref: repo!.defaultBranch,
         expect_head: head,
         bumps,
-        message: `chore(deps): ${bumps.map((b) => `${b.package}@${b.version}`).join(', ')}\n\n${ticketNo(t!.seqNo)} ${t!.title}`,
+        message: `chore(deps): ${bumps.map((b) => `${b.package}@${b.version}`).join(', ')}\n\n${ticketNo(t!)} ${t!.title}`,
       };
     }
   } else if (node.node_kind === 'cr_merge' && c.step === 'trial') {
@@ -307,7 +307,7 @@ export async function prepareDeliveryStep(
       remote_id: repo!.remoteRepoId,
       mr_iid: mr.externalIid,
       expected_sha: mr.headSha,
-      message: `Merge branch '${mr.sourceBranch}' into '${mr.targetBranch}'\n\n${ticketNo(t!.seqNo)} ${t!.title}`,
+      message: `Merge branch '${mr.sourceBranch}' into '${mr.targetBranch}'\n\n${ticketNo(t!)} ${t!.title}`,
     };
     effectKey = `merge:${mr.id}`;
   } else {
@@ -377,7 +377,7 @@ export async function prepareDeliveryStep(
         version: task.version,
         commit: task.buildCommit,
         location: task.artifactLocation,
-        title: `${task.version} · ${ticketNo(t!.seqNo)}`,
+        title: `${task.version} · ${ticketNo(t!)}`,
         repo_id: c.repo_id,
       };
       effectKey = `release:${task.id}:${task.version}`;
@@ -856,7 +856,7 @@ export async function mergeOnServer(
       remote: repo!.remoteRepoId!,
       iid: mr.externalIid,
       expected_sha: mr.headSha,
-      message: `Merge branch '${mr.sourceBranch}' into '${mr.targetBranch}'\n\n${ticketNo(t!.seqNo)} ${t!.title}`,
+      message: `Merge branch '${mr.sourceBranch}' into '${mr.targetBranch}'\n\n${ticketNo(t!)} ${t!.title}`,
     };
   });
   // network between the transactions

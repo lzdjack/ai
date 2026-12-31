@@ -242,13 +242,13 @@ async function projectOf(tx: Tx, id: string) {
 async function callScope(tx: Tx, r: { ticket_id?: string; project_id?: string }) {
   if (r.ticket_id) {
     const [t] = await tx
-      .select({ id: tickets.id, projectId: tickets.projectId, seqNo: tickets.seqNo })
+      .select({ id: tickets.id, projectId: tickets.projectId, no: tickets.no })
       .from(tickets)
       .where(and(eq(tickets.id, r.ticket_id), isNull(tickets.deletedAt)));
     if (!t) throw new ApiFailure(404, 'ticket.not_found');
     if (r.project_id && r.project_id !== t.projectId)
       throw new ApiFailure(400, 'capability.project_mismatch');
-    return { projectId: t.projectId, ticket: { id: t.id, no: ticketNo(t.seqNo) } };
+    return { projectId: t.projectId, ticket: { id: t.id, no: ticketNo(t) } };
   }
   if (!r.project_id) throw new ApiFailure(400, 'capability.project_required');
   return { projectId: await projectOf(tx, r.project_id), ticket: null };
@@ -1133,7 +1133,7 @@ async function stepJob(
   const [t] = flow.ticketId
     ? await tx.select().from(tickets).where(eq(tickets.id, flow.ticketId))
     : [];
-  const ticket = t ? { id: t.id, no: ticketNo(t.seqNo) } : null;
+  const ticket = t ? { id: t.id, no: ticketNo(t) } : null;
   let args = (c.arguments as Record<string, unknown> | undefined) ?? {};
   try {
     const at = (await targetsOf(tx))(moduleId);
@@ -1300,7 +1300,7 @@ async function cutOffCall(
   return {
     kind: 'call',
     secrets: secretsOf(m, work),
-    call: callOf(item.id, p, ctx.workspaceId, t ? { id: t.id, no: ticketNo(t.seqNo) } : null),
+    call: callOf(item.id, p, ctx.workspaceId, t ? { id: t.id, no: ticketNo(t) } : null),
     work,
   };
 }

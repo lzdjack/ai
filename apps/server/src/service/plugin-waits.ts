@@ -85,7 +85,7 @@ export async function waitsFor(tx: Tx, moduleId: string): Promise<Omit<ModuleWai
     total: all.length,
     items: seen.slice(0, 50).map(({ t, node, run }) => ({
       ticket_id: t.id,
-      no: `M-${t.seqNo}`,
+      no: t.no ?? '',
       title: t.title,
       step: node.title ?? '',
       here: run !== undefined,

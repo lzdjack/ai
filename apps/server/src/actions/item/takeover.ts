@@ -38,7 +38,7 @@ export const takeOver = defineAction({
   prepare: (host, who, t) => host.vault.branchToTake(who.ws, who.userId, t.id),
   async run(tx, ctx, userId, t, _a, { prepared }) {
     const branch = await takeOverIn(tx, ctx, userId, t.id, prepared);
-    return { item: ticketNo(t.seqNo), branch };
+    return { item: ticketNo(t), branch };
   },
   undo: (tx, ctx, run) => giveBackIn(tx, ctx, ctx.actorUserId!, run.targetId),
   card: async (_tx, _userId, t) => itemCard('item.take_over', t),
@@ -63,7 +63,7 @@ export const giveBack = defineAction({
   check: (tx, userId, t) => refusalFrom(() => taken(tx, userId, t.id)),
   async run(tx, ctx, userId, t) {
     await giveBackIn(tx, ctx, userId, t.id);
-    return { item: ticketNo(t.seqNo), round: t.currentRound + 1 };
+    return { item: ticketNo(t), round: t.currentRound + 1 };
   },
   card: async (_tx, _userId, t) => itemCard('item.give_back', t),
 });
@@ -124,7 +124,7 @@ export const handIn = defineAction({
     const { root_cause, summary, verification, restart_node_key } = a;
     const req = { root_cause, summary, verification, restart_node_key };
     await handInIn(tx, ctx, userId, t.id, req, prepared);
-    return { item: ticketNo(t.seqNo) };
+    return { item: ticketNo(t) };
   },
   async card(tx, userId, t, a) {
     const { round } = await taken(tx, userId, t.id);

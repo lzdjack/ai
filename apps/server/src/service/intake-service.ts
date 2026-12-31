@@ -1657,7 +1657,7 @@ async function issueRows(
     id: i.id,
     project_id: i.projectId,
     ticket_id: i.ticketId,
-    ticket_no: t.externalKey ?? ticketNo(t.seqNo),
+    ticket_no: t.externalKey ?? ticketNo(t),
     ticket_title: t.title,
     connector_id: i.connectorId,
     external_id: i.externalId,

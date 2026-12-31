@@ -122,7 +122,7 @@ export async function resolveRefs(
           if (!r.work_item_id || !r.round_no) throw missing();
           const [x] = await tx
             .select({
-              seqNo: tickets.seqNo,
+              no: tickets.no,
               externalKey: tickets.externalKey,
               flow: rounds.flowInstanceId,
             })

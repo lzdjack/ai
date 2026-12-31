@@ -58,7 +58,7 @@ export const complete = defineAction({
   },
   async run(tx, ctx, userId, t, a) {
     await completeIn(tx, ctx, userId, t, a);
-    return { item: ticketNo(t.seqNo) };
+    return { item: ticketNo(t) };
   },
   async card(tx, userId, t) {
     const lacks = await completable(tx, userId, t);
@@ -109,7 +109,7 @@ export const platformDone = defineAction({
   async run(tx, ctx, userId, t, a) {
     const r = await reportToConfirm(tx, userId, t, a.report);
     await confirmPlatformIn(tx, ctx, userId, t, r.externalId);
-    return { item: ticketNo(t.seqNo), report: r.key };
+    return { item: ticketNo(t), report: r.key };
   },
   async card(tx, userId, t, a) {
     const r = await reportToConfirm(tx, userId, t, a.report);
@@ -148,7 +148,7 @@ export const recallDecide = defineAction({
   check: (tx, userId, t) => refusalFrom(() => recalled(tx, userId, t)),
   async run(tx, ctx, userId, t, a) {
     await decideRecallIn(tx, ctx, userId, t, a);
-    return { item: ticketNo(t.seqNo), decision: tr(`ai.card.recall.${a.decision}`) };
+    return { item: ticketNo(t), decision: tr(`ai.card.recall.${a.decision}`) };
   },
   card: async (_tx, _userId, t, a) =>
     itemCard('item.recall_decide', t, [

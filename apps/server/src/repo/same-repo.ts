@@ -65,12 +65,12 @@ export async function sameCandidates(
        and t.created_at > now() - make_interval(days => ${o.days})
        and ${o.since ? sql`t.created_at > ${o.since.toISOString()}::timestamptz` : sql`true`}
        and t.id::text <> all(${sql.param(o.seen ?? [])}::text[])
-       and ${o.ref ? sql`(t.id::text = lower(${o.ref}) or 'M-' || t.seq_no = upper(${o.ref}))` : sql`true`}
+       and ${o.ref ? sql`(t.id::text = lower(${o.ref}) or t.no = upper(${o.ref}))` : sql`true`}
        and p.id <> ${r.id}::uuid
        and p.id::text <> all(${sql.param(r.same?.not_same ?? [])}::text[])
        and not coalesce(p.same->'not_same', '[]'::jsonb) ? ${r.id}
      order by (
-         position('m-' || t.seq_no in lower(${said})) > 0
+         position(lower(t.no) in lower(${said})) > 0
          or position(t.id::text in lower(${said})) > 0
          or (t.external_key <> '' and position(lower(t.external_key) in lower(${said})) > 0)
          or exists (select 1 from request_files f

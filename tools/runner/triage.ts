@@ -374,7 +374,7 @@ try {
       const ticketOf = (key: string) =>
         h.asOwner((tx) =>
           tx
-            .select({ id: T.id, seqNo: T.seqNo, status: T.status, labels: T.labels })
+            .select({ id: T.id, no: T.no, status: T.status, labels: T.labels })
             .from(T)
             .where(and(eq(T.externalKey, key), eq(T.connectorId, src), isNull(T.deletedAt))),
         );
@@ -389,7 +389,7 @@ try {
         30_000,
       );
       console.log(
-        `2. 已收单：Jira ${createdIssue.key} → 工作台 M-${ticket!.seqNo}（状态=${ticket!.status}）`,
+        `2. 已收单：Jira ${createdIssue.key} → 工作台 ${ticket!.no}（状态=${ticket!.status}）`,
       );
 
       // 3. 等待第 1 次分诊完成

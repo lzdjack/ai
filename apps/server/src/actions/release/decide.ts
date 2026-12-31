@@ -43,7 +43,7 @@ export const retest = defineAction({
   check: (tx, userId, t, a) => refusalFrom(() => retestable(tx, userId, t, a)),
   async run(tx, ctx, userId, t, a) {
     await retestIn(tx, ctx, userId, t, a);
-    return { item: ticketNo(t.seqNo) };
+    return { item: ticketNo(t) };
   },
   async card(tx, userId, t, a) {
     const { version, env } = await retestable(tx, userId, t, a);
@@ -96,7 +96,7 @@ export const letGo = defineAction({
   check: (tx, userId, t, a) => refusalFrom(() => approvalOpen(tx, userId, t, a)),
   async run(tx, ctx, userId, t, a) {
     await approvalIn(tx, ctx, userId, t, a);
-    return { item: ticketNo(t.seqNo) };
+    return { item: ticketNo(t) };
   },
   async card(tx, userId, t, a) {
     const { step, description, version } = await approvalOpen(tx, userId, t, a);

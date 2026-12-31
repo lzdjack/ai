@@ -78,7 +78,7 @@ export async function selectTriageStats(tx: Tx, days: number) {
     .select({
       id: triageResults.id,
       ticketId: triageResults.ticketId,
-      seqNo: tickets.seqNo,
+      no: tickets.no,
       externalKey: tickets.externalKey,
       title: tickets.title,
       status: triageResults.status,
@@ -94,7 +94,7 @@ export async function selectTriageStats(tx: Tx, days: number) {
   const recent: TeamAgentRecentItem[] = recentRows.map((r) => ({
     id: r.id,
     ticket_id: r.ticketId,
-    ticket_no: r.externalKey ?? (r.seqNo !== null ? `M-${r.seqNo}` : ''),
+    ticket_no: r.externalKey ?? r.no ?? '',
     ticket_title: r.title,
     status: r.status as TeamAgentRecentItem['status'],
     error_code: r.errorCode as TeamAgentRecentItem['error_code'],

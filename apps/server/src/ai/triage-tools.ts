@@ -185,7 +185,7 @@ const readTicketTool = (d: TriageToolDeps) =>
         return {
           text: fencedJson({
             ticket_id: target.id,
-            ticket_no: target.externalKey ?? ticketNo(target.seqNo),
+            ticket_no: target.externalKey ?? ticketNo(target),
             source_type: target.sourceType,
             reopen_seq: target.reopenSeq,
             project_id: target.projectId,

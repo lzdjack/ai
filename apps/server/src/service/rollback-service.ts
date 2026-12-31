@@ -299,7 +299,7 @@ async function historyOf(
   records: ReleaseRecord[],
 ): Promise<RollbackHistory> {
   const tasks = await tx
-    .select({ rt: releaseTasks, ticketSeq: tickets.seqNo })
+    .select({ rt: releaseTasks, ticketNo: tickets.no })
     .from(releaseTasks)
     .innerJoin(tickets, eq(tickets.id, releaseTasks.ticketId))
     .where(
@@ -344,7 +344,7 @@ async function historyOf(
       ...r,
       withdrawn: !r.active && (r.withdrawn || takenOff.some((x) => x.revision === r.revision)),
       release_no: task ? `R-${task.rt.seqNo}` : null,
-      ticket_no: task ? ticketNo(task.ticketSeq) : null,
+      ticket_no: task ? task.ticketNo : null,
       verified: task?.rt.status === 'effective',
       bundle_repos: bundle.length > 1 ? bundle.sort() : [],
     };
@@ -803,7 +803,7 @@ async function undoneTicket(tx: Tx, r: Rollback) {
   const from = r.beforeSnapshot as RollbackRow['from'];
   if (!from.version || !from.commit) return null;
   const [t] = await tx
-    .select({ id: tickets.id, seq: tickets.seqNo })
+    .select({ id: tickets.id, no: tickets.no })
     .from(releaseTasks)
     .innerJoin(tickets, eq(tickets.id, releaseTasks.ticketId))
     .where(
@@ -818,7 +818,7 @@ async function undoneTicket(tx: Tx, r: Rollback) {
     )
     .orderBy(desc(sql`${releaseTasks.status} = 'effective'`), desc(releaseTasks.createdAt))
     .limit(1);
-  return t ? { id: t.id, no: ticketNo(t.seq) } : null;
+  return t ? { id: t.id, no: ticketNo(t) } : null;
 }
 
 async function wire(tx: Tx, r: Rollback): Promise<RollbackRow> {

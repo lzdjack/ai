@@ -18,7 +18,7 @@ export interface LayoutContext extends LookupCtx {
   maxTickets?: number;
 }
 type Row = Record<string, unknown>;
-type Context = { t: ItemRow; seq: number | null; project: string };
+type Context = { t: ItemRow; no: string | null; project: string };
 /** 这张单没填那个字段：没有可比的，卡上说清楚 */
 class NoValue extends Error {}
 function display(row: Row, field: string) {
@@ -73,11 +73,7 @@ export async function resolveLayout(
         .sort(([a], [z]) => a.localeCompare(z))
         .map(([k, v]) => [
           k,
-          v === '$ticket.ref'
-            ? ticket && 'M-' + ticket.seq
-            : v === '$ticket.project'
-              ? ticket?.project
-              : v,
+          v === '$ticket.ref' ? ticket?.no : v === '$ticket.project' ? ticket?.project : v,
         ]),
     );
     const key = JSON.stringify([b.query, args, values]);

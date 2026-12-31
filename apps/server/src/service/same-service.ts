@@ -440,5 +440,5 @@ export async function handOnTo(tx: Tx, ctx: ActorCtx, r: RequestRow) {
 /** 「以前合在 M-128，那边改了 …」 (第 22 条): the number, for whoever reads the new ticket. */
 export const splitFrom = async (tx: Tx, r: RequestRow, projectId: string) => {
   const t = r.same?.split_from ? await ticketOf(tx, r.same.split_from) : undefined;
-  return t && t.projectId === projectId ? { ticket: t, no: ticketNo(t.seqNo) } : null;
+  return t && t.projectId === projectId ? { ticket: t, no: ticketNo(t) } : null;
 };

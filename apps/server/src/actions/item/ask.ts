@@ -61,7 +61,7 @@ export const answer = defineAction({
   check: (tx, userId, t, a) => refusalFrom(() => questionAt(tx, userId, t, 'answer', a?.request)),
   async run(tx, ctx, userId, t, a) {
     await answerInfoRequestTx(tx, ctx, userId, t, a.request, { answers: a.answers });
-    return { item: ticketNo(t.seqNo) };
+    return { item: ticketNo(t) };
   },
   card: async (_tx, _userId, t, a) =>
     itemCard(
@@ -96,7 +96,7 @@ export const sendQuestion = defineAction({
   async run(tx, ctx, userId, t, a, { host }) {
     const reg = host.connectors ?? kernelConnectors();
     await confirmInfoRequestTx(tx, ctx, reg, userId, t, a.request);
-    return { item: ticketNo(t.seqNo) };
+    return { item: ticketNo(t) };
   },
   async card(tx, userId, t, a) {
     const q = await questionAt(tx, userId, t, 'confirm', a.request);
@@ -124,7 +124,7 @@ export const skipQuestion = defineAction({
   check: (tx, userId, t, a) => refusalFrom(() => questionAt(tx, userId, t, 'answer', a?.request)),
   async run(tx, ctx, userId, t, a) {
     await skipInfoRequestTx(tx, ctx, userId, t, a.request);
-    return { item: ticketNo(t.seqNo) };
+    return { item: ticketNo(t) };
   },
   async card(tx, userId, t, a) {
     const q = await questionAt(tx, userId, t, 'answer', a.request);
@@ -154,14 +154,14 @@ export const resendQuestion = defineAction({
   async run(tx, ctx, userId, t, a, { host }) {
     const reg = host.connectors ?? kernelConnectors();
     await resendInfoRequestTx(tx, ctx, reg, userId, t, a.request);
-    return { item: ticketNo(t.seqNo) };
+    return { item: ticketNo(t) };
   },
   async card(tx, userId, t, a) {
     const q = await questionAt(tx, userId, t, 'resend', a.request);
     return itemCard('item.resend_question', t, [
       field('asks', names(q.keys)),
       field('now', tr('ai.card.resend.now')),
-      field('after', tr('ai.card.resend.after', { no: t.externalKey ?? ticketNo(t.seqNo) })),
+      field('after', tr('ai.card.resend.after', { no: t.externalKey ?? ticketNo(t) })),
     ]);
   },
 });

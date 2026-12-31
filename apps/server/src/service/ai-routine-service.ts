@@ -619,7 +619,7 @@ export async function hiddenRefs(tx: Tx, ws: string, refs: string[]): Promise<Se
     const { found } = await ticketsNamed(tx, named.map(id));
     const seen = new Set(
       found.flatMap((t) => [
-        `m-${t.seqNo}`,
+        (t.no ?? '').toLowerCase(),
         ...(t.externalKey ? [t.externalKey.toLowerCase()] : []),
       ]),
     );

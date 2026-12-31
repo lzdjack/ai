@@ -151,7 +151,7 @@ async function readBackground(
   // 工作项话题（§16.1）：在哪张单上问的；单子的内容随时会变，每句话现查一次（askedTickets）
   const [about] = session.workItemId
     ? await tx
-        .select({ seqNo: tickets.seqNo, externalKey: tickets.externalKey, title: tickets.title })
+        .select({ no: tickets.no, externalKey: tickets.externalKey, title: tickets.title })
         .from(tickets)
         .where(eq(tickets.id, session.workItemId))
     : [];

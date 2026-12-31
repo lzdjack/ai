@@ -314,7 +314,7 @@ export async function findSimilarTicketsRepo(
   );
   const picked: {
     id: string;
-    seqNo: number | null;
+    no: string | null;
     externalKey: string | null;
     title: string;
     projectId: string;
@@ -329,7 +329,7 @@ export async function findSimilarTicketsRepo(
     const earlier = await tx
       .select({
         id: tickets.id,
-        seqNo: tickets.seqNo,
+        no: tickets.no,
         externalKey: tickets.externalKey,
         title: tickets.title,
         projectId: tickets.projectId,
@@ -364,7 +364,7 @@ export async function findSimilarTicketsRepo(
     const matches = await tx
       .select({
         id: tickets.id,
-        seqNo: tickets.seqNo,
+        no: tickets.no,
         externalKey: tickets.externalKey,
         title: tickets.title,
         projectId: tickets.projectId,
@@ -435,8 +435,8 @@ export async function findSimilarTicketsRepo(
   }
 
   return picked.map((p) => {
-    const no = p.externalKey ?? (p.seqNo !== null ? `M-${p.seqNo}` : p.id.slice(0, 8));
-    const mRef = p.seqNo !== null ? `ticket:M-${p.seqNo}` : `ticket:${no}`;
+    const no = p.externalKey ?? p.no ?? p.id.slice(0, 8);
+    const mRef = `ticket:${p.no ?? no}`;
     return {
       ticket_id: p.id,
       ticket_no: no,

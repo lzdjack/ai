@@ -99,10 +99,10 @@ export const toTest = defineAction({
     (await going(tx, t, args)) ? null : refusalFrom(() => planned(tx, userId, t, args)),
   async run(tx, ctx, userId, t, args) {
     const already = await going(tx, t, args);
-    if (already) return { item: ticketNo(t.seqNo), flow_id: already };
+    if (already) return { item: ticketNo(t), flow_id: already };
     const p = await planned(tx, userId, t, args);
     const started = await startDelivery(tx, ctx, userId, p);
-    return { item: ticketNo(t.seqNo), ...started, next: nextOf(await testerOf(tx, p)) };
+    return { item: ticketNo(t), ...started, next: nextOf(await testerOf(tx, p)) };
   },
   async card(tx, userId, t, args) {
     const p = await planned(tx, userId, t, args);
@@ -120,7 +120,7 @@ export const toTest = defineAction({
     });
     const round = p.round.roundNo;
     return {
-      text: tr('ai.card.to_test', { ticket: ticketNo(t.seqNo), round }),
+      text: tr('ai.card.to_test', { ticket: ticketNo(t), round }),
       fields: [
         row('item', t.title),
         row(

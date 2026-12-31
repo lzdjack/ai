@@ -60,6 +60,6 @@ export const field = (label: string, value: string): AiCardField => ({
 
 /** 对一张单做什么：第一行写哪张单 */
 export const itemCard = (id: string, t: Ticket, fields: AiCardField[] = []): ActionCard => ({
-  text: tr('ai.card.on_item', { what: tr(`action.${id}.title`), ticket: ticketNo(t.seqNo) }),
+  text: tr('ai.card.on_item', { what: tr(`action.${id}.title`), ticket: ticketNo(t) }),
   fields: [field('item', t.title), ...fields],
 });
