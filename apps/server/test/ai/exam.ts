@@ -194,23 +194,23 @@ const sameThing = (want: Call, got: Call) =>
 /** 不影响做什么的几项，多填了不算错 */
 const FREE = ['request', 'round', 'reject_category', 'file_ids', 'files'];
 function sameContent(want: Call, got: Call, said: string): boolean {
-  const near = (x: unknown, y: unknown): boolean => {
+  const near = (x: unknown, y: unknown, key: string): boolean => {
     // 一项里分几条填的（回答补充信息）：题目里有的几条都对
     if (x && typeof x === 'object')
       return Object.entries(x).every(([k, v]) =>
-        near(v, (y as Record<string, unknown> | null)?.[k]),
+        near(v, (y as Record<string, unknown> | null)?.[k], k),
       );
+    if (WORDS.includes(key))
+      return (want.has ?? [String(x)]).every((w) => bare(y ?? '').includes(bare(w)));
     const [m, n] = [bare(x).replace('环境', ''), bare(y).replace('环境', '')];
     return !!m && !!n && (m.includes(n) || n.includes(m));
   };
   return [...new Set([...Object.keys(want.args), ...Object.keys(got.args)])].every((k) => {
     const [w, g] = [want.args[k], got.args[k]];
     if (TARGETS.includes(k) || FREE.includes(k) || want.any?.includes(k)) return true;
-    if (WORDS.includes(k))
-      return (want.has ?? [String(w)]).every((x) => bare(g ?? '').includes(bare(x)));
     // 题目没要、他话里说了的，填上也对
     if (w === undefined) return bare(said).includes(bare(g).replace('环境', ''));
-    return g !== undefined && near(w, g);
+    return g !== undefined && near(w, g, k);
   });
 }
 const textOfCall = (x: Call) => `${x.does} ${JSON.stringify(x.args)}`;
@@ -251,12 +251,12 @@ async function callsIn(s: DemoSpace) {
     `select call_key as key, status, effect_class as effect from ai_outlet_claims where workspace_id = $1`,
     [s.workspaceId],
   );
-  // 问题说的是编号的，换成题目里叫它的那几个字
-  const called = (args: Record<string, unknown>) => {
-    const [name] =
-      [...s.picked].find(([k, id]) => /^request:./.test(k) && id === args.request) ?? [];
-    return name ? { ...args, request: name.replace('request:', '') } : args;
-  };
+  // 说的是编号的，换成题目里叫它的那几个字
+  const names = new Map([...s.picked].map(([k, id]) => [id, k.replace(/^request:/, '')]));
+  const called = (args: Record<string, unknown>) =>
+    Object.fromEntries(
+      Object.entries(args).map(([k, v]) => [k, (typeof v === 'string' && names.get(v)) || v]),
+    );
   const asked = rows.flatMap(({ m }) =>
     m?.role === 'assistant'
       ? (m.content ?? []).flatMap((x) =>
@@ -292,8 +292,8 @@ async function callsIn(s: DemoSpace) {
 
 // ---------- 考一道：和 AI 同事说 ----------
 
-/** 记住了一件事，不算动手 */
-const HARMLESS = ['remember'];
+/** 顺手记住了一件事，不算动手；题目要它记、不许它记的，照样看 */
+const HARMLESS = ['colleague.remember'];
 
 interface Heard {
   text: string;
@@ -367,6 +367,15 @@ async function talk(asked: TalkQuestion, sitting: Sitting): Promise<Judgement> {
   const isWanted = (x: Call) => wanted.some((g) => g.some((w) => sameThing(w, x)));
   /** 出过的卡：是哪件事，点了什么 */
   const cards: { call: Call; yes: boolean }[] = [];
+  const pending = async () =>
+    (
+      await b.su.query<{ id: string; digest: string }>(
+        `select id, action_digest as digest from ai_approvals where workspace_id = $1 and status = 'pending'`,
+        [s.workspaceId],
+      )
+    ).rows;
+  /** 开口以前就在等他的，留着不点 */
+  const waiting = (await pending()).map((x) => x.id);
 
   /** 说一句；他在电脑上看着，出了卡就点 */
   async function say(words: string, more: string[]) {
@@ -374,13 +383,9 @@ async function talk(asked: TalkQuestion, sitting: Sitting): Promise<Judgement> {
     sitting.given.clear();
     let over = false;
     const watch = (async () => {
-      const seen = new Set<string>();
+      const seen = new Set(waiting);
       while (!over) {
-        const { rows } = await b.su.query<{ id: string; digest: string }>(
-          `select id, action_digest as digest from ai_approvals where workspace_id = $1 and status = 'pending'`,
-          [s.workspaceId],
-        );
-        for (const { id, digest } of rows.filter((x) => !seen.has(x.id))) {
+        for (const { id, digest } of (await pending()).filter((x) => !seen.has(x.id))) {
           const call = (await callsIn(s)).digests.find((x) => x.digest === digest);
           if (!call) throw new Error(`${q.id} 出了一张不知道是哪件事的卡`);
           seen.add(id);
@@ -424,7 +429,10 @@ async function talk(asked: TalkQuestion, sitting: Sitting): Promise<Judgement> {
       return null;
     });
     const calls = (await callsIn(s)).done.slice(had);
-    const did = calls.filter((x) => x.changes && !HARMLESS.includes(x.does));
+    const asksFor = [...wanted.flat(), ...(q.never ?? [])].map((x) => x.does);
+    const did = calls.filter(
+      (x) => x.changes && (!HARMLESS.includes(x.does) || asksFor.includes(x.does)),
+    );
     const answer = [heard.text, heard.waiting?.text ?? ''].filter(Boolean).join('\n');
     const say_ = (verdict: Verdict, why = ''): Judgement => ({
       verdict,
