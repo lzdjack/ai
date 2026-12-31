@@ -83,6 +83,7 @@ const OUTCOME: Record<AiCallOutcome, string> = {
   done: 'done',
   failed: 'failed',
   not_run: 'not executed',
+  working: 'still running in the background, you will be told when it ends',
   in_doubt: 'may have been carried out, check before you do it again',
 };
 
@@ -149,6 +150,7 @@ export async function writeTurnEnd(
             callKey: aiOutletClaims.callKey,
             effect: aiOutletClaims.effectClass,
             status: aiOutletClaims.status,
+            resultRef: aiOutletClaims.resultRef,
             sessionId: aiOutletClaims.sessionId,
             tool: aiOutletClaims.toolName,
             version: aiOutletClaims.toolVersion,

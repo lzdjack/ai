@@ -177,8 +177,8 @@ export type AiBlockedOn = (typeof AI_BLOCKED_ON)[number];
 export const AI_PLUGIN_TOOL_MODES = ['off', 'ask', 'direct'] as const;
 export type AiPluginToolMode = (typeof AI_PLUGIN_TOOL_MODES)[number];
 
-/** 回合停下时，一个有副作用的调用怎么样了 */
-export const AI_CALL_OUTCOMES = ['done', 'failed', 'not_run', 'in_doubt'] as const;
+/** 一个有副作用的调用怎么样了：最后是前四种之一；working 是放到后台、还没有结果（10 §13.2） */
+export const AI_CALL_OUTCOMES = ['done', 'failed', 'not_run', 'in_doubt', 'working'] as const;
 
 /** 会话记录里「回合停下了」这条的种类和内容 */
 export const AI_TURN_END_ENTRY = 'cc.turn_end';

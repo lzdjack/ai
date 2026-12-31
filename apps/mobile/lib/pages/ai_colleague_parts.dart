@@ -199,20 +199,23 @@ class _AicToolRowState extends State<AicToolRow> {
     final stands = did && (undo == null || undo == DidItemState.can);
     return Row(
       children: [
-        Icon(
-          switch (outcome) {
-            AiCallOutcome.failed => CupertinoIcons.xmark,
-            AiCallOutcome.notRun => CupertinoIcons.ellipsis,
-            AiCallOutcome.inDoubt => CupertinoIcons.exclamationmark_triangle,
-            _ => CupertinoIcons.checkmark_alt,
-          },
-          size: 12,
-          color: switch (outcome) {
-            AiCallOutcome.failed => c.inkRed,
-            AiCallOutcome.inDoubt => c.inkOrange,
-            _ => stands ? c.inkGreen : c.text3,
-          },
-        ),
+        if (outcome == AiCallOutcome.working)
+          const CupertinoActivityIndicator(radius: 6)
+        else
+          Icon(
+            switch (outcome) {
+              AiCallOutcome.failed => CupertinoIcons.xmark,
+              AiCallOutcome.notRun => CupertinoIcons.ellipsis,
+              AiCallOutcome.inDoubt => CupertinoIcons.exclamationmark_triangle,
+              _ => CupertinoIcons.checkmark_alt,
+            },
+            size: 12,
+            color: switch (outcome) {
+              AiCallOutcome.failed => c.inkRed,
+              AiCallOutcome.inDoubt => c.inkOrange,
+              _ => stands ? c.inkGreen : c.text3,
+            },
+          ),
         const SizedBox(width: 6),
         Expanded(
           // what it changed shows as soon as it is done, before the AI has written its answer
@@ -225,6 +228,8 @@ class _AicToolRowState extends State<AicToolRow> {
                 tool?.changed ?? false ? l.aicToolChanged : l.aicToolNotRun
               else if (outcome == AiCallOutcome.inDoubt)
                 l.aicToolInDoubt
+              else if (outcome == AiCallOutcome.working)
+                l.aicToolWorking
               else if (did)
                 switch (undo) {
                   DidItemState.undone => l.didUndone,
@@ -967,6 +972,7 @@ class AicSettledRow extends StatelessWidget {
         AiSettledCardOutcome.succeeded => l.aicSettledOutcomeSucceeded,
         AiSettledCardOutcome.failed => l.aicSettledOutcomeFailed,
         AiSettledCardOutcome.inDoubt => l.aicSettledOutcomeInDoubt,
+        AiSettledCardOutcome.working => l.aicSettledOutcomeWorking,
         _ => l.aicSettledOutcomePending,
       },
     };

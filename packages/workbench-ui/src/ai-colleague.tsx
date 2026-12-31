@@ -400,7 +400,13 @@ interface LineUndo {
 }
 
 /** 做成了、没做成、没有做、不确定，各一个图标（docs/10 §13.2） */
-const OUTCOME_ICON = { done: CheckIcon, failed: CloseIcon, not_run: MoreIcon, in_doubt: WarnIcon };
+const OUTCOME_ICON = {
+  done: CheckIcon,
+  failed: CloseIcon,
+  not_run: MoreIcon,
+  in_doubt: WarnIcon,
+  working: LoaderIcon,
+};
 
 function ToolLine({
   item,
@@ -446,7 +452,11 @@ function ToolLine({
     <div
       className={`row g6 f12 aic-tool${outcome === 'done' ? (did && !(undo && undo.state !== 'can') ? ' is-did' : '') : ` is-${outcome}`}`}
     >
-      <OutcomeIcon width={12} height={12} />
+      <OutcomeIcon
+        width={12}
+        height={12}
+        className={outcome === 'working' ? 'aic-spin' : undefined}
+      />
       {toolLabel(t, item.tool)}
       {outcome !== 'done'
         ? ` · ${t(`aic.tool.${item.tool?.changed ? 'changed' : outcome}`)}`

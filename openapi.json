@@ -20496,7 +20496,8 @@
           "done",
           "failed",
           "not_run",
-          "in_doubt"
+          "in_doubt",
+          "working"
         ],
         "type": "string"
       },
@@ -23830,7 +23831,8 @@
             "enum": [
               "succeeded",
               "failed",
-              "in_doubt"
+              "in_doubt",
+              "working"
             ],
             "type": "string",
             "nullable": true

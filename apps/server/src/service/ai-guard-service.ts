@@ -556,7 +556,9 @@ export async function aiSessionGuard(
         outcome:
           r.outcome === 'succeeded' || r.outcome === 'failed' || r.outcome === 'in_doubt'
             ? r.outcome
-            : null,
+            : r.outcome === 'claimed'
+              ? 'working'
+              : null,
       })),
     };
   });

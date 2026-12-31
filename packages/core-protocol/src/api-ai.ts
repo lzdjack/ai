@@ -371,8 +371,8 @@ export const AiSettledCard = Type.Object({
   /** 答复、过期或作废的时间 */
   at: Type.String(),
   void_reason: Nullable(Type.String()),
-  /** 批了以后做成没有；还没做或没批为空 */
-  outcome: Nullable(Type.Enum(['succeeded', 'failed', 'in_doubt'])),
+  /** 批了以后做成没有；working 正在做；还没做或没批为空 */
+  outcome: Nullable(Type.Enum(['succeeded', 'failed', 'in_doubt', 'working'])),
 });
 export type AiSettledCard = Static<typeof AiSettledCard>;
 

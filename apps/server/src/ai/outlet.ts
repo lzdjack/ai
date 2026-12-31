@@ -43,17 +43,27 @@ export interface OutletClaim {
   envId: string | null;
 }
 
+/** Noted on a claim left in doubt because the other side never said what became of the call. */
+export const UNANSWERED = 'unanswered';
+
+/** working: it goes on and settles its claim itself; unsure: nobody will find out */
+export type LeftOpen = 'working' | 'unsure';
+
 /**
- * 一次调用最后是哪一种（docs/10 §13.2），凡是要列结果的地方都问这里。没认领过的就是没去做；认领了又没有结果的，只看
- * 不改的算没做成，别的不确定。`said` 是工具自己说的：按规则退回来了，或者发现别人刚改过、先没动
+ * 一次调用最后是哪一种（docs/10 §13.2），凡是要列结果的地方都问这里。没认领过的就是没去做；对方一直没说结果的不确定；
+ * 放到后台、还没有结果的是还在做；别的认领了又没有结果的，只看不改的算没做成，会改的不确定。`said` 是工具自己说的：
+ * 按规则退回来了，发现别人刚改过、先没动，或者放到后台接着做了
  */
 export function outcomeOf(
-  c: { effect: string; status: string } | undefined,
-  said: { refused?: boolean; not_run?: boolean } = {},
+  c: { effect: string; status: string; resultRef: string | null } | undefined,
+  said: { refused?: boolean; not_run?: boolean; working?: boolean } = {},
 ): AiCallOutcome {
   if (!c || said.not_run) return 'not_run';
   if (c.status === 'failed' || said.refused) return 'failed';
   if (c.status === 'succeeded') return 'done';
+  if (c.resultRef === UNANSWERED) return 'in_doubt';
+  // 会话换过手的，认领会先记成不确定；后台那次还是会自己来说结果
+  if (said.working) return 'working';
   return c.effect === 'read' ? 'failed' : 'in_doubt';
 }
 
@@ -92,12 +102,6 @@ export async function resumeClaim(
   );
   return r.rows[0]!.answer === 'claimed' ? idempotencyKeyOf(lease, c.callKey) : null;
 }
-
-/** Noted on a claim left in doubt because the other side never said what became of the call. */
-export const UNANSWERED = 'unanswered';
-
-/** working: it goes on and settles its claim itself; unsure: nobody will find out */
-export type LeftOpen = 'working' | 'unsure';
 
 export async function throughOutlet<T>(
   db: Db,

@@ -463,11 +463,11 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
             ? `${r.text}\n[call id: ${api.callId}]`
             : r.text,
           false,
-          did
+          did || r.open === 'working'
             ? {
                 ...r.cards,
-                did,
-                ...(r.refused ? { refused: true } : {}),
+                ...(did ? { did } : {}),
+                ...(did && r.refused ? { refused: true } : {}),
                 ...(r.open === 'working' ? { working: true } : {}),
               }
             : r.cards,

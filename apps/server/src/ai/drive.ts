@@ -846,6 +846,7 @@ async function doneBefore(
         callKey: aiOutletClaims.callKey,
         effect: aiOutletClaims.effectClass,
         status: aiOutletClaims.status,
+        resultRef: aiOutletClaims.resultRef,
       })
       .from(aiOutletClaims)
       .where(

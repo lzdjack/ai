@@ -23,6 +23,8 @@ UNTESTED = "备用模型还没考过，改东西先问你"
 # 四种结果：图标、颜色、哪件事、写什么
 FOUR = [("check", "green", "打回 M-31 第 1 轮", "已执行"), ("x", "red", "把 M-32 交给王某", "没做成"),
         ("more", "text-3", "发到测试环境", "没有做"), ("alert", "orange", "给客户发邮件", "不确定做成没有")]
+# 放到后台、还没有结果的；做完换成上面四种之一
+ON = ("loader", "text-3", "同步 M-33 到看板", "还在做，好了告诉你")
 
 
 def ln(ic, c, t, s="", size=12):
@@ -46,7 +48,7 @@ PC = board(
     ("10 秒还没有第一个字", "一直没字才出现，随时能停", me(SAY), small(SLOW, "loader"), stop_box()),
     ("主模型不行，换成备用的", "只有备用模型答的这句下面有", me(SAY), ai(ANSWER), small(BACKUP)),
     ("没有备用模型", "看代码、审核、发布都是按钮，不经过模型", me(SAY), note(DOWN)),
-    ("做成没做成，只有四种", "每件事后面都写着是哪一种", me("把没修好的都处理一下，再告诉客户"), '<div class="col g8">' + "".join(ln(*x) for x in FOUR) + "</div>",
+    ("做成没做成，只有四种", "还没有结果的写「还在做」", me("把没修好的都处理一下，再告诉客户"), '<div class="col g8">' + "".join(ln(*x) for x in [*FOUR, ON]) + "</div>",
      ai("M-32 没交出去：王某不在这个项目里，要先加进来。邮件发出去了没等到回话，请看一眼客户收到没有。")),
     ("备用模型还没考过", "它要改东西，都先出卡问人", me("20859 打回重修，导出还是少一列"), CARD),
     ("点的时候内容变了", "旧的卡不算了，按新的再出一张", ln("more", "text-3", "把 TK-20859 打回，重新改", "内容变了，没有做"),
@@ -94,7 +96,7 @@ def m_ln(ic, c, t, s):
 
 
 p1 = M.phone(M.HOME + M.feed(M.me(SAY) + M.ail("14:24") + m_small(SLOW, "loader")) + M.CMP)
-p2 = M.phone(M.HOME + M.feed(M.me(SAY) + M.ail("14:25") + M.ai(ANSWER) + m_small(BACKUP) + M.me("把没修好的都处理一下，再告诉客户") + M.ail("14:26") + "".join(m_ln(*x) for x in FOUR)) + M.CMP)
+p2 = M.phone(M.HOME + M.feed(M.me(SAY) + M.ail("14:25") + M.ai(ANSWER) + m_small(BACKUP) + M.me("把没修好的都处理一下，再告诉客户") + M.ail("14:26") + "".join(m_ln(*x) for x in [*FOUR, ON])) + M.CMP)
 p3 = M.phone(M.HOME + M.feed(M.me(SAY) + M.ail("14:40") + m_note(DOWN)) + M.CMP)
 M.board("m-ai-trouble", "移动端 · AI 同事 · 模型慢了和四种结果", [
     (p1, "10 秒还没有第一个字", "随时能停"), (p2, "备用模型答的、四种结果", "每件事后面都写着是哪一种"), (p3, "没有备用模型", "按钮不经过模型，照常用")])

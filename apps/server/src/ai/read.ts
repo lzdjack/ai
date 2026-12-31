@@ -384,10 +384,15 @@ export async function transcript(
   // 动过东西的调用：出口认领里不是只读的
   const callKeys = all.filter((e) => e.byTaskId !== undefined).map((e) => String(e.byTaskId));
   const writes = new Set<string>();
-  const claims = new Map<string, { effect: string; status: string }>();
+  const claims = new Map<string, { effect: string; status: string; resultRef: string | null }>();
   if (callKeys.length) {
-    const { rows } = await r.client.query<{ call_key: string; effect: string; status: string }>(
-      `select call_key, effect_class effect, status from ai_outlet_claims
+    const { rows } = await r.client.query<{
+      call_key: string;
+      effect: string;
+      status: string;
+      resultRef: string | null;
+    }>(
+      `select call_key, effect_class effect, status, result_ref "resultRef" from ai_outlet_claims
        where durable_session_id = $1 and call_key = any($2::text[])`,
       [o.durableSessionId, callKeys],
     );
