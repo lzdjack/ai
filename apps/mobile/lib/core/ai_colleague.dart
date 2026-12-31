@@ -316,6 +316,7 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
       ];
       if (left.length != v.sent.length) v = v.copy(sent: left);
     }
+    if (v.line != null && !v.mayWait) v = v.copy(line: null);
     state = v;
   }
 
