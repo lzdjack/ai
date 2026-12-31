@@ -19,7 +19,7 @@ import {
   ROUND_STOPPED,
 } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
-import type { AiSessionModel } from './ai-data.ts';
+import { lineText, type AiSessionModel } from './ai-data.ts';
 import { failedText } from './ai-refs.tsx';
 import { codePlace, lookupRail, noLogs } from './log-map.ts';
 import { clock, noPageLine, provenByTests, videoName } from './round-map.ts';
@@ -105,7 +105,9 @@ function reportNote(x: RequestView, w: WaitingReports, t: Translate) {
   if (x.can.attach) return t('request.row.attach');
   if (x.attach?.state === 'no_build') return t('request.row.no_build');
   return t(
-    x.reason === 'quota' || x.reason === 'no_model' ? 'request.row.pick' : 'request.row.waiting',
+    x.reason === 'quota' || x.reason === 'used_up' || x.reason === 'no_model'
+      ? 'request.row.pick'
+      : 'request.row.waiting',
   );
 }
 
@@ -613,7 +615,7 @@ function resultRail(
 }
 
 /** What the ticket page shows of the caller's work-item topic (06 §16.9): ai-data's model of it */
-export type TicketTopic = Pick<AiSessionModel, 'detail' | 'streaming' | 'sent'>;
+export type TicketTopic = Pick<AiSessionModel, 'detail' | 'streaming' | 'sent' | 'line'>;
 
 /**
  * The caller's work-item topic as the bottom of the ticket's conversation: what was asked, one answer per
@@ -655,7 +657,7 @@ function topicFlow(m: TicketTopic, t: Translate): FlowItemVM[] {
     out.push({
       kind: 'user',
       text: q.text,
-      note: t(q.client_msg_id ? 'aic.queued' : 'aic.queued_read'),
+      note: q.client_msg_id ? (lineText(m.line, t) ?? t('aic.queued')) : t('aic.queued_read'),
       ...(q.client_msg_id ? { withdraw: q.client_msg_id } : {}),
     });
   for (const q of m.sent)

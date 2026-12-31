@@ -7,6 +7,7 @@ import type {
   AiEgressEventQuery,
   AiEgressView,
   AiBlockedList,
+  AiUsageView,
   AiBlockedQuery,
   AiGuardView,
   UpdateAiGuardRequest,
@@ -84,6 +85,8 @@ export interface PlatformCalls extends AccessKeyCalls {
   tryAi(): Promise<AiTryResult>;
   /** 看截图：打开前先让模型认一张小图 */
   setAiVision(body: SetAiVisionRequest): Promise<AiVisionResult>;
+  /** 每天、每个人用了多少，只有管理员能看（docs/10 §12.5） */
+  aiUsage(): Promise<AiUsageView>;
   /** 按单选模型 (M2f-2) */
   engineRoutes(): Promise<EngineRouteList>;
   engineScore(q: EngineScoreQuery): Promise<EngineScoreCompare>;
