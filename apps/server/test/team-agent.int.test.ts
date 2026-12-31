@@ -861,4 +861,35 @@ describe('AC9a 底座：团队同事设置、分诊规则、多租户隔离与�
     );
     expect(leaks).toEqual([]);
   });
+
+  it('甲刚打开团队同事，乙拿旧页面只改名字：两边都留下，等分诊的单照样等', async () => {
+    const url = `${wsA()}/team-agent`;
+    const save = async (body: object) => {
+      const r = await call('PATCH', url, adminId, body);
+      expect(r.status).toBe(200);
+      return r.body as unknown as TeamAgentView;
+    };
+    const { rev } = await save({ enabled: false, wait_before_fix_min: 5 });
+    await save({ rev, enabled: true });
+    const bug = report({ tags: ['triage'] });
+    platform.reports.push(bug);
+    await collectNow();
+    const waiting = async () =>
+      (
+        await su.query<{ queue_reason: string | null }>(
+          `select r.queue_reason from rounds r join tickets t on t.id = r.ticket_id
+           where t.external_id = $1`,
+          [bug.external_id],
+        )
+      ).rows;
+    expect(await waiting()).toEqual([{ queue_reason: 'waiting_triage' }]);
+
+    const { settings: now } = await save({ rev, enabled: false, name: '小分' });
+    expect(now).toMatchObject({ enabled: true, name: '小分', wait_before_fix_min: 5 });
+    expect(await waiting()).toEqual([{ queue_reason: 'waiting_triage' }]);
+
+    // 真的关掉才放行
+    await save({ enabled: false });
+    expect(await waiting()).not.toEqual([{ queue_reason: 'waiting_triage' }]);
+  });
 });
