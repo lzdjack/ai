@@ -19,8 +19,11 @@ MONTH = "这个月的 AI 用量用完了。找林某加一些，就能接着用�
 DAY = "你今天的 AI 用量用完了。找林某加一些，或者明天再用。"
 
 
-def wait(t, side="flex-end"):
-    return f'<div class="row g6 f12 t3" style="justify-content:{side}">{I("clock", 12, 2.2)}<span>{t}</span></div>'
+def wait(t, side="flex-end", back=""):
+    return f'<div class="row g6 f12 t3" style="justify-content:{side}">{I("clock", 12, 2.2)}<span>{t}</span>{back}</div>'
+
+
+BACK = '<b class="w6" style="color:var(--ink-blue)">撤回</b>'
 
 
 def bell(t, s):
@@ -28,8 +31,8 @@ def bell(t, s):
 
 
 PC = board(
-    ("前面还有别人的", "位子都占着的时候才出现", me(SAY), wait("前面还有 3 个，大约 1 分钟")),
-    ("估不出多久", "只说前面几个", me(SAY), wait("前面还有 3 个")),
+    ("前面还有别人的", "位子都占着的时候才出现", me(SAY), wait("前面还有 3 个，大约 1 分钟", back=BACK)),
+    ("估不出多久", "只说前面几个", me(SAY), wait("前面还有 3 个", back=BACK)),
     ("修单在排队", "同时修的到了上限，排着等", me("修一下 TK-20871"), ai("好，已经排上了，轮到就开始修。"), wait("前面还有 2 个，大约 8 分钟", "flex-start")),
     ("这个月的用完了", "写清楚找谁加", me(SAY), note(MONTH)),
     ("自己今天的用完了", "找人加，或者明天再用", me(SAY), note(DAY)),
