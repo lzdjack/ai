@@ -23,6 +23,7 @@ import {
   repoTargets,
   roleBindings,
   tickets,
+  workspaceModules,
 } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan, type PlanNode } from '../orchestrator/advance.ts';
@@ -41,6 +42,7 @@ import {
   recordOf,
   type ConfirmData,
 } from './module-records.ts';
+import { manifestOf } from './module-keys.ts';
 import { notify } from './notify-service.ts';
 import { projectRepoSpecs } from './source-service.ts';
 
@@ -308,7 +310,7 @@ export async function runMoved(tx: Tx, ctx: ActorCtx, flowId: string): Promise<v
     const node = planOf(flow).nodes.find((n) => n.key === r.nodeKey)!;
     const c = node.config as { role_id: string; role: string };
     const who = await holdersOf(tx, c.role_id, flow.projectId);
-    await ask(tx, ctx, { ...ref, projectId: flow.projectId }, who, {
+    await askPeople(tx, ctx, { ...ref, projectId: flow.projectId }, who, {
       title: tr('yp.ask.title', { plugin: p.name, step: node.title ?? c.role }),
       body: t?.title ?? null,
       tool: '',
@@ -335,7 +337,8 @@ export async function runMoved(tx: Tx, ctx: ActorCtx, flowId: string): Promise<v
     await tellStep(tx, ctx, flow.parentRefId, { ended_run: flow.id });
 }
 
-async function ask(
+/** A card for these people about something a plugin wants done. */
+export async function askPeople(
   tx: Tx,
   ctx: ActorCtx,
   ref: Parameters<typeof putRecord>[2],
@@ -478,7 +481,7 @@ export async function askBeforeCall(
   };
   // handed out again after a crash: it is asked already
   if (await recordOf(tx, ref)) return;
-  await ask(tx, ctx, { ...ref, projectId: p.projectId }, [p.actor], {
+  await askPeople(tx, ctx, { ...ref, projectId: p.projectId }, [p.actor], {
     title: tr('mcp.ask.title', { plugin: p.pluginName, title: p.title }),
     body: p.ticket?.title ?? null,
     tool: p.tool,
@@ -486,6 +489,35 @@ export async function askBeforeCall(
     confirm_label: null,
     node_run_id: p.nodeRunId,
   });
+}
+
+/** Steps that wait for somebody to answer a card, by their run: which plugin, to do what, asked of whom. */
+export async function askedBySteps(tx: Tx, nodeRunIds: string[]) {
+  const keys = nodeRunIds.map(askKey);
+  const rows = keys.length
+    ? await tx
+        .select({ key: moduleRecords.recordKey, data: moduleRecords.data, m: workspaceModules })
+        .from(moduleRecords)
+        .innerJoin(workspaceModules, eq(workspaceModules.moduleId, moduleRecords.moduleId))
+        .where(
+          and(
+            eq(moduleRecords.entityType, CONFIRM_ENTITY),
+            inArray(moduleRecords.recordKey, keys),
+            isNull(moduleRecords.deletedAt),
+          ),
+        )
+    : [];
+  return new Map(
+    rows.flatMap(({ data, m }) => {
+      const d = data as ConfirmData;
+      if (d.state !== 'pending' || !d.node_run_id) return [];
+      const man = manifestOf(m);
+      const cap = man.contributes?.capabilities?.find((c) => c.name === d.tool);
+      return [
+        [d.node_run_id, { plugin: man.name, title: cap?.title ?? d.tool, user_ids: d.user_ids }],
+      ];
+    }),
+  );
 }
 
 /** The flow a card's answer moves, locked first like everything that moves one. */

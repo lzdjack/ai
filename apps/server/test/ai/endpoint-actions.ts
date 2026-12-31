@@ -265,6 +265,8 @@ export const ENDPOINTS: Record<string, For> = {
   'PUT ~/modules/:id/no-confirm': 'plugins.no_confirm',
   'POST ~/modules/:id/self-install': 'plugins.use_myself',
   'DELETE ~/modules/:id/self-install': 'plugins.use_myself',
+  'PUT ~/modules/:id/links/:need': 'plugins.link',
+  'POST ~/modules/:id/links/suggest': no('只是让 AI 看看谁合适，选定要人点'),
   'PUT ~/modules/:id/settings': ['plugins.settings', 'plugins.fill_secret'],
   'POST ~/modules/:id/records': 'plugins.add_record',
   'POST ~/modules/:id/tools/:tool/call': PLUGIN_TOOL,

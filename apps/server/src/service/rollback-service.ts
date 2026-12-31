@@ -798,6 +798,29 @@ export async function verifyRollback(
   return wire(tx, await updateRow(tx, ctx, rollbacks, id, { verification } as never));
 }
 
+/** The ticket whose release brought the version a rollback took off. */
+async function undoneTicket(tx: Tx, r: Rollback) {
+  const from = r.beforeSnapshot as RollbackRow['from'];
+  if (!from.version || !from.commit) return null;
+  const [t] = await tx
+    .select({ id: tickets.id, seq: tickets.seqNo })
+    .from(releaseTasks)
+    .innerJoin(tickets, eq(tickets.id, releaseTasks.ticketId))
+    .where(
+      and(
+        eq(releaseTasks.repoId, r.repoId),
+        eq(releaseTasks.environmentId, r.environmentId),
+        eq(releaseTasks.version, from.version),
+        eq(releaseTasks.buildCommit, from.commit),
+        eq(tickets.projectId, r.projectId!),
+        isNull(tickets.deletedAt),
+      ),
+    )
+    .orderBy(desc(sql`${releaseTasks.status} = 'effective'`), desc(releaseTasks.createdAt))
+    .limit(1);
+  return t ? { id: t.id, no: ticketNo(t.seq) } : null;
+}
+
 async function wire(tx: Tx, r: Rollback): Promise<RollbackRow> {
   const [repo] = await tx.select().from(repos).where(eq(repos.id, r.repoId));
   const [env] = await tx.select().from(environments).where(eq(environments.id, r.environmentId));
@@ -829,6 +852,7 @@ async function wire(tx: Tx, r: Rollback): Promise<RollbackRow> {
     operator_id: r.operatorId!,
     operator_name: by?.name ?? '',
     ticket_id: r.ticketId,
+    undone_ticket: await undoneTicket(tx, r),
     paused_releases: r.pausedReleases,
     created_at: r.createdAt.toISOString(),
     finished_at: r.finishedAt?.toISOString() ?? null,

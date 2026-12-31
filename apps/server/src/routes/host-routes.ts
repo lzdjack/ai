@@ -1,5 +1,8 @@
 // /v1/host routes: the Host API for plugins (docs/06 §12.3). Only what its table lists is here.
 import {
+  HostItemDataRequest,
+  HostNeedQuery,
+  HostNeedRequest,
   HostPageQuery,
   HostUsageQuery,
   ModuleRecordQuery,
@@ -18,16 +21,20 @@ import {
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type } from 'typebox';
 import type { Db } from '../db/client.ts';
-import type { ConnectorSources } from '../service/workspace-connectors.ts';
 import * as host from '../service/host-service.ts';
+import type { PluginSettings } from '../service/plugin-event-service.ts';
+import type { SourceSettings } from '../service/source-service.ts';
 
 const Id = Type.Object({ id: Type.String({ format: 'uuid' }) });
+const Key = Type.Object({ key: Type.String({ pattern: '^[a-z][a-z0-9_]{0,39}$' }) });
+const IdKey = Type.Object({ ...Id.properties, ...Key.properties });
 
 export function hostRoutes(
   app: FastifyInstance,
   db: Db,
   evidenceDir: string,
-  reg: ConnectorSources,
+  sources: SourceSettings,
+  plugins: PluginSettings | undefined,
 ) {
   const c = (req: FastifyRequest): host.HostCall => ({
     db,
@@ -68,6 +75,25 @@ export function hostRoutes(
     host.hostNotify(c(req), req.body as SendNotifyRequest),
   );
 
+  // what it needs of others, never whose (docs/10 §7.4)
+  const key = (req: FastifyRequest) => (req.params as { key: string }).key;
+  app.get('/v1/host/needs/:key', { schema: { params: Key, querystring: HostNeedQuery } }, (req) =>
+    host.hostNeed(c(req), key(req), req.query as HostNeedQuery),
+  );
+  app.get(
+    '/v1/host/needs/:key/data',
+    { schema: { params: Key, querystring: HostNeedQuery } },
+    (req) => host.hostNeedData(c(req), key(req), req.query as HostNeedQuery),
+  );
+  app.post('/v1/host/needs/:key/run', { schema: { params: Key, body: HostNeedRequest } }, (req) =>
+    host.hostRunNeed(c(req), sources, plugins, key(req), req.body as HostNeedRequest),
+  );
+  app.put(
+    '/v1/host/tickets/:id/data/:key',
+    { schema: { params: IdKey, body: HostItemDataRequest } },
+    (req) => host.hostItemData(c(req), id(req), key(req), req.body as HostItemDataRequest),
+  );
+
   app.put('/v1/host/storage', { schema: { body: StoragePutRequest } }, (req) =>
     host.storagePut(c(req), req.body as StoragePutRequest),
   );
@@ -82,18 +108,18 @@ export function hostRoutes(
   );
 
   const R = '/v1/host/rollbacks';
-  app.get(`${R}/targets`, (req) => host.hostRollbackTargets(c(req), reg));
+  app.get(`${R}/targets`, (req) => host.hostRollbackTargets(c(req), sources));
   app.post(`${R}/reads`, { schema: { body: StartRollbackReadRequest } }, (req) =>
-    host.hostStartRollbackRead(c(req), reg, req.body as StartRollbackReadRequest),
+    host.hostStartRollbackRead(c(req), sources, req.body as StartRollbackReadRequest),
   );
   app.get(`${R}/reads/:id`, { schema: { params: Id } }, (req) =>
-    host.hostRollbackRead(c(req), reg, id(req)),
+    host.hostRollbackRead(c(req), sources, id(req)),
   );
   app.get(R, { schema: { querystring: RollbackQuery } }, (req) =>
     host.hostRollbacks(c(req), req.query as RollbackQuery),
   );
   app.post(R, { schema: { body: StartRollbackRequest } }, (req) =>
-    host.hostStartRollback(c(req), reg, req.body as StartRollbackRequest),
+    host.hostStartRollback(c(req), sources, req.body as StartRollbackRequest),
   );
   app.get(`${R}/:id`, { schema: { params: Id } }, (req) => host.hostRollback(c(req), id(req)));
   app.post(`${R}/:id/cancel`, { schema: { params: Id } }, (req) =>

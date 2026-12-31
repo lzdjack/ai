@@ -138,7 +138,7 @@ export const changeAiSettings = defineAction({
         Type.Partial(AiLimits, {
           ...closed,
           description:
-            '一次修复的上限，只写要改的：timeout_minutes 最长几分钟，max_requests 最多请求模型几次，auto_retry 失败自动重跑几次，review_model 复查交付用的模型（空的是不复查），score_days 跑分几天内有效，task_stuck_minutes 几分钟没动静就提示可能卡住，month_tokens 整个空间每个月最多用多少 Token，person_day_tokens 每个人每天最多用多少 Token（这两个 0 是不设上限），at_once 修 Bug、定时这些同时最多做几件',
+            '一次修复的上限，只写要改的：timeout_minutes 最长几分钟，max_requests 最多请求模型几次，auto_retry 失败自动重跑几次，max_hops 插件之间最多接着做几次，review_model 复查交付用的模型（空的是不复查），score_days 跑分几天内有效，task_stuck_minutes 几分钟没动静就提示可能卡住，month_tokens 整个空间每个月最多用多少 Token，person_day_tokens 每个人每天最多用多少 Token（这两个 0 是不设上限），at_once 修 Bug、定时这些同时最多做几件',
         }),
       ),
       rev: Rev,

@@ -9060,6 +9060,240 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/modules/{id}/links": {
+      "get": {
+        "operationId": "getWorkspacesModulesByIdLinks",
+        "tags": [
+          "modules"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginLinks"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/modules/{id}/links/suggest": {
+      "post": {
+        "operationId": "postWorkspacesModulesByIdLinksSuggest",
+        "tags": [
+          "modules"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkSuggestions"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/modules/{id}/links/{need}": {
+      "put": {
+        "operationId": "putWorkspacesModulesByIdLinksByNeed",
+        "tags": [
+          "modules"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "need",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPluginLinkRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginLinks"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/modules/{id}/links/{need}/options": {
+      "get": {
+        "operationId": "getWorkspacesModulesByIdLinksByNeedOptions",
+        "tags": [
+          "modules"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "need",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkOptions"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/modules/{id}/no-confirm": {
       "put": {
         "operationId": "putWorkspacesModulesByIdNoConfirm",
@@ -22062,6 +22296,11 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 1000000000000
+          },
+          "max_hops": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10
           }
         },
         "additionalProperties": false
@@ -24396,7 +24635,8 @@
                     "triage",
                     "find",
                     "review",
-                    "learn"
+                    "learn",
+                    "plugin"
                   ],
                   "type": "string"
                 },
@@ -26909,7 +27149,8 @@
           "conflict",
           "approvers",
           "description",
-          "wait_reason"
+          "wait_reason",
+          "asks"
         ],
         "properties": {
           "key": {
@@ -27002,6 +27243,29 @@
               "human"
             ],
             "type": "string",
+            "nullable": true
+          },
+          "asks": {
+            "type": "object",
+            "required": [
+              "plugin",
+              "title",
+              "user_ids"
+            ],
+            "properties": {
+              "plugin": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "user_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
             "nullable": true
           }
         }
@@ -29217,6 +29481,184 @@
           }
         }
       },
+      "LinkArg": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/LinkArgFrom"
+          },
+          {
+            "$ref": "#/components/schemas/LinkArgValue"
+          }
+        ]
+      },
+      "LinkArgFrom": {
+        "type": "object",
+        "required": [
+          "from"
+        ],
+        "properties": {
+          "from": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "additionalProperties": false
+      },
+      "LinkArgValue": {
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "LinkArgs": {
+        "type": "object",
+        "maxProperties": 40,
+        "additionalProperties": {
+          "$ref": "#/components/schemas/LinkArg"
+        }
+      },
+      "LinkOption": {
+        "type": "object",
+        "required": [
+          "module_id",
+          "module_name",
+          "target",
+          "target_title",
+          "about",
+          "inputs",
+          "args"
+        ],
+        "properties": {
+          "module_id": {
+            "type": "string"
+          },
+          "module_name": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "target_title": {
+            "type": "string"
+          },
+          "about": {
+            "type": "string"
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "title",
+                "type",
+                "required",
+                "choices"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "type": {
+                  "enum": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "other"
+                  ],
+                  "type": "string"
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "choices": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "args": {
+            "$ref": "#/components/schemas/LinkArgs"
+          }
+        }
+      },
+      "LinkOptions": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LinkOption"
+            }
+          }
+        }
+      },
+      "LinkSuggestion": {
+        "type": "object",
+        "required": [
+          "need",
+          "option",
+          "choices"
+        ],
+        "properties": {
+          "need": {
+            "type": "string"
+          },
+          "option": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LinkOption"
+              }
+            ],
+            "nullable": true
+          },
+          "choices": {
+            "type": "integer",
+            "description": "how many could do it"
+          }
+        }
+      },
+      "LinkSuggestions": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LinkSuggestion"
+            }
+          }
+        }
+      },
       "LogCheck": {
         "type": "object",
         "required": [
@@ -31141,7 +31583,8 @@
         "type": "object",
         "required": [
           "total",
-          "items"
+          "items",
+          "used_by"
         ],
         "properties": {
           "total": {
@@ -31151,6 +31594,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ModuleWait"
+            }
+          },
+          "used_by": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginUsedBy"
             }
           }
         }
@@ -31995,6 +32444,52 @@
           }
         }
       },
+      "PluginBreak": {
+        "type": "object",
+        "required": [
+          "link_id",
+          "module_id",
+          "module_name",
+          "need",
+          "what",
+          "project_id",
+          "project_name",
+          "names"
+        ],
+        "properties": {
+          "link_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "module_id": {
+            "type": "string"
+          },
+          "module_name": {
+            "type": "string"
+          },
+          "need": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "project_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "PluginCapability": {
         "type": "object",
         "required": [
@@ -32412,6 +32907,234 @@
           }
         }
       },
+      "PluginItemData": {
+        "type": "object",
+        "required": [
+          "module_id",
+          "module_name",
+          "key",
+          "title",
+          "type",
+          "value",
+          "by",
+          "updated_at",
+          "live"
+        ],
+        "properties": {
+          "module_id": {
+            "type": "string"
+          },
+          "module_name": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "text",
+              "number",
+              "date",
+              "datetime",
+              "boolean"
+            ],
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "by": {
+            "type": "string",
+            "nullable": true
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "live": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PluginLink": {
+        "type": "object",
+        "required": [
+          "id",
+          "project_id",
+          "project_name",
+          "module_id",
+          "module_name",
+          "target",
+          "target_title",
+          "args",
+          "agreed_by",
+          "agreed_at",
+          "state",
+          "names",
+          "failures"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "project_name": {
+            "type": "string",
+            "nullable": true
+          },
+          "module_id": {
+            "type": "string"
+          },
+          "module_name": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "target_title": {
+            "type": "string"
+          },
+          "args": {
+            "$ref": "#/components/schemas/LinkArgs"
+          },
+          "agreed_by": {
+            "type": "string",
+            "nullable": true
+          },
+          "agreed_at": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "off",
+              "gone",
+              "broken"
+            ],
+            "type": "string"
+          },
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "failures": {
+            "type": "integer"
+          }
+        }
+      },
+      "PluginLinks": {
+        "type": "object",
+        "required": [
+          "needs",
+          "used_by",
+          "breaks"
+        ],
+        "properties": {
+          "needs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginNeedRow"
+            }
+          },
+          "used_by": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginUsedBy"
+            }
+          },
+          "breaks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginBreak"
+            }
+          }
+        }
+      },
+      "PluginNeedRow": {
+        "type": "object",
+        "required": [
+          "key",
+          "kind",
+          "what",
+          "gives",
+          "type",
+          "on_change",
+          "links"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "action",
+              "data"
+            ],
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          },
+          "gives": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "means"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "means": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "type": {
+            "enum": [
+              "text",
+              "number",
+              "date",
+              "datetime",
+              "boolean"
+            ],
+            "type": "string",
+            "nullable": true
+          },
+          "on_change": {
+            "type": "boolean"
+          },
+          "links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginLink"
+            }
+          }
+        }
+      },
       "PluginRecommend": {
         "type": "object",
         "required": [
@@ -32621,6 +33344,33 @@
                 }
               }
             }
+          }
+        }
+      },
+      "PluginUsedBy": {
+        "type": "object",
+        "required": [
+          "module_id",
+          "module_name",
+          "need",
+          "what",
+          "target_title"
+        ],
+        "properties": {
+          "module_id": {
+            "type": "string"
+          },
+          "module_name": {
+            "type": "string"
+          },
+          "need": {
+            "type": "string"
+          },
+          "what": {
+            "type": "string"
+          },
+          "target_title": {
+            "type": "string"
           }
         }
       },
@@ -38429,6 +39179,45 @@
           }
         }
       },
+      "SetPluginLinkRequest": {
+        "type": "object",
+        "required": [
+          "project_id",
+          "to"
+        ],
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "to": {
+            "type": "object",
+            "required": [
+              "module_id",
+              "target"
+            ],
+            "properties": {
+              "module_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "target": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              },
+              "args": {
+                "$ref": "#/components/schemas/LinkArgs"
+              }
+            },
+            "additionalProperties": false,
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
       "SetProjectSkillRequest": {
         "type": "object",
         "required": [
@@ -40346,6 +41135,7 @@
           "no_credit",
           "plugin_cards",
           "plugin_badges",
+          "plugin_data",
           "rounds"
         ],
         "properties": {
@@ -40587,6 +41377,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PluginBadge"
+            }
+          },
+          "plugin_data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PluginItemData"
             }
           },
           "rounds": {

@@ -9,6 +9,12 @@ import {
   pluginEventType,
   type DeliveryCard,
   type HostDiff,
+  type HostItemDataRequest,
+  type HostNeedQuery,
+  type HostNeedRequest,
+  type NeedAnswer,
+  type NeedData,
+  type NeedState,
   type HostList,
   type HostMember,
   type HostPageQuery,
@@ -65,11 +71,13 @@ import {
   wireRecord,
 } from './module-records.ts';
 import { notify } from './notify-service.ts';
-import { accessOfLease } from './plugin-call-service.ts';
-import { leaseOfToken, reposOf } from './plugin-event-service.ts';
+import { accessOfLease, needPlugins } from './plugin-call-service.ts';
+import { leaseOfToken, reposOf, type PluginSettings } from './plugin-event-service.ts';
+import { finishNeed, needData, needState, putItemData, startNeed } from './plugin-needs.ts';
 import { deliveredDiffs } from './round-record-service.ts';
 import * as rb from './rollback-service.ts';
 import type { Caller } from './rollback-service.ts';
+import type { SourceSettings } from './source-service.ts';
 import type { ConnectorSources } from './workspace-connectors.ts';
 import { reworkInReview, ticketNo } from './ticket-service.ts';
 
@@ -88,7 +96,8 @@ type Access = NonNullable<Awaited<ReturnType<typeof accessOfLease>>>;
  */
 async function leased<T>(
   c: HostCall,
-  scope: HostScope,
+  /** null: its manifest's `needs` or `item_data` are what it goes by */
+  scope: HostScope | null,
   reads: boolean,
   fn: (tx: Tx, ctx: ActorCtx, x: Access) => Promise<T>,
 ): Promise<T> {
@@ -99,7 +108,7 @@ async function leased<T>(
       const x = await accessOfLease(tx, lease.workItemId);
       if (!x) throw new ApiFailure(401, 'host.unauthorized');
       if (x.module.status !== 'enabled') throw new ApiFailure(403, 'module.disabled');
-      if (!scopesOf(x.module).includes(scope))
+      if (scope && !scopesOf(x.module).includes(scope))
         throw new ApiFailure(403, 'host.scope_denied', { scope });
       if (!reads && !x.project) throw new ApiFailure(403, 'host.read_only');
       await onlyProjects(tx, x.projectIds);
@@ -453,13 +462,48 @@ export function storageQuery(c: HostCall, q: ModuleRecordQuery): Promise<ModuleR
   return reading(c, 'storage.query', (tx, m) => recordPage(tx, m.moduleId, q));
 }
 
+// ---------- what it needs of other plugins, data on a ticket (docs/10 §7.4, §7.5) ----------
+
+export const hostNeed = (c: HostCall, key: string, q: HostNeedQuery): Promise<NeedState> =>
+  leased(c, null, true, (tx, _ctx, x) => needState(tx, x, key, q.ticket_id));
+
+export const hostNeedData = (c: HostCall, key: string, q: HostNeedQuery): Promise<NeedData> =>
+  leased(c, null, true, (tx, _ctx, x) => needData(tx, x, key, q.ticket_id));
+
+/** Asked for and carried out while the plugin waits; the same number again never does it twice. */
+export async function hostRunNeed(
+  c: HostCall,
+  s: SourceSettings,
+  o: PluginSettings | undefined,
+  key: string,
+  req: HostNeedRequest,
+): Promise<NeedAnswer> {
+  const plugins = needPlugins(o);
+  const started = await leased(c, null, false, (tx, ctx, x) =>
+    startNeed(tx, ctx, s, plugins, x, key, req),
+  );
+  return finishNeed(c.db, plugins, started);
+}
+
+export function hostItemData(
+  c: HostCall,
+  ticketId: string,
+  key: string,
+  req: HostItemDataRequest,
+): Promise<{ ok: true }> {
+  return leased(c, null, false, async (tx, ctx, x) => {
+    await putItemData(tx, ctx, x, ticketId, key, req);
+    return { ok: true };
+  });
+}
+
 // ---------- AI usage (06 §12, official Token cost plugin) ----------
 
 /** The AI steps of the reached projects' tickets and the workspace's assistant answers since a time. */
 export function hostUsage(c: HostCall, q: HostUsageQuery): Promise<HostUsage> {
   return reading(c, 'usage:read', async (tx) => ({
-    runs: await aiRunsSince(tx, q.since),
-    assistant: await assistantUsageSince(tx, q.since, q.tz ?? 'Asia/Shanghai'),
+    runs: await aiRunsSince(tx, q.since, q.ticket_id),
+    assistant: q.ticket_id ? [] : await assistantUsageSince(tx, q.since, q.tz ?? 'Asia/Shanghai'),
   }));
 }
 

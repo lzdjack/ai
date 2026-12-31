@@ -16,7 +16,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
-import type { AiPluginToolMode } from '@cloudcraft/core-protocol';
+import type { AiPluginToolMode, LinkArgs } from '@cloudcraft/core-protocol';
 import { deletion, enumCheck, projects, users, workspaces, workspaceTable } from './tenant.ts';
 import { repos, secretItems } from './sources.ts';
 import { runners } from './runner.ts';
@@ -365,6 +365,40 @@ export const craftMappings = workspaceTable(
         sql`coalesce(${t.projectId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
         sql`coalesce(${t.repoId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
         sql`coalesce(${t.envId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      )
+      .where(sql`${t.deletedAt} is null`),
+  ],
+  { mixedProject: true },
+);
+
+/**
+ * Who does what a plugin needs (docs/10 §7.5), as an admin agreed: `need` is a key of module_id's
+ * manifest, `target` a capability of to_module_id or a key of its data. At two levels, the project's
+ * counts before the workspace's. Whether it still fits is worked out from both manifests when asked.
+ */
+export const pluginLinks = workspaceTable(
+  'plugin_links',
+  {
+    moduleId: text().notNull(),
+    need: text().notNull(),
+    projectId: uuid(),
+    toModuleId: text().notNull(),
+    target: text().notNull(),
+    args: jsonb().$type<LinkArgs>().notNull().default({}),
+    agreedBy: uuid().references(() => users.id),
+  },
+  (t) => [
+    foreignKey({
+      name: 'plugin_links_project_fk',
+      columns: [t.workspaceId, t.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+    }),
+    uniqueIndex('plugin_links_level_key')
+      .on(
+        t.workspaceId,
+        t.moduleId,
+        t.need,
+        sql`coalesce(${t.projectId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
       )
       .where(sql`${t.deletedAt} is null`),
   ],

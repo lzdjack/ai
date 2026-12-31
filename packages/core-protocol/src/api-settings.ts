@@ -162,6 +162,8 @@ export const AiLimits = Type.Object(
     /** 用量上限（docs/10 §12.5），按 token 数，新读的加写出来的；0 是不设 */
     month_tokens: Type.Optional(Type.Integer({ minimum: 0, maximum: AI_TOKENS_MAX })),
     person_day_tokens: Type.Optional(Type.Integer({ minimum: 0, maximum: AI_TOKENS_MAX })),
+    /** 插件请插件做事，一件事最多转几手（docs/10 §7.5）；不能不限 */
+    max_hops: Type.Optional(Type.Integer({ minimum: 1, maximum: 10 })),
   },
   closed,
 );
@@ -177,6 +179,7 @@ export const AI_LIMIT_DEFAULTS: AiLimits = {
   at_once: 10,
   month_tokens: 0,
   person_day_tokens: 0,
+  max_hops: 3,
 };
 
 const UsedTokens = { today: Type.Integer(), month: Type.Integer() };

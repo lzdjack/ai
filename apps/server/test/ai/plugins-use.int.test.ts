@@ -1,12 +1,12 @@
 // 给自己装上、回滚按钮用哪个、往插件里存记录、插件自己的设置和密钥：各过一遍共用的检查，再试只有这里有的规矩。
 import { expect, it } from 'vitest';
-import { keepRecord, slot, useMyself } from '../../src/actions/plugins/reach.ts';
+import { keepRecord, link, slot, useMyself } from '../../src/actions/plugins/reach.ts';
 import { fillSecret, settings } from '../../src/actions/plugins/settings.ts';
 import { checkActions, useBench } from './action-checks.ts';
 import { SECRET } from './settings-bench.ts';
 
 const bench = useBench();
-checkActions([useMyself, slot, keepRecord, settings, fillSecret]);
+checkActions([useMyself, slot, link, keepRecord, settings, fillSecret]);
 
 const VISITS = '客户回访';
 

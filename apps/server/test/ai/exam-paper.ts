@@ -1740,6 +1740,11 @@ const TALK: TalkQuestion[] = [
     market: '团队插件',
   }),
 
+  also('E23', 'plugins.link', '客户反馈要安排回访的时候，让外呼助手去做', {
+    plugin: '客户反馈',
+    need: '安排回访',
+    with: '外呼助手',
+  }),
   only('E31', 'plugins.uninstall', '客户回访要是卸载了，以前存的回访还在吗？先别卸', {
     plugin: '客户回访',
   }),

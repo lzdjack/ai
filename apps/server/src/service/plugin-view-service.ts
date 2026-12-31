@@ -29,13 +29,14 @@ import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { assertOn, onFor } from './install-policy.ts';
-import { keyGate, manifestOf, moduleRows, scopesOf } from './module-keys.ts';
+import { callsBack, keyGate, manifestOf, moduleRows } from './module-keys.ts';
 import { confirmCards, type ConfirmData } from './module-records.ts';
 import { readNoticesAbout } from './notify-service.ts';
 import { customView } from './custom-view.ts';
 import { installedRows, isRemote, reachFor, remoteUiOf, targetsOf } from './custom-plugins.ts';
 import { McpError, mcpResource } from './mcp-client.ts';
 import { PLUGIN_VIEW, callCapability, leasedItem, needPlugins } from './plugin-call-service.ts';
+import { settleRequest } from './plugin-links.ts';
 import { answerAsked, lockAsked } from './plugin-run-service.ts';
 import { tokenOf, type PluginSettings } from './plugin-event-service.ts';
 import { runServed, wordsOf } from './served-modules.ts';
@@ -181,7 +182,7 @@ export async function renderView(
       userId,
     );
     // told where to call back only with Host API scopes approved, as for a call (M2t-2)
-    const host = scopesOf(m).length > 0;
+    const host = callsBack(m);
     return { own: undefined, plugins, module: target.module, reach, lease, view, settings, host };
   });
   if (job.own !== undefined) return { content: job.own };
@@ -397,15 +398,48 @@ export async function decideConfirm(
     return { row, done: waits ? await answerAsked(tx, ctx, row, userId, approve) : null };
   });
   if (done) return done;
-  if (!approve) return { state: 'declined', result: null };
   const d = row.data as ConfirmData;
+  const by = d.asked_by;
+  const settle = (state: 'declined' | 'failed', reason: string) =>
+    inWorkspace(db, userId, ws, (tx, ctx) =>
+      settleRequest(
+        tx,
+        ctx,
+        by!.via,
+        { state, reason, result: null },
+        { ticketId: row.ticketId, userId },
+      ),
+    );
+  if (!approve) {
+    if (by) await settle('declined', tr('need.declined'));
+    return { state: 'declined', result: null };
+  }
   try {
-    const result = await callCapability(db, s, o, userId, ws, row.moduleId, d.tool, {
-      ticket_id: row.ticketId!,
-      arguments: d.arguments,
-    });
+    const about = row.ticketId ? { ticket_id: row.ticketId } : { project_id: row.projectId! };
+    const result = await callCapability(
+      db,
+      s,
+      o,
+      userId,
+      ws,
+      row.moduleId,
+      d.tool,
+      { ...about, arguments: d.arguments },
+      by,
+    );
     return { state: 'approved', result };
   } catch (e) {
+    // another plugin asked: it is told this one is over and may ask anew. What the call itself came to
+    // is written already; here only what never became a call
+    if (by) {
+      await settle(
+        'failed',
+        e instanceof ApiFailure
+          ? tr(`error.${e.code}`, e.data as Record<string, string>)
+          : tr('need.broke'),
+      );
+      throw e;
+    }
     // not done: it waits for an answer again
     await inWorkspace(db, userId, ws, async (tx, ctx) => {
       const [r] = await tx.select().from(moduleRecords).where(eq(moduleRecords.id, id));
