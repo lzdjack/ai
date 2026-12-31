@@ -31,11 +31,14 @@ import { remotePlaces, type RemoteList } from './remote-places.ts';
 import { preparedBranch } from './runner-service.ts';
 import {
   assistantCatalog,
+  goesOn,
   needPlugins,
   prepareAssistantCall,
   runCall,
 } from './plugin-call-service.ts';
+import type { ChatCall } from './plugin-chat.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
+import { scrub } from './scrub.ts';
 import { repoGuides, type RepoFile } from './skill-assist-service.ts';
 import { repoDirs } from './repo-dirs.ts';
 import type { SourceSettings } from './source-service.ts';
@@ -59,11 +62,17 @@ export interface VaultPluginCall {
   requestId?: string;
   /** a shorter limit than the plugin's own */
   timeoutMs?: number;
+  /** a chat's: past its short wait the call goes on by itself and is told there (docs/10 §12.6) */
+  chat?: ChatCall;
 }
 
 /** What the plugin answered, or why it did not succeed; the keys sent with it already taken out. */
 export type VaultPluginOutcome =
-  { result: McpToolResult; error: null } | { result: null; error: string };
+  | { result: McpToolResult; error: null }
+  /** `unsure`: it may have been done; nobody knows */
+  | { result: null; error: string; unsure?: true }
+  /** it takes long: it goes on, and the chat is told when it ends */
+  | { result: null; error: null };
 
 /**
  * One repository of a task as its task workspace reaches it (AC6-2): through the Git proxy; a member's
@@ -155,26 +164,21 @@ export interface Vault {
   headsToHandIn(ws: string, userId: string, ticketId: string): Promise<Record<string, string>>;
 }
 
-/** What a secret is replaced with. */
-export const HIDDEN = '[hidden]';
-
-/** Shorter than this it is not told apart from ordinary words, and taking it out would garble the answer. */
-const MIN_SECRET = 6;
-
-/** Every occurrence of the given values taken out, wherever in `x` they stand. */
-export function scrub<T>(x: T, secrets: string[]): T {
-  const known = [...new Set(secrets)]
-    .filter((v) => v.length >= MIN_SECRET)
-    .sort((a, b) => b.length - a.length);
-  if (!known.length) return x;
-  const text = JSON.stringify(x);
-  let out = text;
-  // as it stands inside a JSON string, so a value with quotes or line breaks is found too
-  for (const v of known) out = out.split(JSON.stringify(v).slice(1, -1)).join(HIDDEN);
-  return out === text ? x : (JSON.parse(out) as T);
-}
-
 type AsSession = Extract<As, { inTx: unknown }>;
+
+/** what a chat waits when nothing else is set */
+const CHAT_WAIT_MS = 10_000;
+
+/** Whether `run` ends, one way or the other, within `ms`. */
+async function inTime(run: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<false>((r) => (timer = setTimeout(() => r(false), ms)));
+  const ended = run.then(
+    () => true,
+    () => true,
+  );
+  return Promise.race([ended, late]).finally(() => clearTimeout(timer));
+}
 
 /** The vault at work in this process: the one with the master key. */
 export function localVault(
@@ -240,7 +244,10 @@ export function localVault(
             );
             if (!now?.direct) throw new ApiFailure(403, 'capability.not_found');
           }
-          return prepareAssistantCall(tx, ctx, sources, o, c.userId, c.target, c.request);
+          return prepareAssistantCall(tx, ctx, sources, o, c.userId, c.target, {
+            ...c.request,
+            chat: c.chat,
+          });
         },
         undefined,
         c.requestId ? { clientSource: 'ai', requestId: c.requestId } : {},
@@ -248,11 +255,17 @@ export function localVault(
       const limit = c.timeoutMs
         ? { ...o, stepTimeoutMs: Math.min(o.stepTimeoutMs, c.timeoutMs) }
         : o;
-      const out = await runCall(db, limit, job);
+      const run = runCall(db, limit, job);
+      if (c.chat && !(await inTime(run, o.chatWaitMs ?? CHAT_WAIT_MS)) && (await goesOn(db, job))) {
+        // cut off here it is picked up like any call whose process went down (startPluginSteps)
+        run.catch((e: unknown) => console.error('cc-vault plugin call', e));
+        return { result: null, error: null };
+      }
+      const out = await run;
       const outcome: VaultPluginOutcome =
         out.error === null
           ? { result: out.result!, error: null }
-          : { result: null, error: out.error };
+          : { result: null, error: out.error, ...(out.unsure ? { unsure: true } : {}) };
       return scrub(outcome, job.secrets);
     },
     async searchLog({ ws, userId, project_id, source_id, ...ask }, signal) {

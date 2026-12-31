@@ -1,8 +1,13 @@
 // 发布配置：发到哪里、测试分支、交付的每一步谁来做。改这些会影响谁能审、谁能发，每次都先确认。
-import { RELEASE_CONFIG_FIELDS, type ReleasePolicyField } from '@cloudcraft/core-protocol';
+import {
+  RELEASE_CONFIG_FIELDS,
+  ReleaseConfigRequest,
+  type ReleasePolicyField,
+} from '@cloudcraft/core-protocol';
+import { onTopOf } from '../../db/write.ts';
 import { inArray } from 'drizzle-orm';
 import { Type, type Static } from 'typebox';
-import type { Tx } from '../../db/client.ts';
+import type { ActorCtx, Tx } from '../../db/client.ts';
 import { users, type ActorPolicy } from '../../db/schema/index.ts';
 import { ApiFailure } from '../../service/errors.ts';
 import { tr } from '../../service/i18n.ts';
@@ -71,13 +76,14 @@ const Input = Type.Object(
     main_reviewers: step('谁能合回主分支，也就是谁审核代码'),
     prod_deployers: step('谁能发正式环境'),
     target_ref: Type.Optional(Target),
+    was: ReleaseConfigRequest.properties.was,
   },
   closed,
 );
 type Asked = Static<typeof Input>;
 
 /** 说的话换成要改成什么样；不写库，改不成的在这里说出原因 */
-async function planned(tx: Tx, host: ActionHost, projectId: string, a: Asked) {
+async function planned(tx: Tx, host: ActionHost, projectId: string, a: Asked, ctx?: ActorCtx) {
   if (!Object.entries(a).some(([k, v]) => k !== 'project' && k !== 'repo' && v !== undefined))
     throw new ApiFailure(400, 'action.nothing_said');
   const all = await releasedRepos(tx, projectId);
@@ -107,11 +113,40 @@ async function planned(tx: Tx, host: ActionHost, projectId: string, a: Asked) {
     const p = a[f];
     if (p) policies[f] = await people(tx, projectId, p);
   }
+  const target = a.target_ref ?? merged(kept as Record<string, unknown>, a.target ?? {});
+  const said = {
+    provider_connector_id: connector,
+    target_ref: connector ? target : undefined,
+    test_branch: a.test_branch,
+    ...policies,
+  };
+  const on =
+    a.was && ctx
+      ? await onTopOf(
+          tx,
+          ctx,
+          {
+            type: 'repo_targets',
+            id: now.target.id,
+            rev: now.target.rev,
+            names: now.connector ? { [now.connector.id]: now.connector.name } : {},
+          },
+          a.was,
+          {
+            provider_connector_id: now.config?.providerConnectorId ?? null,
+            target_ref: now.config?.targetRef ?? null,
+            test_branch: now.target.testBranch,
+            ...policiesOf(now.target),
+          },
+          said,
+        )
+      : said;
+  const { provider_connector_id, target_ref, test_branch, ...rest } = on;
   return planRelease(tx, await typesIn(tx, host.connectors), now, {
-    connectorId: connector,
-    target: a.target_ref ?? merged(kept as Record<string, unknown>, a.target ?? {}),
-    testBranch: a.test_branch,
-    policies,
+    connectorId: provider_connector_id,
+    target: target_ref,
+    testBranch: test_branch,
+    policies: rest,
   });
 }
 
@@ -225,7 +260,7 @@ export const releaseSetup = defineAction({
     },
   ],
   input: Input,
-  page_only: ['target_ref'],
+  page_only: ['target_ref', 'was'],
   level: 'confirm',
   permission: 'core:projects:manage',
   on: PROJECT,

@@ -7,7 +7,7 @@ import type {
   RoundRecord,
   StepLog,
 } from '@cloudcraft/core-protocol';
-import { reasonText } from '@cloudcraft/core-protocol';
+import { pluginUnsure, reasonText } from '@cloudcraft/core-protocol';
 import {
   Button,
   CheckBoldIcon,
@@ -51,7 +51,7 @@ export function TicketLog(p: {
   /** a round with more than one to pick from draws the pick over the steps */
   showPick: boolean;
   /** the round is stuck and the caller may send the Bot back with a note (06 §3.1 重试) */
-  onRetry?: ((note: string) => Promise<void>) | undefined;
+  onRetry?: ((note: string, done?: boolean) => Promise<void>) | undefined;
   /** … or take it over (asks first) */
   onTakeover?: (() => void) | undefined;
   /** the caller's work-item topic: 「AI 解读」 asks it about a failed attempt (06 §16.1) */
@@ -130,7 +130,15 @@ export function TicketLog(p: {
             </div>
             <div className="col g10 rv-log-side">
               {why}
-              {p.onRetry ? <RetryCard onRetry={p.onRetry} onTakeover={p.onTakeover} /> : null}
+              {p.onRetry ? (
+                <RetryCard
+                  onRetry={p.onRetry}
+                  onTakeover={p.onTakeover}
+                  unsure={steps.some(
+                    (s) => s.status === 'failed' && pluginUnsure(s.attempts.at(-1)?.error),
+                  )}
+                />
+              ) : null}
             </div>
           </div>
         ) : (
@@ -145,19 +153,22 @@ export function TicketLog(p: {
 function RetryCard({
   onRetry,
   onTakeover,
+  unsure,
 }: {
-  onRetry: (note: string) => Promise<void>;
+  /** a plugin's step nobody knows the end of */
+  unsure: boolean;
+  onRetry: (note: string, done?: boolean) => Promise<void>;
   onTakeover?: (() => void) | undefined;
 }) {
   const t = useT();
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const go = async () => {
+  const go = async (done?: boolean) => {
     setBusy(true);
     setFailed(null);
     try {
-      await onRetry(note.trim());
+      await onRetry(note.trim(), done);
     } catch (e) {
       setFailed(e instanceof Error && e.message ? e.message : t('rv.log.retry_failed'));
     } finally {
@@ -176,11 +187,16 @@ function RetryCard({
         placeholder={t('rv.log.need_placeholder')}
         aria-label={t('rv.log.need_title')}
       />
-      <div className="row g8">
+      <div className="row g8" style={{ flexWrap: 'wrap' }}>
         <Button variant="pri" disabled={busy} onClick={() => void go()}>
           <RefreshIcon width={14} height={14} />
           {t('rv.log.retry')}
         </Button>
+        {unsure ? (
+          <Button disabled={busy} onClick={() => void go(true)}>
+            {t('rv.log.already_done')}
+          </Button>
+        ) : null}
         {onTakeover ? (
           <Button disabled={busy} onClick={onTakeover}>
             {t('rv.log.takeover')}
@@ -188,7 +204,7 @@ function RetryCard({
         ) : null}
       </div>
       {failed ? <div className="f12 rv-red">{failed}</div> : null}
-      <div className="f11 t3">{t('rv.log.retry_hint')}</div>
+      <div className="f11 t3">{t(unsure ? 'rv.log.already_done_sub' : 'rv.log.retry_hint')}</div>
     </div>
   );
 }
@@ -328,7 +344,14 @@ function StepDetail({
     <div className="col g10" style={{ minWidth: 0 }}>
       <div className="row g8 rv-step-hd">
         <span className={`f15 w7 ell${failed ? ' rv-red' : ''}`}>
-          {t(failed ? 'rv.log.title_failed' : 'rv.log.title', { step: titleOf(step, t) })}
+          {t(
+            !failed
+              ? 'rv.log.title'
+              : pluginUnsure(a.error)
+                ? 'rv.log.title_unsure'
+                : 'rv.log.title_failed',
+            { step: titleOf(step, t) },
+          )}
         </span>
         {exit !== undefined && failed ? (
           <span className="wb-tag is-red">{t('rv.log.exit', { code: exit })}</span>
@@ -388,8 +411,8 @@ function StepDetail({
                 {x.hidden ? <div className="d">{t('rv.log.hidden', { n: x.hidden })}</div> : null}
               </div>
             ))}
-            {failed && a.error ? (
-              <div className="e">
+            {a.error ? (
+              <div className={failed ? 'e' : 'w'}>
                 {reasonText(a.error, t)}
                 {took ? <span className="d"> {t('rv.log.after', { t: took })}</span> : null}
               </div>

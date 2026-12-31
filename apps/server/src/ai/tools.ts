@@ -56,11 +56,11 @@ import {
 } from './guard.ts';
 import { routineScope } from '../service/ai-routine-service.ts';
 import type { ModelGateway } from '../service/model-proxy.ts';
-import { gatewayOf } from '../service/ai-settings-service.ts';
+import { backupUnexamined, fastReviewer, gatewayOf } from '../service/ai-settings-service.ts';
 import { countUsage } from '../service/ai-usage-service.ts';
 import { tellLater } from './card-notice.ts';
 import { KEY_BLOCK, opens, underKey, type SessionKey } from './key-rules.ts';
-import { OutletRefusedError, resumeClaim, throughOutlet } from './outlet.ts';
+import { OutletRefusedError, resumeClaim, throughOutlet, type LeftOpen } from './outlet.ts';
 import type { ToolCards } from './read.ts';
 import { ASKED_KINDS } from './refs.ts';
 import { withAiSessionTx, type AiSessionLease } from './sessions.ts';
@@ -114,7 +114,7 @@ export interface AiToolCall extends AiToolWho {
 /** 照哪句话做的、在哪种客户端上说的，出了确认卡的是谁点的（docs/10 §6.5）；都按会话记录查，不听模型说 */
 export interface CallSource {
   /** 定时自己跑的没有人说话 */
-  said?: { entryId: number; via: SpokenVia | null };
+  said?: { entryId: number; via: SpokenVia | null; at: Date | null };
   confirmed?: ActionVia['confirmed'];
 }
 
@@ -191,8 +191,10 @@ export interface AiTool {
     images?: FittedImage[];
     resultRef?: string;
     cards?: ToolCards;
-    /** 没做：按业务规则退回来了 */
+    /** 没做成：按业务规则退回来了 */
     refused?: true;
+    /** 还没有结果（throughOutlet） */
+    open?: LeftOpen;
   }>;
   /** 回合停下时这次调用还没有结果：让正替它跑着的东西也停下。不写就是没有东西在别处跑着 */
   halt?(args: object, call: AiToolCall): Promise<void>;
@@ -440,7 +442,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
               ...(source ? { source } : {}),
               ...(approvalId === undefined ? {} : { approved: true }),
             });
-            return { value: r, resultRef: r.resultRef, refused: r.refused };
+            return { value: r, resultRef: r.resultRef, refused: r.refused, open: r.open };
           },
         );
         // 停止和超时不等它：不理会信号的那次在后面自己做完，按认领时的令牌回报结果
@@ -461,7 +463,14 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
             ? `${r.text}\n[call id: ${api.callId}]`
             : r.text,
           false,
-          did ? { ...r.cards, did, ...(r.refused ? { refused: true } : {}) } : r.cards,
+          did || r.open === 'working'
+            ? {
+                ...r.cards,
+                ...(did ? { did } : {}),
+                ...(did && r.refused ? { refused: true } : {}),
+                ...(r.open === 'working' ? { working: true } : {}),
+              }
+            : r.cards,
           r.images,
         );
       } catch (e) {
@@ -684,6 +693,17 @@ async function weigh(
   };
 }
 
+/** 自动审查问谁 */
+interface ReviewModels {
+  gateway: ModelGateway | null;
+  fast: string | null;
+}
+const NO_MODELS: ReviewModels = { gateway: null, fast: null };
+const reviewModels = async (tx: Orm): Promise<ReviewModels> => ({
+  gateway: await gatewayOf(tx),
+  fast: await fastReviewer(tx),
+});
+
 /**
  * 能力开关、档位、规则、污染、自动审查（guard.ts）。拦下时返回给模型的说明；放行或出了卡返回 null，
  * 由调用方再读卡。`with` 是同一步里排在后面的：这一件要人点时，后面也要点的一起出卡（docs/10 §4.7）。
@@ -716,6 +736,13 @@ async function rule(
   if ('block' in g) return g;
   const { cls } = g;
   let rest: GuardInput[] | undefined;
+  // 对话里的才管；修单的任务有自己的检查（docs/10 §11.6）
+  const unexamined =
+    cls.tier !== 'read' &&
+    session.kind !== 'task' &&
+    (await inTx((tx) => backupUnexamined(tx))) &&
+    (await said()).backup;
+  if (unexamined) g.unexamined = true;
   /** 同一步里排在后面、做得成又会改东西的 */
   const others = async () => {
     if (rest) return rest;
@@ -729,7 +756,7 @@ async function rule(
         aheadKey(after!.step, call.id),
         run.inputs?.[0],
       );
-      if (!('block' in x) && x.cls.tier !== 'read') all.push(x);
+      if (!('block' in x) && x.cls.tier !== 'read') all.push(unexamined ? { ...x, unexamined } : x);
     }
     return (rest = all);
   };
@@ -781,6 +808,7 @@ async function rule(
     eligible: session.ownerUserId ? [session.ownerUserId] : [],
     ttlMs: d.settings.approvalMs[origin],
     total: g.total ?? null,
+    unexamined: !!g.unexamined,
     ...more,
   });
   const asking = (g: GuardInput, p: Extract<Plan, { kind: 'ask' }>, rationale: string | null) =>
@@ -804,7 +832,12 @@ async function rule(
       rationale,
     });
   // 自动审查只看用户原话和要做的动作（D10 第 4 层），不给工具输出和 AI 的说明；在事务外调模型
-  const review = async (g: GuardInput, model: string, gateway: ModelGateway | null) =>
+  const review = async (g: GuardInput, chosen: string, by: ReviewModels) => {
+    // 没另外选审查模型的用快的，快的要考过（docs/10 §12.3）；它没答上来再问一次主力模型
+    const fast = !chosen && by.fast;
+    return (fast && (await reviewBy(g, fast, by.gateway))) || reviewBy(g, chosen, by.gateway);
+  };
+  const reviewBy = async (g: GuardInput, model: string, gateway: ModelGateway | null) =>
     d.reviewer
       ? d
           .reviewer({
@@ -832,15 +865,15 @@ async function rule(
   const ask = async (first: CardDraft) => {
     const plans: { g: GuardInput; p: Plan }[] = [];
     const more = await others();
-    const gateway = await inTx(async (tx) => {
+    const by = await inTx(async (tx) => {
       for (const g of more) plans.push({ g, p: await plan(tx, g, true) });
-      return plans.some((x) => x.p.kind === 'review') ? gatewayOf(tx) : null;
+      return plans.some((x) => x.p.kind === 'review') ? reviewModels(tx) : NO_MODELS;
     });
     const drafts = await Promise.all(
       plans.map(async ({ g, p }) => {
         if (p.kind === 'ask') return asking(g, p, null);
         if (p.kind !== 'review') return null;
-        const v = await review(g, p.model, gateway);
+        const v = await review(g, p.model, by);
         if (!asks(g, v)) return v!.allow ? card(g, { decided: { via: 'auto_review' } }) : null;
         return g.cls.asked === 'submit' || setAside(g) ? null : unsure(g, p, !v, null);
       }),
@@ -849,10 +882,10 @@ async function rule(
   };
   const p = await inTx(async (tx) => {
     const p = await plan(tx, g);
-    const gateway = p.kind === 'review' ? await gatewayOf(tx) : null;
+    const by = p.kind === 'review' ? await reviewModels(tx) : NO_MODELS;
     if (p.kind === 'block') await block(tx, p.tier, p.block);
     if (p.kind === 'pass') await insertCard(tx, d.lease, card(g, { decided: p.decided }));
-    return { ...p, gateway };
+    return { ...p, by };
   });
   if (p.kind === 'block') {
     if (p.block.reason === READ_ONLY.reason && g.task) d.trip(run.conversationId, 'read_only');
@@ -861,7 +894,7 @@ async function rule(
   // 要人看的卡带上 AI 自己说的话；直接做的不读会话记录
   if (p.kind === 'ask') await ask(asking(g, p, (await said()).rationale));
   if (p.kind !== 'review') return null;
-  const verdict = await review(g, p.model, p.gateway);
+  const verdict = await review(g, p.model, p.by);
   if (asks(g, verdict)) {
     // 教一次：认不定是人说的也不出卡，由工具只算提交
     if (cls.asked === 'submit') return null;
@@ -965,7 +998,10 @@ async function sourceOf(
 ): Promise<CallSource> {
   const [entry] = run
     ? await tx
-        .select({ id: aiRecordEntries.id })
+        .select({
+          id: aiRecordEntries.id,
+          at: sql<string | null>`${aiRecordEntries.record} -> 'model' -> 0 ->> 'timestamp'`,
+        })
         .from(aiRecordEntries)
         .where(
           and(
@@ -1011,7 +1047,15 @@ async function sourceOf(
         .where(and(eq(aiApprovals.id, approvalId), isNotNull(aiApprovals.decidedBy)))
     : [];
   return {
-    ...(entry ? { said: { entryId: entry.id, via: (from?.channel as SpokenVia) ?? null } } : {}),
+    ...(entry
+      ? {
+          said: {
+            entryId: entry.id,
+            via: (from?.channel as SpokenVia) ?? null,
+            at: entry.at ? new Date(Number(entry.at)) : null,
+          },
+        }
+      : {}),
     ...(card
       ? {
           confirmed: {

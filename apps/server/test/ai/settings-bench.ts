@@ -741,6 +741,19 @@ const BUTTONS: Record<string, (x: PageAt) => Press | Promise<Press>> = {
     url: '/ai-settings/gateway',
     body: { rev: (await get<AiSettingsView>('/ai-settings')).rev, gateway: null },
   }),
+  'settings.ai_backup': async ({ args, get }) => ({
+    method: 'PUT',
+    url: '/ai-settings/backup',
+    body: {
+      rev: (await get<AiSettingsView>('/ai-settings')).rev,
+      backup: { model: 'model-b', ...args, ...(args.base_url ? { api_key: SECRET } : {}) },
+    },
+  }),
+  'settings.no_ai_backup': async ({ get }) => ({
+    method: 'PUT',
+    url: '/ai-settings/backup',
+    body: { rev: (await get<AiSettingsView>('/ai-settings')).rev, backup: null },
+  }),
   'settings.ai_settings': async ({ args, get }) => {
     const now = await get<AiSettingsView>('/ai-settings');
     return {
@@ -837,6 +850,9 @@ const MORE: Record<string, Partial<Stage>> = {
         base_url: 'https://own.example.com/v1',
         model: 'model-own',
       }),
+  },
+  'settings.no_ai_backup': {
+    ready: ({ press }) => press('settings.ai_backup', { model: 'model-own' }),
   },
   'settings.test_connector': { asks: true },
   // 又让它做的那个，先是关着的

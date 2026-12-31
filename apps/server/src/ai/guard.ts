@@ -158,6 +158,8 @@ export interface GuardInput {
   outside: boolean;
   /** 这一次回答要改很多处（`AiGuard.ask_from`）：一共几处；不管哪一档都先问人 */
   total?: number;
+  /** 没考过的备用模型要做的（docs/10 §13.5）：会改东西的都先问人 */
+  unexamined?: boolean;
 }
 
 export interface BlockDraft {
@@ -240,7 +242,7 @@ export async function plan(
   if (taint.length && TAINT_ASKS.includes(tier)) mode = atLeast(mode, 'ask');
   if (g.cls.ask) mode = atLeast(mode, 'ask');
   if (g.cls.asked) mode = 'auto_review';
-  if (g.total) mode = atLeast(mode, 'ask');
+  if (g.total || (g.unexamined && tier !== 'read')) mode = atLeast(mode, 'ask');
   if (mode === 'direct') return out({ kind: 'allow' });
   const digest = actionDigestOf(g.tool, g.args);
   // 规则和被拦后的「放行一次」只在没读过外部内容的回合里用；规则不放不能撤回的。先不做的那件是人看着原文点的
@@ -248,7 +250,12 @@ export async function plan(
   if (g.ownerUserId) {
     const owner = eq(aiAllowRules.ownerUserId, g.ownerUserId);
     const [rule] =
-      !taint.length && tier !== 'irreversible' && mode !== 'ask_strong' && !g.cls.ask && !g.total
+      !taint.length &&
+      tier !== 'irreversible' &&
+      mode !== 'ask_strong' &&
+      !g.cls.ask &&
+      !g.total &&
+      !g.unexamined
         ? await tx
             .select({ id: aiAllowRules.id })
             .from(aiAllowRules)
@@ -306,7 +313,12 @@ export async function plan(
     strongAuth: mode === 'ask_strong',
     taint,
     canRemember:
-      !taint.length && tier !== 'irreversible' && mode !== 'ask_strong' && !g.cls.ask && !g.total,
+      !taint.length &&
+      tier !== 'irreversible' &&
+      mode !== 'ask_strong' &&
+      !g.cls.ask &&
+      !g.total &&
+      !g.unexamined,
   });
 }
 

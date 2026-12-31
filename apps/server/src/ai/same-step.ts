@@ -1,7 +1,13 @@
 // 同一步里的几件事（docs/10 §4.7）：模型一条消息里发几个调用，改东西的照顺序一件一件做。要人点的合成一张卡：轮到
 // 第一件时把后面也要点的一起出好，先按「哪条消息的哪个调用」占位（aheadKey），轮到时换成自己的任务编号。
 import type { AiActionTier } from '@cloudcraft/core-protocol';
-import type { Context, EntryRecord, HookApi, ToolSlot } from '@cloudcraft/durable-session';
+import {
+  byBackup,
+  type Context,
+  type EntryRecord,
+  type HookApi,
+  type ToolSlot,
+} from '@cloudcraft/durable-session';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { Orm } from '../db/client.ts';
 import { aiApprovals, aiBlockedActions } from '../db/schema/index.ts';
@@ -67,6 +73,8 @@ export interface Said {
   words: string;
   /** AI 发出这个调用时自己说的话，只上卡 */
   rationale: string | null;
+  /** 发出这个调用的是备用模型（docs/10 §13.5） */
+  backup: boolean;
 }
 
 export async function turnSaid(
@@ -78,15 +86,18 @@ export async function turnSaid(
   const entries = await entriesSince((...a) => api.entries(...a), first as never, context);
   const said: string[] = [];
   let rationale: string | null = null;
+  let backup = false;
   for (const e of entries) {
     const m = e.model?.[0];
     if (m?.role === 'user') said.unshift(textOf(m.content));
     const asked = askedIn(e, callId);
-    if (asked)
+    if (asked) {
       rationale =
         (redact(textOf(asked.content)) as string).trim().slice(0, RATIONALE_CHARS) || null;
+      backup = byBackup(asked);
+    }
   }
-  return { words: said.join('\n\n').slice(-WORDS_CHARS), rationale };
+  return { words: said.join('\n\n').slice(-WORDS_CHARS), rationale, backup };
 }
 const WORDS_CHARS = 8_000;
 const RATIONALE_CHARS = 500;

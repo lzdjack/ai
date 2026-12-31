@@ -4,23 +4,17 @@
 // plugins switched on now and the person's own keys. A tool runs at once only when somebody who manages
 // plugins let it through as a reading one; everything else waits for a confirm card, as a plugin's word that
 // a tool only reads cannot be checked.
-import { maskSecrets, maskSecretsIn, type McpToolResult } from '@cloudcraft/core-protocol';
+import { resultOf } from './plugin-answer.ts';
+import { UNSURE, WORKING, type ChatCall } from './plugin-chat.ts';
+import type { LeftOpen } from '../ai/outlet.ts';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { givenOf, inRead, material, ticketsNamed, type LookupCtx } from './assistant-tools.ts';
 import { ApiFailure } from './errors.ts';
 import { manifestOf } from './module-keys.ts';
-import {
-  assistantCatalog,
-  needPlugins,
-  textOf,
-  type AssistantTool,
-} from './plugin-call-service.ts';
+import { assistantCatalog, needPlugins, type AssistantTool } from './plugin-call-service.ts';
 
 const ARGUMENT_CHARS = 4_000;
-const RESULT_CHARS = 8_000;
-/** a reading tool holds up the answer: it gets less time than a button */
-const READ_MS = 20_000;
 
 /** what every plugin tool takes besides its own arguments */
 const PluginArgs = Type.Object({
@@ -94,20 +88,12 @@ export async function planUse(
   });
 }
 
-/** What the model gets of a plugin's answer: what looks like a password is masked first (§16.20.1 第 48 条). */
-export const resultOf = (r: McpToolResult) => {
-  const structured = r.structuredContent && maskSecretsIn(r.structuredContent);
-  return {
-    text: maskSecrets(textOf(r)).text.slice(0, RESULT_CHARS),
-    ...(structured && JSON.stringify(structured).length <= RESULT_CHARS ? { structured } : {}),
-  };
-};
-
 /** Runs a reading tool for the answer; what the plugin says is data to the model, errors included. */
 export async function runUse(
   c: LookupCtx,
   u: PluginUse,
-): Promise<{ text: string; error: string | null }> {
+  chat?: ChatCall,
+): Promise<{ text: string; error: string | null; open?: LeftOpen }> {
   try {
     needPlugins(c.plugins);
     const out = await c.vault.pluginCall({
@@ -116,8 +102,12 @@ export async function runUse(
       target: u.target,
       request: u.request,
       direct: true,
-      timeoutMs: READ_MS,
+      ...(chat ? { chat } : {}),
     });
+    if (!out.result && out.error === null) return { text: WORKING, error: null, open: 'working' };
+    // let through as a reading one, but its manifest does not say it only reads
+    if (out.error !== null && out.unsure)
+      return { text: UNSURE, error: 'capability.unsure', open: 'unsure' };
     return out.error === null
       ? { text: material(resultOf(out.result!)), error: null }
       : {

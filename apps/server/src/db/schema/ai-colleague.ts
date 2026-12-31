@@ -130,6 +130,17 @@ export const aiAgentProfiles = workspaceTable(
  * 写入单位（§16.3、§16.5）：一行一个 pi-durable 会话，同一时间只有一个进程能写，认领、续租、交接都在这一行上。
  * 每次换手令牌加一；写记录的事务先锁这一行并核对令牌，失去会话的进程因此写不进任何东西。
  */
+export interface AiTurnModels {
+  /** 哪一句：它第一条输入的提交编号 */
+  turn: number;
+  /** 还能用的，照顺序；第一个就是正在用的 */
+  left: { model: string | null; place: string; backup: boolean }[];
+  /** 正在用的连着几次没答成 */
+  failures: number;
+  /** 快的模型这一句里没答上来，不再用它 */
+  fast_off: boolean;
+}
+
 export const aiDurableSessions = workspaceTable(
   'ai_durable_sessions',
   {
@@ -150,6 +161,8 @@ export const aiDurableSessions = workspaceTable(
     /** 最近一次认领是什么时候、那一次占了多久：各个空间轮着来、估要等多久，都从这里算 */
     claimedAt: ts(),
     heldMs: big(),
+    /** 每条对话正在答的那句用哪些模型：重试、等人点卡会放手，接回来还用原来那个（docs/10 §13.5） */
+    models: jsonb().$type<Record<string, AiTurnModels>>().notNull().default({}),
   },
   (t) => [
     enumCheck('ai_durable_sessions_queue_check', 'queue', AI_QUEUES),
@@ -534,6 +547,8 @@ export const aiApprovals = workspaceTable(
     batchNo: integer().notNull().default(0),
     /** 一次要改很多处才问的：这一次回答一共要改几处 */
     total: integer(),
+    /** 备用模型要做的、它又没考过，所以问人（docs/10 §13.5） */
+    unexamined: boolean().notNull().default(false),
   },
   (t) => [
     enumCheck('ai_approvals_origin_check', 'origin', AI_APPROVAL_ORIGINS),

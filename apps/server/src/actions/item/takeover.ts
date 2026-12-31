@@ -29,10 +29,12 @@ export const takeOver = defineAction({
   ],
   input: Item,
   level: 'undoable',
+  no_rev: 'new',
   permission: null,
   on: RUNNING_TICKET,
   ref: 'item',
   check: (tx, userId, t) => refusalFrom(() => takeable(tx, userId, t.id)),
+  repeat: 'safe',
   prepare: (host, who, t) => host.vault.branchToTake(who.ws, who.userId, t.id),
   async run(tx, ctx, userId, t, _a, { prepared }) {
     const branch = await takeOverIn(tx, ctx, userId, t.id, prepared);
@@ -116,6 +118,7 @@ export const handIn = defineAction({
     (a && [a.root_cause, a.summary, a.verification].some((x) => !x.trim())
       ? { status: 400, code: 'takeover.text_required' }
       : null),
+  repeat: 'safe',
   prepare: (host, who, t) => host.vault.headsToHandIn(who.ws, who.userId, t.id),
   async run(tx, ctx, userId, t, a, { prepared }) {
     const { root_cause, summary, verification, restart_node_key } = a;

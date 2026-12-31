@@ -41,9 +41,10 @@ export async function listActions(tx: Tx, userId: string, l: Locale): Promise<Ac
       page: { key: `plugin:${m.moduleId}`, title: name },
       plugin: { id: m.moduleId, name },
       description: c.description ?? '',
-      use_when: null,
-      not_for: null,
-      says: [],
+      // 普通 MCP 服务没写清单的，没有这几样
+      use_when: c.use_when ?? null,
+      not_for: c.not_for ?? null,
+      says: (c.examples ?? []).map((e) => e.say),
       who: key ? `${name} · ${key.name}` : t('action.plugin.who'),
       ...(direct ? level('direct', 'action.plugin.direct.note') : level('confirm')),
       off: false,

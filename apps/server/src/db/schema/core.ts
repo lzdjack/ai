@@ -238,6 +238,8 @@ export const changeStream = workspaceTable(
     op: text().notNull(),
     entityRev: integer().notNull(),
     row: jsonb(),
+    /** changed by the AI colleague: a page someone is writing on says so */
+    byAi: boolean().notNull().default(false),
     authzEpoch: integer().notNull().default(0),
     /** set for rows only one user may see (their notifications); RLS filters on it */
     recipientUserId: uuid(),

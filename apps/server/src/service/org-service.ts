@@ -221,7 +221,7 @@ export async function updateOrgUnit(
         ...(req.sort_order !== undefined ? { sortOrder: req.sort_order } : {}),
         ...(req.default_package !== undefined ? { defaultPackage: req.default_package } : {}),
       },
-      { expectedRev: req.rev },
+      { expectedRev: req.rev, merge: true },
     ),
   );
   if (

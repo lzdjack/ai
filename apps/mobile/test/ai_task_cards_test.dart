@@ -18,7 +18,7 @@ AiItem _item(int seq, String kind, [Map<String, Object?> more = const {}]) =>
     AiItem.fromJson({'id': seq, 'seq': seq, 'kind': kind, 'text': '', 'at': _at, ...more});
 
 final _question = _item(3, 'tool', {
-  'tool': {'name': 'ask_user', 'failed': false},
+  'tool': {'name': 'ask_user', 'outcome': 'done'},
   'question': {
     'text': '金额用哪种分隔？',
     'why': '单据里两种写法都有',
@@ -92,10 +92,10 @@ void main() {
   testWidgets('the stop card sorts done, never started and maybe half-run from the record', (tester) async {
     final items = [
       _item(1, 'tool', {
-        'tool': {'name': 'computer_read_file', 'failed': false},
+        'tool': {'name': 'computer_read_file', 'outcome': 'done'},
       }),
       _item(2, 'tool', {
-        'tool': {'name': 'computer_edit_file', 'failed': false},
+        'tool': {'name': 'computer_edit_file', 'outcome': 'done'},
         'change': {'path': 'src/money.ts', 'added': 3, 'removed': 1},
       }),
     ];
@@ -156,13 +156,7 @@ void main() {
           'at': _at,
           'material': {'round_no': 1},
         },
-        {
-          'id': 2,
-          'seq': 2,
-          'kind': 'assistant',
-          'text': '开始排查。',
-          'at': _at,
-        },
+        {'id': 2, 'seq': 2, 'kind': 'assistant', 'text': '开始排查。', 'at': _at},
       ],
     });
     final entries = topicFlow(AiSessionView(detail: detail), l);

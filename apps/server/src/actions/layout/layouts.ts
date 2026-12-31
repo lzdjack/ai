@@ -78,6 +78,8 @@ export const saveLayout = defineAction({
 export const arrangePage = defineAction({
   ...same,
   id: 'layout.arrange',
+  // 锁住以后在最新的一版上只改说到的几处，别人刚存的不会被盖掉
+  no_rev: 'checked',
   description:
     '改全队打开一张单看到的页面：上面的标签、旁边的按钮、右栏、左边的列表，挪位置、改名、去掉、放回来，或者把插件的标签放上去。直接改好，能撤回。去掉按钮只是不显示，权限和确认照旧。',
   use_when: '人说清楚了要动哪一样、怎么动：把证据放到第一个、代码改动改叫代码、右栏的历史去掉。',
@@ -180,6 +182,7 @@ export const revertLayout = defineAction({
 export const defaultLayout = defineAction({
   ...same,
   id: 'layout.default',
+  no_rev: 'pick',
   description: '去掉团队自己搭的一处页面，回到没搭过的样子。',
   use_when: '人说团队搭的那块不要了、恢复默认。',
   not_for: '回到以前的某一版；只去掉里面的一张卡（重新起草）；改自己的外观和语言。',

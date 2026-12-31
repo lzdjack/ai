@@ -4,6 +4,7 @@ import type {
   ApiError,
   LogLookupEntries,
   LogLookupList,
+  LogSettings,
   LogSourceList,
 } from '@cloudcraft/core-protocol';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -117,11 +118,22 @@ describe('加、改、开关', () => {
 
     const on = (await w.turn({ [id]: true })).items[0]!;
     expect(on.enabled).toBe(true);
-    const stale = { rev: 0, raw_viewers: 'managers', mask_fields: [], enabled: {} };
-    expect(codeOf(await w.call(w.boss, 'PUT', `${w.project}/log-settings`, stale))).toEqual([
-      409,
-      'log_source.changed',
-    ]);
+    // 三个人打开的是同一版：改的不是同一处，两边都留下；是同一处，后存的停下来
+    const { rev: seen, settings } = await w.list();
+    const save = (mine: Partial<LogSettings>) =>
+      w.call(w.boss, 'PUT', `${w.project}/log-settings`, {
+        rev: seen,
+        ...settings,
+        ...mine,
+        enabled: {},
+      });
+    expect((await save({ mask_fields: ['traceId'] })).status).toBe(200);
+    expect((await save({ raw_viewers: 'ticket_viewers' })).status).toBe(200);
+    const both = { raw_viewers: 'ticket_viewers', mask_fields: ['traceId'] };
+    expect((await w.list()).settings).toEqual(both);
+    expect(codeOf(await save({ mask_fields: ['userId'] }))).toEqual([409, 'log_source.changed']);
+    expect((await w.list()).settings).toEqual(both);
+    await w.turn({}, settings);
 
     const location = { ...w.files, paths: ['/data/logs/api.log'] };
     expect(codeOf(await patch({ rev: on.rev, location }))).toEqual([409, 'log_source.not_checked']);

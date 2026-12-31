@@ -263,10 +263,10 @@ describe('AI 同事的定时', () => {
     const items = (await readAiSession(db, A, r.session_id, {})).items;
     expect(items.map((x) => x.kind === 'tool' && x.tool)).toEqual(
       expect.arrayContaining([
-        { name: 'find_tickets', failed: false },
-        { name: 'list_releases', failed: true },
-        { name: 'find_action', failed: true },
-        { name: 'do_action', failed: true },
+        { name: 'find_tickets', outcome: 'done' },
+        { name: 'list_releases', outcome: 'not_run' },
+        { name: 'find_action', outcome: 'not_run' },
+        { name: 'do_action', outcome: 'not_run' },
       ]),
     );
     expect(items.at(-1)).toMatchObject({

@@ -84,7 +84,9 @@ import {
   changeAiSettings,
   deleteAiRoute,
   editAiRoute,
+  backupModel,
   modelService,
+  noBackupModel,
   revokeAiRule,
   serverModel,
 } from './settings/ai.ts';
@@ -233,7 +235,9 @@ const DOES = [
   aiCode,
   deleteConnectorAction,
   // 设置 · 全局 AI
+  backupModel,
   modelService,
+  noBackupModel,
   serverModel,
   changeAiSettings,
   changeAiGuard,

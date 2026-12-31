@@ -1,12 +1,17 @@
 // 要人自己填最后一步的另外几个：登记执行器、连接平台、换模型服务，和换回服务器自带的模型。
 import { expect, it } from 'vitest';
-import { modelService, serverModel } from '../../src/actions/settings/ai.ts';
+import {
+  backupModel,
+  modelService,
+  noBackupModel,
+  serverModel,
+} from '../../src/actions/settings/ai.ts';
 import { connectPlatform } from '../../src/actions/settings/connectors.ts';
 import { addRunner } from '../../src/actions/settings/runners.ts';
 import { checkActions, useBench } from './action-checks.ts';
 
 const bench = useBench();
-checkActions([addRunner, connectPlatform, modelService, serverModel]);
+checkActions([addRunner, connectPlatform, modelService, serverModel, backupModel, noBackupModel]);
 
 it('安装命令里的令牌只在按钮的回答里：做过的记录、数据库里都没有', async () => {
   const b = bench();

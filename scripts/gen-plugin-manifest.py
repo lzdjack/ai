@@ -159,14 +159,18 @@ def chg(kind, tone, title, desc, warn=False):
 
 
 def p_review():
-    body = f'''<div class="flab">要你同意才生效<span>5 项</span></div>
+    said = lambda k, was, now: (f'<div style="display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin-top:6px"><span class="f12 w7" style="grid-column:1/-1">{k}</span>'
+                                f'<span class="f12 t3">改前</span><span class="f12 t2">{was}</span><span class="f12 t3">改后</span><span class="f12 w6">{now}</span></div>')
+    told = said("什么时候用", "人要发起审批。", "人要发起审批，或者说这个改动要领导同意。") + said("要填的内容", "审批人、理由", "审批人、理由、抄送人（可以不填）")
+    body = f'''<div class="flab">要你同意才生效<span>6 项</span></div>
   <div>{chg("新要的数据", "tg-b", "读工单", "从工单带出标题和改动的仓库，填进审批单")}
   {chg("新收的动静", "tg-t", "工单发布之后", "发布后自动关掉对应的审批单")}
   {chg("新要的密钥", "tg-p", "回调签名密钥 · 本空间填", "用途：核对审批结果确实来自审批系统。同意了才发给服务")}
   {chg("新能力", "tg-n", "催办 · 会改东西", "给审批人发催办提醒；角色里勾上才能用")}
-  {chg("改成只读", "tg-o", "列出待我审批", "原来算会改东西。改成只读后不再出确认卡，中断了也会自动重跑。确认它真的只是查", True)}</div>
+  {chg("改成只读", "tg-o", "列出待我审批", "原来算会改东西。改成只读后不再出确认卡，中断了也会自动重跑。确认它真的只是查", True)}
+  {chg("说明改了", "tg-g", "提交审批", "AI 照这些话判断该用哪个功能。看看改前改后，同意了才换" + told)}</div>
   <div class="flab">随新版本直接生效<span>不用逐项看</span></div>
-  <div class="f12 t2" style="line-height:1.7">「提交审批」多了一个可以不填的「抄送人」；2 处说明文字改了。</div>
+  <div class="f12 t2" style="line-height:1.7">图标和更新说明换了。</div>
   <div class="cc-banner cc-banner-info" style="align-items:flex-start">{I("history",14,2.3,"margin-top:2px;flex:none")}<span class="f12" style="line-height:1.6">先不升级就一直按 1.2.0 跑；服务上和 1.2.0 对不上的能力先停用，等你复核。</span></div>'''
     foot = f'<span class="f12 t3 grow">同意后记一条操作记录</span><button class="cc-btn cc-btn-md cc-btn-sec">先不升级</button><button class="cc-btn cc-btn-md cc-btn-pri">{I("check",14,2.6)}同意并升级</button>'
     dr = PD.drawer("list", GR["purple"], "复核「研发审批系统」新版本", "服务的清单变了，下面几项要你同意才生效", body, foot, '<span class="tag tg-n mono">1.2.0 → 1.3.0</span>', w=640)

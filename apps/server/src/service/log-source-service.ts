@@ -39,7 +39,7 @@ import { checkFiles, checkService, logServiceOf } from './log-search.ts';
 import { deleteEventOf } from './oplog-service.ts';
 import { readClaims, signClaims } from './signed-claims.ts';
 import type { SourceSettings } from './source-service.ts';
-import { scrub } from './vault.ts';
+import { scrub } from './scrub.ts';
 
 const SEARCH = LOG_SLOTS[0];
 /** how long a try stands for saving what was tried */
@@ -442,7 +442,7 @@ export async function saveLogSource(
       logSources,
       now.id,
       { ...next, ...(at ? { ...columnsOf(at.location), lastCheck: at.last } : {}) },
-      { expectedRev: rev },
+      { expectedRev: rev, merge: true },
     ),
   );
 }
@@ -516,7 +516,14 @@ export async function saveLogSettings(
   rev?: number,
 ): Promise<void> {
   await saving(tx, 'projects', projectId, () =>
-    updateRow(tx, ctx, projects, projectId, { logSettings: plan.next }, { expectedRev: rev }),
+    updateRow(
+      tx,
+      ctx,
+      projects,
+      projectId,
+      { logSettings: plan.next },
+      { expectedRev: rev, merge: true },
+    ),
   );
   for (const { id, on } of plan.switched) await updateRow(tx, ctx, logSources, id, { enabled: on });
 }

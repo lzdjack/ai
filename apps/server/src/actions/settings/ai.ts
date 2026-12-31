@@ -9,6 +9,7 @@ import {
   ENGINE_THINKING,
   type MODEL_APIS,
   SaveEngineRouteRequest,
+  SetAiBackupRequest,
   SetAiGatewayRequest,
   UpdateAiSettingsRequest,
   type AiActionTier,
@@ -28,6 +29,8 @@ import {
   aiSettingsNow,
   gatewayNow,
   infoOf,
+  backupNow,
+  setAiBackup,
   setAiGateway,
   updateAiSettings,
   useServerModel,
@@ -79,6 +82,7 @@ function settingChanges(
   const prompt = (x: string) => x.trim() || tr('ai.prompt.none');
   const all: Change[] = [
     [tr('ai.prompt'), prompt(now.prompt), prompt(a.prompt ?? now.prompt)],
+    [tr('ai.fast'), fastText(now.fast_model), fastText(a.fast_model ?? now.fast_model)],
     ...SWITCHES.map((k): Change => [tr(`ai.card.ai.${k}`), onOff(now[k]), onOff(a[k] ?? now[k])]),
     ...LIMITS.map((k): Change => [
       tr(`ai.card.ai.${k}`),
@@ -88,6 +92,7 @@ function settingChanges(
   ];
   return all.filter(([, was, is]) => was !== is);
 }
+const fastText = (m: string) => m.trim() || tr('ai.fast.none');
 const limitText = (k: keyof AiLimits, v: string | number | undefined): string =>
   k === 'month_tokens' || k === 'person_day_tokens'
     ? v
@@ -104,10 +109,10 @@ export const changeAiSettings = defineAction({
   id: 'settings.ai_settings',
   fix: 'change_back',
   description:
-    '改全局 AI 的共用修复提示词、几个开关、一次修复的上限、用量上限和同时最多做几件，所有项目一起变，从下一轮开始用。只改人说到的那几项，别的不动。提示词是整段换掉，要加一句就把原来的和新的一起写上。',
+    '改全局 AI 的共用修复提示词、快的模型、几个开关、一次修复的上限、用量上限和同时最多做几件，所有项目一起变，从下一轮开始用。只改人说到的那几项，别的不动。提示词是整段换掉，要加一句就把原来的和新的一起写上。',
   use_when:
-    '人要改所有项目共用的提示词、要不要开网页复现、要不要从打回里学、同一个问题要不要合到一起修、一次修复最多多久；要给 AI 每个月、每个人每天能用多少设上限，加一些或取消；要改修 Bug、定时这些同时最多做几件。',
-  not_for: '换模型服务或密钥；某类单换模型；AI 能做哪些事；某一个项目自己的流程步骤。',
+    '人要改所有项目共用的提示词、要不要开网页复现、要不要从打回里学、同一个问题要不要合到一起修、一次修复最多多久；要给 AI 每个月、每个人每天能用多少设上限，加一些或取消；要改修 Bug、定时这些同时最多做几件；要给整理旧对话这类小事换一个快的模型。',
+  not_for: '换模型服务或密钥；备用模型；某类单换模型；AI 能做哪些事；某一个项目自己的流程步骤。',
   examples: [
     {
       say: '所有项目修 Bug 都先复现再改，写进共用提示词，原来的不要了',
@@ -122,6 +127,7 @@ export const changeAiSettings = defineAction({
       args: { limits: { month_tokens: 50_000_000 } },
     },
     { say: '别让 AI 从打回里自己学了', args: { learn_from_feedback: false } },
+    { say: '整理旧对话用 model-mini，快一点', args: { fast_model: 'model-mini' } },
   ],
   input: Type.Object(
     {
@@ -134,6 +140,13 @@ export const changeAiSettings = defineAction({
       browser_repro: Type.Optional(Type.Boolean({ description: '复现问题时能不能打开网页操作' })),
       learn_from_feedback: Type.Optional(Type.Boolean({ description: '从打回的意见里自己学' })),
       join_same: Type.Optional(Type.Boolean({ description: '同一个问题的单合到一起修' })),
+      fast_model: Type.Optional(
+        Type.String({
+          ...UpdateAiSettingsRequest.properties.fast_model,
+          description:
+            '快的模型的名字，和主力模型在同一家，整理旧对话用它；考过以后，也用它核对「是不是你说的」；空的就是不用',
+        }),
+      ),
       limits: Type.Optional(
         Type.Partial(AiLimits, {
           ...closed,
@@ -550,7 +563,8 @@ export const modelService = defineAction({
   description:
     '换成你们自己的模型服务，或者在现在这家换一个主模型。你把接口格式、地址、模型名填好，密钥由人在打开的表单里自己填；存好以后所有单子都用它。',
   use_when: '人要换模型服务、换一家的模型、换主模型，或者要重新填模型的密钥。',
-  not_for: '不同的单用不同的模型；换看截图的模型；换回服务器自带的模型；只是试一下通不通。',
+  not_for:
+    '不同的单用不同的模型；换看截图的模型；换回服务器自带的模型；备用模型；只是试一下通不通。',
   examples: [
     {
       say: '模型换成我们自己的网关，地址 https://llm.example.com/v1，模型用 model-c',
@@ -585,6 +599,7 @@ export const modelService = defineAction({
   on: SPACE,
   ref: null,
   check: async () => null,
+  repeat: 'safe',
   prepare: (host) => infoOf(host.proxy),
   async run(tx, ctx, _userId, _w, { rev, ...a }, { prepared }) {
     const now = await gatewayNow(tx);
@@ -627,6 +642,7 @@ export const serverModel = defineAction({
     refusalFrom(async () => {
       if (!(await gatewayNow(tx))) throw new ApiFailure(409, 'ai.server_model_already');
     }),
+  repeat: 'safe',
   prepare: (host) => infoOf(host.proxy),
   async run(tx, ctx, _userId, _w, a, { prepared }) {
     const info = prepared as ModelProxyInfo | null;
@@ -639,5 +655,124 @@ export const serverModel = defineAction({
       ...beforeAfter(modelText(await gatewayNow(tx)), modelText(null)),
       row('secret', tr('ai.card.server_model.secret')),
     ],
+  }),
+});
+
+// ---------- 备用模型 ----------
+
+const Backup = SetAiBackupRequest.properties.backup.anyOf[1].properties;
+const backupText = (b: Awaited<ReturnType<typeof backupNow>>) =>
+  b
+    ? [b.model, b.base_url ?? tr('ai.backup.same_place'), b.api && tr(`ai.api.${b.api}`)]
+        .filter(Boolean)
+        .join(' · ')
+    : tr('ai.backup.none');
+
+export const backupModel = defineAction({
+  page: 'ai',
+  permission: 'core:workspace:manage',
+  id: 'settings.ai_backup',
+  fix: 'change_back',
+  description:
+    '设一个备用模型，或者改它：主力模型一直没有回答的时候换成它，主力模型好了自己换回去。和主力模型同一家的只要模型名；另一家的你把接口格式、地址填好，密钥由人在打开的表单里自己填。',
+  use_when: '人要设备用模型、换一个备用模型，或者要重新填备用模型的密钥。',
+  not_for: '换主力模型；快的模型；不同的单用不同的模型；不要备用模型了。',
+  examples: [
+    { say: '备用模型用 model-b', args: { model: 'model-b' } },
+    {
+      say: '主力模型不行的时候换成另一家的 model-d，地址 https://backup.example.com/v1',
+      args: {
+        model: 'model-d',
+        api: 'openai-completions',
+        base_url: 'https://backup.example.com/v1',
+      },
+    },
+    { say: '备用模型的密钥换了，我重新填一下', args: {} },
+  ],
+  input: Type.Object(
+    {
+      model: Type.Optional({ ...Backup.model, description: '备用模型的名字，用人说的原样' }),
+      api: Type.Optional({
+        ...Gateway.api,
+        description: '另一家的接口格式；和主力模型同一家就不写',
+      }),
+      base_url: Type.Optional({
+        ...Gateway.base_url,
+        description: '另一家的接口地址；和主力模型同一家就不写，不要编',
+      }),
+      api_key: Backup.api_key,
+      rev: Rev,
+    },
+    closed,
+  ),
+  page_only: ['rev'],
+  by_person: ['api_key'],
+  level: 'person',
+  on: SPACE,
+  ref: null,
+  check: async () => null,
+  repeat: 'safe',
+  prepare: (host) => infoOf(host.proxy),
+  async run(tx, ctx, _userId, _w, { rev, model, ...a }, { prepared }) {
+    if (!model) throw new ApiFailure(400, 'ai.model_required');
+    await setAiBackup(
+      tx,
+      ctx,
+      prepared as ModelProxyInfo | null,
+      { ...a, model, api: a.api as (typeof MODEL_APIS)[number] | undefined },
+      rev,
+    );
+    return { model: model.trim() };
+  },
+  form: async (tx, _userId, _w, { api, base_url, model }) => {
+    const now = await backupNow(tx);
+    // 换了名字、没说在哪家的，照现在填的那家
+    const place = base_url || api ? { api, base_url } : now;
+    return {
+      model: model ?? now?.model,
+      api: place?.api ?? undefined,
+      base_url: place?.base_url ?? undefined,
+    };
+  },
+  card: async (tx, _userId, _w, a) => ({
+    text: tr('ai.card.backup'),
+    fields: [
+      row('now', backupText(await backupNow(tx))),
+      ...(a.model ? [row('model', a.model)] : []),
+      ...(a.base_url ? [row('address', a.base_url)] : []),
+      ...(a.api ? [row('api', tr(`ai.api.${a.api}`))] : []),
+    ],
+  }),
+});
+
+export const noBackupModel = defineAction({
+  ...same,
+  id: 'settings.no_ai_backup',
+  fix: 'change_back',
+  description:
+    '不要备用模型了：以后主力模型没有回答，AI 就先停下。另外填过地址的，存着的密钥会销毁，以后要再用得重新填。',
+  use_when: '人说不要备用模型了、去掉备用模型。',
+  not_for: '换一个备用模型；换主力模型。',
+  examples: [
+    { say: '备用模型不要了', args: {} },
+    { say: '把备用模型去掉，主力的不行就停着', args: {} },
+    { say: '以后不用备用模型了', args: {} },
+  ],
+  input: Type.Object({ rev: Rev }, closed),
+  page_only: ['rev'],
+  on: SPACE,
+  ref: null,
+  check: (tx) =>
+    refusalFrom(async () => {
+      if (!(await backupNow(tx))) throw new ApiFailure(409, 'ai.no_backup_already');
+    }),
+  async run(tx, ctx, _userId, _w, a) {
+    const was = await backupNow(tx);
+    await setAiBackup(tx, ctx, null, null, a.rev);
+    return { model: was!.model };
+  },
+  card: async (tx) => ({
+    text: tr('ai.card.no_backup'),
+    fields: beforeAfter(backupText(await backupNow(tx)), backupText(null)),
   }),
 });

@@ -27,6 +27,7 @@ import type {
   RunnerStep,
   RunnerSummary,
   SetAiGatewayRequest,
+  SetAiBackupRequest,
   SetAiVisionRequest,
   UpdateAiSettingsRequest,
   UpdateRunnerComputersRequest,
@@ -38,6 +39,7 @@ import type {
   RepoRow,
   RunnerConnectCheck,
   RunnerConnectInfo,
+  SaveRunnerConnectRequest,
   SaveEngineRouteRequest,
   AiRoleView,
   SaveStageBodyRequest,
@@ -58,7 +60,7 @@ export interface PlatformCalls extends AccessKeyCalls {
   createRunner(body: CreateRunnerRequest, key?: string): Promise<RunnerEnrollment>;
   /** 执行器连的地址 (01 §14.5) */
   runnerConnect(): Promise<RunnerConnectInfo>;
-  saveRunnerConnect(url: string | null): Promise<RunnerConnectInfo>;
+  saveRunnerConnect(body: SaveRunnerConnectRequest): Promise<RunnerConnectInfo>;
   checkRunnerConnect(url: string): Promise<RunnerConnectCheck>;
   renameRunner(id: string, name: string, rev: number): Promise<RunnerSummary>;
   updateRunnerComputers(id: string, body: UpdateRunnerComputersRequest): Promise<RunnerSummary>;
@@ -82,6 +84,8 @@ export interface PlatformCalls extends AccessKeyCalls {
   ai(): Promise<AiSettingsView>;
   saveAi(body: UpdateAiSettingsRequest): Promise<AiSettingsView>;
   setGateway(body: SetAiGatewayRequest, key?: string): Promise<AiSettingsView>;
+  /** 备用模型（docs/10 §13.5） */
+  setAiBackup(body: SetAiBackupRequest, key?: string): Promise<AiSettingsView>;
   tryAi(): Promise<AiTryResult>;
   /** 看截图：打开前先让模型认一张小图 */
   setAiVision(body: SetAiVisionRequest): Promise<AiVisionResult>;

@@ -50,11 +50,11 @@ import {
   workItems,
 } from '../db/schema/index.ts';
 import { insertRow, recordEvent, redact, updateRow } from '../db/write.ts';
-import { quotaOf, takePlace, timeoutOf, type Quota } from './call-quota.ts';
+import { heardFrom, quotaOf, takePlace, timeoutOf, type Quota } from './call-quota.ts';
 import type { Plan } from '../orchestrator/advance.ts';
 import { EXECUTOR_LOST } from '../orchestrator/effects.ts';
 import { PLUGIN_STEP, pgOrchestrator } from '../orchestrator/flow.ts';
-import { claimWork, completeWork } from '../orchestrator/queue.ts';
+import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { getNodeRunWithFlow } from '../repo/runner-repo.ts';
 import {
   fillText,
@@ -66,6 +66,7 @@ import {
   type Target,
 } from './custom-plugins.ts';
 import { stepFailed } from './delivery-service.ts';
+import { sha256 } from './auth-crypto.ts';
 import { ApiFailure } from './errors.ts';
 import { gate, inWorkspace, permissionsOf } from './iam-service.ts';
 import {
@@ -93,6 +94,11 @@ import {
   type StepNews,
 } from './plugin-run-service.ts';
 import type { McpTarget } from './mcp-client.ts';
+import { tellChat, type ChatCall } from './plugin-chat.ts';
+import { textOf } from './plugin-answer.ts';
+import { parkStep, WAITING } from './plugin-waits.ts';
+import { scrub } from './scrub.ts';
+import { tr } from './i18n.ts';
 import { runServed } from './served-modules.ts';
 import type { SourceSettings } from './source-service.ts';
 import { roundStepFinished, ticketNo } from './ticket-service.ts';
@@ -114,6 +120,12 @@ interface CallPayload {
   project_id: string;
   ticket_id: string | null;
   actor_user_id: string;
+  /** the AI's call a chat made it in */
+  chat?: ChatCall;
+  /** the chat went on without it: what became of it is told there (goesOn) */
+  goes_on?: true;
+  /** it ended and nothing said whether it was done */
+  unsure?: true;
 }
 
 // ---------- the registry ----------
@@ -279,15 +291,21 @@ function outcomeOf(r: { error: string | null; result?: unknown }) {
   };
 }
 
-export const textOf = (r: McpToolResult) => r.content.map((c) => c.text).join('\n');
-
 /** The leased work item a button's or craft slot's call runs under, in the caller's transaction. */
 /** A work item this process holds from the start: its lease is the plugin's Host API credential. */
-export async function leasedItem(tx: Tx, ctx: ActorCtx, kind: string, p: object, seconds: number) {
+export async function leasedItem(
+  tx: Tx,
+  ctx: ActorCtx,
+  kind: string,
+  p: object,
+  seconds: number,
+  id?: string,
+) {
   const leaseToken = crypto.randomUUID();
   const [row] = await tx
     .insert(workItems)
     .values({
+      ...(id ? { id } : {}),
       workspaceId: ctx.workspaceId,
       kind,
       payload: p,
@@ -319,23 +337,52 @@ type Work =
       settings: Record<string, unknown>;
       host: boolean;
       quota: Quota;
+      /** as its manifest says: it changes nothing, or the same call id is only ever carried out once */
+      reads: boolean;
+      once: boolean;
     }
   /** done already, in the transaction that prepared it */
   | { kind: 'ready'; result: McpToolResult };
 
-async function runWork(o: PluginSettings, w: Work, call: PluginCall, lease: Lease) {
+/** What became of a call. */
+export interface Outcome {
+  result: McpToolResult | null;
+  error: string | null;
+  /** it changes something, it was handed over and nothing says whether it was done: not a failure */
+  unsure?: true;
+  /** nothing was done, and only because the plugin could not take it now: worth trying again later */
+  later?: true;
+}
+
+/** Asking a second time what became of a call; within what a lease has over the call's own limit. */
+const ASK_AGAIN_MS = 20_000;
+
+async function runWork(
+  o: PluginSettings,
+  w: Work,
+  call: PluginCall,
+  lease: Lease,
+): Promise<Outcome> {
   if (w.kind === 'ready') return outcomeOf({ error: null, result: w.result });
-  // past its share the call is refused at once: one slow plugin does not hold up the others
+  // past its share, or left alone for not answering, the call is refused at once: one slow plugin does
+  // not hold up the others
   const place = takePlace(w.quota);
-  if ('error' in place) return outcomeOf(place);
+  if ('error' in place) return { ...outcomeOf(place), later: true };
   try {
-    return await runIn(o, w, call, lease, timeoutOf(w.quota, o.stepTimeoutMs));
+    const most = timeoutOf(w.quota, o.stepTimeoutMs);
+    const r = await runIn(o, w, call, lease, most);
+    heardFrom(w.quota, !r.silent);
+    if (!r.unsure || w.reads) return { ...outcomeOf(r), ...(r.silent ? { later: true } : {}) };
+    // the same id is not carried out twice: asked again, the plugin says what became of it (docs/10 §12.6)
+    const again = w.once ? await runIn(o, w, call, lease, Math.min(most, ASK_AGAIN_MS)) : r;
+    const known = again.error === null || !(again.unsure || again.silent);
+    return known ? outcomeOf(again) : { ...outcomeOf(r), unsure: true };
   } finally {
     place.done();
   }
 }
 
-async function runIn(
+function runIn(
   o: PluginSettings,
   w: Exclude<Work, { kind: 'ready' }>,
   call: PluginCall,
@@ -344,14 +391,12 @@ async function runIn(
 ) {
   // the lease of this call is the plugin's Host API credential (as far as its approved scopes go); it
   // ends with the call
-  return outcomeOf(
-    await runServed(
-      { target: w.reach, timeoutMs, module: w.code.module },
-      { call },
-      w.host
-        ? { url: o.hostPublicUrl ?? o.hostUrl, token: tokenOf(lease), settings: w.settings }
-        : { url: '', token: '', settings: w.settings },
-    ),
+  return runServed(
+    { target: w.reach, timeoutMs, module: w.code.module },
+    { call },
+    w.host
+      ? { url: o.hostPublicUrl ?? o.hostUrl, token: tokenOf(lease), settings: w.settings }
+      : { url: '', token: '', settings: w.settings },
   );
 }
 
@@ -359,17 +404,48 @@ async function runIn(
 export async function runCall(db: Db, o: PluginSettings, job: Prepared) {
   const { lease, call } = job;
   const out = await runWork(o, job.work, call, lease);
-  await withLeaseTx(db, lease, (tx) =>
-    completeWork(tx, lease, out.error === null ? 'done' : 'failed', out.error ?? undefined),
-  ).catch((e: unknown) => {
+  await withLeaseTx(db, lease, (tx) => endCall(tx, lease, out, job.secrets)).catch((e: unknown) => {
     if (!(e instanceof LeaseLostError)) throw e;
   });
   return out;
 }
 
+/** A call ended: written down, and told in the chat that went on without it. */
+async function endCall(tx: Tx, lease: Lease, out: Outcome, secrets: string[]) {
+  await completeWork(tx, lease, out.error === null ? 'done' : 'failed', out.error ?? undefined);
+  // read after it was completed: goesOn either came first and is seen here, or finds it ended
+  const [item] = await tx.select().from(workItems).where(eq(workItems.id, lease.workItemId));
+  if (item?.kind !== PLUGIN_CALL) return;
+  if (out.unsure)
+    await tx
+      .update(workItems)
+      .set({ payload: sql`${workItems.payload} || '{"unsure": true}'::jsonb` })
+      .where(eq(workItems.id, item.id));
+  const p = item.payload as CallPayload;
+  if (p.chat && p.goes_on) await tellChat(tx, p.actor_user_id, p.chat, scrub(out, secrets));
+}
+
+/** The chat does not wait for this call any longer; false when it has just ended. */
+export async function goesOn(db: Db, job: Prepared): Promise<boolean> {
+  try {
+    return await withLeaseTx(db, job.lease, async (tx) => {
+      const on = await tx
+        .update(workItems)
+        .set({ payload: sql`${workItems.payload} || '{"goes_on": true}'::jsonb` })
+        .where(and(eq(workItems.id, job.lease.workItemId), eq(workItems.status, 'leased')))
+        .returning({ id: workItems.id });
+      return on.length > 0;
+    });
+  } catch (e) {
+    if (e instanceof LeaseLostError) return false;
+    throw e;
+  }
+}
+
 /** The same for a caller who waits for the result: 502 when the plugin did not succeed. */
 async function runNow(db: Db, o: PluginSettings, job: Prepared): Promise<McpToolResult> {
   const out = await runCall(db, o, job);
+  if (out.unsure) throw new ApiFailure(502, 'capability.unsure');
   if (out.error !== null) throw new ApiFailure(502, 'capability.failed', { error: out.error });
   return out.result!;
 }
@@ -399,6 +475,28 @@ function appTool(at: Target | null, tool: string): string {
   return at.spec.tools.find((t) => t.remote === tool)?.name ?? tool;
 }
 
+/**
+ * The id a click's call goes by, made from the click's number. The same number again is not a second call
+ * (docs/10 §13.2): what became of the first is said instead, 'unsure' while nothing says it.
+ */
+async function firstTime(tx: Tx, of: string[]): Promise<string> {
+  const h = sha256(JSON.stringify(of));
+  const id = [
+    h.slice(0, 8),
+    h.slice(8, 12),
+    `4${h.slice(13, 16)}`,
+    `8${h.slice(17, 20)}`,
+    h.slice(20, 32),
+  ].join('-');
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext('cc:plugin_call'), hashtext(${id}))`);
+  const [was] = await tx.select().from(workItems).where(eq(workItems.id, id));
+  if (!was) return id;
+  if (was.status === 'done') throw new ApiFailure(409, 'capability.done_before');
+  if (was.status === 'failed' && !(was.payload as CallPayload).unsure)
+    throw new ApiFailure(502, 'capability.failed', { error: was.lastError });
+  throw new ApiFailure(502, 'capability.unsure');
+}
+
 async function prepare(
   tx: Tx,
   ctx: ActorCtx,
@@ -412,12 +510,15 @@ async function prepare(
     project_id?: string;
     arguments?: Record<string, unknown>;
     from_app?: boolean;
+    chat?: ChatCall;
+    /** the click's number: the same one again is the same call */
+    key?: string;
   },
 ): Promise<Prepared> {
   const { projectId, ticket } = await callScope(tx, r);
   const at = (await targetsOf(tx))(target.moduleId);
   const tool = r.from_app ? appTool(at, target.tool) : target.tool;
-  const { m } = await usable(
+  const { m, c } = await usable(
     tx,
     target.moduleId,
     tool,
@@ -435,9 +536,14 @@ async function prepare(
     project_id: projectId,
     ticket_id: ticket?.id ?? null,
     actor_user_id: userId,
+    ...(r.chat ? { chat: r.chat } : {}),
   };
-  const { lease } = await leasedItem(tx, ctx, PLUGIN_CALL, p, leaseSeconds(o));
-  const work = await workOf(tx, ctx, s, m, at, {
+  const id =
+    r.key && !c.read_only
+      ? await firstTime(tx, [ctx.workspaceId, userId, m.moduleId, tool, r.key])
+      : undefined;
+  const { lease } = await leasedItem(tx, ctx, PLUGIN_CALL, p, leaseSeconds(o), id);
+  const work = await workOf(tx, ctx, s, m, c, at, {
     projectId,
     ticketId: ticket?.id ?? null,
     userId,
@@ -455,6 +561,7 @@ async function prepare(
 const codeWork = (
   ctx: ActorCtx,
   m: ModuleEntity,
+  c: Cap,
   code: RemoteCode,
   reach: McpTarget,
   settings: Record<string, unknown>,
@@ -465,6 +572,8 @@ const codeWork = (
   settings,
   host: scopesOf(m).length > 0,
   quota: quotaOf(ctx.workspaceId, m),
+  reads: c.read_only === true,
+  once: c.idempotent === true,
 });
 
 /** A person's call made ready: a file's run starts here and now, in their name. */
@@ -473,6 +582,7 @@ async function workOf(
   ctx: ActorCtx,
   s: SourceSettings,
   m: ModuleEntity,
+  c: Cap,
   at: Target,
   p: {
     projectId: string;
@@ -496,7 +606,7 @@ async function workOf(
     settings,
     p.userId,
   );
-  return codeWork(ctx, m, at, reach, settings);
+  return codeWork(ctx, m, c, at, reach, settings);
 }
 
 const callOf = (
@@ -530,10 +640,11 @@ export async function callCapability(
   moduleId: string,
   tool: string,
   req: CallCapabilityRequest,
+  key?: string,
 ): Promise<McpToolResult> {
   const plugins = needPlugins(o);
   const job = await inWorkspace(db, userId, ws, (tx, ctx) =>
-    prepare(tx, ctx, s, plugins, userId, { moduleId, tool }, 'ui', req),
+    prepare(tx, ctx, s, plugins, userId, { moduleId, tool }, 'ui', { ...req, key }),
   );
   return runNow(db, plugins, job);
 }
@@ -597,7 +708,12 @@ export function prepareAssistantCall(
   o: PluginSettings,
   userId: string,
   target: { moduleId: string; tool: string },
-  r: { ticket_id?: string; project_id?: string; arguments?: Record<string, unknown> },
+  r: {
+    ticket_id?: string;
+    project_id?: string;
+    arguments?: Record<string, unknown>;
+    chat?: ChatCall;
+  },
 ): Promise<Prepared> {
   return prepare(tx, ctx, s, o, userId, target, 'assistant', r);
 }
@@ -855,8 +971,10 @@ async function actorOf(tx: Tx, run: typeof nodeRuns.$inferSelect) {
 }
 
 type StepJob = { call: PluginCall; work: Work } & (
-  { kind: 'call' } | { kind: 'step'; flowId: string; runId: string }
+  | { kind: 'call'; secrets: string[] }
+  | { kind: 'step'; flowId: string; runId: string; name: string; news: StepPayload }
 );
+type StepPayload = { flow_instance_id: string; node_run_id: string } & StepNews;
 
 /** What a claimed item runs; null when it ended here (refused, used up, waiting for people). */
 async function stepJob(
@@ -873,7 +991,7 @@ async function stepJob(
     return null;
   }
   if (item!.kind === PLUGIN_CALL) return cutOffCall(tx, ctx, s, o, lease, item!);
-  const payload = item!.payload as { node_run_id: string } & StepNews;
+  const payload = item!.payload as StepPayload;
   const runId = payload.node_run_id;
   const { run, flow } = await getNodeRunWithFlow(tx, runId);
   const node = (flow.plan as Plan).nodes.find((n) => n.key === run.nodeKey);
@@ -884,7 +1002,16 @@ async function stepJob(
     await finishStep(tx, ctx, lease, flow.id, runId, result, error);
     return null;
   };
-  if (item!.attempts > o.stepAttempts) return end(null, EXECUTOR_LOST);
+  const row = (await moduleRows(tx)).find((x) => x.moduleId === moduleId);
+  const name = row ? manifestOf(row).name : moduleId;
+  const lost = (cap: Cap | undefined) =>
+    cap && !cap.read_only ? WAITING.unsure(name) : EXECUTOR_LOST;
+  if (item!.attempts > o.stepAttempts) return end(null, lost(row && capOf(row, tool)));
+  if (payload.settled_by)
+    return end(
+      { content: [{ type: 'text', text: tr('plugin.step.settled', { plugin: name }) }] },
+      null,
+    );
   if (payload.ended_run) {
     const r = await runEnd(tx, payload.ended_run);
     return end(r.result, r.error);
@@ -900,6 +1027,8 @@ async function stepJob(
     const at = (await targetsOf(tx))(moduleId);
     if (!at) throw new ApiFailure(403, 'module.disabled');
     const { m, c: cap } = await stepAllowed(tx, moduleId, tool, actor, flow.projectId);
+    // on again: it may wait for a person now, no longer for the plugin
+    if (run.errorRaw === WAITING.off(name)) await parkStep(tx, ctx, runId, null);
     if (at.kind === 'yaml') {
       await startRun(tx, ctx, {
         moduleId,
@@ -949,7 +1078,7 @@ async function stepJob(
       return null;
     }
     // what a service did before this process went down is not known: run again only what says so
-    if (item!.attempts > 1 && !rerunnable(cap)) return end(null, EXECUTOR_LOST);
+    if (item!.attempts > 1 && !rerunnable(cap)) return end(null, lost(cap));
     if (!cap.read_only && !payload.confirmed_by && !payload.no_confirm) {
       await tx
         .update(workItems)
@@ -978,9 +1107,11 @@ async function stepJob(
     }
     return {
       kind: 'step',
-      work: codeWork(ctx, m, at, reach, settings),
+      work: codeWork(ctx, m, cap, at, reach, settings),
       flowId: flow.id,
       runId,
+      name,
+      news: { ...payload, ...(cap.read_only || payload.confirmed_by ? {} : { no_confirm: true }) },
       call: {
         id: runId,
         tool,
@@ -994,9 +1125,19 @@ async function stepJob(
     };
   } catch (e) {
     if (!(e instanceof ApiFailure)) throw e;
+    // turned off or removed: the flow waits here until it is on again (docs/10 §13.6)
+    if (GONE.has(e.code)) {
+      await completeWork(tx, lease, 'done');
+      await parkStep(tx, ctx, run.id, WAITING.off(name));
+      return null;
+    }
     return end(null, `plugin_refused:${e.code}`);
   }
 }
+
+const GONE = new Set(['module.disabled', 'module.not_installed']);
+const capOf = (m: ModuleEntity, tool: string) =>
+  manifestOf(m).contributes?.capabilities?.find((c) => c.name === tool);
 
 /** A tool run again by itself after its process went down: one that only reads, or says it may be. */
 const rerunnable = (c: Cap | undefined) => !!c && (c.read_only === true || c.idempotent === true);
@@ -1016,11 +1157,13 @@ async function cutOffCall(
   const p = item.payload as CallPayload;
   const at = (await targetsOf(tx))(p.module_id);
   const m = (await moduleRows(tx)).find((x) => x.moduleId === p.module_id);
-  const cap = m && manifestOf(m).contributes?.capabilities?.find((c) => c.name === p.tool);
-  if (!isRemote(at) || !m || item.attempts > o.stepAttempts || !rerunnable(cap)) {
-    await completeWork(tx, lease, 'failed', EXECUTOR_LOST);
+  const cap = m && capOf(m, p.tool);
+  const gone = async (error: string, unsure = false) => {
+    await endCall(tx, lease, { result: null, error, ...(unsure ? { unsure } : {}) }, []);
     return null;
-  }
+  };
+  if (!isRemote(at) || !m || !cap || item.attempts > o.stepAttempts || !rerunnable(cap))
+    return gone(EXECUTOR_LOST, !cap?.read_only);
   const [t] = p.ticket_id ? await tx.select().from(tickets).where(eq(tickets.id, p.ticket_id)) : [];
   const settings = await settingsFor(tx, s.masterKey, m, p.project_id, p.actor_user_id);
   let reach: McpTarget;
@@ -1036,13 +1179,15 @@ async function cutOffCall(
     );
   } catch (e) {
     if (!(e instanceof ApiFailure)) throw e;
-    await completeWork(tx, lease, 'failed', `plugin_refused:${e.code}`);
-    return null;
+    // the first time it may have got through
+    return gone(`plugin_refused:${e.code}`, !cap.read_only);
   }
+  const work = codeWork(ctx, m, cap, at, reach, settings);
   return {
     kind: 'call',
+    secrets: secretsOf(m, work),
     call: callOf(item.id, p, ctx.workspaceId, t ? { id: t.id, no: ticketNo(t.seqNo) } : null),
-    work: codeWork(ctx, m, at, reach, settings),
+    work,
   };
 }
 
@@ -1071,7 +1216,8 @@ async function finishStep(
           },
         }
       : {}),
-    ...(error !== null ? { errorRaw: error } : {}),
+    // also takes away what it was waiting for meanwhile
+    errorRaw: error,
   } as never);
   await completeWork(tx, lease, outcome, error ?? undefined);
   const commands = await pgOrchestrator.signal(tx, ctx, flowId, {
@@ -1091,11 +1237,24 @@ async function runOne(db: Db, s: SourceSettings, o: PluginSettings, lease: Lease
   const job = await withLeaseTx(db, lease, (tx, ctx) => stepJob(tx, ctx, s, o, lease));
   if (!job) return;
   const out = await runWork(o, job.work, job.call, lease);
-  await withLeaseTx(db, lease, (tx, ctx) =>
-    job.kind === 'step'
-      ? finishStep(tx, ctx, lease, job.flowId, job.runId, out.result, out.error)
-      : completeWork(tx, lease, out.error === null ? 'done' : 'failed', out.error ?? undefined),
-  );
+  await withLeaseTx(db, lease, async (tx, ctx) => {
+    if (job.kind === 'call') return endCall(tx, lease, out, job.secrets);
+    const end = (error: string | null) =>
+      finishStep(tx, ctx, lease, job.flowId, job.runId, out.result, error);
+    if (out.unsure) return end(WAITING.unsure(job.name));
+    if (!out.later) return end(out.error);
+    const tries = (job.news.tries ?? 0) + 1;
+    if (tries >= o.stepAttempts) return end(WAITING.silent(job.name));
+    // it could not take it now: the flow waits here and tries again by itself, later each time (docs/10 §13.3)
+    await completeWork(tx, lease, 'done');
+    await parkStep(tx, ctx, job.runId, WAITING.busy(job.name));
+    await enqueueWork(tx, ctx, {
+      kind: PLUGIN_STEP,
+      singletonKey: `node_run:${job.runId}`,
+      payload: { ...job.news, tries },
+      runAfter: new Date(Date.now() + o.retrySeconds * 1000 * 2 ** (tries - 1)),
+    });
+  });
 }
 
 /**

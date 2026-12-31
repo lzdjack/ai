@@ -9,7 +9,7 @@ import {
   type LocalePref,
   type ThemePref,
 } from '@cloudcraft/ui-kit';
-import { AiVerifyMe } from '@cloudcraft/workbench-ui';
+import { AiVerifyMe, ClashHost } from '@cloudcraft/workbench-ui';
 import { StrictMode, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import en from '../../../../i18n/en-US.json';
@@ -38,12 +38,12 @@ function Localized({ children }: { children: ReactNode }) {
     () => (localStorage.getItem(LOCALE_KEY) as LocalePref | null) ?? 'system',
   );
   const locale = resolveLocale(pref);
-  setRequestLocale(locale);
   useEffect(() => {
     localStorage.setItem(LOCALE_KEY, pref);
     document.documentElement.lang = locale;
   }, [pref, locale]);
   const messages = useMemo(() => (locale === 'en-US' ? { ...zh, ...en } : zh), [locale]);
+  setRequestLocale(locale, messages);
   const value = useMemo(() => ({ pref, setPref }), [pref]);
   return (
     <LocalePrefProvider value={value}>
@@ -73,6 +73,7 @@ void sessionReady.then(() =>
         <ErrorBoundary>
           <AiVerifyMe.Provider value={verifyMe}>
             <Root />
+            <ClashHost />
           </AiVerifyMe.Provider>
         </ErrorBoundary>
       </Localized>

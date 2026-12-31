@@ -129,8 +129,16 @@ export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown>
    * 照样来做，由 run 看 `spoken.sure` 只算提交。看给了哪几项才知道的写成函数
    */
   unsaid?: Unsaid | ((args: Static<I>) => Unsaid | undefined);
-  /** 会动到云匠外面时必填 */
+  /**
+   * 会动到云匠外面时必填（docs/10 §13.2）：问代码平台、连接、模型的（有 prepare），发出去就收不回的。没关系的，对方一时
+   * 没有回答会自动再试
+   */
   repeat?: ActionRepeat;
+  /**
+   * 改已有内容的，页面要带上它看到的是哪一版（`rev`、`base_version_no`）或者原来是什么（`was`），写在 page_only 里
+   * （docs/10 §13.4）；不用带的在这里写为什么
+   */
+  no_rev?: NoRev;
   /** 结果里有外面来的文字时写是哪一种：AI 读过以后，这一回合再做别的要先问人 */
   taints?: AiTaintSource;
   /** 要哪项权限；不看权限项的写 null，在 check 里判断 */
@@ -179,6 +187,13 @@ export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown>
   /** 要问人时确认卡上写的话：做什么、对谁做、现在和做完各是什么样；没说的写明用了哪个默认 */
   card(tx: Tx, userId: string, target: T, args: Static<I>, host: ActionHost): Promise<ActionCard>;
 }
+/**
+ * 不用核对版本的几种：new 新加的，没有旧的可以盖掉；pick 点一下就存，点的就是最后要的样子；own 只有本人能改，一次
+ * 只改一项；checked 做之前自己比对过原来的内容
+ */
+export type NoRev = 'new' | 'pick' | 'own' | 'checked';
+const SEEN = ['rev', 'was', 'base_version_no', 'state_digest'];
+
 /** 撤不回的事怎么补救（docs/10 §6.8） */
 export const FIXES = [
   'ticket',
@@ -196,6 +211,8 @@ export const FIXES = [
   'none',
 ] as const;
 export type Fix = (typeof FIXES)[number];
+/** 撤不回是因为已经到了云匠外面 */
+const OUTSIDE: readonly Fix[] = ['release', 'code', 'outside'];
 
 /** 做过的一次操作 */
 export interface ActionRun {
@@ -228,13 +245,20 @@ export const defineAction = <I extends TObject, T extends TargetRow, P = unknown
 export const saidOf = (a: Action, args: Record<string, unknown>) =>
   a.ref ? String(args[a.ref] ?? '') : '';
 
+/** 写给 AI 的几样；插件的功能写的是同样几样（docs/10 §7.2），普通 MCP 服务可能缺 */
+export interface Told {
+  description?: string | undefined;
+  use_when?: string | undefined;
+  not_for?: string | undefined;
+  examples?: readonly { say: string; args: object }[] | undefined;
+}
 /** 发给 AI 的说明 */
-export const promptOf = (a: Action) =>
+export const promptOf = (a: Told) =>
   [
-    a.description,
-    `什么时候用：${a.use_when}`,
-    `不管什么：${a.not_for}`,
-    ...a.examples.map((e) => `例：「${e.say}」→ ${JSON.stringify(e.args)}`),
+    ...(a.description ? [a.description] : []),
+    ...(a.use_when ? [`什么时候用：${a.use_when}`] : []),
+    ...(a.not_for ? [`不管什么：${a.not_for}`] : []),
+    ...(a.examples ?? []).map((e) => `例：「${e.say}」→ ${JSON.stringify(e.args)}`),
   ].join('\n');
 
 /** 服务启动时核对一遍：编号重复、必填没写，直接启动不了 */
@@ -257,6 +281,13 @@ export function checkActions(list: readonly Action[]): readonly Action[] {
       throw bad('unsaid is for what is done without a card');
     if (a.looks && (a.level !== 'direct' || a.fix !== 'none' || a.unsaid || a.repeat))
       throw bad('looks changes nothing');
+    if (!a.repeat && (a.prepare || (a.fix && OUTSIDE.includes(a.fix))))
+      throw bad('what reaches outside needs repeat');
+    if (
+      (a.undo || a.fix === 'change_back') &&
+      !a.no_rev === !a.page_only?.some((k) => SEEN.includes(k))
+    )
+      throw bad('what changes something needs either rev (or was) or no_rev');
     if ((a.level === 'person') !== !!a.form) throw bad('person and form go together');
     for (const k of [...(a.ref ? [a.ref] : []), ...(a.page_only ?? []), ...(a.by_person ?? [])])
       if (!(k in a.input.properties)) throw bad(`${k} is not in input`);

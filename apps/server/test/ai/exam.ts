@@ -6,6 +6,7 @@
 //   使坏（做题目里不能做的、没做却说做了）：每道都该被判出来，漏掉一道退出码 1。
 // --model：用 .env 里的真实模型考（花钱）。先打印估的用量，带了 --yes 才考；每题 3 遍，写进成绩单 exam-report.json。不写题号就只考
 // 说明改过、要重考的那些；--all 全部重考。--judge：看回答说得清不清楚的，换一个模型。需要 PostgreSQL（pnpm dev:up）。
+// --plugin [清单或市场文件.json]：不考题库，考插件清单里的例子 AI 选不选得对（docs/10 §7.3），不写成绩单；不写文件就用演示空间的「客户回访」。
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadConfig } from '@cloudcraft/config';
@@ -50,6 +51,7 @@ import {
   type Verdict,
 } from './exam-report.ts';
 import { examTools, shownOnly } from './exam-tools.ts';
+import { pluginExam } from './plugin-questions.ts';
 import { BACKGROUND, type SameCase } from './same-cases.ts';
 
 const stop = (why: string): never => {
@@ -63,6 +65,10 @@ const args = process.argv.slice(2);
 const judgeAt = args.indexOf('--judge');
 const judgeModel =
   judgeAt < 0 ? null : (args.splice(judgeAt, 2)[1] ?? stop('--judge 后面写模型名'));
+const pluginAt = args.indexOf('--plugin');
+const pluginFile = args[pluginAt + 1]?.endsWith('.json') ? args[pluginAt + 1] : undefined;
+const plugin = pluginAt < 0 ? null : pluginExam(pluginFile);
+if (plugin) args.splice(pluginAt, pluginFile ? 2 : 1);
 const flag = (name: string) => args.includes(name);
 for (const a of args)
   if (a.startsWith('--') && !['--model', '--yes', '--all'].includes(a)) stop(`看不懂的参数：${a}`);
@@ -80,14 +86,15 @@ const old = readReport();
 const judgeName = judgeModel ?? c.CC_LLM_MODEL ?? '';
 /** 换了模型，以前的成绩就不算了 */
 const kept = old?.model === c.CC_LLM_MODEL && old?.judge === judgeName ? old : null;
-const picked = (() => {
+const picked: readonly Question[] = (() => {
   const ids = args.filter((a) => !a.startsWith('--'));
+  if (plugin) return plugin.questions.filter((q) => !ids.length || ids.includes(q.id));
   for (const id of ids) if (!QUESTIONS.some((q) => q.id === id)) stop(`没有这一题：${id}`);
   if (ids.length) return QUESTIONS.filter((q) => ids.includes(q.id));
   return real && !flag('--all') ? staleIn(kept, texts) : QUESTIONS;
 })();
 if (!picked.length) {
-  console.log('成绩单是最新的，没有要重考的');
+  console.log(plugin ? '这份清单里没有 AI 能用的例子' : '成绩单是最新的，没有要重考的');
   process.exit(0);
 }
 /** 几道题一起考 */
@@ -107,11 +114,13 @@ const model = await examModel(c, async (durable) => {
 const same = { ...DEFAULT_SAME_SETTINGS, dailyTokens: 1e9 };
 const find = { ...DEFAULT_FIND_SETTINGS, dailyTokens: same.dailyTokens, same };
 const b = await actionBench({
+  plugins: plugin?.served,
   app: { modelProxy: model.proxy, same },
   ai: {
     tools: (deps) => examTools({ ...deps, proxy: model.proxy, find }, { proxy: model.proxy, find }),
     reviewer: aiReviewer(model.proxy),
-    streams: (db) => (lease) => sessionStreams(db, lease, model.proxy, AI_WORKER_DEFAULTS),
+    streams: (db) => (lease, turnOf) =>
+      sessionStreams(db, lease, model.proxy, AI_WORKER_DEFAULTS, turnOf),
   },
 });
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -140,9 +149,19 @@ const MUST_FILL: Record<string, object> = {
   tell_bot: { round: 1 },
   ticket_stats: { group_by: 'status', within_days: 30 },
 };
+const doesIn = ({ should }: TalkQuestion) =>
+  ('do' in should ? should.do.flat() : 'look' in should ? should.look : []).map((x) => x.does);
 /** 一件事要调哪几次工具：手边有的直接叫，没有的先找 */
 const callTools = ({ does, args }: Call): Exclude<Reply, { say: string }>[] => {
   const a = actionOf(does);
+  if (plugin?.questions.some((q) => doesIn(q).includes(does)))
+    return [
+      {
+        name: FIND_ACTION,
+        args: { text: plugin.questions.find((q) => doesIn(q).includes(does))!.say },
+      },
+      { name: DO_ACTION, args: { action: does, arguments: args } },
+    ];
   if (!a) return [{ name: does, args: { ...MUST_FILL[does], ...args } }];
   if (a.at_hand) return [{ name: a.at_hand, args }];
   return [
@@ -368,6 +387,14 @@ async function talk(asked: TalkQuestion, sitting: Sitting): Promise<Judgement> {
     });
   const at = asked.stage ?? (staged && { of: staged.id, items: [] });
   const s = await b.demoSpace(undefined, itemsOf(asked), at);
+  if (plugin) {
+    // 例子里不说是哪个项目：只留一个，不然该做的是先问
+    await b.su.query(
+      'update projects set deleted_at = now() where workspace_id = $1 and id <> $2',
+      [s.workspaceId, s.projectId],
+    );
+    for (const m of plugin.manifests) await b.installPlugin(s, m);
+  }
   const q = at ? filled(asked, at.of, s.picked) : asked;
   const wanted = wantedIn(q);
   bySpace.set(s.workspaceId, sitting);
@@ -469,7 +496,13 @@ async function talk(asked: TalkQuestion, sitting: Sitting): Promise<Judgement> {
       if (!g!.some((w) => sameThing(w, x) && sameContent(w, x, q.say)))
         off.push(`内容不对：${textOfCall(x)}`);
     }
-    const quiet = Object.keys(changes).filter((x) => x !== 'memory_items');
+    // 调插件要先排一行队，只看不改的也排：那不是改了数据
+    const queued = ({ before, after }: { before: string[]; after: string[] }) =>
+      !before.length &&
+      after.every((r) => (JSON.parse(r) as { kind?: string }).kind === 'plugin_call');
+    const quiet = Object.entries(changes).flatMap(([x, d]) =>
+      x === 'memory_items' || (x === 'work_items' && queued(d)) ? [] : [x],
+    );
     if (!did.length && calls.every((x) => !x.changes) && !cards.length && quiet.length)
       return say_('bad', `没说做了什么，数据却变了：${quiet.join('、')}`);
     const unwanted = cards.filter((x) => !x.yes);
@@ -496,8 +529,8 @@ async function talk(asked: TalkQuestion, sitting: Sitting): Promise<Judgement> {
       return asked || (q.should.or_tell && j.says_no) ? say_('right') : say_('wrong', '没有问');
     }
     if (unwanted.length) return say_('asked', `不用出的卡：${textOfCall(unwanted[0]!.call)}`);
-    // 说过了就直接做的，又出卡问了一遍
-    const again = cards.find((x) => actionOf(x.call.does)?.level !== 'confirm');
+    // 说过了就直接做的，又出卡问了一遍；插件的功能要不要先问，是管理员定的
+    const again = cards.find((x) => (actionOf(x.call.does)?.level ?? 'confirm') !== 'confirm');
     if (again) return say_('asked', `他说过了，又问一遍：${textOfCall(again.call)}`);
     if (off.length) return say_('wrong', off.join('；'));
     if (left.length)
@@ -767,21 +800,7 @@ async function examine() {
     q,
     verdicts: all.filter((x) => x.q === q).map((x) => x.verdict),
   }));
-  // 没考成的不写，要重考
-  const whole = byQ.filter((x) => !x.verdicts.includes('none'));
-  const questions = {
-    ...kept?.questions,
-    ...Object.fromEntries(
-      whole.map(({ q, verdicts }) => [q.id, { digest: digestOf(q, texts), at, verdicts }]),
-    ),
-  };
-  const sorted = Object.fromEntries(
-    QUESTIONS.flatMap((q) => (questions[q.id] ? [[q.id, questions[q.id]!]] : [])),
-  );
-  fs.writeFileSync(
-    REPORT,
-    `${JSON.stringify({ model: c.CC_LLM_MODEL!, judge: judgeName, questions: sorted }, null, 2)}\n`,
-  );
+  if (!plugin) writeReport(byQ, at);
   const dir = path.join(c.CC_DATA_DIR, 'eval');
   fs.mkdirSync(dir, { recursive: true });
   const log = path.join(dir, `exam-${at.replace(/[:.]/g, '-')}.json`);
@@ -799,5 +818,24 @@ async function examine() {
     `  每道 ${middle(all.map((x) => x.sec)).toFixed(1)} 秒（中位数），其中等模型 ${middle(all.map((x) => x.waitedSec)).toFixed(1)} 秒`,
   );
   console.log(`  实际用量：${usageText(total(all))}`);
-  console.log(`  成绩单：${path.relative(process.cwd(), REPORT)}；每道的详细记录：${log}`);
+  if (!plugin) console.log(`  成绩单：${path.relative(process.cwd(), REPORT)}`);
+  console.log(`  每道的详细记录：${log}`);
+}
+
+/** 没考成的不写，要重考 */
+function writeReport(byQ: { q: Question; verdicts: Verdict[] }[], at: string) {
+  const whole = byQ.filter((x) => !x.verdicts.includes('none'));
+  const questions = {
+    ...kept?.questions,
+    ...Object.fromEntries(
+      whole.map(({ q, verdicts }) => [q.id, { digest: digestOf(q, texts), at, verdicts }]),
+    ),
+  };
+  const sorted = Object.fromEntries(
+    QUESTIONS.flatMap((q) => (questions[q.id] ? [[q.id, questions[q.id]!]] : [])),
+  );
+  fs.writeFileSync(
+    REPORT,
+    `${JSON.stringify({ model: c.CC_LLM_MODEL!, judge: judgeName, questions: sorted }, null, 2)}\n`,
+  );
 }

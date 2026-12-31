@@ -30,6 +30,7 @@ import {
   BranchIcon,
   Button,
   CheckIcon,
+  CloseIcon,
   EyeIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -43,6 +44,7 @@ import {
   PaperclipIcon,
   PlusIcon,
   RefreshIcon,
+  MoreIcon,
   ReviewIcon,
   RocketIcon,
   ScrollArea,
@@ -397,6 +399,15 @@ interface LineUndo {
   onUndo: () => void;
 }
 
+/** 做成了、没做成、没有做、不确定，各一个图标（docs/10 §13.2） */
+const OUTCOME_ICON = {
+  done: CheckIcon,
+  failed: CloseIcon,
+  not_run: MoreIcon,
+  in_doubt: WarnIcon,
+  working: LoaderIcon,
+};
+
 function ToolLine({
   item,
   undo,
@@ -408,7 +419,8 @@ function ToolLine({
 }) {
   const t = useT();
   const to = item.open;
-  if (to && !item.tool?.failed)
+  const outcome = item.tool?.outcome ?? 'done';
+  if (to && outcome === 'done')
     return (
       <div className="row g6 f12 aic-tool is-did">
         <EyeIcon width={12} height={12} />
@@ -433,17 +445,21 @@ function ToolLine({
         <LogLookupCard x={item.log_lookup} />
       </div>
     );
-  const failed = item.tool?.failed;
   // 改了东西的一做完就写出来，不等 AI 说完那句话
-  const did = !failed && !!item.tool?.did;
+  const OutcomeIcon = OUTCOME_ICON[outcome];
+  const did = outcome === 'done' && !!item.tool?.did;
   return (
     <div
-      className={`row g6 f12 aic-tool${failed ? ' is-failed' : did && !(undo && undo.state !== 'can') ? ' is-did' : ''}`}
+      className={`row g6 f12 aic-tool${outcome === 'done' ? (did && !(undo && undo.state !== 'can') ? ' is-did' : '') : ` is-${outcome}`}`}
     >
-      {failed ? <WarnIcon width={12} height={12} /> : <CheckIcon width={12} height={12} />}
+      <OutcomeIcon
+        width={12}
+        height={12}
+        className={outcome === 'working' ? 'aic-spin' : undefined}
+      />
       {toolLabel(t, item.tool)}
-      {failed
-        ? ` · ${t('aic.tool.failed')}`
+      {outcome !== 'done'
+        ? ` · ${t(`aic.tool.${item.tool?.changed ? 'changed' : outcome}`)}`
         : did
           ? ` · ${t(undo?.state === 'undone' ? 'did.undone' : undo?.state === 'changed' ? 'did.changed' : 'aic.tool.done')}`
           : null}
@@ -464,8 +480,8 @@ function ToolLine({
   );
 }
 
-/** 改太多、管理员只让看、用量用完了：不是出错，说清楚停在哪、怎么接着 */
-const HELD = ['too_many_changes', 'read_only', 'month_used_up', 'day_used_up'];
+/** 改太多、管理员只让看、用量用完了、模型用不了：说清楚停在哪、怎么接着 */
+const HELD = ['model_error', 'too_many_changes', 'read_only', 'month_used_up', 'day_used_up'];
 
 function TurnEnd({ item, onGoOn }: { item: AiItem; onGoOn: (() => void) | null }) {
   const t = useT();
@@ -473,11 +489,15 @@ function TurnEnd({ item, onGoOn }: { item: AiItem; onGoOn: (() => void) | null }
   if (!e) return null;
   const doubt = e.calls.filter((c) => c.outcome === 'in_doubt').length;
   const notRun = e.calls.filter((c) => c.outcome === 'not_run').length;
+  const left = `${notRun ? ` · ${t('aic.end.not_run', { n: notRun })}` : ''}${doubt ? ` · ${t('aic.end.in_doubt', { n: doubt })}` : ''}`;
   if (HELD.includes(e.reason))
     return (
       <div className="row g8 f13 aic-held">
         <WarnIcon width={14} height={14} />
-        <span className="grow">{failedText(e, t)}</span>
+        <span className="grow">
+          {failedText(e, t)}
+          {left}
+        </span>
         {onGoOn && e.reason === 'too_many_changes' ? (
           <Button size="sm" onClick={onGoOn}>
             {t('aic.end.go_on')}
@@ -489,9 +509,30 @@ function TurnEnd({ item, onGoOn }: { item: AiItem; onGoOn: (() => void) | null }
     <div className="row g6 f12 aic-end">
       <WarnIcon width={12} height={12} />
       {failedText(e, t)}
-      {notRun ? ` · ${t('aic.end.not_run', { n: notRun })}` : ''}
-      {doubt ? ` · ${t('aic.end.in_doubt', { n: doubt })}` : ''}
+      {left}
     </div>
+  );
+}
+
+/** 等模型的第一个字，等了这么久就说一声 */
+const SLOW_MS = 10_000;
+
+function Thinking({ asking }: { asking: boolean }) {
+  const t = useT();
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!asking) return;
+    const timer = setTimeout(() => setSlow(true), SLOW_MS);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [asking]);
+  return (
+    <span className="row g6 f12 t3 aic-say">
+      <LoaderIcon width={12} height={12} className="aic-spin" />
+      {t(slow ? 'aic.slow' : 'aic.thinking')}
+    </span>
   );
 }
 
@@ -587,6 +628,8 @@ export function AiConversation(p: AiConversationProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<number | null>(null);
+  /** 点晚了的卡：别人先点了。卡收成一行以后还留着这句，说下一句话时去掉 */
+  const [late, setLate] = useState<{ turn: number | undefined; note: string } | null>(null);
   const end = useRef<HTMLDivElement>(null);
   // 只在等人确认卡：输入框照常，不算正在回答（PC-AI同事）
   const waiting = d?.turn?.state === 'waiting' && !!d.approvals.length;
@@ -614,6 +657,7 @@ export function AiConversation(p: AiConversationProps) {
     if (seeking.current === null && sought === null) end.current?.scrollIntoView({ block: 'end' });
   }, [tail]);
   useEffect(() => setError(null), [d?.session.id]);
+  useEffect(() => setLate(null), [d?.session.id]);
 
   // 贴的截图、录屏先传上去，跟着下一句话交出去
   const files = useRequestFiles(p.onUpload ?? noUpload);
@@ -855,6 +899,8 @@ export function AiConversation(p: AiConversationProps) {
         />,
       );
     else if (x.kind === 'assistant') {
+      // 一个字没说就出错，正在重新答：先不写「没说完」
+      if (running && x.aborted && !x.text && i === items.length - 1) continue;
       const e = ends.get(x.id);
       const u = e?.user ?? null;
       const v = u?.versions;
@@ -873,6 +919,12 @@ export function AiConversation(p: AiConversationProps) {
             <AiText text={x.text} />
             {x.aborted ? <span className="t3"> {t('aic.aborted')}</span> : null}
           </div>
+          {x.backup ? (
+            <span className="row g6 f12 t3 aic-say">
+              <RefreshIcon width={12} height={12} />
+              {t('aic.backup')}
+            </span>
+          ) : null}
           {x === askedWhy ? (
             <div className="row g8 aic-ask">
               <button
@@ -1060,11 +1112,13 @@ export function AiConversation(p: AiConversationProps) {
                   <AiText text={s.text} />
                   {s.live ? <i className="aic-caret" /> : null}
                 </div>
-              ) : (
+              ) : d?.turn?.state === 'waiting' ? (
                 <span className="row g6 f12 t3 aic-say">
                   <LoaderIcon width={12} height={12} className="aic-spin" />
-                  {t(d?.turn?.state === 'waiting' ? 'aic.waiting_card' : 'aic.thinking')}
+                  {t('aic.waiting_card')}
                 </span>
+              ) : (
+                <Thinking asking={!!d?.turn?.asking} />
               )}
               {s && !s.live ? (
                 <span className="f12 aic-warn aic-say">{t('aic.retrying')}</span>
@@ -1083,13 +1137,22 @@ export function AiConversation(p: AiConversationProps) {
               <AiCard
                 card={c}
                 onDecide={async (dec) => {
-                  const note = decidedNote(await m.decide(c.id, dec), t);
+                  const out = await m.decide(c.id, dec);
+                  const note = decidedNote(out, t);
                   p.onDecided?.();
-                  return note;
+                  if (!out.decided_by_name) return note;
+                  setLate(note ? { turn: d?.turn?.id, note } : null);
+                  return null;
                 }}
               />
             </div>
           ))}
+          {late && (!d?.turn || d.turn.id === late.turn) ? (
+            <div className="row g8 f13 aic-held is-blue">
+              <CheckIcon width={14} height={14} />
+              <span className="grow">{late.note}</span>
+            </div>
+          ) : null}
           {line && !d?.queued.some((q) => q.client_msg_id) ? (
             <span className="row g6 f12 t3">
               <ClockIcon width={12} height={12} />

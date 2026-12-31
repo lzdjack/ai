@@ -1,7 +1,13 @@
 // 操作清单怎么给 AI 用（docs/10 §3.2 第 3 条、§4.3）：放在手边的那几个直接是工具；其余的和插件的功能用 find_action 找到，
 // 再用 do_action 做。说明、参数、要不要确认、怎么做都来自登记的那一份，这里不另写；执行走 runAction，和人在页面上点按钮
 // 是同一处。工具列表人人一样，谁能用插件的哪个，在找和做的时候按本人的权限现查，跑之前再查一遍。
-import { openLink, type AiOpen, type PluginToolKind } from '@cloudcraft/core-protocol';
+import {
+  openLink,
+  queueOf,
+  type AiOpen,
+  type AiSessionKind,
+  type PluginToolKind,
+} from '@cloudcraft/core-protocol';
 import { map, obj, opt, str, unknown, type ToolArgs } from '@cloudcraft/durable-session';
 import { Type, type TObject } from 'typebox';
 import { Value } from 'typebox/value';
@@ -9,24 +15,22 @@ import { promptOf, type Action, type ActionCard } from '../actions/define.ts';
 import { ACTIONS } from '../actions/index.ts';
 import { cardOf, formOf, leftOf, runAction, titleOf } from '../actions/run.ts';
 import { searchActions, type Found } from '../actions/search.ts';
-import {
-  planUse,
-  pluginNameOf,
-  pluginTools,
-  resultOf,
-  runUse,
-} from '../service/assistant-plugins.ts';
+import { planUse, pluginNameOf, pluginTools, runUse } from '../service/assistant-plugins.ts';
 import { inRead, material, type LookupCtx } from '../service/assistant-tools.ts';
 import { sha256 } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { tr } from '../service/i18n.ts';
 import type { TaughtRecord } from '../service/teach-service.ts';
-import { needPlugins } from '../service/plugin-call-service.ts';
+import { manifestOf } from '../service/module-keys.ts';
+import { resultOf } from '../service/plugin-answer.ts';
+import { needPlugins, type AssistantTool } from '../service/plugin-call-service.ts';
+import { UNSURE, WORKING } from '../service/plugin-chat.ts';
 import { DO_ACTION, FIND_ACTION } from './action-names.ts';
 import { ctxOf, ownerOf, Refused, refusing, sessionOf, type WorkToolDeps } from './as-owner.ts';
 import { offActionsOf, type ActionClass } from './guard.ts';
 import { mayFind } from './key-rules.ts';
 import { FOUND_RULE } from './role-rules.ts';
+import { RETRY, retrying } from './why-not.ts';
 import { defineAiTool, type AiTool, type AiToolCall, type AiToolWho } from './tools.ts';
 
 /** 说「刚才做的」的，要知道是哪次对话 */
@@ -41,19 +45,23 @@ export async function doAction(
   args: Record<string, unknown>,
 ) {
   const s = call.source;
-  const { result, runId } = await runAction(d, ownerOf(call), a, inChat(a, args, call), {
-    key: call.idempotencyKey,
-    clientSource: 'ai',
-    ...(s?.said ? { said: { sessionId: call.sessionId, ...s.said } } : {}),
-    turn: {
-      sessionId: call.sessionId,
-      no: call.turn,
-      said: call.said ?? '',
-      sure: call.approved === true,
-    },
-    ...(s?.confirmed ? { confirmed: s.confirmed } : {}),
-    ...(call.key ? { accessKey: call.key } : {}),
-  });
+  const once = () =>
+    runAction(d, ownerOf(call), a, inChat(a, args, call), {
+      key: call.idempotencyKey,
+      clientSource: 'ai',
+      ...(s?.said ? { said: { sessionId: call.sessionId, ...s.said } } : {}),
+      turn: {
+        sessionId: call.sessionId,
+        no: call.turn,
+        said: call.said ?? '',
+        sure: call.approved === true,
+      },
+      ...(s?.confirmed ? { confirmed: s.confirmed } : {}),
+      ...(call.key ? { accessKey: call.key } : {}),
+    });
+  // 同一个编号：上一次其实做成了的，再来得到的是那次的结果
+  const { result, runId } =
+    a.repeat === 'once' ? await once() : await retrying(once, d.retry ?? RETRY, call.signal);
   const { taught, undid, open, ...told } = result;
   const { request_id } = result;
   const cards = {
@@ -185,7 +193,6 @@ const toolOf = (d: WorkToolDeps, a: Action, name: string) =>
 const inTask = async (d: WorkToolDeps, who: AiToolWho) =>
   (await sessionOf(d, who))?.kind === 'task';
 
-const SAYS_CHARS = 1_000;
 /** 管理员不让 AI 做的照样找得到，不然它会说没有这个功能 */
 const turnedOff = (x: Found) => ({
   action: x.id,
@@ -193,6 +200,10 @@ const turnedOff = (x: Found) => ({
   turned_off: 'an admin has turned this off for the AI; the person can still do it on the page',
 });
 const offNow = (c: LookupCtx) => inRead(c, offActionsOf);
+const pluginAbout = (x: AssistantTool) => {
+  const { about } = manifestOf(x.m);
+  return about ? { plugin_about: about } : {};
+};
 const foundOf = (x: Found) =>
   'own' in x
     ? {
@@ -205,9 +216,8 @@ const foundOf = (x: Found) =>
     : {
         action: x.id,
         plugin: pluginNameOf(x.plugin),
-        about: [x.plugin.c.title, x.plugin.c.description?.slice(0, SAYS_CHARS)]
-          .filter(Boolean)
-          .join('\n'),
+        ...pluginAbout(x.plugin),
+        about: [x.plugin.c.title, promptOf(x.plugin.c)].filter(Boolean).join('\n'),
         confirms_first: !x.plugin.direct,
         projects: x.plugin.projects.map((p) => p.name),
         arguments: x.plugin.c.input_schema ?? { type: 'object' },
@@ -360,7 +370,16 @@ const doFound = (d: WorkToolDeps) =>
         const p = await usePlugin(d, call, a);
         if (!('use' in p)) return Refused(p.why);
         const { use } = p;
-        if (use.tool.direct) return { text: (await runUse(c, use)).text };
+        // 有人等着回答的才放到后台；修单、定时那些要拿到结果才能往下做
+        const s = await sessionOf(d, call);
+        const chat =
+          s && queueOf(s.kind as AiSessionKind) === 'talk'
+            ? { session_id: call.sessionId, outlet: call.outlet, tool: a.action }
+            : undefined;
+        if (use.tool.direct) {
+          const r = await runUse(c, use, chat);
+          return { text: r.text, ...(r.open ? { open: r.open } : {}) };
+        }
         // 出卡以后又改成要确认的：没有卡就不做
         if (!call.approved) return Refused('capability.needs_confirmation');
         needPlugins(d.plugins);
@@ -372,7 +391,10 @@ const doFound = (d: WorkToolDeps) =>
           request: use.request,
           direct: false,
           requestId: call.idempotencyKey,
+          ...(chat ? { chat } : {}),
         });
+        if (!out.result && out.error === null) return { text: WORKING, open: 'working' as const };
+        if (out.error !== null && out.unsure) return { text: UNSURE, open: 'unsure' as const };
         return out.error === null
           ? { text: material(resultOf(out.result!)) }
           : Refused(`capability.failed ${String(out.error).slice(0, 2000)}`);

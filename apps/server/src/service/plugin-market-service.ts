@@ -37,9 +37,9 @@ import {
   secretItems,
   workItems,
 } from '../db/schema/index.ts';
-import { insertRow, recordEvent, RevConflictError, updateRow } from '../db/write.ts';
+import { insertRow, recordEvent, mustBeRev, updateRow } from '../db/write.ts';
 import { cancelWork, claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
-import { declaredSpecOf, logged, rolesByName } from './custom-plugin-service.ts';
+import { declaredSpecOf, logged, rolesByName, writtenManifest } from './custom-plugin-service.ts';
 import {
   mcpManifest,
   packageTaken,
@@ -312,9 +312,12 @@ function declaredOf(e: MarketDeclaredEntry): Made | Problem {
 
 /** A manifest with nothing to run: what it contributes is only looks (06 §12.7 第 1 条). */
 function declarativeOf(e: MarketDeclarativeEntry): Made | Problem {
-  const parsed = parseManifest(e.manifest);
-  if (!parsed.ok) return { id: e.id, code: 'custom.manifest_invalid' };
-  const m = parsed.manifest;
+  let m: PluginManifest;
+  try {
+    m = writtenManifest(e.manifest);
+  } catch (x) {
+    return problemOf(e.id, x);
+  }
   if (m.id !== e.id) return { id: e.id, code: 'market.id_mismatch', params: { id: m.id } };
   const c = m.contributes ?? {};
   if (c.capabilities?.length || c.connectors?.length || c.views?.length || c.runtimes?.length)
@@ -389,7 +392,7 @@ export async function apply(tx: Tx, shelf: Shelf, read: FileRead): Promise<Probl
       problems.push(made);
       continue;
     }
-    const parsed = parseManifest(made.manifest);
+    const parsed = parseManifest(made.manifest, { draft: true });
     if (!parsed.ok) {
       problems.push({ id: e.id, code: 'custom.invalid' });
       continue;
@@ -754,7 +757,7 @@ async function marketOf(tx: Tx, id: string, rev?: number): Promise<MarketRow> {
     .from(pluginMarkets)
     .where(and(eq(pluginMarkets.id, id), isNull(pluginMarkets.deletedAt)));
   if (!m) throw new ApiFailure(404, 'market.not_found');
-  if (rev !== undefined && m.rev !== rev) throw new RevConflictError(m.rev);
+  await mustBeRev(tx, pluginMarkets, m, rev);
   return m;
 }
 

@@ -16,7 +16,7 @@ import {
 import { and, asc, eq, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { withAllProjects, type ActorCtx, type Db, type Tx } from '../db/client.ts';
 import { connectors, projects, tickets, triggers } from '../db/schema/index.ts';
-import { updateRow } from '../db/write.ts';
+import { onTopOf, updateRow } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, membersWith } from './iam-service.ts';
@@ -172,9 +172,23 @@ export async function saveTicketFields(
   tx: Tx,
   ctx: ActorCtx,
   c: Connector,
-  req: SaveTicketFieldsRequest,
+  said: SaveTicketFieldsRequest,
   defs: SourceFieldDef[],
 ): Promise<SaveTicketFieldsResponse> {
+  const { ticket_fields: keys, field_unmatched } = await onTopOf(
+    tx,
+    ctx,
+    {
+      type: 'connectors',
+      id: c.id,
+      rev: c.rev,
+      names: Object.fromEntries([...defs, ...c.ticketFields].map((f) => [f.key, f.name])),
+    },
+    said.was && { ticket_fields: said.was.keys, field_unmatched: said.was.field_unmatched },
+    { ticket_fields: c.ticketFields.map((f) => f.key), field_unmatched: c.fieldUnmatched },
+    { ticket_fields: said.keys, field_unmatched: said.field_unmatched },
+  );
+  const req = { keys, field_unmatched };
   if (req.keys.length > SOURCE_FIELD_LIMITS.fields)
     throw new ApiFailure(400, 'connector.fields_too_many', { max: SOURCE_FIELD_LIMITS.fields });
   const now = refreshed(c.ticketFields, defs);

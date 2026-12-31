@@ -16,15 +16,17 @@ export interface ApiErrorReply {
 export function apiErrorOf(err: unknown, locale: Locale): ApiErrorReply | null {
   if (err instanceof ApiFailure) {
     const key = `error.${err.code}`;
+    // a text may name what the failure carries ({branch}, {error_raw})
+    const text = hasText(key)
+      ? tr(key, err.data as Record<string, string> | undefined, locale)
+      : err.code;
+    const by = (err.data as { done_by?: string } | undefined)?.done_by;
     return {
       status: err.status,
       ...(err.retryAfter ? { retryAfter: err.retryAfter } : {}),
       body: {
         code: err.code,
-        // a text may name what the failure carries ({branch}, {error_raw})
-        message: hasText(key)
-          ? tr(key, err.data as Record<string, string> | undefined, locale)
-          : err.code,
+        message: by ? tr('error.action.done_by', { by, why: text }, locale) : text,
         ...(err.data === undefined ? {} : { data: err.data }),
       },
     };
@@ -39,8 +41,10 @@ export function apiErrorOf(err: unknown, locale: Locale): ApiErrorReply | null {
       status: 409,
       body: {
         code: err.code,
-        message: tr(`error.${err.code}`, undefined, locale),
-        data: { rev: err.currentRev },
+        message: err.who.by
+          ? tr('error.common.rev_conflict_by', { by: err.who.by }, locale)
+          : tr(`error.${err.code}`, undefined, locale),
+        data: { rev: err.currentRev, ...err.who },
       },
     };
   if (err instanceof RunnerAuthError) return plain(401, err.code, err.message);

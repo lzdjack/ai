@@ -223,6 +223,7 @@ export const ENDPOINTS: Record<string, For> = {
   // 设置 → 全局 AI
   'PATCH ~/ai-settings': 'settings.ai_settings',
   'PUT ~/ai-settings/gateway': ['settings.model_service', 'settings.server_model'],
+  'PUT ~/ai-settings/backup': ['settings.ai_backup', 'settings.no_ai_backup'],
   'POST ~/ai-settings/try': 'settings.try_ai',
   'PUT ~/ai-settings/vision': 'settings.ai_vision',
   'PUT ~/ai-guard': 'settings.ai_guard',

@@ -1,4 +1,5 @@
 // /v1 routes of plugins in a workspace (docs/06 §12.2, §12.3).
+import { ModuleWaits } from '@cloudcraft/core-protocol';
 import {
   AddModuleRecordRequest,
   CallCapabilityRequest,
@@ -62,7 +63,7 @@ import * as cfg from '../service/plugin-settings-service.ts';
 import * as view from '../service/plugin-view-service.ts';
 import type { PluginSettings } from '../service/plugin-event-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
-import { pressed } from './action-routes.ts';
+import { actionKey, pressed } from './action-routes.ts';
 import { sendPluginApp } from './plugin-app-answer.ts';
 
 const uuid = Type.String({ format: 'uuid' });
@@ -174,6 +175,12 @@ export function moduleRoutes(
     '/v1/workspaces/:ws/modules/:id/state',
     { schema: { params: Module, body: SetModuleStateRequest, response: { 200: ModuleRow } } },
     async (req) => doneOn(req, state, req.body as SetModuleStateRequest),
+  );
+  // what stops when it is turned off (docs/10 §13.6)
+  app.get(
+    '/v1/workspaces/:ws/modules/:id/waits',
+    { schema: { params: Module, response: { 200: ModuleWaits } } },
+    async (req) => mod.moduleWaits(db, user(req), p(req).ws, p(req).id),
   );
   // 谁能用上 (06 §12.6 第 3 条)
   app.put(
@@ -287,6 +294,7 @@ export function moduleRoutes(
         t.id,
         t.tool,
         req.body as CallCapabilityRequest,
+        actionKey(req),
       );
     },
   );

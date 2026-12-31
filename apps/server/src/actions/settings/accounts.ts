@@ -1,5 +1,9 @@
 // 环境账号：加账号、换密码由 AI 准备好表单，密码或 Cookie 由人自己填；改角色名、账号名、数据权限不用密码，先确认就能改。
-import { CreateEnvAccountRequest, type EnvAccountRow } from '@cloudcraft/core-protocol';
+import {
+  CreateEnvAccountRequest,
+  UpdateEnvAccountRequest,
+  type EnvAccountRow,
+} from '@cloudcraft/core-protocol';
 import { Type } from 'typebox';
 import {
   accountSecret,
@@ -100,6 +104,7 @@ export const addAccount = defineAction({
   ref: 'project',
   check: (tx, _userId, p, a) =>
     refusalFrom(async () => a?.environment && (await environmentIn(tx, p.id, a.environment))),
+  repeat: 'safe',
   prepare: async (host, who, _p, a) => seal(host, who, accountSecret(a)),
   async run(tx, ctx, _userId, p, a, { prepared }) {
     if (!a.environment) throw new ApiFailure(400, 'env_account.environment_required');
@@ -144,6 +149,7 @@ export const addAccount = defineAction({
   }),
 });
 
+const Was = UpdateEnvAccountRequest.properties.was;
 type Account = Awaited<ReturnType<typeof ENV_ACCOUNT.find>>;
 const nameOf = (a: Account) =>
   accountName({
@@ -166,13 +172,17 @@ export const accountPassword = defineAction({
     { say: '客服那个账号改成用 Cookie 登录', args: { account: '客服', credential_type: 'cookie' } },
     { say: 'buyer01 登不上了，密码过期了，换一个', args: { account: 'buyer01' } },
   ],
-  input: Type.Object({ account: Which, ...fields, credential_type: Method, ...secrets }, closed),
-  page_only: ['role_name', 'data_permission'],
+  input: Type.Object(
+    { account: Which, ...fields, credential_type: Method, ...secrets, was: Was },
+    closed,
+  ),
+  page_only: ['role_name', 'data_permission', 'was'],
   by_person: ['secret', 'sealed_secret'],
   level: 'person',
   on: ENV_ACCOUNT,
   ref: 'account',
   check: async () => null,
+  repeat: 'safe',
   async prepare(host, who, acc, a) {
     const secret = accountSecret(a, acc);
     if (!secret) throw new ApiFailure(400, 'env_account.secret_required');
@@ -236,7 +246,8 @@ export const editAccount = defineAction({
       args: { account: 'buyer01', account_name: 'buyer11' },
     },
   ],
-  input: Type.Object({ account: Which, ...fields }, closed),
+  input: Type.Object({ account: Which, ...fields, was: Was }, closed),
+  page_only: ['was'],
   level: 'confirm',
   on: ENV_ACCOUNT,
   ref: 'account',

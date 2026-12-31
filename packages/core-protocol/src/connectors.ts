@@ -511,6 +511,8 @@ export const UpdateRepoRequest = Type.Object({
   /** manual overrides; null clears an override back to the probe's guess */
   settings: Type.Optional(Type.Partial(Type.Object(RepoSettings.properties))),
   reset_overrides: Type.Optional(Type.Array(Type.String())),
+  /** 打开时看到的：别人在这之后改过同一处，先不改（docs/10 §13.4） */
+  was: Type.Optional(Type.Partial(Type.Object(RepoSettings.properties))),
   rev: Type.Optional(Type.Integer()),
 });
 export type UpdateRepoRequest = Static<typeof UpdateRepoRequest>;

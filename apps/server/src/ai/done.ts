@@ -6,6 +6,7 @@ import {
   requestLink,
   ticketLink,
   type AiDone,
+  type AiCallOutcome,
   type AiDoneOutcome,
   type AiTurnEnd,
 } from '@cloudcraft/core-protocol';
@@ -27,6 +28,7 @@ import { tr } from '../service/i18n.ts';
 import { ticketName } from '../service/ticket-action.ts';
 import { actionDigestOf, LATER } from './guard.ts';
 import { DO_ACTION } from './action-names.ts';
+import { outcomeOf } from './outlet.ts';
 import type { Reader, ToolCards } from './read.ts';
 
 /** 一次给最近几个回合的：两个回合挨着结束时，前一个也收得到 */
@@ -184,6 +186,7 @@ async function whatIn(
       callKey: aiOutletClaims.callKey,
       status: aiOutletClaims.status,
       effect: aiOutletClaims.effectClass,
+      resultRef: aiOutletClaims.resultRef,
     })
     .from(aiOutletClaims)
     .where(
@@ -239,16 +242,10 @@ async function whatIn(
       return does && !c && !outside && !results.slice(i + 1).some((x) => x.does === does)
         ? [{ what: nameOf(ACTIONS, does), outcome: 'not_run' as const }]
         : [];
-    const outcome: AiDoneOutcome =
-      no?.kind === LATER.kind
-        ? 'later'
-        : !c
-          ? 'not_run'
-          : c.status === 'failed' || details.refused
-            ? 'failed'
-            : c.status === 'succeeded'
-              ? 'done'
-              : 'in_doubt';
+    const outcome: AiCallOutcome | AiDoneOutcome =
+      no?.kind === LATER.kind ? 'later' : outcomeOf(c, details);
+    // 还在后台做的先不说怎么样，做完会另外告诉他
+    if (outcome === 'working') return [];
     return [{ what, outcome }];
   });
   return { actions, cards: outside ? [] : await cardsOf(r, row.workspaceId, results, args) };

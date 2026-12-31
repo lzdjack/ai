@@ -128,6 +128,11 @@ export const ConfigSchema = Type.Object({
   /** 自动审查一次最多等多久，超时转给人（§16.2 D10 第 4 层） */
   CC_AI_REVIEW_TIMEOUT_SECONDS: Type.Integer({ minimum: 5, default: 60 }),
   CC_AI_MODEL_RETRIES: Type.Integer({ minimum: 0, default: 3 }),
+  /** AI 做一件事时对方一时没有回答：最多再试几次，第一次等多久，之后每次加倍（docs/10 §13.3） */
+  CC_AI_ACTION_RETRIES: Type.Integer({ minimum: 0, default: 3 }),
+  CC_AI_ACTION_RETRY_MS: Type.Integer({ minimum: 0, default: 1000 }),
+  /** 主力模型没有回答、在用备用模型时，隔多久试它一次（docs/10 §13.5） */
+  CC_AI_MODEL_CHECK_SECONDS: Type.Integer({ minimum: 5, default: 60 }),
   /** 经 Git 代理的一次推送最大多少（MB），超过的拒收（§16.13） */
   CC_GIT_PUSH_LIMIT_MB: Type.Integer({ minimum: 1, default: 512 }),
   /** AI 用成员自己的电脑时，电脑离线（休眠、断网、执行器重启）最多等它多久（§16.8） */
@@ -395,6 +400,8 @@ export const ConfigSchema = Type.Object({
   CC_PLUGIN_STEP_TIMEOUT_MS: Type.Integer({ minimum: 1000, default: 60_000 }),
   /** times a flow step is handed over again after the service went down under it */
   CC_PLUGIN_STEP_ATTEMPTS: Type.Integer({ minimum: 1, default: 3 }),
+  // 对话里等插件最多多久，过了就放到后台接着等，好了再告诉人（10 §12.6）
+  CC_PLUGIN_CHAT_WAIT_MS: Type.Integer({ minimum: 100, default: 10_000 }),
 });
 
 export type Config = Static<typeof ConfigSchema>;

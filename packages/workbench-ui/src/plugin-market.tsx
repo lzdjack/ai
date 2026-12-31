@@ -27,6 +27,7 @@ import {
   type SetInstallPolicyRequest,
   type SetModuleStateRequest,
   type UpgradeModuleRequest,
+  type ModuleWaits,
 } from '@cloudcraft/core-protocol';
 import {
   CheckBoldIcon,
@@ -79,6 +80,8 @@ export interface MarketCalls extends PluginSettingsCalls {
   module(id: string): Promise<ModuleRow>;
   install(id: string, body: InstallModuleRequest): Promise<ModuleRow>;
   setState(id: string, body: SetModuleStateRequest): Promise<ModuleRow>;
+  /** the tickets that would stop at a step of it */
+  waits(id: string): Promise<ModuleWaits>;
   /** the executors that may run a plugin's service (M3t, 06 §12.6 第 4 条) */
   executors(): Promise<ModuleExecutor[]>;
   /** 改运行方式: whose service an installed plugin uses */
@@ -1583,6 +1586,7 @@ function ActDialog(p: {
                   </span>
                 </button>
               ))}
+              {m.state === 'enabled' ? <Waits load={() => calls.waits(m.id)} /> : null}
             </div>
           }
           action={t(`mk.${how}`)}
@@ -1619,6 +1623,44 @@ function ActDialog(p: {
   }
 }
 
+/** What stops when it is turned off, said before it is (docs/10 §13.6; design PC-插件市场-停用前). */
+function Waits(p: { load: () => Promise<ModuleWaits> }) {
+  const t = useT();
+  const [w, setW] = useState<ModuleWaits | 'failed' | null>(null);
+  const { load } = p;
+  const first = useRef(load);
+  useEffect(() => {
+    let on = true;
+    first.current().then(
+      (x) => on && setW(x),
+      () => on && setW('failed'),
+    );
+    return () => {
+      on = false;
+    };
+  }, []);
+  if (w === null) return <div className="f12 t3">{t('mk.ask.waits_reading')}</div>;
+  if (w === 'failed') return <div className="f12 t3">{t('mk.ask.waits_failed')}</div>;
+  if (!w.total) return <div className="f12 t3">{t('mk.ask.waits_none')}</div>;
+  const more = w.total - Math.min(w.items.length, WAITS_SHOWN);
+  return (
+    <div className="cc-banner cc-banner-warn col g6 mk-waits">
+      <span className="f12 w6">{t('mk.ask.waits', { n: w.total })}</span>
+      {w.items.slice(0, WAITS_SHOWN).map((x) => (
+        <div key={x.ticket_id} className="row g8 f12">
+          <span className="mono t2">{x.no}</span>
+          <span className="grow ell">{x.title}</span>
+          <span className="t2 ell">
+            {t(x.here ? 'mk.ask.waits_here' : 'mk.ask.waits_at', { step: x.step })}
+          </span>
+        </div>
+      ))}
+      {more > 0 ? <span className="f12 t3">{t('mk.ask.waits_more', { n: more })}</span> : null}
+    </div>
+  );
+}
+const WAITS_SHOWN = 5;
+
 /** the tone of each kind of change a new version brings (design PC-插件市场-新版本复核) */
 const REVIEW_TONE: Record<ReviewItem['kind'], string> = {
   host_scope: 'b',
@@ -1628,7 +1670,30 @@ const REVIEW_TONE: Record<ReviewItem['kind'], string> = {
   read_only: 'o',
   contribution: 'n',
   permission: 'n',
+  told: 'g',
 };
+
+/** What the author reworded, before and after: the AI goes by these words, so they are read side by side. */
+function ToldChanges({ changes }: { changes: NonNullable<ReviewItem['changes']> }) {
+  const t = useT();
+  const said = (field: string, text: string) =>
+    field === 'undoable'
+      ? t(text ? 'mk.told.can_undo' : 'mk.told.no_undo')
+      : text || t('mk.told.none');
+  return (
+    <div className="col g8" style={{ marginTop: 5 }}>
+      {changes.map((c) => (
+        <div key={c.field} className="mk-told">
+          <span className="f12 w7">{t(`mk.told.${c.field}`)}</span>
+          <span className="f12 t3">{t('mk.rv.before')}</span>
+          <span className="f12 t2 mk-told-text">{said(c.field, c.before)}</span>
+          <span className="f12 t3">{t('mk.rv.after')}</span>
+          <span className="f12 w6 mk-told-text">{said(c.field, c.after)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /**
  * 复核新版本 (06 §12.7 第 2 条): what the service's new manifest brings that the admin agrees to first.
@@ -1669,6 +1734,8 @@ function ReviewDrawer(p: {
           `${x.title} · ${t(x.read_only ? 'mk.rv.reads' : 'mk.rv.writes')}`,
           t(x.read_only ? 'mk.rv.sub.capability_read' : 'mk.rv.sub.capability'),
         ];
+      case 'told':
+        return [x.title, t(x.name === m.id ? 'mk.rv.sub.told_about' : 'mk.rv.sub.told')];
       default:
         return [x.title, t(`mk.rv.sub.${x.kind}`)];
     }
@@ -1726,6 +1793,7 @@ function ReviewDrawer(p: {
                 <span className="col grow" style={{ gap: 3, minWidth: 0 }}>
                   <span className="f13 w7">{title}</span>
                   <span className="f12 t2">{sub}</span>
+                  {x.changes?.length ? <ToldChanges changes={x.changes} /> : null}
                 </span>
               </div>
             );

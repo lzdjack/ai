@@ -14,6 +14,7 @@ export {
   hook,
   InboxDoc,
   LiveDoc,
+  ProviderDoc,
   ROOT_CONVERSATION_ID,
   section,
   ToolResultEntry,
@@ -38,9 +39,13 @@ export { fitImage, type FittedImage } from './images.ts';
 export type { AssistantMessage } from '@earendil-works/pi-ai';
 export {
   askOnce,
+  byBackup,
+  MODEL_DOWN,
   proxiedStreams,
   sessionModels,
+  type ModelAsk,
   type ModelRoute,
+  type ModelRouter,
   type ProviderStreams,
   type SessionModels,
 } from './models.ts';

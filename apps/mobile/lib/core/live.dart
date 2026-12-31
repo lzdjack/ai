@@ -17,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import 'ai_colleague.dart';
+import 'composer.dart';
 import 'e2e.dart';
 import 'item_page.dart';
 import 'layouts.dart';
@@ -158,6 +159,7 @@ class _Link {
         final id = (c['entity'] == 'ticket' ? c['entity_id'] : row['ticket_id']) as String?;
         if (id == null) return;
         if (c['entity'] == 'ticket' && c['op'] == 'tombstone') await _kept.remove(ws, 'ticket/$id');
+        if (c['by_ai'] == true) ref.read(aiEditsProvider(id).notifier).one();
         ref.invalidate(ticketsProvider);
         ref.invalidate(ticketProvider(id));
         ref.invalidate(ticketTriageProvider(id));

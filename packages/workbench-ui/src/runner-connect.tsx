@@ -142,7 +142,13 @@ export function RunnerAddressCard(p: {
     setError(null);
     try {
       if (what === 'check') setCheck(await p.platform.checkRunnerConnect(trimUrl(value)));
-      else p.onSaved(await p.platform.saveRunnerConnect(trimUrl(value)));
+      else
+        p.onSaved(
+          await p.platform.saveRunnerConnect({
+            url: trimUrl(value),
+            was: p.info?.source === 'workspace' ? p.info.url : null,
+          }),
+        );
     } catch (e) {
       setError(errText(e));
     } finally {

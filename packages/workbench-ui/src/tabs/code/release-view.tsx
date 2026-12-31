@@ -94,6 +94,8 @@ export interface ReleaseActions {
   onApproveMr: () => void;
   onRejectMr: () => void;
   onRetry: () => void;
+  /** a plugin's step: run it again, or `done`, it was done already */
+  onPluginStep: (key: string, done: boolean) => void;
   onPass: (releaseTaskId: string) => void;
   onRejectTest: (releaseTaskId: string) => void;
   onRequestMain: () => void;
@@ -516,8 +518,10 @@ function PkgCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
   );
 }
 
-function WaitBanner({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
+export function WaitBanner({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
+  const t = useT();
   if (!vm.waitBanner) return null;
+  const plugin = vm.waitBanner.kind === 'plugin' ? vm.waitBanner : null;
   return (
     <div className="cc-banner cc-banner-warn row g10 wb-wait-banner">
       <WarnIcon width={16} height={16} style={{ flex: 'none', color: 'var(--ink-orange)' }} />
@@ -525,7 +529,30 @@ function WaitBanner({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
         <span className="f13 w7">{vm.waitBanner.title}</span>
         <span className="f12 t2">{vm.waitBanner.body}</span>
       </div>
-      {a.onOpenExecutors ? (
+      {plugin?.retry ? (
+        <div className="row g8" style={{ flex: 'none' }}>
+          {plugin.unsure ? (
+            <Button
+              size="sm"
+              disabled={a.busy}
+              title={t('rv.log.already_done_sub')}
+              onClick={() => a.onPluginStep(plugin.retry!, true)}
+            >
+              {t('rv.log.already_done')}
+            </Button>
+          ) : null}
+          <Button
+            size="sm"
+            variant="pri"
+            disabled={a.busy}
+            onClick={() => a.onPluginStep(plugin.retry!, false)}
+          >
+            <RefreshIcon width={13} height={13} />
+            {t('release.plugin.retry')}
+          </Button>
+        </div>
+      ) : null}
+      {vm.waitBanner.kind === 'no_release_runner' && a.onOpenExecutors ? (
         <button
           type="button"
           className="wb-link f12 w6 rv-plain"

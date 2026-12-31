@@ -15,6 +15,7 @@ import {
   Pill,
   PlayIcon,
   ScrollArea,
+  SparkleIcon,
   SparkleOutlineIcon,
   Tabs,
   UsersIcon,
@@ -783,6 +784,8 @@ export function TicketView(
     same?: ReactNode;
     /** 编辑页面；没有「搭团队界面」权限的人没有这个入口 */
     onEditPage?: () => void;
+    /** counts up each time the AI colleague changes this ticket while it is open */
+    aiEdits?: number;
   } & ReviewActions,
 ) {
   const t = useT();
@@ -841,6 +844,16 @@ export function TicketView(
   const r = k.result;
   const [changes, setChanges] = useState<Changes>({});
   useEffect(() => setChanges({}), [k.id, r?.round]);
+  // the AI changed this ticket while something was being written here: said once, what is written stays
+  const writing = !!text.trim() || Object.keys(changes).length > 0;
+  const [touched, setTouched] = useState(false);
+  useEffect(() => {
+    if (p.aiEdits && writing) setTouched(true);
+    // only a new edit counts, not starting to write after one
+  }, [p.aiEdits]);
+  useEffect(() => {
+    if (!writing) setTouched(false);
+  }, [writing]);
   // the newest round is at the bottom: open each ticket there; an answer grows when it comes in. A
   // result waiting for its review is on top: stay there while the conversation loads, until something
   // is asked here: then its answer comes into view
@@ -1041,6 +1054,12 @@ export function TicketView(
               onReject={p.onReject}
               onRedo={p.onRedo}
             />
+          ) : null}
+          {touched ? (
+            <div className="row g6 f12 t3 wb-touched" role="status">
+              <SparkleIcon width={12} height={12} />
+              <span>{t('wb.ai.touched')}</span>
+            </div>
           ) : null}
           <div className="wb-composer">
             <RefChips refs={about} onDrop={() => setAbout([])} />

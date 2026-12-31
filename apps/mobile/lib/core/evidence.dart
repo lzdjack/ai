@@ -449,6 +449,16 @@ String? _known(String e, L l) {
   if (e == 'executor_lost') return l.wbReasonExecutorLost;
   // the plugin's own reason is a code the phone has no words for: the log has the rest
   if (RegExp(r'^plugin_refused:[a-z_.]+$').hasMatch(e)) return l.wbReasonOther;
+  final plugin = RegExp(r'^plugin_(off|busy|silent|unsure):(.+)$').firstMatch(e);
+  if (plugin != null) {
+    final name = plugin[2]!;
+    return switch (plugin[1]) {
+      'off' => l.wbReasonPluginOff(name),
+      'busy' => l.wbReasonPluginBusy(name),
+      'silent' => l.wbReasonPluginSilent(name),
+      _ => l.wbReasonPluginUnsure(name),
+    };
+  }
   if (e.startsWith('workspace_lost')) return l.wbReasonWorkspaceLost;
   if (e.startsWith('replay failed: container error')) return l.wbReasonContainer;
   if (e == 'interrupted') return l.wbReasonInterrupted;
@@ -529,3 +539,6 @@ List<FileSymbol> fileSymbols(List<DiffLine> lines) {
     for (final s in spans) FileSymbol(s.name, s.at, s.to, added(s.at, s.to)),
   ];
 }
+
+/// Nobody knows whether the plugin did it (round-reason.ts pluginUnsure).
+bool pluginUnsure(String? e) => RegExp(r'(^|: )plugin_unsure:').hasMatch(e ?? '');

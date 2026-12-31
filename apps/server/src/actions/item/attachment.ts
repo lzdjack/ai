@@ -50,6 +50,7 @@ export const addAttachment = defineAction({
   input: Input,
   page_only: ['stored'],
   level: 'undoable',
+  no_rev: 'new',
   permission: null,
   on: TICKET,
   ref: 'item',

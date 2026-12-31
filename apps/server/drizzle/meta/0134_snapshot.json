@@ -1,5 +1,5 @@
 {
-  "id": "a2216175-9ef5-4975-a76b-d1a73ed4ec37",
+  "id": "2cbdacbc-ef03-49ab-b46f-d8ae2353d231",
   "prevId": "8b5fce7b-e96d-4cfa-a604-f98c121b0a30",
   "version": "7",
   "dialect": "postgresql",
@@ -712,6 +712,13 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
+        },
+        "by_ai": {
+          "name": "by_ai",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "authz_epoch": {
           "name": "authz_epoch",
@@ -15238,6 +15245,42 @@
           "primaryKey": false,
           "notNull": false
         },
+        "backup_model": {
+          "name": "backup_model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "backup_api": {
+          "name": "backup_api",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "backup_base_url": {
+          "name": "backup_base_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "backup_secret_id": {
+          "name": "backup_secret_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "down_models": {
+          "name": "down_models",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "examined_models": {
+          "name": "examined_models",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "model_pricing_override": {
           "name": "model_pricing_override",
           "type": "jsonb",
@@ -15353,6 +15396,15 @@
           "tableFrom": "ai_settings",
           "tableTo": "secret_items",
           "columnsFrom": ["workspace_id", "secret_id"],
+          "columnsTo": ["workspace_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ai_settings_backup_secret_fk": {
+          "name": "ai_settings_backup_secret_fk",
+          "tableFrom": "ai_settings",
+          "tableTo": "secret_items",
+          "columnsFrom": ["workspace_id", "backup_secret_id"],
           "columnsTo": ["workspace_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
@@ -16447,6 +16499,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "unexamined": {
+          "name": "unexamined",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "rev": {
           "name": "rev",
           "type": "integer",
@@ -16889,6 +16948,13 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": false
+        },
+        "models": {
+          "name": "models",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
         },
         "rev": {
           "name": "rev",
@@ -24460,7 +24526,7 @@
       "checkConstraints": {
         "ui_layouts_slot_check": {
           "name": "ui_layouts_slot_check",
-          "value": "slot in ('board','ticket_side','ai_side','item_page') or slot ~ '^ext:[a-z][a-z0-9-]{1,62}:[a-z][a-z0-9_-]{0,62}$'"
+          "value": "slot in ('board','ticket_side','ai_side') or slot ~ '^ext:[a-z][a-z0-9-]{1,62}:[a-z][a-z0-9_-]{0,62}$'"
         }
       },
       "isRLSEnabled": false

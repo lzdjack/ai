@@ -99,7 +99,15 @@ export async function runServed(
   s: Served,
   work: { call: PluginCall } | { view: PluginViewRequest } | { event: HostEvent },
   host: HostAccess,
-): Promise<{ error: string | null; result?: unknown; timeout?: true }> {
+): Promise<{
+  error: string | null;
+  result?: unknown;
+  timeout?: true;
+  /** no reply at all: too late, or not there */
+  silent?: true;
+  /** handed over with no word of what became of it (McpError.unsure) */
+  unsure?: true;
+}> {
   try {
     if ('event' in work) {
       if (!s.module.event) return { error: 'the plugin takes no events' };
@@ -156,6 +164,8 @@ export async function runServed(
     return {
       error: wordsOf(e),
       ...(e.code === 'timeout' ? { timeout: true } : {}),
+      ...(e.code === 'timeout' || e.code === 'unreachable' ? { silent: true } : {}),
+      ...(e.unsure ? { unsure: true } : {}),
     };
   }
 }

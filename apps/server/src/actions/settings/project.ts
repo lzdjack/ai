@@ -157,6 +157,7 @@ export const toggleSkill = defineAction({
   ),
   page_only: ['version_id'],
   level: 'undoable',
+  no_rev: 'pick',
   permission: MANAGE,
   on: PROJECT,
   ref: 'project',

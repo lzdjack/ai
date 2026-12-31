@@ -123,7 +123,7 @@ export async function updateAiGuard(
     aiSettings,
     s.id,
     { guard: changedGuard(await guardOf(tx), c) },
-    { expectedRev: rev },
+    { expectedRev: rev, merge: true },
   );
 }
 
@@ -556,7 +556,9 @@ export async function aiSessionGuard(
         outcome:
           r.outcome === 'succeeded' || r.outcome === 'failed' || r.outcome === 'in_doubt'
             ? r.outcome
-            : null,
+            : r.outcome === 'claimed'
+              ? 'working'
+              : null,
       })),
     };
   });

@@ -5,6 +5,8 @@
 // Without network a remembered sign-in still opens, with who they are from the phone's copy (core/local_store.dart);
 // the token is refreshed once the server answers again (07 M3h).
 import 'dart:async';
+import 'dart:convert';
+import 'dart:ui' show Locale;
 // Riverpod has an AsyncError of its own, which hides this one
 import 'dart:async' as async show AsyncError;
 
@@ -14,8 +16,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../api/export.dart';
+import '../l10n/app_localizations.dart';
+import 'clash.dart';
 import 'domain_join.dart';
 import 'local_store.dart';
+import 'push.dart' show newUuid;
 
 /// Where the refresh token lives between launches.
 abstract interface class TokenStore {
@@ -188,13 +193,16 @@ class AuthNotifier extends Notifier<Auth> {
     // any answer means the server is there; none at all means no network (or no server)
     _dio.interceptors.add(
       InterceptorsWrapper(
+        onRequest: _number,
         onResponse: (r, h) {
           ref.read(onlineProvider.notifier).set(true);
+          _unanswered.remove(r.requestOptions.extra['cc.same']);
           h.next(r);
         },
         onError: (e, h) {
           ref.read(onlineProvider.notifier).set(e.response != null);
-          h.next(e);
+          if ((e.response?.statusCode ?? 500) < 500) _unanswered.remove(e.requestOptions.extra['cc.same']);
+          unawaited(_bothSides(e, h));
         },
       ),
     );
@@ -430,6 +438,44 @@ class AuthNotifier extends Notifier<Auth> {
     o.headers['x-cc-client'] = 'mobile';
     if (_access != null) o.headers['Authorization'] = 'Bearer $_access';
     h.next(o);
+  }
+
+  /// 改东西的都带一个编号（docs/10 §13.2）：没收到回答、服务出错的，再点还是同一个，服务器认得出来，不会做两遍；有了明确的
+  /// 回答就换新的
+  final _unanswered = <String, String>{};
+
+  static const _numberHeader = 'idempotency-key';
+
+  void _number(RequestOptions o, RequestInterceptorHandler h) {
+    if (o.method == 'GET' || o.headers.keys.any((k) => k.toLowerCase() == _numberHeader)) return h.next(o);
+    try {
+      final same = jsonEncode([o.method, '${o.uri}', o.data]);
+      o.extra['cc.same'] = same;
+      o.headers[_numberHeader] = _unanswered[same] ??= newUuid();
+    } on JsonUnsupportedObjectError {
+      // a file: every send is one of its own
+      o.headers[_numberHeader] = newUuid();
+    }
+    h.next(o);
+  }
+
+  /// 别人刚改过同一处：看两边再选，选了改成自己写的就照那一版再存一次
+  Future<void> _bothSides(DioException e, ErrorInterceptorHandler h) async {
+    final clash = Clash.of(e.response?.data);
+    if (clash == null) return h.next(e);
+    final o = e.requestOptions;
+    if (!await ref.read(clashProvider.notifier).ask(clash)) {
+      e.response!.data = {'code': 'common.rev_conflict', 'message': lookupL(Locale(locale.split('-').first)).clashKept};
+      return h.next(e);
+    }
+    o.headers.removeWhere((k, _) => k.toLowerCase() == _numberHeader);
+    // `OVER_REV_HEADER` in core-protocol
+    o.headers['x-cc-over-rev'] = '${clash.rev}';
+    try {
+      h.resolve(await _dio.fetch<dynamic>(o));
+    } on DioException catch (again) {
+      h.next(again);
+    }
   }
 
   Future<void> _onError(DioException e, ErrorInterceptorHandler h) async {

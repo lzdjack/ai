@@ -197,6 +197,7 @@ export const trialCollect = defineAction({
   on: TICKET_SOURCE,
   ref: 'connector',
   check: (_tx, _userId, c) => refusalFrom(async () => collectable(c)),
+  repeat: 'safe',
   async prepare(host, who, c, a): Promise<TriggerPreview> {
     const { rule } = await inWorkspace(host.db, who.userId, who.ws, (tx) =>
       plannedRule(tx, host, c, a as Asked),
@@ -363,6 +364,7 @@ export const saveRule = defineAction({
   ),
   page_only: ['rule'],
   level: 'confirm',
+  no_rev: 'checked',
   permission: 'core:projects:manage',
   whole_space: true,
   on: TICKET_SOURCE,
@@ -427,10 +429,11 @@ export const ticketFields = defineAction({
         }),
       ),
       keys: Type.Optional(SaveTicketFieldsRequest.properties.keys),
+      was: SaveTicketFieldsRequest.properties.was,
     },
     closed,
   ),
-  page_only: ['keys'],
+  page_only: ['keys', 'was'],
   level: 'undoable',
   permission: 'core:connectors:manage',
   on: TICKET_SOURCE,
@@ -442,6 +445,7 @@ export const ticketFields = defineAction({
         throw new ApiFailure(400, 'action.nothing_said');
       if (a.remove) plannedFields(c, { remove: a.remove }, []);
     }),
+  repeat: 'safe',
   prepare: async (host, who, c, a): Promise<SourceFieldDef[]> =>
     needsDefs(c, a as FieldsChange) ? host.vault.setting(who, 'fields', c.id) : [],
   async run(tx, ctx, _userId, c, a, { prepared }) {
@@ -450,7 +454,7 @@ export const ticketFields = defineAction({
       tx,
       ctx,
       c,
-      plannedFields(c, a as FieldsChange, defs),
+      { ...plannedFields(c, a as FieldsChange, defs), was: a.was },
       defs,
     );
     return { connector: c.name, what: shownFields(saved.ticket_fields), saved };

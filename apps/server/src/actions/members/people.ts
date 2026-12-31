@@ -5,6 +5,7 @@ import {
   SetMemberRolesRequest,
   type MemberHandover,
 } from '@cloudcraft/core-protocol';
+import { onTopOf } from '../../db/write.ts';
 import { Type, type Static } from 'typebox';
 import { randomToken } from '../../service/auth-crypto.ts';
 import { ApiFailure } from '../../service/errors.ts';
@@ -16,6 +17,7 @@ import {
   type InvitationSecrets,
 } from '../../service/iam-service.ts';
 import type { Tx } from '../../db/client.ts';
+import { roles as roleRows } from '../../db/schema/index.ts';
 import { tr } from '../../service/i18n.ts';
 import {
   deactivatable,
@@ -114,6 +116,7 @@ export const invite = defineAction({
   check: (tx, userId, _w, a) =>
     refusalFrom(async () => a && invitable(tx, userId, await invited(tx, a))),
   // 链接和口令只还给点按钮的人，不进操作记录
+  repeat: 'safe',
   prepare: async () => newInvitationSecrets(),
   async run(tx, ctx, userId, _w, a, { prepared }) {
     const { role_key, ...rest } = await invited(tx, a);
@@ -280,6 +283,26 @@ async function unitsAfter(tx: Tx, memberId: string, a: UnitArgs): Promise<Units>
   };
 }
 
+/** 主要部门是一处，借调的每个部门各是一处 */
+const spots = (u: Units) => ({
+  primary_department: u.primary_org_unit_id,
+  lent_departments: Object.fromEntries(
+    u.secondments.map((s) => [
+      s.org_unit_id,
+      s.expires_at ? new Date(s.expires_at).toISOString() : true,
+    ]),
+  ) as Record<string, string | true>,
+});
+const unitsOf = (s: ReturnType<typeof spots>): Units => ({
+  primary_org_unit_id: s.primary_department,
+  secondments: Object.entries(s.lent_departments)
+    .filter(([id]) => id !== s.primary_department)
+    .map(([org_unit_id, to]) => ({
+      org_unit_id,
+      expires_at: to === true ? null : to,
+    })),
+});
+
 const until = (u: Units) =>
   new Map<string, number>([
     ...u.secondments.map(
@@ -339,17 +362,32 @@ export const memberDepartments = defineAction({
       ),
       primary_org_unit_id: Type.Optional(Units.primary_org_unit_id),
       secondments: Type.Optional(Units.secondments),
+      was: Units.was,
     },
     closed,
   ),
-  page_only: ['primary_org_unit_id', 'secondments'],
+  page_only: ['primary_org_unit_id', 'secondments', 'was'],
   level: 'confirm',
   check: (tx, _userId, m, a) =>
     refusalFrom(async () => a && unitsWanted(tx, await unitsAfter(tx, m.id, a))),
   async run(tx, ctx, _userId, m, a) {
-    const after = await unitsAfter(tx, m.id, a);
-    await setMemberOrgUnits(tx, ctx, m.id, after);
     const paths = await unitPaths(tx);
+    const after = a.was
+      ? unitsOf(
+          await onTopOf(
+            tx,
+            ctx,
+            { type: 'users', id: m.id, names: Object.fromEntries(paths) },
+            spots({
+              primary_org_unit_id: a.was.find((u) => u.is_primary)?.org_unit_id ?? null,
+              secondments: a.was.filter((u) => !u.is_primary),
+            }),
+            spots(await memberUnits(tx, m.id)),
+            spots(await unitsAfter(tx, m.id, a)),
+          ),
+        )
+      : await unitsAfter(tx, m.id, a);
+    await setMemberOrgUnits(tx, ctx, m.id, after);
     return {
       name: m.name,
       departments: none([...until(after).keys()].map((id) => paths.get(id)!)),
@@ -398,6 +436,7 @@ export const resetPassword = defineAction({
   input: Type.Object({ member: MemberRef }, closed),
   level: 'person',
   check: (tx, userId, m) => refusalFrom(() => resettable(tx, userId, m.id)),
+  repeat: 'safe',
   prepare: async () => randomToken(32),
   async run(tx, ctx, _userId, m, _a, { host, prepared }) {
     const link = await memberResetLink(tx, ctx, host.accounts!, m.id, prepared as string);
@@ -458,15 +497,36 @@ export const memberRolesAction = defineAction({
         }),
       ),
       role_ids: Type.Optional(SetMemberRolesRequest.properties.role_ids),
+      was: SetMemberRolesRequest.properties.was,
     },
     closed,
   ),
-  page_only: ['role_ids'],
+  page_only: ['role_ids', 'was'],
   level: 'confirm',
   check: (tx, userId, m, a) =>
     refusalFrom(async () => a && rolesWanted(tx, userId, m.id, await rolesAfter(tx, m.id, a))),
   async run(tx, ctx, userId, m, a) {
-    const role_ids = await rolesAfter(tx, m.id, a);
+    const each = (ids: string[]) => ({
+      roles: Object.fromEntries(ids.map((id) => [id, true])),
+    });
+    const all = await rolesAfter(tx, m.id, a);
+    // 每个角色各是一处：一个人加、一个人去掉别的，两个都算
+    const { roles } = await onTopOf(
+      tx,
+      ctx,
+      {
+        type: 'users',
+        id: m.id,
+        names: Object.fromEntries(
+          (await tx.select().from(roleRows)).map((r) => [r.id, r.name ?? '']),
+        ),
+      },
+      a.was && each(a.was),
+      each(await memberRoles(tx, m.id)),
+      each(all),
+    );
+    const role_ids = Object.keys(roles);
+    if (!role_ids.length) throw new ApiFailure(400, 'member.role_needed');
     await setMemberRoles(tx, ctx, userId, m.id, { role_ids });
     return { name: m.name, roles: await roleNames(tx, role_ids) };
   },

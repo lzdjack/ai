@@ -251,6 +251,7 @@ export const connectService = defineAction({
   level: 'confirm',
   check: (tx, userId, _w, a) =>
     refusalFrom(async () => a && serviceAsked(await ownNamed(tx, userId, a.plugin, 'mcp'), a)),
+  repeat: 'safe',
   async prepare(host, who, _w, a): Promise<McpFound> {
     const { id, req } = await inWorkspace(host.db, who.userId, who.ws, async (tx) => {
       const p = await ownNamed(tx, who.userId, a.plugin, 'mcp');
