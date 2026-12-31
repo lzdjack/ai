@@ -111,6 +111,12 @@ export const retryStep = defineAction({
       item: ItemRef,
       /** 页面上点的是哪一步 */
       node_key: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+      already_done: Type.Optional(
+        Type.Boolean({
+          description:
+            '只用在停下的原因是「不确定做成没有」时：人看过、亲口说已经做成了才写 true，这一步不再做，直接往下走',
+        }),
+      ),
     },
     { additionalProperties: false },
   ),
@@ -122,7 +128,7 @@ export const retryStep = defineAction({
   ref: 'item',
   check: (tx, userId, t, a) => refusalFrom(() => retryable(tx, userId, t, a?.node_key)),
   async run(tx, ctx, userId, t, a) {
-    await retryIn(tx, ctx, userId, t, a.node_key);
+    await retryIn(tx, ctx, userId, t, a.node_key, a.already_done);
     return { item: ticketNo(t.seqNo) };
   },
   async card(tx, userId, t, a) {
@@ -132,7 +138,7 @@ export const retryStep = defineAction({
       ...(repo ? [field('repos', repo)] : []),
       ...(env ? [field('to', env)] : []),
       field('now', tr('ai.card.retry_step.now', { count: run.attemptNo })),
-      field('after', tr('ai.card.retry_step.after')),
+      field('after', tr(a.already_done ? 'rv.log.already_done' : 'ai.card.retry_step.after')),
     ]);
   },
 });

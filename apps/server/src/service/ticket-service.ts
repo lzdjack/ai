@@ -9,6 +9,7 @@
 //           an assignee's answer sends the flow back to that step, which reads the answer
 //   review (P5): an assignee approves the latest delivery, or sends it back — which records the
 //           review and starts the next round on the same fix/ branch, the comment handed to the bot
+import { assertUnsure, settleStep } from './plugin-waits.ts';
 import crypto from 'node:crypto';
 import {
   ROUND_ACTIVE,
@@ -2045,6 +2046,7 @@ export function ticketDetail(
               key: n.key,
               title: n.title ?? null,
               status: last?.status ?? 'pending',
+              ...(last?.status === 'running' && last.errorRaw ? { waits: last.errorRaw } : {}),
               ...(isAiTaskNode(n.node_kind)
                 ? {
                     milestones: AI_TASK_AI_STEPS.map((x) => tr(`aic.task.step.${x}`)),
@@ -2921,7 +2923,7 @@ export async function retryable(tx: Tx, userId: string, t: Ticket) {
     last?.status === 'failed' ? plan.nodes.find((n) => n.key === last.nodeKey) : undefined;
   const from = failed ?? lastAi;
   if (!from) throw new ApiFailure(409, 'ticket.retry_unavailable');
-  return { round, flow, plan, from, lastAi };
+  return { round, flow, plan, from, lastAi, run: failed ? last : undefined };
 }
 
 /** The ticket locked by the caller. */
@@ -2932,7 +2934,8 @@ export async function retryIn(
   t: Ticket,
   req: RetryRoundRequest,
 ): Promise<void> {
-  const { round, flow, plan, from, lastAi } = await retryable(tx, userId, t);
+  const { round, flow, plan, from, lastAi, run } = await retryable(tx, userId, t);
+  if (req.already_done) assertUnsure(run);
   // a check only judges what the AI steps left: what is run again is their work
   const to = retryAt(plan, from, from.node_kind === 'deterministic_verify').key;
   const stopped = from.node_kind === 'deterministic_verify' ? (lastAi ?? from) : from;
@@ -2958,6 +2961,7 @@ export async function retryIn(
   const fresh = await updateRow(tx, ctx, tickets, t.id, { status: 'fixing' } as never);
   await settleTicketNotices(tx, ctx, t.id, { events: ['round_needs_help'] });
   await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'rework', toNodeKey: to });
+  if (req.already_done) await settleStep(tx, flow.id, to, userId);
   await publish(tx, ctx, {
     entity: 'ticket',
     entityId: fresh.id,

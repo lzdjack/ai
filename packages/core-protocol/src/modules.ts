@@ -897,6 +897,25 @@ export const SetModuleStateRequest = Type.Object({
 });
 export type SetModuleStateRequest = Static<typeof SetModuleStateRequest>;
 
+/** A ticket whose flow stops at a step of a plugin; `here`: it is at that step now. */
+export const ModuleWait = Type.Object({
+  ticket_id: Type.String({ format: 'uuid' }),
+  no: Type.String(),
+  title: Type.String(),
+  step: Type.String(),
+  here: Type.Boolean(),
+});
+export type ModuleWait = Static<typeof ModuleWait>;
+/**
+ * What stops when this plugin is turned off (docs/10 §13.6): `total` counts every ticket, `items` only
+ * those in sight.
+ */
+export const ModuleWaits = Type.Object({
+  total: Type.Integer(),
+  items: Type.Array(ModuleWait),
+});
+export type ModuleWaits = Static<typeof ModuleWaits>;
+
 /**
  * The first-run wizard's suggestions (06 §12.6 第 3 条): official plugins whose `recommend` fits what the
  * team filled in, those it fits by what they filled in first. `matched`: suggested because of that

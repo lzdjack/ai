@@ -1408,6 +1408,7 @@ class ReleaseDock extends ConsumerStatefulWidget {
       (vm.approval?.canAct ?? false) ||
       (vm.side is SideReview && (vm.side as SideReview).canAct && vm.reviewHead != null) ||
       vm.retryKey != null ||
+      vm.waitBanner?.retry != null ||
       (vm.side is SideTester && (vm.side as SideTester).start != null) ||
       vm.trunk?.start != null ||
       vm.mainRequest != null ||
@@ -1551,6 +1552,24 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
         onPressed: () => _run(retry?.label ?? l.mLogRetry, () => _n.retry(key)),
       );
       under = retry?.note;
+    } else if (vm.waitBanner case WaitBannerVM(retry: final key?, :final unsure)) {
+      body = Row(
+        children: [
+          if (unsure) ...[
+            Expanded(child: _plain(l.rvLogAlreadyDone, () => _n.retry(key, done: true))),
+            const SizedBox(width: 10),
+          ],
+          Expanded(
+            child: CcPrimaryButton(
+              icon: CupertinoIcons.arrow_clockwise,
+              label: l.releasePluginRetry,
+              busy: _busy,
+              onPressed: () => _run(l.releasePluginRetry, () => _n.retry(key)),
+            ),
+          ),
+        ],
+      );
+      under = unsure ? l.rvLogAlreadyDoneSub : null;
     } else if (side is SideTester && side.start != null) {
       final s = side.start!;
       body = _beside(
@@ -1654,6 +1673,23 @@ class _ReleaseDockState extends ConsumerState<ReleaseDock> {
   }
 
   /// the main button, with 重新开一轮 at its left while the delivery has not started
+  /// The second of two buttons side by side.
+  Widget _plain(String label, Future<void> Function() action) {
+    final c = context.cc;
+    return GestureDetector(
+      onTap: _busy ? null : () => _run(label, action),
+      child: Container(
+        height: CcSize.mBtnH,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(14)),
+        child: Text(
+          label,
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
+        ),
+      ),
+    );
+  }
+
   Widget _beside(L l, Widget main) {
     final reopen = _reopen(l);
     if (reopen == null) return main;

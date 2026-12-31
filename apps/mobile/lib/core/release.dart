@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../l10n/app_localizations.dart';
+import 'evidence.dart' show pluginUnsure, reasonText;
 import 'onboarding.dart' show writableProjects;
 import 'push.dart' show newUuid;
 import 'session.dart';
@@ -153,11 +154,24 @@ class ApprovalVM {
 }
 
 class WaitBannerVM {
-  const WaitBannerVM({required this.title, required this.body, required this.tag, required this.noRunner});
+  const WaitBannerVM({
+    required this.title,
+    required this.body,
+    required this.tag,
+    required this.noRunner,
+    this.unsure = false,
+    this.retry,
+  });
   final String title;
   final String body;
   final String tag;
   final bool noRunner;
+
+  /// a plugin's step nobody knows the end of
+  final bool unsure;
+
+  /// a plugin's step that stopped and the caller may run again
+  final String? retry;
 }
 
 class TrunkStepVM {
@@ -416,6 +430,23 @@ String policyText(ActorPolicyView? p, Map<String, String> people, L l) {
 }
 
 /// The first line of a step error that a person can act on (engine errors can be long).
+/// The plugin's step this release stands at: what it waits for, or why it stopped (docs/10 §13.6).
+WaitBannerVM? _pluginBanner(DeliveryView d, L l) {
+  if (d.flow?.status != 'running') return null;
+  final n = d.nodes.where((n) => n.nodeKind == 'plugin_step' && n.error != null).firstOrNull;
+  if (n == null) return null;
+  final failed = _failed(n);
+  final step = n.title ?? '';
+  return WaitBannerVM(
+    title: failed ? l.releasePluginStopped(step) : l.releasePluginWaits(step),
+    body: reasonText(n.error!, l),
+    tag: failed ? l.releasePluginStopped(step) : l.releasePluginWaits(step),
+    noRunner: false,
+    unsure: pluginUnsure(n.error),
+    retry: failed && d.can.retry == n.key ? n.key : null,
+  );
+}
+
 String _errLine(String? s) {
   final l = (s ?? '').split('\n').first.trim();
   return l.length > 60 ? '${l.substring(0, 60)}…' : l;
@@ -1069,7 +1100,7 @@ ReleaseVM releaseVM(
           tag: l.releaseWaitQueueTag,
           noRunner: false,
         )
-      : null;
+      : _pluginBanner(d, l);
 
   // —— single-trunk view (01 §10.18, 06 §17.1 #5) ——
   final trunkBranch = (cfg?.mainBranch ?? '').ifEmpty('main');
@@ -1789,11 +1820,12 @@ class DeliveryNotifier extends AsyncNotifier<DeliveryView> {
   Future<void> releaseProd() => _did((api) => api.tickets.postWorkspacesTicketsByIdDeliveryProduction(ws: _ws, id: id));
 
   /// 从…重试: the failed node, or a bundle unit's.
-  Future<void> retry(String nodeKey) => _did(
+  /// [done]: the caller looked and the plugin did it, the step is not run again
+  Future<void> retry(String nodeKey, {bool done = false}) => _did(
     (api) => api.tickets.postWorkspacesTicketsByIdDeliveryRetry(
       ws: _ws,
       id: id,
-      body: RetryDeliveryRequest(nodeKey: nodeKey),
+      body: RetryDeliveryRequest(nodeKey: nodeKey, alreadyDone: done ? true : null),
     ),
   );
 }

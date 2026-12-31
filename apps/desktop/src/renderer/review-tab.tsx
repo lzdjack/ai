@@ -36,7 +36,7 @@ export function useReviewTabs(o: {
   onApprove: () => void;
   onReject: (draft?: string) => void;
   /** the last round is stuck and the caller may send the Bot back */
-  onRetry?: ((note: string) => Promise<void>) | undefined;
+  onRetry?: ((note: string, done?: boolean) => Promise<void>) | undefined;
   /** 人工接手 (asks first) */
   onTakeover?: (() => void) | undefined;
   /** 独立复核: mark a doubt, run it again */

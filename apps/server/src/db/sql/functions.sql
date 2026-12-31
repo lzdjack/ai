@@ -1493,13 +1493,14 @@ begin
 end $$;
 
 -- What became of a claimed call. Told by the token it was claimed under, not the session's current one:
--- an outlet that finished after a takeover still knows what happened, which settles the doubt.
+-- an outlet that finished after a takeover still knows what happened, which settles the doubt. 'in_doubt':
+-- the outlet has given up on finding out (a plugin that never answered).
 create or replace function sys_finish_ai_outlet(
   p_workspace uuid, p_durable_session uuid, p_token bigint, p_call text, p_status text, p_result_ref text
 ) returns boolean
 language plpgsql security definer set search_path = public, pg_temp as $$
 begin
-  if p_status not in ('succeeded', 'failed') then
+  if p_status not in ('succeeded', 'failed', 'in_doubt') then
     raise exception 'bad outlet status %', p_status;
   end if;
   update ai_outlet_claims

@@ -39,7 +39,7 @@ import { checkFiles, checkService, logServiceOf } from './log-search.ts';
 import { deleteEventOf } from './oplog-service.ts';
 import { readClaims, signClaims } from './signed-claims.ts';
 import type { SourceSettings } from './source-service.ts';
-import { scrub } from './vault.ts';
+import { scrub } from './scrub.ts';
 
 const SEARCH = LOG_SLOTS[0];
 /** how long a try stands for saving what was tried */

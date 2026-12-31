@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ApiFailure } from '../src/service/errors.ts';
-import { HIDDEN, scrub, type Vault } from '../src/service/vault.ts';
+import { HIDDEN, scrub } from '../src/service/scrub.ts';
+import type { Vault } from '../src/service/vault.ts';
 import { serveVault, vaultClient } from '../src/service/vault-socket.ts';
 
 const sock = () =>

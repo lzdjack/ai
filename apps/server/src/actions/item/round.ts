@@ -39,6 +39,12 @@ export const retry = defineAction({
           description: '人补充的说明，用原话；没说就不写',
         }),
       ),
+      already_done: Type.Optional(
+        Type.Boolean({
+          description:
+            '只用在停下的原因是「不确定做成没有」时：人看过、亲口说已经做成了才写 true，这一步不再做，直接往下走',
+        }),
+      ),
     },
     { additionalProperties: false },
   ),
@@ -52,7 +58,10 @@ export const retry = defineAction({
     return { item: ticketNo(t.seqNo) };
   },
   card: async (_tx, _userId, t, a) =>
-    itemCard('item.retry', t, a.note ? [field('instruction', a.note)] : []),
+    itemCard('item.retry', t, [
+      ...(a.note ? [field('instruction', a.note)] : []),
+      ...(a.already_done ? [field('after', tr('rv.log.already_done'))] : []),
+    ]),
 });
 
 export const reopen = defineAction({

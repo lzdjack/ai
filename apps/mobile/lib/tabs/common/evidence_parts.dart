@@ -1153,13 +1153,13 @@ class _StepDetailState extends ConsumerState<_StepDetail> {
           ),
         if (x.hidden > 0) Text(l.rvLogHidden(x.hidden), style: dim),
       ],
-      if (failed && a.error != null)
+      if (a.error != null)
         Text.rich(
           TextSpan(
             children: [
               TextSpan(
                 text: reasonText(a.error!, l),
-                style: mono.copyWith(color: c.red),
+                style: mono.copyWith(color: failed ? c.red : c.orange),
               ),
               if (took != null) TextSpan(text: ' ${l.rvLogAfter(took)}', style: dim),
             ],
@@ -1536,13 +1536,13 @@ class _RetrySheetState extends ConsumerState<_RetrySheet> {
     super.dispose();
   }
 
-  Future<void> _go() async {
+  Future<void> _go({bool done = false}) async {
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await ref.read(ticketProvider(widget.id).notifier).retry(_text.text.trim());
+      await ref.read(ticketProvider(widget.id).notifier).retry(_text.text.trim(), done: done);
       final d = ref.read(ticketProvider(widget.id)).value;
       if (d != null && d.rounds.isNotEmpty) ref.invalidate(roundProvider((id: widget.id, no: d.rounds.last.roundNo)));
       if (mounted) Navigator.of(context).pop();
@@ -1557,6 +1557,7 @@ class _RetrySheetState extends ConsumerState<_RetrySheet> {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
+    final unsure = pluginUnsure(ref.watch(ticketProvider(widget.id).select((t) => t.value?.rounds.lastOrNull?.reason)));
     return CcSheet(
       children: [
         Text(
@@ -1582,9 +1583,17 @@ class _RetrySheetState extends ConsumerState<_RetrySheet> {
         ),
         const SizedBox(height: 16),
         CcPrimaryButton(icon: CupertinoIcons.arrow_clockwise, label: l.rvLogRetry, busy: _busy, onPressed: _go),
+        if (unsure)
+          CupertinoButton(
+            onPressed: _busy ? null : () => _go(done: true),
+            child: Text(l.rvLogAlreadyDone, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+          ),
         if (_error != null) CcErrorText(_error!),
         const SizedBox(height: 10),
-        Text(l.rvLogRetryHint, style: TextStyle(fontSize: 12, color: c.text3, height: 1.5)),
+        Text(
+          unsure ? l.rvLogAlreadyDoneSub : l.rvLogRetryHint,
+          style: TextStyle(fontSize: 12, color: c.text3, height: 1.5),
+        ),
       ],
     );
   }

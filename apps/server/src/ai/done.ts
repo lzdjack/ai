@@ -184,6 +184,7 @@ async function whatIn(
       callKey: aiOutletClaims.callKey,
       status: aiOutletClaims.status,
       effect: aiOutletClaims.effectClass,
+      resultRef: aiOutletClaims.resultRef,
     })
     .from(aiOutletClaims)
     .where(
@@ -239,6 +240,9 @@ async function whatIn(
       return does && !c && !outside && !results.slice(i + 1).some((x) => x.does === does)
         ? [{ what: nameOf(ACTIONS, does), outcome: 'not_run' as const }]
         : [];
+    // 还在后台做的先不说怎么样，做完会另外告诉他
+    if (details.working && c && c.status !== 'succeeded' && c.status !== 'failed' && !c.resultRef)
+      return [];
     const outcome: AiDoneOutcome =
       no?.kind === LATER.kind
         ? 'later'

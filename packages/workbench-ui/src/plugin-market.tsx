@@ -27,6 +27,7 @@ import {
   type SetInstallPolicyRequest,
   type SetModuleStateRequest,
   type UpgradeModuleRequest,
+  type ModuleWaits,
 } from '@cloudcraft/core-protocol';
 import {
   CheckBoldIcon,
@@ -79,6 +80,8 @@ export interface MarketCalls extends PluginSettingsCalls {
   module(id: string): Promise<ModuleRow>;
   install(id: string, body: InstallModuleRequest): Promise<ModuleRow>;
   setState(id: string, body: SetModuleStateRequest): Promise<ModuleRow>;
+  /** the tickets that would stop at a step of it */
+  waits(id: string): Promise<ModuleWaits>;
   /** the executors that may run a plugin's service (M3t, 06 §12.6 第 4 条) */
   executors(): Promise<ModuleExecutor[]>;
   /** 改运行方式: whose service an installed plugin uses */
@@ -1583,6 +1586,7 @@ function ActDialog(p: {
                   </span>
                 </button>
               ))}
+              {m.state === 'enabled' ? <Waits load={() => calls.waits(m.id)} /> : null}
             </div>
           }
           action={t(`mk.${how}`)}
@@ -1618,6 +1622,44 @@ function ActDialog(p: {
       );
   }
 }
+
+/** What stops when it is turned off, said before it is (docs/10 §13.6; design PC-插件市场-停用前). */
+function Waits(p: { load: () => Promise<ModuleWaits> }) {
+  const t = useT();
+  const [w, setW] = useState<ModuleWaits | 'failed' | null>(null);
+  const { load } = p;
+  const first = useRef(load);
+  useEffect(() => {
+    let on = true;
+    first.current().then(
+      (x) => on && setW(x),
+      () => on && setW('failed'),
+    );
+    return () => {
+      on = false;
+    };
+  }, []);
+  if (w === null) return <div className="f12 t3">{t('mk.ask.waits_reading')}</div>;
+  if (w === 'failed') return <div className="f12 t3">{t('mk.ask.waits_failed')}</div>;
+  if (!w.total) return <div className="f12 t3">{t('mk.ask.waits_none')}</div>;
+  const more = w.total - Math.min(w.items.length, WAITS_SHOWN);
+  return (
+    <div className="cc-banner cc-banner-warn col g6 mk-waits">
+      <span className="f12 w6">{t('mk.ask.waits', { n: w.total })}</span>
+      {w.items.slice(0, WAITS_SHOWN).map((x) => (
+        <div key={x.ticket_id} className="row g8 f12">
+          <span className="mono t2">{x.no}</span>
+          <span className="grow ell">{x.title}</span>
+          <span className="t2 ell">
+            {t(x.here ? 'mk.ask.waits_here' : 'mk.ask.waits_at', { step: x.step })}
+          </span>
+        </div>
+      ))}
+      {more > 0 ? <span className="f12 t3">{t('mk.ask.waits_more', { n: more })}</span> : null}
+    </div>
+  );
+}
+const WAITS_SHOWN = 5;
 
 /** the tone of each kind of change a new version brings (design PC-插件市场-新版本复核) */
 const REVIEW_TONE: Record<ReviewItem['kind'], string> = {

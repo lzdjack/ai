@@ -1,4 +1,5 @@
 // 装上、升级、停用、卸载插件：做事的代码在 service/module-service.ts。都先确认；卡上写清楚它要哪些权限、能读到什么。
+import { waitsFor } from '../../service/plugin-waits.ts';
 import {
   InstallModuleRequest,
   secretFieldsOf,
@@ -338,11 +339,23 @@ export const uninstall = defineAction({
         row('plugin_who', await policySaid(tx, policyOf(p.row!))),
         row('removed', tr('ai.card.plugin.uninstall_takes')),
         row('plugin_kept', tr('ai.card.plugin.uninstall_keeps')),
+        ...(await waitsRow(tx, p.moduleId)),
         ...(p.offer ? [] : [row('note', tr('ai.card.plugin.gone'))]),
       ],
     };
   },
 });
+
+/** which tickets will stop at a step of it (docs/10 §13.6) */
+async function waitsRow(tx: Tx, moduleId: string) {
+  const { total, items } = await waitsFor(tx, moduleId);
+  if (!total) return [];
+  const list = items
+    .slice(0, 5)
+    .map((x) => tr('ai.card.plugin.waits_item', { no: x.no, step: x.step }))
+    .join(tr('rv.log.sep'));
+  return [row('note', tr('ai.card.plugin.waits', { n: total, list }))];
+}
 
 export const state = defineAction({
   ...same,
@@ -386,6 +399,7 @@ export const state = defineAction({
       fields: [
         row('now', tr(`ai.card.plugin.${p.state}`)),
         row('after', tr(`ai.card.plugin.${a.state}`)),
+        ...(a.state === 'disabled' ? await waitsRow(tx, p.moduleId) : []),
         ...(a.state === 'enabled' && p.row && pendingKeys(p.row).size
           ? [row('note', tr('ai.card.plugin.pending', { n: pendingKeys(p.row).size }))]
           : []),

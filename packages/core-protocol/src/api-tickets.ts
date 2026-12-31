@@ -731,6 +731,8 @@ export const TicketRound = Type.Object({
       milestones: Type.Optional(Type.Array(Type.String())),
       /** the milestone its latest attempt reported last */
       milestone: Type.Optional(Nullable(Type.String())),
+      /** still open and waiting for a plugin: why, as round-reason.ts puts into words */
+      waits: Type.Optional(Type.String()),
     }),
   ),
   /**
@@ -906,5 +908,7 @@ export type BotInstructWay = 'supplement' | 'reject' | 'retry';
  */
 export const RetryRoundRequest = Type.Object({
   note: Type.Optional(Type.String({ maxLength: 2000 })),
+  /** only after `plugin_unsure`: somebody looked and it was done, so the step is not run again */
+  already_done: Type.Optional(Type.Boolean()),
 });
 export type RetryRoundRequest = Static<typeof RetryRoundRequest>;

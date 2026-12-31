@@ -176,6 +176,10 @@ export function useReleaseTab(o: {
     onRejectMr: () => setReject({ kind: 'mr' }),
     onRetry: () =>
       act(vm.side.kind === 'retry' ? vm.side.label : '', () => calls.retry(id, vm.retryKey ?? '')),
+    onPluginStep: (key, done) =>
+      act(t(done ? 'rv.log.already_done' : 'release.plugin.retry'), () =>
+        calls.retry(id, key, done),
+      ),
     onPass: (task) =>
       act(t('rel.rec.pass'), () => calls.retest(id, { decision: 'pass', release_task_id: task })),
     onRejectTest: (task) => setReject({ kind: 'test', task }),
