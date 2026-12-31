@@ -883,6 +883,8 @@ export function AiConversation(p: AiConversationProps) {
         />,
       );
     else if (x.kind === 'assistant') {
+      // 一个字没说就出错，正在重新答：先不写「没说完」
+      if (running && x.aborted && !x.text && i === items.length - 1) continue;
       const e = ends.get(x.id);
       const u = e?.user ?? null;
       const v = u?.versions;

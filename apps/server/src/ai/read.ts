@@ -407,8 +407,6 @@ export async function transcript(
 
   const items: AiItem[] = [];
   let lastUser: AiItem | undefined;
-  /** 答到一半出错的那条；紧接着又答了一条，就是重新答的 */
-  let cut: AiItem | null = null;
   /** 这一回合里备用模型说的最近一句 */
   let backed: AiItem | null = null;
   for (const e of shown) {
@@ -475,9 +473,14 @@ export async function transcript(
         stopReason?: string;
         errorMessage?: string;
       };
-      // 上一次答到一半出错，这一条是重新答的：那半句不留
-      if (cut && items.at(-1) === cut) items.pop();
-      cut = null;
+      // 上一次答到一半出错，这一条是重新答的：那半句不留。它可能早一步推给页面了，所以也写明顶替哪一条
+      const prev = all[at - 1];
+      const cut =
+        prev?.kind === 'pi.assistant' &&
+        (prev.model?.[0] as { stopReason?: string } | undefined)?.stopReason === 'error'
+          ? Number(prev.id)
+          : undefined;
+      if (cut !== undefined && items.at(-1)?.id === cut) items.pop();
       // 用量用完，这次没有问模型：没有回答可看，后面那句会说清楚
       if (!text && errorMessage?.includes(USED_UP)) continue;
       if (text || stop === 'aborted' || stop === 'error') {
@@ -486,6 +489,7 @@ export async function transcript(
           kind: 'assistant',
           text,
           aborted: stop === 'aborted' || stop === 'error',
+          ...(cut !== undefined ? { replaces: cut } : {}),
         };
         // 「这句是备用模型答的」一回合只写一次，写在最后那句下面
         if (text && byBackup(m as { provider?: string })) {
@@ -493,7 +497,6 @@ export async function transcript(
           said.backup = true;
           backed = said;
         }
-        if (stop === 'error') cut = said;
         items.push(said);
       }
     } else if (e.kind === 'pi.tool-result') {

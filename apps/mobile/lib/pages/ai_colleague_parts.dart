@@ -1592,6 +1592,8 @@ class _AicFeedState extends ConsumerState<AicFeed> {
           identical(x, lastEnd) &&
           x.end?.reason == AiTurnEndReason.stopped) {
         body.add(AicTaskStopped(item: x, items: items.take(i).toList(), task: t!));
+      } else if (running && identical(x, items.last) && (x.aborted ?? false) && x.text.isEmpty) {
+        // it failed before a word and is answering again: nothing to say yet
       } else {
         body.add(one(x));
         bool hidden(AiItem? y) => y?.logLookup != null && lookupHidden(y!.logLookup!);

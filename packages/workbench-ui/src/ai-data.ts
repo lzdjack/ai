@@ -158,7 +158,7 @@ export class AiRefused extends Error {
 const newId = () => crypto.randomUUID();
 const users = (d: AiSessionDetail | null) => d?.items.filter((x) => x.kind === 'user').length ?? 0;
 
-/** 新来的条目：同号的换掉，其余接在后面；比已经读到的还早的不接（往前翻时会读到） */
+/** 新来的条目：同号的换掉，其余接在后面，重新答的顶掉上次那半句；比已经读到的还早的不接（往前翻时会读到） */
 function merged(items: AiItem[], more: AiItem[]): AiItem[] {
   if (!more.length) return items;
   const at = new Map(items.map((x, i) => [x.id, i]));
@@ -168,7 +168,8 @@ function merged(items: AiItem[], more: AiItem[]): AiItem[] {
     if (i !== undefined) out[i] = x;
     else if (!items[0] || x.id > items[0].id) out.push(x);
   }
-  return out;
+  const gone = new Set(more.map((x) => x.replaces));
+  return out.filter((x) => !gone.has(x.id));
 }
 
 type Ev = Extract<AiWsEvent, { op: 'ai.ev' }>['data'];

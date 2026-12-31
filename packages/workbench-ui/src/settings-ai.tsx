@@ -168,7 +168,7 @@ export function SettingsAi(p: {
     note: ReactNode,
     change: () => void,
   ) => (
-    <div className="wb-kv">
+    <div className="wb-kv" style={{ gap: 8 }}>
       <span className="t2">{t(`ai.${k}`)}</span>
       <span className="row g8 grow" style={{ minWidth: 0 }}>
         {model ? <span className="f13 w6">{model}</span> : null}

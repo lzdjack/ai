@@ -172,7 +172,7 @@ class AiSessionView {
 
 int _users(AiSessionDetail? d) => d?.items.where((x) => x.kind == AiItemKind.user).length ?? 0;
 
-/// New items: the same id replaces, the rest go after.
+/// New items: the same id replaces, the rest go after; one answered again takes the place of its cut-off half.
 List<AiItem> _merged(List<AiItem> items, List<AiItem> more) {
   if (more.isEmpty) return items;
   final at = {for (var i = 0; i < items.length; i++) items[i].id: i};
@@ -186,7 +186,8 @@ List<AiItem> _merged(List<AiItem> items, List<AiItem> more) {
       out.add(x);
     }
   }
-  return out;
+  final gone = {for (final x in more) x.replaces};
+  return out.where((x) => !gone.contains(x.id)).toList();
 }
 
 List<T> _list<T>(Object? v, T Function(Map<String, Object?>) of) => [

@@ -22008,6 +22008,9 @@
           "aborted": {
             "type": "boolean"
           },
+          "replaces": {
+            "type": "integer"
+          },
           "backup": {
             "type": "boolean"
           },

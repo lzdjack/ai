@@ -101,6 +101,8 @@ const WHERE_FROM: Record<string, string[]> = {
   // 同一个密钥每次封出来的都不一样
   secret_items: ['ciphertext', 'wrapped_dek'],
   events: ['client_source', 'seq', 'txid'],
+  // 是不是 AI 改的：说话和点按钮本来就不一样（同 client_source）
+  change_stream: ['by_ai'],
   ticket_requests: ['origin'],
   memory_items: ['source_session_id'],
   constraints: ['source_session_id', 'source_entry_id'],
