@@ -4,6 +4,7 @@
 import type {
   LinkArgs,
   LinkOption,
+  LinkPlaces,
   LinkSuggestions,
   ModuleRow,
   PluginBreak,
@@ -26,7 +27,6 @@ export interface LinkCalls {
   /** what the AI would choose for each need nobody was chosen for */
   suggestLinks(id: string): Promise<LinkSuggestions['items']>;
   setLink(id: string, need: string, body: SetPluginLinkRequest): Promise<PluginLinks>;
-  linkProjects(): Promise<{ id: string; name: string }[]>;
 }
 
 const dayOf = (iso: string) => {
@@ -34,6 +34,9 @@ const dayOf = (iso: string) => {
   const two = (n: number) => String(n).padStart(2, '0');
   return `${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 };
+
+const mayAt = (p: LinkPlaces, project: string | null) =>
+  p.everywhere || p.projects.some((x) => x.id === project);
 
 const subOf = (n: PluginNeedRow, l: PluginLink, t: Translate) =>
   [
@@ -76,12 +79,13 @@ export function LinksCard(p: {
           setV(x);
           setError(null);
         },
-        () => setError(t('mk.lk.failed')),
+        // not theirs to choose: the card is not for them
+        (e: unknown) =>
+          (e as { status?: number }).status === 403 ? setV(null) : setError(t('mk.lk.failed')),
       ),
     );
   }, [calls, follow, id, here, t]);
   if (!here || (!v && !error) || (v && !v.needs.length && !v.used_by.length)) return null;
-  const can = m.manage.allowed;
   const cut = (n: PluginNeedRow, l: PluginLink) => {
     if (busy) return;
     setBusy(true);
@@ -119,15 +123,15 @@ export function LinksCard(p: {
                 </span>
                 <span className="f12 t2">{subOf(n, l, t)}</span>
               </span>
-              {can ? (
-                <span className="row g8">
-                  <button
-                    type="button"
-                    className="cc-btn cc-btn-sm cc-btn-sec"
-                    onClick={() => setAsking({ need: n, link: l })}
-                  >
-                    {t('mk.lk.change')}
-                  </button>
+              <span className="row g8">
+                <button
+                  type="button"
+                  className="cc-btn cc-btn-sm cc-btn-sec"
+                  onClick={() => setAsking({ need: n, link: l })}
+                >
+                  {t('mk.lk.change')}
+                </button>
+                {mayAt(v.places, l.project_id) ? (
                   <button
                     type="button"
                     className="cc-btn cc-btn-sm cc-btn-sec"
@@ -136,8 +140,8 @@ export function LinksCard(p: {
                   >
                     {t('mk.lk.cut')}
                   </button>
-                </span>
-              ) : null}
+                ) : null}
+              </span>
             </div>
           ))
         ) : (
@@ -153,15 +157,13 @@ export function LinksCard(p: {
                 {t(n.kind === 'data' ? 'mk.lk.none_data' : 'mk.lk.none')}
               </span>
             </span>
-            {can ? (
-              <button
-                type="button"
-                className="cc-btn cc-btn-sm cc-btn-pri"
-                onClick={() => setAsking({ need: n, link: null })}
-              >
-                {t('mk.lk.pick')}
-              </button>
-            ) : null}
+            <button
+              type="button"
+              className="cc-btn cc-btn-sm cc-btn-pri"
+              onClick={() => setAsking({ need: n, link: null })}
+            >
+              {t('mk.lk.pick')}
+            </button>
           </div>
         ),
       )}
@@ -173,9 +175,10 @@ export function LinksCard(p: {
         </div>
       ) : null}
       {error ? <div className="wb-err">{error}</div> : null}
-      {asking ? (
+      {asking && v ? (
         <LinkDialog
           id={id}
+          places={v.places}
           calls={calls}
           {...asking}
           onClose={() => setAsking(null)}
@@ -207,6 +210,8 @@ const valuesOf = (i: Input, t: Translate): { value: string | boolean; label: str
 
 function LinkDialog(p: {
   id: string;
+  /** where the caller may choose */
+  places: LinkPlaces;
   need: PluginNeedRow;
   link: PluginLink | null;
   calls: LinkCalls;
@@ -214,12 +219,14 @@ function LinkDialog(p: {
   onDone: (v: PluginLinks) => void;
 }) {
   const t = useT();
-  const { calls, need, link, id } = p;
+  const { calls, need, link, id, places } = p;
   const [options, setOptions] = useState<LinkOption[] | null>(null);
-  const [projects, setProjects] = useState<{ id: string; name: string }[]>([]);
   const [picked, setPicked] = useState<string | null>(null);
   const [args, setArgs] = useState<LinkArgs>({});
-  const [project, setProject] = useState<string | null>(link?.project_id ?? null);
+  const [project, setProject] = useState<string | null>(() => {
+    const at = link?.project_id ?? null;
+    return mayAt(places, at) ? at : (places.projects[0]?.id ?? null);
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -234,10 +241,6 @@ function LinkDialog(p: {
         setArgs(now ? link.args : (first?.args ?? {}));
       },
       (e: unknown) => on && setError(errText(e)),
-    );
-    calls.linkProjects().then(
-      (x) => on && setProjects(x),
-      () => {},
     );
     return () => {
       on = false;
@@ -318,8 +321,8 @@ function LinkDialog(p: {
                 value={project}
                 menuMax={260}
                 choices={[
-                  { key: null, label: t('mk.lk.everywhere') },
-                  ...projects.map((x) => ({ key: x.id, label: x.name })),
+                  ...(places.everywhere ? [{ key: null, label: t('mk.lk.everywhere') }] : []),
+                  ...places.projects.map((x) => ({ key: x.id, label: x.name })),
                 ]}
                 onChange={setProject}
               />

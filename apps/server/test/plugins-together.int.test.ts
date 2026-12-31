@@ -204,7 +204,9 @@ let sys: SysLoop | null = null;
 let stop: (() => Promise<void>) | undefined;
 let ticketId = '';
 let p2 = '';
-const token = { owner: '', member: '' };
+const token = { owner: '', member: '', lead: '' };
+let leadId = '';
+let leadRole = '';
 const sources = testSources();
 const { settings } = testAccounts();
 const errors: unknown[] = [];
@@ -302,7 +304,27 @@ beforeAll(async () => {
     ])
       await insertRow(tx, ctx, roleBindings, { userId: u!.id, roleId: asks.id, ...scope });
     token.member = signAccessToken(settings, u!.id);
+    // manages one project, and no plugins
+    const leads = await insertRow(tx, ctx, roles, {
+      key: 'leads',
+      name: '项目负责人',
+      permissions: ['core:projects:manage'],
+    });
+    const [lead] = await db.orm
+      .insert(users)
+      .values({ email: 'lead@pair.test', displayName: 'lead' })
+      .returning();
+    await insertRow(tx, ctx, workspaceMembers, { userId: lead!.id });
+    leadId = lead!.id;
+    leadRole = leads.id;
+    token.lead = signAccessToken(settings, lead!.id);
     p2 = (await insertRow(tx, ctx, projects, { name: 'P2', slug: 'p2' })).id;
+    await insertRow(tx, ctx, roleBindings, {
+      userId: leadId,
+      roleId: leadRole,
+      scopeType: 'project',
+      scopeId: p2,
+    });
     ticketId = (await insertRow(tx, ctx, tickets, { projectId: S.projectId, title: 'x', seqNo: 7 }))
       .id;
   });
@@ -457,6 +479,36 @@ it('不同项目可以选不同的；停用对方只是不能用，数据留着�
   expect((await linksNow()).needs[0]!.links).toMatchObject([{ state: 'off' }]);
   await turn(true);
   expect((await press('owner', 'look')).state).toMatchObject({ can: true });
+});
+
+it('只管一个项目的人：能打开「选谁来做」，只能给自己的项目选，看不到别的项目选了谁', async () => {
+  const at = `/modules/${A}/links`;
+  const to = { module_id: B, target: 'create-visit' };
+  const put = (project_id: string | null, x: typeof to | null) =>
+    call('lead', 'PUT', `${at}/arrange_visit`, { project_id, to: x });
+  await choose('arrange_visit', to, S.projectId);
+
+  const seen = await call('lead', 'GET', at);
+  expect(seen).toMatchObject({
+    status: 200,
+    body: { places: { everywhere: false, projects: [{ id: p2, name: 'P2' }] } },
+  });
+  expect((seen.body as unknown as PluginLinks).needs[0]!.links.map((l) => l.project_id)).toEqual([
+    null,
+  ]);
+  const options = await call('lead', 'GET', `${at}/arrange_visit/options`);
+  expect(options).toMatchObject({ status: 200, body: { items: [{ target: 'create-visit' }] } });
+
+  expect(await put(p2, to)).toMatchObject({ status: 200 });
+  expect((await put(null, to)).status).toBe(403);
+  expect((await put(S.projectId, null)).status).toBeGreaterThanOrEqual(403);
+  expect((await linksNow()).needs[0]!.links).toHaveLength(3);
+  // who may choose nowhere reads neither
+  for (const path of [at, `${at}/arrange_visit/options`])
+    expect((await call('member', 'GET', path)).status).toBe(403);
+
+  expect(await put(p2, null)).toMatchObject({ status: 200 });
+  await choose('arrange_visit', null, S.projectId);
 });
 
 it('要先问人的出确认卡，点了才做，做完再告诉请的那个', async () => {

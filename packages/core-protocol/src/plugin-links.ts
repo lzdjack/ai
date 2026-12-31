@@ -82,7 +82,15 @@ export const PluginBreak = Type.Object({
 });
 export type PluginBreak = Static<typeof PluginBreak>;
 
+/** Where the caller may choose who does it: for every project, or only in these. */
+export const LinkPlaces = Type.Object({
+  everywhere: Type.Boolean(),
+  projects: Type.Array(Type.Object({ id: Uuid, name: Type.String() })),
+});
+export type LinkPlaces = Static<typeof LinkPlaces>;
+
 export const PluginLinks = Type.Object({
+  places: LinkPlaces,
   needs: Type.Array(PluginNeedRow),
   used_by: Type.Array(PluginUsedBy),
   /** an upgrade waits: what it would break */

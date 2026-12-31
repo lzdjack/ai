@@ -29994,6 +29994,24 @@
           }
         }
       },
+      "LinkPlaces": {
+        "type": "object",
+        "required": [
+          "everywhere",
+          "projects"
+        ],
+        "properties": {
+          "everywhere": {
+            "type": "boolean"
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyProject"
+            }
+          }
+        }
+      },
       "LinkSuggestion": {
         "type": "object",
         "required": [
@@ -33440,11 +33458,15 @@
       "PluginLinks": {
         "type": "object",
         "required": [
+          "places",
           "needs",
           "used_by",
           "breaks"
         ],
         "properties": {
+          "places": {
+            "$ref": "#/components/schemas/LinkPlaces"
+          },
           "needs": {
             "type": "array",
             "items": {

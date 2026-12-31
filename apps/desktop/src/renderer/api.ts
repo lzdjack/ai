@@ -1035,10 +1035,6 @@ export function marketCalls(ws: string): MarketCalls {
     suggestLinks: (id) =>
       call<LinkSuggestions>('POST', `${of(id)}/links/suggest`).then((r) => r.items),
     setLink: (id, need, body) => call<PluginLinks>('PUT', `${of(id)}/links/${need}`, body),
-    linkProjects: () =>
-      call<Page<ProjectRow>>('GET', `/v1/workspaces/${ws}/projects`).then((r) =>
-        r.items.map((x) => ({ id: x.id, name: x.name })),
-      ),
     executors: () =>
       call<ModuleExecutorList>('GET', `/v1/workspaces/${ws}/module-executors`).then((l) => l.items),
     setRuntime: async (id, body) =>

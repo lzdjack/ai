@@ -3,7 +3,7 @@
 // keys are granted to no role; uninstalling takes the grants away and keeps a snapshot, from which a
 // reinstall puts back the deny rules only. Every change of authorisation is recorded as
 // events(security_audit) in the same transaction. Lifecycle writes take cc:modules and cc:roles.
-import { breaksOf, dropLinks, linksOf, usedBy } from './plugin-links.ts';
+import { breaksOf, dropLinks, linksOf, placesOf, usedBy } from './plugin-links.ts';
 import { resumeSteps, waitsFor } from './plugin-waits.ts';
 import {
   assistantToolsOf,
@@ -1292,9 +1292,9 @@ export const moduleWaits = (db: Db, userId: string, ws: string, id: string) =>
 /** 「和谁配合」 of a plugin's page, with what the version on offer would break (docs/10 §7.4). */
 export const moduleLinks = (db: Db, s: ModuleSettings, userId: string, ws: string, id: string) =>
   inWorkspace(db, userId, ws, async (tx) => {
-    await actorPerms(tx, userId, MANAGE);
+    const places = await placesOf(tx, userId);
     const m = await moduleOf(tx, s, id);
-    return linksOf(tx, id, upgradable(m) ? m.offer : null);
+    return linksOf(tx, id, places.everywhere && upgradable(m) ? m.offer : null, places);
   });
 
 /** What of that the version on offer would break, in the caller's transaction. */

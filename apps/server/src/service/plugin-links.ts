@@ -6,6 +6,7 @@ import {
   CORE_ENTITY,
   type LinkArgs,
   type LinkOption,
+  type LinkPlaces,
   type LinkState,
   type NeedAnswer,
   type PluginBreak,
@@ -16,7 +17,7 @@ import {
   type PluginUsedBy,
   type SetPluginLinkRequest,
 } from '@cloudcraft/core-protocol';
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { moduleRecords, pluginLinks, projects, users } from '../db/schema/index.ts';
 import { insertRow, updateRow } from '../db/write.ts';
@@ -217,11 +218,32 @@ const MANAGE_PLUGINS = 'core:plugins:manage';
 const MANAGE_PROJECT = 'core:projects:manage';
 
 /** Who may choose at this level: the workspace's are for who manages plugins, a project's for its own. */
-export async function assertMay(tx: Tx, userId: string, projectId: string | null) {
+async function mayAt(tx: Tx, userId: string, projectId: string | null) {
   const perms = await permissionsOf(tx, userId, projectId ?? undefined);
-  const key = projectId ? MANAGE_PROJECT : MANAGE_PLUGINS;
-  if (!gate(perms, key).allowed && !gate(perms, MANAGE_PLUGINS).allowed)
-    throw new ApiFailure(403, 'auth.forbidden', { permission: key });
+  return (
+    gate(perms, MANAGE_PLUGINS).allowed || (!!projectId && gate(perms, MANAGE_PROJECT).allowed)
+  );
+}
+export async function assertMay(tx: Tx, userId: string, projectId: string | null) {
+  if (!(await mayAt(tx, userId, projectId)))
+    throw new ApiFailure(403, 'auth.forbidden', {
+      permission: projectId ? MANAGE_PROJECT : MANAGE_PLUGINS,
+    });
+}
+
+/** The levels the caller may choose at. Refused when there is none: the rest is not theirs to read. */
+export async function placesOf(tx: Tx, userId: string): Promise<LinkPlaces> {
+  const everywhere = await mayAt(tx, userId, null);
+  const all = await tx
+    .select({ id: projects.id, name: projects.name })
+    .from(projects)
+    .where(isNull(projects.deletedAt))
+    .orderBy(asc(projects.createdAt));
+  const mine: typeof all = [];
+  for (const p of all) if (everywhere || (await mayAt(tx, userId, p.id))) mine.push(p);
+  if (!everywhere && !mine.length)
+    throw new ApiFailure(403, 'auth.forbidden', { permission: MANAGE_PLUGINS });
+  return { everywhere, projects: mine };
 }
 
 export async function installedModule(tx: Tx, id: string): Promise<ModuleEntity> {
@@ -230,15 +252,22 @@ export async function installedModule(tx: Tx, id: string): Promise<ModuleEntity>
   return m;
 }
 
-/** 「和谁配合」 of a plugin's page. `next`: the version on offer, when an upgrade waits. */
+/**
+ * 「和谁配合」 of a plugin's page: what holds everywhere, and what was chosen for the caller's own
+ * projects. `next`: the version on offer, when an upgrade waits.
+ */
 export async function linksOf(
   tx: Tx,
   id: string,
   next: PluginManifest | null,
+  places: LinkPlaces,
 ): Promise<PluginLinks> {
   const m = await installedModule(tx, id);
   const mods = new Map((await moduleRows(tx)).map((x) => [x.moduleId, x]));
-  const rows = (await liveLinks(tx)).filter((r) => r.moduleId === id);
+  const own = new Set(places.projects.map((p) => p.id));
+  const rows = (await liveLinks(tx)).filter(
+    (r) => r.moduleId === id && (places.everywhere || !r.projectId || own.has(r.projectId)),
+  );
   const failures = await failuresOf(
     tx,
     rows.map((r) => r.id),
@@ -273,6 +302,7 @@ export async function linksOf(
     };
   };
   return {
+    places,
     needs: (manifestOf(m).needs ?? []).map((n) => ({
       key: n.key,
       kind: isData(n) ? 'data' : 'action',
@@ -414,7 +444,7 @@ export async function setLink(
 /** What could do it, for whoever may choose at some level. */
 export const listOptions = (db: Db, userId: string, ws: string, id: string, need: string) =>
   inWorkspace(db, userId, ws, async (tx) => {
-    await assertMay(tx, userId, null);
+    await placesOf(tx, userId);
     return { items: await optionsFor(tx, id, need) };
   });
 
