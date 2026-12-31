@@ -51,13 +51,16 @@ function resume(now: ModelChoice, was: AiTurnModels): Pick<Pinned, 'picks' | 'fa
   return { picks, fast: was.fast_off ? null : now.fast, failures: was.failures };
 }
 
+/** 模型请求怎么发；会换模型的自己说一共最多再试几次，不说就按设置的次数 */
+export type ModelStreams = ProviderStreams & { retries?: number };
+
 export function sessionStreams(
   db: Db,
   lease: AiSessionLease,
   proxy: ModelProxy,
   settings: AiLeaseSettings & { triageMaxModelCalls?: number; modelRetries: number },
   turnOf: TurnOf,
-): ProviderStreams {
+): ModelStreams {
   const triageMaxCalls = settings.triageMaxModelCalls ?? DEFAULT_TRIAGE_SETTINGS.maxModelCalls;
   const pinned = new Map<string, Pinned>();
   const inTx = <T>(fn: (tx: Orm) => Promise<T>) => withAiSessionTx(db, lease, fn, settings);
@@ -133,7 +136,7 @@ export function sessionStreams(
     }
   };
 
-  return proxiedStreams({
+  const streams = proxiedStreams({
     async route(ask) {
       const { info, p, pick } = await choose(ask);
       const token = crypto.randomBytes(32).toString('hex');
@@ -169,6 +172,7 @@ export function sessionStreams(
       });
     },
   });
+  return { ...streams, retries: 2 * settings.modelRetries + 1 };
 
   /** 没答成以后怎么办：再试、换后一个、都不行了 */
   async function after(tx: Orm, p: Pinned, o: { quick: boolean; passing: boolean }) {

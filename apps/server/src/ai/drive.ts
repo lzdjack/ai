@@ -17,7 +17,6 @@ import {
   type ConversationId,
   type EntryId,
   type LiveState,
-  type ProviderStreams,
   type SubmissionId,
   type TaskId,
 } from '@cloudcraft/durable-session';
@@ -55,7 +54,7 @@ import {
   withAiSessionTx,
   type AiSessionLease,
 } from './sessions.ts';
-import type { TurnOf } from './models.ts';
+import type { ModelStreams, TurnOf } from './models.ts';
 import { outcomeOf } from './outlet.ts';
 import type { ToolCards } from './read.ts';
 import type { AiWorkerSettings } from './settings.ts';
@@ -94,7 +93,7 @@ export interface DriveDeps {
   /** 自动审查；没配模型时为空，该审查的都转给人 */
   reviewer: AiReviewer | null;
   /** 这次持有期间的模型请求怎么发；正式环境经模型代理（models.ts） */
-  streams(lease: AiSessionLease, turnOf: TurnOf): ProviderStreams;
+  streams(lease: AiSessionLease, turnOf: TurnOf): ModelStreams;
   onError(e: unknown, durableSessionId: string): void;
 }
 
@@ -238,7 +237,8 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
         ],
       }),
     );
-    const { models, ref } = sessionModels(d.streams(lease, turns.of), {
+    const streams = d.streams(lease, turns.of);
+    const { models, ref } = sessionModels(streams, {
       contextWindow: s.contextWindow,
       maxTokens: s.maxOutputTokens,
       timeoutMs: s.modelCallMs,
@@ -263,9 +263,9 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
         settings: {
           // 重试只在这一层做，协议层不再自己重试，否则次数会相乘
           stream: { maxRetries: 0 },
-          // 换成备用模型以后它也能试这么多次（models.ts），等的时间不因为换过就更长
+          // 换成备用模型以后它也能试这么多次，等的时间不因为换过就更长
           retry: {
-            maxRetries: 2 * s.modelRetries + 1,
+            maxRetries: streams.retries ?? s.modelRetries,
             baseDelayMs: s.modelRetryMs,
             maxAgentDelayMs: s.modelRetryMs * 2 ** Math.max(0, s.modelRetries - 1),
           },
