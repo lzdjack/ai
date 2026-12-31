@@ -429,11 +429,14 @@ String policyText(ActorPolicyView? p, Map<String, String> people, L l) {
   };
 }
 
-/// The first line of a step error that a person can act on (engine errors can be long).
-/// The plugin's step this release stands at: what it waits for, or why it stopped (docs/10 §13.6).
+/// The plugin's step this release stands at.
+DeliveryNodeView? _pluginStop(DeliveryView d) => d.flow?.status == 'running'
+    ? d.nodes.where((n) => n.nodeKind == 'plugin_step' && n.error != null).firstOrNull
+    : null;
+
+/// What that step waits for, or why it stopped (docs/10 §13.6).
 WaitBannerVM? _pluginBanner(DeliveryView d, L l) {
-  if (d.flow?.status != 'running') return null;
-  final n = d.nodes.where((n) => n.nodeKind == 'plugin_step' && n.error != null).firstOrNull;
+  final n = _pluginStop(d);
   if (n == null) return null;
   final failed = _failed(n);
   final step = n.title ?? '';
@@ -447,6 +450,7 @@ WaitBannerVM? _pluginBanner(DeliveryView d, L l) {
   );
 }
 
+/// The first line of a step error that a person can act on (engine errors can be long).
 String _errLine(String? s) {
   final l = (s ?? '').split('\n').first.trim();
   return l.length > 60 ? '${l.substring(0, 60)}…' : l;
@@ -664,6 +668,8 @@ ReleaseVM releaseVM(
     pill = Tagged(TagTone.orange, d.can.releaseProd ? l.relPillReleaseYou : l.relPillReleaseWait);
   } else if (failedStep != null) {
     pill = Tagged(TagTone.red, l.relPillFailed(failedStep.name));
+  } else if (_pluginStop(d) case final n? when _failed(n)) {
+    pill = Tagged(TagTone.red, l.relPillFailed(n.title ?? ''));
   } else if (test && retest?.status == DeliveryNodeViewStatus.waitingHuman) {
     pill = Tagged(TagTone.green, l.relPillPendingRetest);
   } else if (steps[0].tone == StepTone.you) {

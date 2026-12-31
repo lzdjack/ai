@@ -347,12 +347,15 @@ const errLine = (s: string | null) => {
   return l.length > 60 ? `${l.slice(0, 60)}…` : l;
 };
 
-/** The plugin's step this release stands at: what it waits for, or why it stopped (docs/10 §13.6). */
+/** The plugin's step this release stands at. */
+const pluginStop = (d: DeliveryView) =>
+  d.flow?.status === 'running'
+    ? d.nodes.find((x) => x.node_kind === 'plugin_step' && x.error !== null)
+    : undefined;
+
+/** What that step waits for, or why it stopped (docs/10 §13.6). */
 function pluginBanner(d: DeliveryView, t: Translate): WaitBannerVM | null {
-  const n =
-    d.flow?.status === 'running'
-      ? d.nodes.find((x) => x.node_kind === 'plugin_step' && x.error !== null)
-      : undefined;
+  const n = pluginStop(d);
   if (!n) return null;
   const failed = n.status === 'failed';
   return {
@@ -697,6 +700,8 @@ export function releaseVM(
     };
   else if (failedStep)
     pill = { tone: 'red', text: t('rel.pill.failed', { step: failedStep.name }) };
+  else if (pluginStop(d)?.status === 'failed')
+    pill = { tone: 'red', text: t('rel.pill.failed', { step: pluginStop(d)!.title ?? '' }) };
   else if (stage === 'test' && retest?.status === 'waiting_human')
     pill = { tone: 'green', text: t('rel.pill.pending_retest') };
   else if (steps[0]!.tone === 'you')
