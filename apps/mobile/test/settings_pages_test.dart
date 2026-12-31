@@ -406,10 +406,13 @@ void main() {
     expect(find.text('model-a'), findsOneWidget);
     expect(find.text('OpenAI 兼容网关'), findsOneWidget);
     expect(find.text('要人点'), findsNWidgets(2));
-    expect(find.text('318 次'), findsOneWidget);
-    expect(find.text('2.3 秒'), findsOneWidget);
     await t.drag(find.byType(ListView).last, const Offset(0, -900));
     await t.pumpAndSettle();
+    // 用量和上限：没设的写「不设上限」
+    expect(find.text('整个空间，每个月最多'), findsOneWidget);
+    expect(find.text('不设上限'), findsNWidgets(2));
+    expect(find.text('318 次'), findsOneWidget);
+    expect(find.text('2.3 秒'), findsOneWidget);
     expect(find.text('连接、上限和提示词，到电脑上改。'), findsOneWidget);
 
     // 给 AI 的说明：改过的写着「改过」，点开看怎么做、固定的规则和工具；自动审查全是固定的

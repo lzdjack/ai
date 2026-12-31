@@ -2,6 +2,7 @@
 // limits, today's numbers and what each AI is told (ai_role_page.dart). Read only: they are changed on the computer (packages/workbench-ui/src/settings-ai.tsx).
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart' show NumberFormat;
 
 import '../api/export.dart';
 import '../core/lessons.dart';
@@ -32,6 +33,9 @@ class AiSettingsPage extends ConsumerWidget {
         final g = v.gateway;
         final tried = v.lastTry;
         String seconds(num ms) => l.aiSeconds((ms / 1000).toStringAsFixed(1));
+        // 2460万 Token / 24.6M tokens
+        String tokens(num n) => l.aiCardAiTokens(NumberFormat.compact(locale: l.localeName).format(n));
+        String most(num? n) => n == null || n == 0 ? l.aiuNone : tokens(n);
         final failedTry = v.proxyOnline && tried != null && !tried.ok;
         return [
           CcSection(l.aiConn),
@@ -121,6 +125,17 @@ class AiSettingsPage extends ConsumerWidget {
               CcKv(l.aiLimTimeoutMinutes, '${v.limits.timeoutMinutes}'),
               CcKv(l.aiLimMaxRequests, '${v.limits.maxRequests}'),
               CcKv(l.aiLimAutoRetry, '${v.limits.autoRetry}'),
+            ],
+          ),
+          CcSection(l.aiu),
+          CcCard(
+            children: [
+              if (v.canEdit)
+                if (ref.watch(aiUsageProvider).value?.month case final m?)
+                  CcKv(l.mAiuMonth, tokens(m.input + m.output)),
+              CcKv(l.aiuMonthTokens, most(v.limits.monthTokens)),
+              CcKv(l.aiuPersonDayTokens, most(v.limits.personDayTokens)),
+              CcKv(l.aiuAtOnce, l.aiuJobs(v.limits.atOnce ?? 0)),
             ],
           ),
           CcSection(l.aiRun),

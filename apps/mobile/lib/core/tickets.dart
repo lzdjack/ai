@@ -140,7 +140,7 @@ String _reportNote(L l, RequestView x, OpenReports r) {
   }
   if (x.can.attach) return l.requestRowAttach;
   if (x.attach?.state == RequestAttachState.noBuild) return l.requestRowNoBuild;
-  return x.reason == RequestViewReason.quota || x.reason == RequestViewReason.noModel
+  return const {RequestViewReason.quota, RequestViewReason.usedUp, RequestViewReason.noModel}.contains(x.reason)
       ? l.requestRowPick
       : l.requestRowWaiting;
 }

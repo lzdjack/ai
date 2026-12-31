@@ -803,12 +803,17 @@ class _AskCardState extends ConsumerState<AskCard> with _Run {
     // asked for the first time: what fits a little, each with its reason; then anything else
     final choose = r.status == RequestViewStatus.asking && offered.isNotEmpty && !_say;
     final handed = r.reason == RequestViewReason.handedOver;
-    final idle = r.reason == RequestViewReason.noModel || r.reason == RequestViewReason.quota;
+    final idle = const {
+      RequestViewReason.noModel,
+      RequestViewReason.quota,
+      RequestViewReason.usedUp,
+    }.contains(r.reason);
     final unbuilt = r.attach?.state == RequestAttachState.noBuild;
     final said = switch (r.reason) {
       _ when unbuilt => l.mReqNoBuild(r.attach!.repo),
       RequestViewReason.handedOver => l.requestWaitHanded(people[r.createdBy] ?? ''),
       RequestViewReason.quota => l.requestWaitQuota,
+      RequestViewReason.usedUp => l.requestWaitUsedUp,
       RequestViewReason.noModel => l.requestWaitNoModel,
       RequestViewReason.failed => l.requestWaitFailed,
       RequestViewReason.skippedTransient => l.requestWaitSkippedTransient,

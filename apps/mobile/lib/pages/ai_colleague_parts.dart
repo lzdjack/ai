@@ -1235,7 +1235,12 @@ class _AicFeedState extends ConsumerState<AicFeed> {
         onUndo: () => _run(() => ref.read(takenBackProvider(widget.sessionId).notifier).undo([x.undo!.run])),
       ),
       AiItemKind.turnEnd
-          when x.end?.reason == AiTurnEndReason.tooManyChanges || x.end?.reason == AiTurnEndReason.readOnly =>
+          when const {
+            AiTurnEndReason.tooManyChanges,
+            AiTurnEndReason.readOnly,
+            AiTurnEndReason.monthUsedUp,
+            AiTurnEndReason.dayUsedUp,
+          }.contains(x.end?.reason) =>
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
           decoration: BoxDecoration(color: c.orange.withValues(alpha: 0.11), borderRadius: BorderRadius.circular(14)),
@@ -1569,6 +1574,16 @@ class _AicFeedState extends ConsumerState<AicFeed> {
         AicLine(d.approvals.length == 1 ? l.aicCardLine : l.aicCardLines(d.approvals.length)),
       for (final p in d?.approvals ?? const <AiApprovalCard>[])
         AicCard(key: ValueKey(p.id), card: p, sessionId: widget.sessionId),
+      if (aicLineText(l, v.line) case final line? when d!.queued.every((q) => q.clientMsgId == null))
+        Row(
+          children: [
+            Icon(CupertinoIcons.clock, size: 12, color: c.text3),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(line, style: TextStyle(fontSize: 12, color: c.text3)),
+            ),
+          ],
+        ),
       for (final q in d?.queued ?? const <AiQueued>[])
         Column(
           crossAxisAlignment: CrossAxisAlignment.end,
@@ -1579,7 +1594,9 @@ class _AicFeedState extends ConsumerState<AicFeed> {
               TextSpan(
                 children: [
                   if (q.clientMsgId case final id?) ...[
-                    TextSpan(text: '${l.mAicQueuedLead} '),
+                    TextSpan(
+                      text: aicLineText(l, v.line) == null ? '${l.mAicQueuedLead} ' : '${aicLineText(l, v.line)} · ',
+                    ),
                     WidgetSpan(
                       alignment: PlaceholderAlignment.middle,
                       child: GestureDetector(

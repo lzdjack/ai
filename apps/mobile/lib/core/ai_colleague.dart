@@ -7,6 +7,7 @@
 //   - Every command carries the phone's own id; a receipt that did not take it says why ([AiRefused]).
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -123,7 +124,7 @@ const _keep = Object();
 
 @immutable
 class AiSessionView {
-  const AiSessionView({this.detail, this.failed = false, this.streaming, this.sent = const []});
+  const AiSessionView({this.detail, this.failed = false, this.streaming, this.sent = const [], this.line});
   final AiSessionDetail? detail;
 
   /// the session could not be read
@@ -131,13 +132,30 @@ class AiSessionView {
   final AiStreaming? streaming;
   final List<AiSent> sent;
 
-  AiSessionView copy({Object? detail = _keep, bool? failed, Object? streaming = _keep, List<AiSent>? sent}) =>
-      AiSessionView(
-        detail: identical(detail, _keep) ? this.detail : detail as AiSessionDetail?,
-        failed: failed ?? this.failed,
-        streaming: identical(streaming, _keep) ? this.streaming : streaming as AiStreaming?,
-        sent: sent ?? this.sent,
-      );
+  /// not its turn yet: how many are ahead and about how many seconds (docs/10 §12.8)
+  final Line? line;
+
+  AiSessionView copy({
+    Object? detail = _keep,
+    bool? failed,
+    Object? streaming = _keep,
+    List<AiSent>? sent,
+    Object? line = _keep,
+  }) => AiSessionView(
+    detail: identical(detail, _keep) ? this.detail : detail as AiSessionDetail?,
+    failed: failed ?? this.failed,
+    streaming: identical(streaming, _keep) ? this.streaming : streaming as AiStreaming?,
+    sent: sent ?? this.sent,
+    line: identical(line, _keep) ? this.line : line as Line?,
+  );
+
+  /// words wait to be read, or a task goes on: ask how many are ahead
+  bool get mayWait {
+    final d = detail;
+    if (d == null || streaming != null) return false;
+    final task = d.session.task?.state;
+    return d.queued.isNotEmpty || task == AiTaskStateT.queued || task == AiTaskStateT.running;
+  }
 
   /// waiting only for a card to be answered: the input stays as it is, not counted as answering (PC-AI同事)
   bool get waiting => turnWaiting && detail!.approvals.isNotEmpty;
@@ -238,7 +256,11 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
     ref.watch(authProvider.select((a) => a.workspaceId));
     final wire = ref.read(aiWireProvider);
     wire.add(this);
-    ref.onDispose(() => wire.remove(this));
+    final timer = Timer.periodic(_lineEvery, (_) => unawaited(_askLine()));
+    ref.onDispose(() {
+      timer.cancel();
+      wire.remove(this);
+    });
     unawaited(_load());
     return const AiSessionView();
   }
@@ -265,6 +287,22 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
     } on Object {
       if (ref.mounted) state = state.copy(failed: true);
     }
+  }
+
+  static const _lineEvery = Duration(seconds: 5);
+
+  Future<void> _askLine() async {
+    if (!ref.mounted) return;
+    Line? line;
+    if (state.mayWait) {
+      try {
+        line = (await _ai.getWorkspacesAiSessionsByIdLine(ws: _ws, id: sessionId)).line;
+      } on Object {
+        line = null;
+      }
+      if (!ref.mounted) return;
+    }
+    if (line != null || state.line != null) state = state.copy(line: state.mayWait ? line : null);
   }
 
   /// Words sent leave the list once they are in the queue or in the session.
@@ -688,6 +726,13 @@ class AiDraftNotifier extends Notifier<String?> {
   void taken() => state = null;
 }
 
+/// 「前面还有 3 个，大约 1 分钟」; without the time when it cannot be told, null when nobody is ahead.
+String? aicLineText(L l, Line? x) {
+  if (x == null || x.ahead == 0) return null;
+  final s = x.seconds;
+  return s == null ? l.aicLine(x.ahead) : l.aicLineAbout(math.max(1, (s / 60).round()), x.ahead);
+}
+
 /// Why a turn ended before it answered, in the reader's words.
 String aicEndReason(L l, End e) => switch (e.reason) {
   AiTurnEndReason.stopped => l.aicEndStopped,
@@ -701,8 +746,12 @@ String aicEndReason(L l, End e) => switch (e.reason) {
   AiTurnEndReason.readOnly => l.aicEndReadOnly,
   AiTurnEndReason.modelError => l.aicEndModelError,
   AiTurnEndReason.noModel => l.aicEndNoModel,
+  AiTurnEndReason.monthUsedUp => l.aicEndMonthUsedUp(_whoAdds(l, e)),
+  AiTurnEndReason.dayUsedUp => l.aicEndDayUsedUp(_whoAdds(l, e)),
   _ => l.aicEndInterrupted,
 };
+
+String _whoAdds(L l, End e) => (e.admins ?? const []).isEmpty ? l.aicEndAnAdmin : e.admins!.join(l.aicRegSep);
 
 /// One entry of the caller's work-item topic at the end of the ticket's conversation.
 sealed class TopicEntry {
@@ -785,7 +834,12 @@ List<TopicEntry> topicFlow(AiSessionView v, L l) {
   }
   for (final q in d.queued) {
     out.add(
-      TopicAsked(q.text, q.clientMsgId != null ? l.aicQueued : l.aicQueuedRead, withdraw: q.clientMsgId, dim: true),
+      TopicAsked(
+        q.text,
+        q.clientMsgId != null ? aicLineText(l, v.line) ?? l.aicQueued : l.aicQueuedRead,
+        withdraw: q.clientMsgId,
+        dim: true,
+      ),
     );
   }
   for (final s in v.sent) {

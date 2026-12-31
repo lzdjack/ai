@@ -154,6 +154,17 @@ final aiSettingsProvider = AsyncNotifierProvider.autoDispose<AiSettingsNotifier,
   AiSettingsNotifier.new,
 );
 
+/// 这个月、每天、每个人用了多少（设置 → 全局 AI），只有管理员看得到
+final aiUsageProvider = FutureProvider.autoDispose<AiUsageView>((ref) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) throw ApiFailure('auth.signed_out', '');
+  try {
+    return await ref.read(apiProvider).aiUsage.getWorkspacesAiUsage(ws: ws);
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});
+
 /// AI 同事能做什么（设置 → 全局 AI）：手机上只看
 final aiGuardProvider = FutureProvider.autoDispose<AiGuardView>((ref) async {
   final ws = ref.watch(authProvider.select((a) => a.workspaceId));
