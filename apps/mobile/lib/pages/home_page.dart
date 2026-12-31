@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../api/export.dart';
+import '../core/item_page.dart';
 import '../core/ai_colleague.dart';
 import '../core/notices.dart';
 import '../core/outbox.dart';
@@ -377,13 +378,20 @@ class _TicketTile extends StatelessWidget {
                       Text(row.time, style: TextStyle(fontSize: 13, color: c.text3)),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    row.note,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 14, color: row.noteTone == null ? c.text2 : inkColor(c, row.noteTone!)),
-                  ),
+                  // 第二排放什么照页面配置；手机上没有「从哪来」，那一样跳过
+                  for (final e in placedEntries(itemPage.fields))
+                    if (e.id == 'note') ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        row.note,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: row.noteTone == null ? c.text2 : inkColor(c, row.noteTone!),
+                        ),
+                      ),
+                    ],
                 ],
               ),
             ),

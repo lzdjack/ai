@@ -29,40 +29,15 @@ VoidCallback? openAt(BuildContext context, WidgetRef ref, AiOpen at, {required V
       TicketPage(
         id: id,
         onUnbuilt: onUnbuilt,
-        tab: switch (at.tab) {
-          // 手机上代码改动是单子里再点开的一页
-          AiOpenTab.evidence => 2,
-          AiOpenTab.log => 3,
-          AiOpenTab.release => 4,
-          _ => 0,
-        },
+        // 手机上代码改动是单子里再点开的一页
+        tab: at.tab == AiOpenTab.code ? 'chat' : at.tab?.json ?? 'chat',
       ),
     );
   }
   return switch (at.page) {
     AiOpenPage.tickets => () {
       if (at.filter case final ItemFilterAt f) {
-        ref
-            .read(ticketFilterProvider.notifier)
-            .set(
-              TicketFilter(
-                kind: switch (f.kind) {
-                  ItemFilterAtKind.bug => Kind2.bug,
-                  ItemFilterAtKind.requirement => Kind2.requirement,
-                  _ => null,
-                },
-                label: f.label,
-                fields: [
-                  for (final x in f.fields)
-                    FieldChoice(
-                      connectorId: x.connectorId,
-                      key: x.key,
-                      name: x.name,
-                      values: {for (final v in x.values) v.id: v.text},
-                    ),
-                ],
-              ),
-            );
+        ref.read(ticketFilterProvider.notifier).set(TicketFilter.at(f));
       }
       tab(CcTab.chat)();
     },

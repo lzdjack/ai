@@ -13,6 +13,7 @@ import '../core/ai_colleague.dart';
 import '../core/attachments.dart';
 import '../core/change.dart';
 import '../core/evidence.dart';
+import '../core/item_page.dart';
 import '../core/logs.dart';
 import '../core/outbox.dart';
 import '../core/release.dart';
@@ -24,6 +25,7 @@ import '../core/tickets.dart';
 import '../core/triage.dart';
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
+import '../tabs/tab_card.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 import 'acceptance_card.dart';
@@ -31,8 +33,8 @@ import 'ai_colleague_parts.dart';
 import 'ai_parts.dart';
 import 'ai_teach.dart' show RoundLessons;
 import 'attachment_parts.dart';
-import 'change_page.dart';
-import 'evidence_parts.dart';
+import '../tabs/code/change_page.dart';
+import '../tabs/common/evidence_parts.dart';
 import 'layout_page.dart';
 import 'log_parts.dart';
 import 'release_page.dart';
@@ -47,7 +49,7 @@ import 'ticket_result_parts.dart';
 import 'ticket_triage_parts.dart';
 
 class TicketPage extends ConsumerStatefulWidget {
-  const TicketPage({super.key, required this.id, required this.onUnbuilt, this.tab = 0, this.place, this.note});
+  const TicketPage({super.key, required this.id, required this.onUnbuilt, this.tab = 'chat', this.place, this.note});
   final String id;
 
   /// where it is among the ones gone through (「1 / 5」); null: opened alone, its number is there instead
@@ -56,8 +58,8 @@ class TicketPage extends ConsumerStatefulWidget {
   /// why it is this one that opened (06 §16.22)
   final SameNote? note;
 
-  /// the tab it opens on: 4 发布 for a 可以复测 / 发布失败 push (定稿图 `移动端-通知`「点开通知去哪」)
-  final int tab;
+  /// the tab it opens on: `release` for a 可以复测 / 发布失败 push (定稿图 `移动端-通知`「点开通知去哪」)
+  final String tab;
 
   /// what is not built on the phone yet: the other tabs, sources of an answer that lead there
   final VoidCallback onUnbuilt;
@@ -67,7 +69,6 @@ class TicketPage extends ConsumerStatefulWidget {
 }
 
 class _TicketPageState extends ConsumerState<TicketPage> {
-  /// 0 对话, 2 证据, 3 日志, 4 发布 (改动 opens its own page)
   late var _tab = widget.tab;
   final _scroll = ScrollController();
 
@@ -85,7 +86,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
   void _openChange([String? file]) => Navigator.of(context).push(
     CupertinoPageRoute<void>(
       builder: (_) =>
-          ChangePage(id: widget.id, file: file, onUnbuilt: widget.onUnbuilt, onLog: () => setState(() => _tab = 3)),
+          ChangePage(id: widget.id, file: file, onUnbuilt: widget.onUnbuilt, onLog: () => setState(() => _tab = 'log')),
     ),
   );
 
@@ -110,9 +111,8 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     more: [
       if (plain) ...[
         if (result && !_talk) (L.of(context).mTkMenuAsk, () => setState(() => _talk = true)),
-        (L.of(context).mTkMenuEvidence, () => setState(() => _tab = 2)),
-        (L.of(context).mTkMenuLog, () => setState(() => _tab = 3)),
-        (L.of(context).mTkMenuRelease, () => setState(() => _tab = 4)),
+        for (final (_, x) in tabBar(itemPage))
+          if (x.menu case final said?) (said(L.of(context)), () => setState(() => _tab = x.id)),
         (
           L.of(context).mTkMenuInfo,
           () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => TicketInfoPage(id: widget.id))),
@@ -213,7 +213,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     final mine = mineOf(reports, ref.watch(authProvider.select((a) => a.me?.id)));
     final joined = mine?.joined == null ? null : mine;
     // it is being fixed for the first time, and nothing waits for anyone (定稿图 `移动端-新建工单-说一句` screens 3–4)
-    final first = d != null && _tab == 0 && _firstFix(d);
+    final first = d != null && _tab == 'chat' && _firstFix(d);
     // which of the two it looks like is known once that is read: it does not jump
     final waits = first && began.isLoading && !began.hasValue && !began.hasError;
     if (d == null || waits) {
@@ -255,13 +255,13 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     final halted = haltedOf(d, l);
     final stopped = halted?.what == null ? null : halted;
     final fresh = first && report != null;
-    final plain = _tab == 0 && (result != null || stopped != null || fresh);
-    final talk = (result == null && !fresh) || _tab != 0 || _talk;
+    final plain = _tab == 'chat' && (result != null || stopped != null || fresh);
+    final talk = (result == null && !fresh) || _tab != 'chat' || _talk;
     final acc = result == null ? d.rounds.lastOrNull?.acceptance : null;
     final noCode = result?.delivery?.diagnosis != null;
     final opening = flow.indexWhere((x) => x is FlowUser && x.opening);
-    final retrying = _tab == 3 && canRetry(d);
-    final rvm = _tab == 4 ? watchReleaseVM(ref, widget.id, l, null) : null;
+    final retrying = _tab == 'log' && canRetry(d);
+    final rvm = _tab == 'release' ? watchReleaseVM(ref, widget.id, l, null) : null;
     final release = rvm == null ? null : ReleaseDock(id: widget.id, vm: rvm, reopen: d.reopen);
     final releasing = release != null && release.has;
     final same = SameSection(d: d, reports: reports, note: widget.note, onOpen: _toSame);
@@ -279,6 +279,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
             : ('${l.mTkSendToPc} ›', () => sendToPc(context, ref, widget.id)),
       ),
     );
+    final TabPlace at = (id: widget.id, onUnbuilt: widget.onUnbuilt, onChange: _openChange);
     return DefaultTabSwitch(
       onTab: (v) => setState(() => _tab = v),
       child: CcPushedPage(
@@ -307,23 +308,16 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                     tone: statusOf(d, l).orange ? CcTagTone.orange : CcTagTone.blue,
                   )
                 else
-                  _Header(d: d, onRelease: () => setState(() => _tab = 4)),
+                  _Header(d: d, onRelease: () => setState(() => _tab = 'release')),
                 if (!plain)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                    child: CcSegmented<int>(
-                      items: [
-                        (0, Text(l.wbTabChat)),
-                        (1, Text(l.mTkTabCode(card == null ? 0 : changeOf(card).files))),
-                        (2, Text(l.mTkTabEvidence(card?.screenshots.length ?? 0))),
-                        (3, Text(l.mTkTabLog)),
-                        (4, Text(l.wbTabRelease)),
-                      ],
+                    child: CcSegmented<String>(
+                      items: [for (final (e, x) in tabBar(itemPage)) (x.id, Text(x.text(l, e, card)))],
                       value: _tab,
-                      onChanged: (v) => switch (v) {
-                        0 || 2 || 3 || 4 => setState(() => _tab = v),
-                        1 when card != null => _openChange(),
-                        _ => showNote(context, l.aicTaskChangesNone),
+                      onChanged: (v) => switch (tabCard(v)?.open) {
+                        null => setState(() => _tab = v),
+                        final open => open(context, at, card),
                       },
                     ),
                   ),
@@ -370,11 +364,8 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                   text: l.mOfflineUnsent(unsent),
                                 ),
                               ),
-                            if (_tab == 2) EvidenceTab(id: widget.id, onUnbuilt: widget.onUnbuilt),
-                            if (_tab == 3) LogTab(id: widget.id),
-                            if (_tab == 4)
-                              ReleaseTab(id: widget.id, onUnbuilt: widget.onUnbuilt, onChange: _openChange),
-                            if (_tab == 0) ...[
+                            ?tabCard(_tab)?.view?.call(at),
+                            if (_tab == 'chat') ...[
                               if (plain) const SizedBox(height: 14),
                               if (!fresh || opening < 0) same,
                               if (result != null) ...[
@@ -390,7 +381,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                   d: d,
                                   round: result,
                                   onCode: _openChange,
-                                  onLog: () => setState(() => _tab = 3),
+                                  onLog: () => setState(() => _tab = 'log'),
                                 ),
                               ],
                               if (stopped != null) HaltedCard(d: d, h: stopped, onAddAccount: () => _addAccount(d)),
@@ -419,7 +410,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                     told: x.round == result?.roundNo,
                                     // 日志 shows the latest round only
                                     onLog: x.round == d.rounds.lastOrNull?.roundNo
-                                        ? () => setState(() => _tab = 3)
+                                        ? () => setState(() => _tab = 'log')
                                         : null,
                                   ),
                                   FlowLookup() => _Looked(x.x, hidden: x.hidden, goesOn: true),
@@ -491,7 +482,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                   ? release
                   : fresh && !talk
                   ? const SizedBox.shrink()
-                  : ReviewDock(id: widget.id, talk: talk, onLog: () => setState(() => _tab = 3)),
+                  : ReviewDock(id: widget.id, talk: talk, onLog: () => setState(() => _tab = 'log')),
             ),
           ],
         ),
@@ -509,15 +500,10 @@ class _TicketPageState extends ConsumerState<TicketPage> {
   /// Pull to refresh: the ticket, and the round 证据 or 日志 shows.
   Future<void> _refresh() async {
     final d = ref.read(ticketProvider(widget.id)).value;
-    final r = d == null
-        ? null
-        : (_tab == 3
-              ? d.rounds.lastOrNull
-              : _tab == 2
-              ? evidenceRound(d)
-              : null);
+    final card = tabCard(_tab);
+    final r = d == null ? null : card?.round?.call(d);
     if (r != null) ref.invalidate(roundProvider((id: widget.id, no: r.roundNo)));
-    if (_tab == 4) ref.invalidate(deliveryProvider(widget.id));
+    card?.refresh?.call(ref, widget.id);
     ref.invalidate(ticketTriageProvider(widget.id));
     ref.invalidate(reportsProvider(widget.id));
     ref.invalidate(ticketLookupsProvider(widget.id), asReload: true);

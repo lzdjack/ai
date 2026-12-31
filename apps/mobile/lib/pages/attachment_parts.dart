@@ -17,7 +17,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
-import 'evidence_parts.dart' show EvidenceImage;
+import '../tabs/common/evidence_parts.dart' show EvidenceImage;
 
 /// The pictures a send-back or question takes along, and 拍照 / 相册 to add one.
 class AttachmentStrip extends ConsumerWidget {

@@ -27,7 +27,7 @@ Future<void> openAbout(BuildContext context, WidgetRef ref, NoticeTarget a, {req
   void push(Widget page) => unawaited(nav.push(CupertinoPageRoute<void>(builder: (_) => page)));
   switch ((a.refType, a.refId)) {
     case ('ticket', final String id):
-      push(TicketPage(id: id, onUnbuilt: onUnbuilt, tab: a.release ? 4 : 0));
+      push(TicketPage(id: id, onUnbuilt: onUnbuilt, tab: a.release ? 'release' : 'chat'));
     case ('request', final String id):
       push(RequestPage(id: id, onUnbuilt: onUnbuilt));
     case ('ai_session', final String id):
