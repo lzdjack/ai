@@ -104,7 +104,8 @@ it('说中文一句话，自带的操作和插件的功能都找得到；不能�
     ['send it back', 'item.send_back'],
   ] as const)
     expect(await first(text), text).toBe(id);
-  expect(await b.find(s, s.userId, 'zzzz')).toEqual([]);
+  // 例子里有 z 开头的账号，字母会沾上边，用一个哪里都没有的字
+  expect(await b.find(s, s.userId, '囍囍囍囍')).toEqual([]);
   // 只能看的人找不到要改回访的那两个；看不见项目的人一个插件功能都没有
   const visits = async (who: string) =>
     (await b.find(s, who, '回访')).filter((x) => x.startsWith(VISITS));

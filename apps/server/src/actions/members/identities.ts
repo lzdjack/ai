@@ -134,9 +134,9 @@ export const unknownPerson = defineAction({
   id: 'members.unknown_person',
   page: 'members',
   description:
-    '处理收进来的单上认不出的负责人。bind：记住这个账号是谁，以后都找他；temp_override：只有这张单给他；cancel：退回这张单，不修了。',
+    '处理收进来的单上认不出的负责人。bind：记住这个账号是谁，以后都找他；temp_override：只有这张单给他；cancel：这张单不要了。',
   use_when: '人说某张收进来的单上的人是谁，或者这张单先给谁、不要了。',
-  not_for: '已经有人负责的单换人；没有单等着、只想关联账号。',
+  not_for: '已经有人负责的单换人；修得不对、要重修的单；没有单等着、只想关联账号。',
   examples: [
     {
       say: 'M-41 上认不出的那个人就是周宁，以后都找他',
@@ -146,7 +146,7 @@ export const unknownPerson = defineAction({
       say: 'M-41 没认出人，这张先给王敏',
       args: { issue: 'M-41', do: 'temp_override', member: '王敏' },
     },
-    { say: 'M-41 找不到人，退回去吧', args: { issue: 'M-41', do: 'cancel' } },
+    { say: 'M-41 找不到是谁提的，这张单不要了', args: { issue: 'M-41', do: 'cancel' } },
   ],
   input: Type.Object(
     {
@@ -154,12 +154,13 @@ export const unknownPerson = defineAction({
       do: Type.Union(
         [Type.Literal('bind'), Type.Literal('temp_override'), Type.Literal('cancel')],
         {
-          description: 'bind 以后都找他，temp_override 只这张单，cancel 退回；人没说清就先问',
+          description:
+            'bind 以后都找他，temp_override 只这张单，cancel 不要这张单了；人没说清就先问',
         },
       ),
-      member: Type.Optional(said('是哪位成员：人说的名字；说「我」就写「我」；退回时不写')),
+      member: Type.Optional(said('是哪位成员：人说的名字；说「我」就写「我」；不要这张单时不写')),
       reason: Type.Optional(
-        Type.String({ maxLength: 200, description: '退回的原因，用人说的原样；人没说就不写' }),
+        Type.String({ maxLength: 200, description: '为什么不要，用人说的原样；人没说就不写' }),
       ),
     },
     closed,
