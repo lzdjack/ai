@@ -34,7 +34,7 @@ export const ActionView = Type.Object({
   /** 哪个插件的；自带的为空 */
   plugin: Nullable(Type.Object({ id: Type.String(), name: Type.String() })),
   description: Type.String(),
-  /** 插件的清单里还没有这两项 */
+  /** 普通 MCP 服务没写清单的，这两项是空的 */
   use_when: Nullable(Type.String()),
   not_for: Nullable(Type.String()),
   /** 真实的说法 */

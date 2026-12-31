@@ -201,7 +201,8 @@ async function put(
     rev?: number;
   },
 ): Promise<CustomEntity> {
-  const parsed = parseManifest(p.manifest);
+  // what a service declared was asked for all it has to say before (declaredSpecOf)
+  const parsed = parseManifest(p.manifest, { draft: true });
   if (!parsed.ok) throw new ApiFailure(400, 'custom.invalid', { issues: parsed.issues });
   const { name, version } = p.manifest;
   const before = was ? await locked(tx, was.id, p.rev) : null;
@@ -244,13 +245,12 @@ async function put(
       const installed = (await moduleRows(tx)).find((m) => m.moduleId === p.id);
       const changed = manifestHash(was.manifestJson as PluginManifest) !== manifestHash(p.manifest);
       // what needs the review waits for it (06 §12.7 第 2 条): the version installed runs till then
-      if (
-        changed &&
-        installed &&
-        installed.status !== 'uninstalled' &&
-        !(await reviewOn(tx, s, p.id)).length
-      )
-        await upgradeModule(tx, ctx, s, userId, p.id);
+      if (changed && installed && installed.status !== 'uninstalled') {
+        const review = await reviewOn(tx, s, p.id);
+        // the words of a file are the ones its editor just wrote and saved here
+        const own = p.kind === 'yaml' && review.every((x) => x.kind === 'told');
+        if (own || !review.length) await upgradeModule(tx, ctx, s, userId, p.id, { approve: own });
+      }
     }
   }
   return (await customRow(tx, p.id))!;
@@ -424,6 +424,25 @@ async function declaredOf(
   return d;
 }
 
+/** A manifest somebody wrote, once it is right and says all it has to (docs/10 §7.3). */
+export function writtenManifest(raw: unknown): PluginManifest {
+  const parsed = parseManifest(raw);
+  if (parsed.ok) return parsed.manifest;
+  // what is only left out is the sooner told: which capability, and what of it
+  if (!parsed.issues.length)
+    throw new ApiFailure(400, 'custom.manifest_untold', {
+      names: parsed.untold
+        .map((x) =>
+          tr('mk.untold', {
+            name: x.name === null ? tr('mk.told.about') : (x.title ?? x.name),
+            fields: x.fields.map((f) => tr(`mk.told.${f}`)).join(tr('mk.told.and')),
+          }),
+        )
+        .join(tr('mk.told.then')),
+    });
+  throw new ApiFailure(400, 'custom.manifest_invalid', { issues: parsed.issues });
+}
+
 /**
  * A declared manifest against the service's tools, wherever it comes from (a workspace's address or
  * the deployment's market): valid, each secret saying what it is for, every capability at the service
@@ -433,9 +452,7 @@ export function declaredSpecOf(
   raw: unknown,
   tools: RemoteTool[],
 ): { manifest: PluginManifest; tools: McpTool[] } {
-  const parsed = parseManifest(raw);
-  if (!parsed.ok) throw new ApiFailure(400, 'custom.manifest_invalid', { issues: parsed.issues });
-  const m = parsed.manifest;
+  const m = writtenManifest(raw);
   const vague = secretFieldsOf(m).filter((f) => !f.purpose.trim());
   if (vague.length)
     throw new ApiFailure(400, 'custom.secret_purpose', {

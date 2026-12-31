@@ -1,4 +1,5 @@
 // /v1 routes of plugins in a workspace (docs/06 §12.2, §12.3).
+import { ModuleWaits } from '@cloudcraft/core-protocol';
 import {
   AddModuleRecordRequest,
   CallCapabilityRequest,
@@ -174,6 +175,12 @@ export function moduleRoutes(
     '/v1/workspaces/:ws/modules/:id/state',
     { schema: { params: Module, body: SetModuleStateRequest, response: { 200: ModuleRow } } },
     async (req) => doneOn(req, state, req.body as SetModuleStateRequest),
+  );
+  // what stops when it is turned off (docs/10 §13.6)
+  app.get(
+    '/v1/workspaces/:ws/modules/:id/waits',
+    { schema: { params: Module, response: { 200: ModuleWaits } } },
+    async (req) => mod.moduleWaits(db, user(req), p(req).ws, p(req).id),
   );
   // 谁能用上 (06 §12.6 第 3 条)
   app.put(

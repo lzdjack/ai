@@ -928,7 +928,7 @@ describe('企业 MCP 服务带界面（M2t、M2w-2，06 §12.2「企业的界面
     );
     await reapExpiredLeases(db, { owner: 'reaper' });
     const r = await ended(flow);
-    expect([r.status, r.errorRaw]).toEqual(['failed', 'executor_lost']);
+    expect([r.status, r.errorRaw]).toEqual(['failed', 'plugin_unsure:团队看板']);
     expect(board.credentials.length).toBe(calls + 1);
     expect(await asked()).toEqual([]);
     free();

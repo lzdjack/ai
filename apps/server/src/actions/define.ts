@@ -245,13 +245,20 @@ export const defineAction = <I extends TObject, T extends TargetRow, P = unknown
 export const saidOf = (a: Action, args: Record<string, unknown>) =>
   a.ref ? String(args[a.ref] ?? '') : '';
 
+/** 写给 AI 的几样；插件的功能写的是同样几样（docs/10 §7.2），普通 MCP 服务可能缺 */
+export interface Told {
+  description?: string | undefined;
+  use_when?: string | undefined;
+  not_for?: string | undefined;
+  examples?: readonly { say: string; args: object }[] | undefined;
+}
 /** 发给 AI 的说明 */
-export const promptOf = (a: Action) =>
+export const promptOf = (a: Told) =>
   [
-    a.description,
-    `什么时候用：${a.use_when}`,
-    `不管什么：${a.not_for}`,
-    ...a.examples.map((e) => `例：「${e.say}」→ ${JSON.stringify(e.args)}`),
+    ...(a.description ? [a.description] : []),
+    ...(a.use_when ? [`什么时候用：${a.use_when}`] : []),
+    ...(a.not_for ? [`不管什么：${a.not_for}`] : []),
+    ...(a.examples ?? []).map((e) => `例：「${e.say}」→ ${JSON.stringify(e.args)}`),
   ].join('\n');
 
 /** 服务启动时核对一遍：编号重复、必填没写，直接启动不了 */

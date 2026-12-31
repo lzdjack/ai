@@ -6,6 +6,7 @@
 // 如果带了云匠的回调地址（`_meta["cloudcraft/host"]`），就用它回调 Host API 读一下项目，结果记在调用记录里。
 // 带 `manifest` 起时是「为云匠写了清单」的服务（06 §12.7 第 2 条）：在 `cloudcraft://manifest` 提供清单，
 // 工具标上 `_meta["cloudcraft/capability"]`，调用认云匠每次签的短期凭证（`trust` 给它登记后拿到的密钥）。
+import { told } from '../plugins/told.ts';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -202,7 +203,7 @@ export async function startMcpAppService(o: {
   let held: Promise<void> | null = null;
   const declared = (id: string) => {
     const m = manifestOf(id);
-    return {
+    return told({
       ...m,
       version: `1.${minor}.0`,
       contributes: {
@@ -223,7 +224,7 @@ export async function startMcpAppService(o: {
             : []),
         ].map((c) => ({ ...c, ...changes.get(c.name) })),
       },
-    };
+    });
   };
   const svc: McpAppService = {
     url: '',

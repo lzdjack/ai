@@ -1009,6 +1009,16 @@ export function ticketVM(
           reason: helpReasonText(a.error ?? '', t),
         }),
       });
+    // open, and waiting for a plugin (docs/10 §13.6)
+    for (const s of r.steps)
+      if (s.waits)
+        flow.push({
+          kind: 'divider',
+          text: t('wb.flow.step_waits', {
+            step: s.title ?? t(`wb.step.${s.key}`),
+            reason: helpReasonText(s.waits, t),
+          }),
+        });
     // taken over, or a stopped round: why, as a line under its steps (the steps row only shows what passed)
     if (taken && r === last)
       flow.push({

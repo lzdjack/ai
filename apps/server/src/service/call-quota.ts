@@ -6,6 +6,9 @@ import { CALL_LIMIT_DEFAULTS, type CallLimits } from '@cloudcraft/core-protocol'
 import { tr } from './i18n.ts';
 
 const MINUTE = 60_000;
+/** unanswered calls in a row after which a plugin is left alone, and for how long (docs/10 §12.6) */
+const SILENT_CALLS = 5;
+const LEFT_ALONE_MS = MINUTE;
 
 /** One plugin of one workspace, and the limits its calls run under. */
 export interface Quota {
@@ -23,12 +26,14 @@ export const quotaOf = (
 
 const running = new Map<string, number>();
 const started = new Map<string, number[]>();
+const silent = new Map<string, { calls: number; until: number }>();
 
 /**
  * Takes a place for one call: the function that gives it back, or why there is none. Every call that
  * got a place gives it back once it ends.
  */
 export function takePlace(q: Quota, now = Date.now()): { done: () => void } | { error: string } {
+  if ((silent.get(q.key)?.until ?? 0) > now) return { error: tr('call_quota.silent') };
   const at = running.get(q.key) ?? 0;
   if (at >= q.limits.concurrency)
     return { error: tr('call_quota.concurrency', { n: q.limits.concurrency }) };
@@ -50,6 +55,16 @@ export function takePlace(q: Quota, now = Date.now()): { done: () => void } | { 
       else running.delete(q.key);
     },
   };
+}
+
+/**
+ * Whether a call got any reply. Past SILENT_CALLS without one in a row, takePlace turns calls down for a
+ * minute; the first one after it that is not answered either starts another minute.
+ */
+export function heardFrom(q: Quota, answered: boolean, now = Date.now()) {
+  if (answered) return void silent.delete(q.key);
+  const calls = (silent.get(q.key)?.calls ?? 0) + 1;
+  silent.set(q.key, { calls, until: calls >= SILENT_CALLS ? now + LEFT_ALONE_MS : 0 });
 }
 
 /** How long one call may take: the plugin's own limit, never past what the server allows a call. */

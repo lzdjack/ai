@@ -55,6 +55,7 @@ GENERATORS = [
     ("gen-mobile-team-triage.py",),
     ("gen-dp11.py",),               # 依赖 shell_pc、pages_pc（DP11 真实走查缺陷修复）
     ("gen-mobile-dp11.py",),
+    ("gen-plugin-waits.py",),           # 依赖 shell_pc、shell_m（AL6a 插件慢了、断了）
     ("gen-dp13c2.py",),             # 依赖 shell_pc（DP13c2 让修单的 Bot 看到图，PC）
     ("gen-dp16.py",),               # 依赖 shell_pc、shell_m、pages_pc（DP16 审核通过后重新开一轮，PC 和移动端）
     ("gen-custom-fields.py",),      # 依赖 shell_pc、shell_m、pc-connectors.html（CF1 工单自定义字段）
@@ -270,6 +271,8 @@ RENDERS = [
     ("v5/pc-manifest-draft.html", "", "pages/PC-插件市场-接入MCP-草稿清单"),
     ("v5/pc-manifest-secrets.html", "", "pages/PC-插件市场-安装同意密钥"),
     ("v5/pc-manifest-review.html", "", "pages/PC-插件市场-新版本复核"),
+    ("v5/pc-plugin-waits.html", "", "pages/PC-插件慢了断了-各种状态", 1440, 1240),
+    ("v5/m-plugin-waits.html", "", "pages/移动端-插件慢了断了", 1440, 1000),
     ("v5/pc-manifest-others.html", "", "pages/PC-插件市场-接入MCP-别的团队怎么用", 1440, 1300),
     ("v5/pc-manifest-env.html", "", "pages/PC-插件市场-新版本要填启动变量"),
     ("v5/pc-market-limits.html", "", "pages/PC-插件市场-调用上限"),

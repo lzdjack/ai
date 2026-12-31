@@ -4,6 +4,7 @@
 // a release connector of a service fetches built files by. A plugin with capabilities, cards and pages
 // (06 §12.7 第 2、3 条): checked against its tools, called with the Host API in `_meta`, its cards and
 // pages fetched. A fake MCP service over plain HTTP; no database.
+import { told } from '../../../fixtures/plugins/told.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -38,7 +39,7 @@ const TOKEN = 'service-token-for-tests';
 const json = { type: 'object', properties: {} };
 
 const PAGE = 'ui://module-cost/cost';
-const manifest = {
+const manifest = told({
   id: 'module-cost',
   name: 'Cost',
   version: '1.0.0',
@@ -53,7 +54,7 @@ const manifest = {
       { name: 'summary', kind: 'tool', read_only: true, required_permission: 'view', title: 'Sum' },
     ],
   },
-};
+});
 const types = [
   {
     id: 'connector-code',

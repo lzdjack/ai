@@ -236,6 +236,8 @@ export type ApprovalRequest = Static<typeof ApprovalRequest>;
  */
 export const RetryDeliveryRequest = Type.Object({
   node_key: Type.String({ minLength: 1, maxLength: 64 }),
+  /** only after `plugin_unsure`: somebody looked and it was done, so the step is not run again */
+  already_done: Type.Optional(Type.Boolean()),
 });
 export type RetryDeliveryRequest = Static<typeof RetryDeliveryRequest>;
 

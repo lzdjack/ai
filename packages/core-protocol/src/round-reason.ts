@@ -86,6 +86,8 @@ function knownReason(error: string, t: ReasonTranslate): string | null {
   // a plugin step the core did not hand over: the plugin's state, or the person's keys (06 §12.2)
   const refused = /^plugin_refused:([a-z_.]+)$/.exec(error);
   if (refused) return t('wb.reason.plugin_refused', { reason: t(`error.${refused[1]}`) });
+  const plugin = PLUGIN_STOP.exec(error);
+  if (plugin) return t(`wb.reason.plugin_${plugin[1]}`, { plugin: plugin[2]! });
   if (error.startsWith('workspace_lost')) return t('wb.reason.workspace_lost');
   if (error.startsWith('replay failed: container error')) return t('wb.reason.container');
   if (error === 'interrupted') return t('wb.reason.interrupted');
@@ -135,3 +137,9 @@ export function reasonText(error: string, t: ReasonTranslate): string {
   });
   return t('rv.log.not_passed', { names: names.join(t('rv.log.sep')) });
 }
+
+/** A plugin step that waits, or that nobody knows the end of (docs/10 §12.6, §13.6). */
+const PLUGIN_STOP = /^plugin_(off|busy|silent|unsure):(.+)$/;
+/** Nobody knows whether the plugin did it: 「已经做成了」 is offered beside running it again. */
+export const pluginUnsure = (error: string | null | undefined) =>
+  /(^|: )plugin_unsure:/.test(error ?? '');

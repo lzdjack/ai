@@ -93,10 +93,18 @@ export async function resumeClaim(
   return r.rows[0]!.answer === 'claimed' ? idempotencyKeyOf(lease, c.callKey) : null;
 }
 
+/** Noted on a claim left in doubt because the other side never said what became of the call. */
+export const UNANSWERED = 'unanswered';
+
+/** working: it goes on and settles its claim itself; unsure: nobody will find out */
+export type LeftOpen = 'working' | 'unsure';
+
 export async function throughOutlet<T>(
   db: Db,
   call: OutletCall,
-  run: (idempotencyKey: string) => Promise<{ value: T; resultRef?: string; refused?: boolean }>,
+  run: (
+    idempotencyKey: string,
+  ) => Promise<{ value: T; resultRef?: string; refused?: boolean; open?: LeftOpen }>,
 ): Promise<T> {
   const { lease, tool } = call;
   const key = [lease.workspaceId, lease.durableSessionId, lease.token, call.callKey];
@@ -118,13 +126,13 @@ export async function throughOutlet<T>(
   const answer = r.rows[0]!.answer;
   if (answer !== 'claimed') throw new OutletRefusedError(answer);
   faultPoint('outlet:claimed');
-  const finish = (status: 'succeeded' | 'failed', resultRef?: string) =>
+  const finish = (status: 'succeeded' | 'failed' | 'in_doubt', resultRef?: string) =>
     db.pool.query('select sys_finish_ai_outlet($1, $2, $3, $4, $5, $6)', [
       ...key,
       status,
       resultRef ?? null,
     ]);
-  let out: { value: T; resultRef?: string; refused?: boolean };
+  let out: Awaited<ReturnType<typeof run>>;
   try {
     out = await run(idempotencyKeyOf(lease, call.callKey));
   } catch (e) {
@@ -132,7 +140,8 @@ export async function throughOutlet<T>(
     throw e;
   }
   faultPoint('outlet:executed');
-  await finish(out.refused ? 'failed' : 'succeeded', out.resultRef);
+  if (out.open === 'unsure') await finish('in_doubt', UNANSWERED);
+  else if (!out.open) await finish(out.refused ? 'failed' : 'succeeded', out.resultRef);
   faultPoint('outlet:done');
   return out.value;
 }

@@ -60,7 +60,7 @@ import { backupUnexamined, fastReviewer, gatewayOf } from '../service/ai-setting
 import { countUsage } from '../service/ai-usage-service.ts';
 import { tellLater } from './card-notice.ts';
 import { KEY_BLOCK, opens, underKey, type SessionKey } from './key-rules.ts';
-import { OutletRefusedError, resumeClaim, throughOutlet } from './outlet.ts';
+import { OutletRefusedError, resumeClaim, throughOutlet, type LeftOpen } from './outlet.ts';
 import type { ToolCards } from './read.ts';
 import { ASKED_KINDS } from './refs.ts';
 import { withAiSessionTx, type AiSessionLease } from './sessions.ts';
@@ -193,6 +193,8 @@ export interface AiTool {
     cards?: ToolCards;
     /** 没做成：按业务规则退回来了 */
     refused?: true;
+    /** 还没有结果（throughOutlet） */
+    open?: LeftOpen;
   }>;
   /** 回合停下时这次调用还没有结果：让正替它跑着的东西也停下。不写就是没有东西在别处跑着 */
   halt?(args: object, call: AiToolCall): Promise<void>;
@@ -440,7 +442,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
               ...(source ? { source } : {}),
               ...(approvalId === undefined ? {} : { approved: true }),
             });
-            return { value: r, resultRef: r.resultRef, refused: r.refused };
+            return { value: r, resultRef: r.resultRef, refused: r.refused, open: r.open };
           },
         );
         // 停止和超时不等它：不理会信号的那次在后面自己做完，按认领时的令牌回报结果
@@ -461,7 +463,14 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
             ? `${r.text}\n[call id: ${api.callId}]`
             : r.text,
           false,
-          did ? { ...r.cards, did, ...(r.refused ? { refused: true } : {}) } : r.cards,
+          did
+            ? {
+                ...r.cards,
+                did,
+                ...(r.refused ? { refused: true } : {}),
+                ...(r.open === 'working' ? { working: true } : {}),
+              }
+            : r.cards,
           r.images,
         );
       } catch (e) {

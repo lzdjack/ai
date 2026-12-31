@@ -400,6 +400,8 @@ export const ConfigSchema = Type.Object({
   CC_PLUGIN_STEP_TIMEOUT_MS: Type.Integer({ minimum: 1000, default: 60_000 }),
   /** times a flow step is handed over again after the service went down under it */
   CC_PLUGIN_STEP_ATTEMPTS: Type.Integer({ minimum: 1, default: 3 }),
+  // 对话里等插件最多多久，过了就放到后台接着等，好了再告诉人（10 §12.6）
+  CC_PLUGIN_CHAT_WAIT_MS: Type.Integer({ minimum: 100, default: 10_000 }),
 });
 
 export type Config = Static<typeof ConfigSchema>;

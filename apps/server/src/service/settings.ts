@@ -129,6 +129,7 @@ export const pluginSettings = (c: Config): PluginSettings => ({
   concurrency: c.CC_PLUGIN_CONCURRENCY,
   stepTimeoutMs: c.CC_PLUGIN_STEP_TIMEOUT_MS,
   stepAttempts: c.CC_PLUGIN_STEP_ATTEMPTS,
+  chatWaitMs: c.CC_PLUGIN_CHAT_WAIT_MS,
 });
 
 /** Where plugin interfaces are rendered (06 §12.2 「两种渲染」). */

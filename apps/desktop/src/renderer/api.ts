@@ -55,6 +55,7 @@ import type {
   UpdatePreferencesRequest,
   PluginInfo,
   ModuleExecutorList,
+  ModuleWaits,
   ModuleList,
   ModuleListQuery,
   ModuleRow,
@@ -1019,6 +1020,7 @@ export function marketCalls(ws: string): MarketCalls {
     install: async (id, body) =>
       call<ModuleRow>('POST', `${of(id)}/install`, await sealedDeployEnv(ws, id, body)),
     setState: (id, body) => call<ModuleRow>('PUT', `${of(id)}/state`, body),
+    waits: (id) => call<ModuleWaits>('GET', `${of(id)}/waits`),
     executors: () =>
       call<ModuleExecutorList>('GET', `/v1/workspaces/${ws}/module-executors`).then((l) => l.items),
     setRuntime: async (id, body) =>
@@ -1303,7 +1305,11 @@ export function deliveryCalls(ws: string) {
       call<unknown>('POST', `${d(id)}/approval`, body),
     requestMain: (id: string) => call<unknown>('POST', `${d(id)}/main`),
     releaseProd: (id: string) => call<unknown>('POST', `${d(id)}/production`),
-    retry: (id: string, node_key: string) => call<unknown>('POST', `${d(id)}/retry`, { node_key }),
+    retry: (id: string, node_key: string, already_done = false) =>
+      call<unknown>('POST', `${d(id)}/retry`, {
+        node_key,
+        ...(already_done ? { already_done } : {}),
+      }),
     accounts: () => call<Page<PersonalAccountRow>>('GET', `${w}/me/accounts`).then((r) => r.items),
     saveAccount: async (connectorId: string, credential: Record<string, string>) =>
       call<unknown>('PUT', `${w}/me/accounts/${connectorId}`, {

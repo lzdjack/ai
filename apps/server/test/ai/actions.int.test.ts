@@ -4,10 +4,16 @@ import { expect, it } from 'vitest';
 import { ACTIONS } from '../../src/actions/index.ts';
 import { change } from '../../src/actions/item/triage.ts';
 import { toTest } from '../../src/actions/release/to-test.ts';
-import { VISITS } from './action-bench.ts';
+import { VISITS, VISITS_MANIFEST } from './action-bench.ts';
 import { args, useBench } from './action-checks.ts';
 
 const bench = useBench();
+
+/** 什么时候用、不管什么、人会怎么说：和自带的一样，用插件自己写的 */
+const declared = (name: string) => {
+  const c = VISITS_MANIFEST.contributes!.capabilities!.find((x) => x.name === name)!;
+  return { use_when: c.use_when, not_for: c.not_for, says: c.examples!.map((x) => x.say) };
+};
 
 it('发测试：点确认之前情况变了，再查一遍，不发；点两下只发一次', async () => {
   const b = bench();
@@ -125,9 +131,7 @@ it('说中文一句话，自带的操作和插件的功能都找得到；不能�
       title,
       page: { key: `plugin:${VISITS}`, title: '客户回访' },
       plugin: { id: VISITS, name: '客户回访' },
-      use_when: null,
-      not_for: null,
-      says: [],
+      ...declared(name),
       who,
       level,
     })),

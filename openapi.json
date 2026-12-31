@@ -9968,6 +9968,57 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/modules/{id}/waits": {
+      "get": {
+        "operationId": "getWorkspacesModulesByIdWaits",
+        "tags": [
+          "modules"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleWaits"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/notifications": {
       "get": {
         "operationId": "getWorkspacesNotifications",
@@ -31179,6 +31230,52 @@
           }
         }
       },
+      "ModuleWait": {
+        "type": "object",
+        "required": [
+          "ticket_id",
+          "no",
+          "title",
+          "step",
+          "here"
+        ],
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "no": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "step": {
+            "type": "string"
+          },
+          "here": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ModuleWaits": {
+        "type": "object",
+        "required": [
+          "total",
+          "items"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModuleWait"
+            }
+          }
+        }
+      },
       "MyCapabilities": {
         "type": "object",
         "required": [
@@ -32089,7 +32186,43 @@
           },
           "description": {
             "type": "string",
+            "minLength": 1,
             "maxLength": 500
+          },
+          "use_when": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "not_for": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "examples": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "required": [
+                "say",
+                "args"
+              ],
+              "properties": {
+                "say": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "args": {
+                  "type": "object",
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "undoable": {
+            "type": "boolean"
           },
           "input_schema": {
             "type": "object",
@@ -35815,6 +35948,9 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 64
+          },
+          "already_done": {
+            "type": "boolean"
           }
         }
       },
@@ -35824,6 +35960,9 @@
           "note": {
             "type": "string",
             "maxLength": 2000
+          },
+          "already_done": {
+            "type": "boolean"
           }
         }
       },
@@ -35883,7 +36022,8 @@
               "capability",
               "read_only",
               "contribution",
-              "permission"
+              "permission",
+              "told"
             ],
             "type": "string"
           },
@@ -35895,6 +36035,12 @@
           },
           "read_only": {
             "type": "boolean"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToldChange"
+            }
           }
         }
       },
@@ -41148,6 +41294,9 @@
                 "milestone": {
                   "type": "string",
                   "nullable": true
+                },
+                "waits": {
+                  "type": "string"
                 }
               }
             }
@@ -41626,6 +41775,35 @@
             "type": "integer"
           },
           "refresh_token": {
+            "type": "string"
+          }
+        }
+      },
+      "ToldChange": {
+        "type": "object",
+        "required": [
+          "field",
+          "before",
+          "after"
+        ],
+        "properties": {
+          "field": {
+            "enum": [
+              "title",
+              "description",
+              "use_when",
+              "not_for",
+              "examples",
+              "does",
+              "undoable",
+              "inputs"
+            ],
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          },
+          "after": {
             "type": "string"
           }
         }

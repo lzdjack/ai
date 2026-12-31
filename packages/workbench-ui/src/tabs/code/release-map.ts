@@ -12,6 +12,8 @@ import {
   type ReleaseStepView,
   type ReleaseTaskView,
   type TicketDetail,
+  pluginUnsure,
+  reasonText,
 } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
 import { parsePatch } from '../../diff-map.ts';
@@ -21,12 +23,10 @@ import { shortTime } from '../../ticket-map.ts';
 export type StepTone = 'ok' | 'run' | 'err' | 'wait' | 'you';
 export type TagTone = 'blue' | 'green' | 'orange' | 'red' | 'teal' | 'gray';
 
-export interface WaitBannerVM {
-  kind: 'no_release_runner';
-  title: string;
-  body: string;
-  action: string;
-}
+export type WaitBannerVM =
+  | { kind: 'no_release_runner'; title: string; body: string; action: string }
+  /** a plugin's step waits, or stopped: `retry` is its key when the caller may run it again */
+  | { kind: 'plugin'; title: string; body: string; retry: string | null; unsure: boolean };
 
 export interface TrunkStepVM {
   name: string;
@@ -347,6 +347,26 @@ const errLine = (s: string | null) => {
   return l.length > 60 ? `${l.slice(0, 60)}…` : l;
 };
 
+/** The plugin's step this release stands at. */
+const pluginStop = (d: DeliveryView) =>
+  d.flow?.status === 'running'
+    ? d.nodes.find((x) => x.node_kind === 'plugin_step' && x.error !== null)
+    : undefined;
+
+/** What that step waits for, or why it stopped (docs/10 §13.6). */
+function pluginBanner(d: DeliveryView, t: Translate): WaitBannerVM | null {
+  const n = pluginStop(d);
+  if (!n) return null;
+  const failed = n.status === 'failed';
+  return {
+    kind: 'plugin',
+    title: t(failed ? 'release.plugin.stopped' : 'release.plugin.waits', { step: n.title ?? '' }),
+    body: reasonText(n.error!, t),
+    retry: failed && d.can.retry === n.key ? n.key : null,
+    unsure: pluginUnsure(n.error),
+  };
+}
+
 export function releaseVM(
   view: DeliveryView,
   o: {
@@ -479,7 +499,7 @@ export function releaseVM(
         body: t('release.wait.no_release_runner.body'),
         action: t('release.wait.go_executors'),
       }
-    : null;
+    : pluginBanner(d, t);
   // one click releases to production and merges to main with it (06 §16.20.1 U9)
   const prodAsk = node('prod_request');
   const once = !inPlan('main_request') && inPlan('prod_request') && hasTest;
@@ -680,6 +700,8 @@ export function releaseVM(
     };
   else if (failedStep)
     pill = { tone: 'red', text: t('rel.pill.failed', { step: failedStep.name }) };
+  else if (pluginStop(d)?.status === 'failed')
+    pill = { tone: 'red', text: t('rel.pill.failed', { step: pluginStop(d)!.title ?? '' }) };
   else if (stage === 'test' && retest?.status === 'waiting_human')
     pill = { tone: 'green', text: t('rel.pill.pending_retest') };
   else if (steps[0]!.tone === 'you')

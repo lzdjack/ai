@@ -266,6 +266,8 @@ export interface ToolCards {
   not_run?: true;
   /** 点了确认才发现内容和卡上写的不一样 */
   changed?: true;
+  /** 放到后台接着做了；有结果以后看认领 */
+  working?: true;
   layout_draft?: LayoutDraftCard;
   form?: Omit<AiFormCard, 'done'>;
   suggestion?: AiSuggestion;
