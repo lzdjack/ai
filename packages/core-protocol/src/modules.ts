@@ -2,6 +2,7 @@
 // five orthogonal contribution points (`manifest.contributes`) and the actions it guards through
 // `manifest.permissions`; the core registers those as `ext:<plugin_id>:<action>`, grants them to no
 // existing role, and decides every gate from the module's state in the workspace.
+import { PluginUsedBy } from './plugin-links.ts';
 import { AI_PLUGIN_TOOL_MODES } from './ai-colleague.ts';
 import { EgressHost } from './api-ai-egress.ts';
 import { Type, type Static } from 'typebox';
@@ -542,6 +543,9 @@ export function reviewOf(from: PluginManifest, to: PluginManifest): ReviewItem[]
   const kinds = new Set(connectorTypesOf(from).map((t) => t.id));
   for (const t of connectorTypesOf(to))
     if (!kinds.has(t.id)) out.push({ kind: 'contribution', name: t.id, title: t.name });
+  const data = new Set((from.item_data ?? []).map((d) => d.key));
+  for (const d of to.item_data ?? [])
+    if (!data.has(d.key)) out.push({ kind: 'contribution', name: d.key, title: d.title });
   const themes = new Set((from.contributes?.themes ?? []).map((t) => t.id));
   for (const t of to.contributes?.themes ?? [])
     if (!themes.has(t.id)) out.push({ kind: 'contribution', name: t.id, title: t.name });
@@ -913,6 +917,8 @@ export type ModuleWait = Static<typeof ModuleWait>;
 export const ModuleWaits = Type.Object({
   total: Type.Integer(),
   items: Type.Array(ModuleWait),
+  /** other plugins that have it do something, or read its data (docs/10 §7.4) */
+  used_by: Type.Array(PluginUsedBy),
 });
 export type ModuleWaits = Static<typeof ModuleWaits>;
 

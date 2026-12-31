@@ -1,6 +1,10 @@
 // /v1 routes of plugins in a workspace (docs/06 §12.2, §12.3).
-import { ModuleWaits } from '@cloudcraft/core-protocol';
 import {
+  LinkOptions,
+  LinkSuggestions,
+  ModuleWaits,
+  PluginLinks,
+  SetPluginLinkRequest,
   AddModuleRecordRequest,
   CallCapabilityRequest,
   CapabilityList,
@@ -45,6 +49,7 @@ import {
   aiTools,
   approve,
   keepRecord,
+  link,
   noConfirm,
   runtime,
   slot,
@@ -57,18 +62,27 @@ import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { localeOf } from '../service/i18n.ts';
+import type { ModelProxy } from '../service/model-proxy.ts';
+import { listOptions } from '../service/plugin-links.ts';
+import { suggestLinks } from '../ai/plugin-suggest.ts';
 import * as mod from '../service/module-service.ts';
 import * as cap from '../service/plugin-call-service.ts';
 import * as cfg from '../service/plugin-settings-service.ts';
 import * as view from '../service/plugin-view-service.ts';
 import type { PluginSettings } from '../service/plugin-event-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
+import { asSent } from './as-sent.ts';
 import { actionKey, pressed } from './action-routes.ts';
 import { sendPluginApp } from './plugin-app-answer.ts';
 
 const uuid = Type.String({ format: 'uuid' });
 const Workspace = Type.Object({ ws: uuid });
 const Module = Type.Object({ ws: uuid, id: Type.String({ minLength: 1, maxLength: 64 }) });
+const Need = Type.Object({
+  ...Module.properties,
+  need: Type.String({ minLength: 1, maxLength: 40 }),
+});
+const need = (req: FastifyRequest) => (req.params as { need: string }).need;
 type P = Static<typeof Module>;
 /** 页面给的是编号，操作里角色、部门可以写名字也可以写编号 */
 const policyArgs = (x: InstallPolicy | undefined) =>
@@ -94,6 +108,7 @@ export function moduleRoutes(
   s: SourceSettings,
   plugins?: PluginSettings,
   apps: view.AppSandboxSettings = view.APP_SANDBOX_DEFAULT,
+  proxy?: ModelProxy,
 ) {
   const { db } = host;
   const who = (req: FastifyRequest) => ({ userId: user(req), ws: p(req).ws });
@@ -181,6 +196,40 @@ export function moduleRoutes(
     '/v1/workspaces/:ws/modules/:id/waits',
     { schema: { params: Module, response: { 200: ModuleWaits } } },
     async (req) => mod.moduleWaits(db, user(req), p(req).ws, p(req).id),
+  );
+  // 和谁配合 (docs/10 §7.4): what it needs and who does it, what could, what the AI would choose
+  app.get(
+    '/v1/workspaces/:ws/modules/:id/links',
+    { schema: { params: Module, response: { 200: PluginLinks } } },
+    async (req) => mod.moduleLinks(db, s, user(req), p(req).ws, p(req).id),
+  );
+  app.get(
+    '/v1/workspaces/:ws/modules/:id/links/:need/options',
+    { schema: { params: Need, response: { 200: LinkOptions } } },
+    async (req) => listOptions(db, user(req), p(req).ws, p(req).id, need(req)),
+  );
+  app.post(
+    '/v1/workspaces/:ws/modules/:id/links/suggest',
+    { schema: { params: Module, response: { 200: LinkSuggestions } } },
+    async (req) => suggestLinks(db, proxy, user(req), p(req).ws, p(req).id),
+  );
+  app.put(
+    '/v1/workspaces/:ws/modules/:id/links/:need',
+    {
+      schema: { params: Need, body: SetPluginLinkRequest, response: { 200: PluginLinks } },
+      ...asSent,
+    },
+    async (req) => {
+      const { project_id, to } = req.body as SetPluginLinkRequest;
+      const args = {
+        plugin: p(req).id,
+        need: need(req),
+        project: project_id ?? undefined,
+        chosen: to,
+      };
+      await runAction(host, who(req), link, args, pressed(req));
+      return mod.moduleLinks(db, s, user(req), p(req).ws, p(req).id);
+    },
   );
   // 谁能用上 (06 §12.6 第 3 条)
   app.put(
@@ -414,7 +463,7 @@ export function moduleRoutes(
     async (req) => {
       const x = req.params as Static<typeof Confirm>;
       const b = req.body as DecideConfirmRequest;
-      return view.decideConfirm(db, s, plugins, user(req), x.ws, x.id, b.approve);
+      return view.decideConfirm(db, s, plugins, user(req), x.ws, x.id, b);
     },
   );
 }

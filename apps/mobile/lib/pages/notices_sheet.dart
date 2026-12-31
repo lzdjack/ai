@@ -48,10 +48,19 @@ class _NoticesSheetState extends ConsumerState<_NoticesSheet> {
 
   String _words(ApiFailure e) => e.offline ? L.of(context).mLoginServerDown : e.message;
 
-  Future<void> _decide(ConfirmCard k, bool approve) async {
+  Future<void> _decide(ConfirmCard k, bool yes) async {
     if (_deciding != null) return;
     setState(() => _deciding = k.id);
-    await _run((n) => n.decide(k.id, approve: approve));
+    // no answer came from the plugin: the two buttons say what somebody found, not whether they agree
+    await _run(
+      (n) => k.state == ConfirmCardState.unsure
+          ? n.decide(
+              k.id,
+              approve: true,
+              looked: yes ? DecideConfirmRequestLooked.again : DecideConfirmRequestLooked.done,
+            )
+          : n.decide(k.id, approve: yes),
+    );
     if (mounted) setState(() => _deciding = null);
   }
 
@@ -198,7 +207,8 @@ class _NoticeRow extends StatelessWidget {
     final dropped = n.eventType == 'request_dropped';
     final about = (dropped || n.eventType == 'request_fixed') && n.refType == 'request' && n.refId != null;
     // answered by someone: struck through, with who did
-    final done = k != null && k.state != ConfirmCardState.pending;
+    final unsure = k?.state == ConfirmCardState.unsure;
+    final done = k != null && k.state != ConfirmCardState.pending && !unsure;
     final critical = n.severity == NotifySeverity.critical;
     final unread = n.readAt == null && !done;
     final row = Container(
@@ -280,12 +290,19 @@ class _NoticeRow extends StatelessWidget {
                     ),
                   ),
                 ] else if (k != null) ...[
+                  if (unsure) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      l.ntConfirmUnsure(k.decidedBy ?? ''),
+                      style: TextStyle(fontSize: 13, height: 1.45, color: c.inkOrange),
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   Row(
                     children: [
                       Expanded(
                         child: CcPrimaryButton(
-                          label: l.ntConfirmDecline,
+                          label: unsure ? l.ntConfirmDone : l.ntConfirmDecline,
                           secondary: true,
                           onPressed: busy ? null : () => onDecide(false),
                         ),
@@ -293,7 +310,7 @@ class _NoticeRow extends StatelessWidget {
                       const SizedBox(width: 8),
                       Expanded(
                         child: CcPrimaryButton(
-                          label: k.confirmLabel ?? l.ntConfirmApprove,
+                          label: unsure ? l.ntConfirmAgain : k.confirmLabel ?? l.ntConfirmApprove,
                           busy: busy,
                           onPressed: () => onDecide(true),
                         ),

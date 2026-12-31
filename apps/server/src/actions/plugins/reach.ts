@@ -5,14 +5,16 @@ import {
   ApproveModulePermissionsRequest,
   CALL_LIMIT_DEFAULTS,
   CallLimits,
+  canonicalJson,
   extKey,
   CraftSlotSchema,
   SetAiToolsRequest,
   SetCraftMappingRequest,
+  SetPluginLinkRequest,
   SetNoConfirmRequest,
   type CraftPluginSlot,
 } from '@cloudcraft/core-protocol';
-import { Type } from 'typebox';
+import { Type, type Static } from 'typebox';
 import type { ActorCtx, Tx } from '../../db/client.ts';
 import { ApiFailure } from '../../service/errors.ts';
 import { tr } from '../../service/i18n.ts';
@@ -31,6 +33,7 @@ import {
   type SealedEnv,
 } from '../../service/module-service.ts';
 import { namedIn } from '../../service/named.ts';
+import { linkAt, optionsFor, setLink, type LinkChoice } from '../../service/plugin-links.ts';
 import { craftMappingAt, setCraftMapping } from '../../service/plugin-call-service.ts';
 import { defineAction, refusalFrom, type ActionRun } from '../define.ts';
 import { ItemRef, otherTicket } from '../item/ticket.ts';
@@ -587,6 +590,184 @@ export const slot = defineAction({
       fields: [
         row('scope', where),
         row('uses', capability ? says : tr('ai.card.plugin.slot_none')),
+      ],
+    };
+  },
+});
+
+const LinkInput = Type.Object(
+  {
+    plugin: PluginRef,
+    need: said('它要做的哪件事、要看的哪项内容，用人说的名字'),
+    with: Type.Optional(
+      Type.Union([PluginRef, Type.Null()], {
+        description: '由哪个插件来做；null 是断开，谁都不做',
+      }),
+    ),
+    tool: Type.Optional(said('用那个插件的哪个功能、哪项内容；它只有一个合适的就不用写')),
+    project: Type.Optional(said('只在哪个项目里这样，用人说的名字；不写就是所有项目')),
+    from: Type.Optional(
+      Type.Record(Type.String(), Type.String(), {
+        description: '内容怎么对应：{ 那个功能要填的一项: 给过去的哪一项 }；人没说就不写',
+      }),
+    ),
+    fixed: Type.Optional(
+      Type.Record(Type.String(), Type.Union([Type.String(), Type.Number(), Type.Boolean()]), {
+        description: '每次都填一样的：{ 那个功能要填的一项: 值 }；人没说就不写',
+      }),
+    ),
+    chosen: Type.Optional(SetPluginLinkRequest.properties.to),
+  },
+  closed,
+);
+interface LinkRun extends Record<string, unknown> {
+  name: string;
+  what: string;
+  place: string;
+  module_id: string;
+  need: string;
+  project_id: string | null;
+  was: LinkChoice | null;
+  now: LinkChoice | null;
+}
+async function linkAsked(tx: Tx, p: Plugin, a: Static<typeof LinkInput>) {
+  const needs = p.row ? (manifestOf(p.row).needs ?? []) : [];
+  if (!needs.length) throw new ApiFailure(400, 'need.none', { name: p.name });
+  const { id: key } = namedIn(
+    needs.map((n) => ({ id: n.key, name: n.what })),
+    a.need,
+    'plugin_need.named',
+  );
+  const need = needs.find((n) => n.key === key)!;
+  const project = a.project ? await PROJECT.find(tx, a.project, false) : null;
+  const at = {
+    need,
+    projectId: project?.id ?? null,
+    where: project?.name ?? tr('ai.card.plugin.every_project'),
+  };
+  if (a.chosen !== undefined) return { ...at, to: a.chosen };
+  if (a.with === null) return { ...at, to: null };
+  if (a.with === undefined) throw new ApiFailure(400, 'need.who_required');
+  const other = await INSTALLED.find(tx, a.with, false);
+  const able = (await optionsFor(tx, p.moduleId, key)).filter(
+    (o) => o.module_id === other.moduleId,
+  );
+  if (!able.length) throw new ApiFailure(404, 'need.no_such_option');
+  const all = able.map((o) => ({ id: o.target, name: o.target_title }));
+  if (!a.tool && all.length > 1)
+    throw new ApiFailure(400, 'need.which_tool', {
+      name: other.name,
+      names: all.map((o) => o.name).join('、'),
+    });
+  const { id: target } = a.tool ? namedIn(all, a.tool, 'plugin_tool.named') : all[0]!;
+  const option = able.find((o) => o.target === target)!;
+  const input = (said: string) =>
+    option.inputs.find((i) => i.key === said || i.title === said)?.key ?? said;
+  const gives = Object.entries(need.kind === 'data' ? {} : (need.gives ?? {}));
+  const given = (said: string) =>
+    gives.find(([k, means]) => k === said || means === said)?.[0] ?? said;
+  const args =
+    a.from || a.fixed
+      ? {
+          ...option.args,
+          ...Object.fromEntries(
+            Object.entries(a.from ?? {}).map(([k, v]) => [input(k), { from: given(v) }]),
+          ),
+          ...Object.fromEntries(
+            Object.entries(a.fixed ?? {}).map(([k, value]) => [input(k), { value }]),
+          ),
+        }
+      : undefined;
+  return { ...at, to: { module_id: other.moduleId, target, ...(args ? { args } : {}) } };
+}
+const sameLink = (x: LinkChoice | null, y: LinkChoice | null) =>
+  canonicalJson(x) === canonicalJson(y);
+
+export const link = defineAction({
+  id: 'plugins.link',
+  page: 'plugins',
+  permission: null,
+  description:
+    '一个插件要别的插件替它做一件事、或者要看别的插件放在事项上的内容时，选由哪个插件来做；换一个、断开也是它。',
+  use_when: '人说某个插件的某件事改用哪个插件来做、让两个插件配合起来，或者把它们断开。',
+  not_for: '马上做一次那件事；改流程里的步骤；选「紧急回滚」按钮用哪个插件；安装插件。',
+  examples: [
+    {
+      say: '客户反馈的安排回访，用客户回访的约回访来做',
+      args: { plugin: '客户反馈', need: '安排回访', with: '客户回访', tool: '约回访' },
+    },
+    {
+      say: '商城这个项目里，客户反馈安排回访改用外呼助手',
+      args: { plugin: '客户反馈', need: '安排回访', with: '外呼助手', project: '商城' },
+    },
+    {
+      say: '客户反馈别再让别的插件安排回访了',
+      args: { plugin: '客户反馈', need: '安排回访', with: null },
+    },
+  ],
+  input: LinkInput,
+  page_only: ['chosen'],
+  no_rev: 'pick',
+  level: 'undoable',
+  on: INSTALLED,
+  ref: 'plugin',
+  check: (tx, _userId, p, a) =>
+    refusalFrom(async () => {
+      const no = notInstalled(p);
+      if (no) throw new ApiFailure(no.status, no.code);
+      if (a) await linkAsked(tx, p, a);
+    }),
+  async run(tx, ctx, userId, p, a) {
+    const { need, projectId, where, to } = await linkAsked(tx, p, a);
+    const was = await linkAt(tx, p.moduleId, need.key, projectId);
+    const now = await setLink(tx, ctx, userId, p.moduleId, need.key, projectId, to);
+    return {
+      name: p.name,
+      what: need.what,
+      place: where,
+      module_id: p.moduleId,
+      need: need.key,
+      project_id: projectId,
+      was,
+      now,
+    } satisfies LinkRun;
+  },
+  async undo(tx, ctx, run) {
+    const r = run.result as unknown as LinkRun;
+    const now = await linkAt(tx, r.module_id, r.need, r.project_id);
+    assertStill(run, { changed: !sameLink(r.was, r.now), still: sameLink(now, r.now) }, r.what);
+    await setLink(tx, ctx, ctx.actorUserId!, r.module_id, r.need, r.project_id, r.was);
+  },
+  async card(tx, userId, p, a) {
+    const { need, projectId, where, to } = await linkAsked(tx, p, a);
+    const done = await tryOut(tx, userId, (sp, ctx) =>
+      setLink(sp, ctx, userId, p.moduleId, need.key, projectId, to),
+    );
+    const option =
+      done &&
+      (await optionsFor(tx, p.moduleId, need.key)).find(
+        (o) => o.module_id === done.module_id && o.target === done.target,
+      );
+    const gives = need.kind === 'data' ? {} : (need.gives ?? {});
+    const pairs = option
+      ? Object.entries(done.args ?? {}).map(([k, v]) =>
+          tr('ai.card.plugin.set', {
+            name: option.inputs.find((i) => i.key === k)?.title ?? k,
+            value: 'from' in v ? (gives[v.from] ?? v.from) : String(v.value),
+          }),
+        )
+      : [];
+    return {
+      text: tr('ai.card.plugin.link', { name: p.name, what: need.what }),
+      fields: [
+        row('scope', where),
+        row(
+          'uses',
+          option
+            ? `${option.module_name} · ${option.target_title}`
+            : tr('ai.card.plugin.link_none'),
+        ),
+        ...(pairs.length ? [row('plugin_pairs', pairs.join('\n'))] : []),
       ],
     };
   },

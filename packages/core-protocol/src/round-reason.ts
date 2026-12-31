@@ -139,7 +139,7 @@ export function reasonText(error: string, t: ReasonTranslate): string {
 }
 
 /** A plugin step that waits, or that nobody knows the end of (docs/10 §12.6, §13.6). */
-const PLUGIN_STOP = /^plugin_(off|busy|silent|unsure):(.+)$/;
+const PLUGIN_STOP = /^plugin_(off|busy|silent|unsure|args):(.+)$/;
 /** Nobody knows whether the plugin did it: 「已经做成了」 is offered beside running it again. */
 export const pluginUnsure = (error: string | null | undefined) =>
   /(^|: )plugin_unsure:/.test(error ?? '');

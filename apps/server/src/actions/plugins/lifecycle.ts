@@ -1,10 +1,12 @@
 // 装上、升级、停用、卸载插件：做事的代码在 service/module-service.ts。都先确认；卡上写清楚它要哪些权限、能读到什么。
+import { usedBy } from '../../service/plugin-links.ts';
 import { waitsFor } from '../../service/plugin-waits.ts';
 import {
   InstallModuleRequest,
   secretFieldsOf,
   SetModuleStateRequest,
   UpgradeModuleRequest,
+  type PluginBreak,
   type PluginManifest,
   type ReviewItem,
 } from '@cloudcraft/core-protocol';
@@ -14,6 +16,7 @@ import { tr } from '../../service/i18n.ts';
 import { policyOf } from '../../service/install-policy.ts';
 import { pendingKeys } from '../../service/module-keys.ts';
 import {
+  breaksOn,
   installModule,
   installSaved,
   reviewOn,
@@ -237,6 +240,13 @@ const saidIn = (field: string, text: string) =>
     ? tr(text ? 'mk.told.can_undo' : 'mk.told.no_undo')
     : text || tr('mk.told.none');
 
+const breakSaid = (b: PluginBreak) =>
+  tr(b.names.length ? 'ai.card.plugin.break_args' : 'ai.card.plugin.break_gone', {
+    plugin: b.module_name,
+    what: b.what,
+    names: list(b.names),
+  });
+
 export const upgrade = defineAction({
   ...same,
   id: 'plugins.upgrade',
@@ -282,6 +292,7 @@ export const upgrade = defineAction({
     const review = await reviewOn(tx, s, p.moduleId);
     const told = review.filter((x) => x.kind === 'told');
     const agree = review.filter((x) => x.kind !== 'told');
+    const breaks = await breaksOn(tx, s, p.moduleId);
     await tryOut(tx, userId, (sp, ctx) =>
       upgradeModule(sp, ctx, s, userId, p.moduleId, { approve: true }),
     );
@@ -303,6 +314,7 @@ export const upgrade = defineAction({
         ),
         // 说明改了的，改前改后都写在卡上，点了才算看过
         ...(told.length ? [row('plugin_told', told.flatMap(toldSaid).join('\n'))] : []),
+        ...(breaks.length ? [row('plugin_breaks', breaks.map(breakSaid).join('\n'))] : []),
       ],
     };
   },
@@ -348,15 +360,26 @@ export const uninstall = defineAction({
   },
 });
 
-/** which tickets will stop at a step of it (docs/10 §13.6) */
+/** which plugins have it do things (§7.4), which tickets will stop at a step of it (docs/10 §13.6) */
 async function waitsRow(tx: Tx, moduleId: string) {
+  const users = await usedBy(tx, moduleId);
+  const used = users.length
+    ? [
+        row(
+          'plugin_used_by',
+          users
+            .map((u) => tr('ai.card.plugin.used_by', { plugin: u.module_name, what: u.what }))
+            .join('\n'),
+        ),
+      ]
+    : [];
   const { total, items } = await waitsFor(tx, moduleId);
-  if (!total) return [];
+  if (!total) return used;
   const list = items
     .slice(0, 5)
     .map((x) => tr('ai.card.plugin.waits_item', { no: x.no, step: x.step }))
     .join(tr('rv.log.sep'));
-  return [row('note', tr('ai.card.plugin.waits', { n: total, list }))];
+  return [...used, row('note', tr('ai.card.plugin.waits', { n: total, list }))];
 }
 
 export const state = defineAction({

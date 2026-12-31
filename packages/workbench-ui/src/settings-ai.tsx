@@ -2,6 +2,7 @@
 // may do on its own, the limits of one fix and the prompt every ticket carries (when to stop and ask
 // people is written there). Members may look; the address and the token only administrators change.
 import {
+  AI_LIMIT_DEFAULTS,
   MODEL_APIS,
   type AiLimits,
   type AiSettingsView,
@@ -377,7 +378,9 @@ export function SettingsAi(p: {
                 {(Object.keys(RANGE) as (keyof typeof RANGE)[]).map((k) => (
                   <div key={k} className="row g8 st-lim">
                     <span className="f12 t3 ell">{t(`ai.lim.${k}`)}</span>
-                    <span className="f15 w7">{ai.limits[k].toLocaleString('zh-CN')}</span>
+                    <span className="f15 w7">
+                      {(ai.limits[k] ?? AI_LIMIT_DEFAULTS[k])!.toLocaleString('zh-CN')}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -927,6 +930,7 @@ const RANGE = {
   timeout_minutes: [5, 240],
   max_requests: [10, 1000],
   auto_retry: [0, 3],
+  max_hops: [1, 10],
 } as const;
 
 function LimitsDialog(p: {
@@ -939,7 +943,7 @@ function LimitsDialog(p: {
   const t = useT();
   const keys = Object.keys(RANGE) as (keyof typeof RANGE)[];
   const [v, setV] = useState<Record<string, string>>(
-    Object.fromEntries(keys.map((k) => [k, String(p.limits[k])])),
+    Object.fromEntries(keys.map((k) => [k, String(p.limits[k] ?? AI_LIMIT_DEFAULTS[k])])),
   );
   const ok = (k: keyof typeof RANGE) => {
     const n = Number(v[k]);
@@ -966,7 +970,7 @@ function LimitsDialog(p: {
                   min: RANGE[k][0].toLocaleString('zh-CN'),
                   max: RANGE[k][1].toLocaleString('zh-CN'),
                 })}
-                {k === 'auto_retry' ? ` · ${t('ai.lim.auto_retry.sub')}` : null}
+                {k === 'auto_retry' || k === 'max_hops' ? ` · ${t(`ai.lim.${k}.sub`)}` : null}
               </span>
             </label>
           ))}
@@ -982,6 +986,7 @@ function LimitsDialog(p: {
         p.onSave({
           timeout_minutes: Number(v.timeout_minutes),
           max_requests: Number(v.max_requests),
+          max_hops: Number(v.max_hops),
           auto_retry: Number(v.auto_retry),
         })
       }

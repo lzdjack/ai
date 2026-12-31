@@ -173,6 +173,10 @@
 .nt-confirm.is-gone .nt-confirm-t {
   text-decoration: line-through;
 }
+/* 插件没有回话：等人看过再选 */
+.nt-confirm.is-unsure {
+  border-color: color-mix(in srgb, var(--orange) 45%, transparent);
+}
 .nt-confirm-err {
   margin-top: 4px;
   color: var(--ink-red);

@@ -114,6 +114,7 @@ Map<String, Object?> _ticketDetail({
   'round_task': null,
   'plugin_cards': <Object>[],
   'plugin_badges': <Object>[],
+  'plugin_data': <Object>[],
   'owner_likely': false,
   'stages': null,
   'rounds': [

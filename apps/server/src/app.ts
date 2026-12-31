@@ -225,9 +225,9 @@ export function buildApp(o: {
   sourceRoutes(app, host, o.accounts, o.sources, evidenceDir, o.modelProxy);
   deliveryRoutes(app, host, o.accounts, o.sources);
   logRoutes(app, host, o.accounts);
-  moduleRoutes(app, host, o.accounts, o.sources, o.plugins, apps);
+  moduleRoutes(app, host, o.accounts, o.sources, o.plugins, apps, o.modelProxy);
   customPluginRoutes(app, host, o.accounts, o.sources);
-  hostRoutes(app, o.db, evidenceDir, o.sources);
+  hostRoutes(app, o.db, evidenceDir, o.sources, o.plugins);
   intakeRoutes(app, host, o.accounts, o.sources);
   requestRoutes(app, host, o.accounts, evidenceDir);
   searchRoutes(app, o.db, o.accounts);

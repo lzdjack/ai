@@ -40,7 +40,7 @@ export async function aiUsageToday(tx: Tx, timezone: string) {
  * The AI steps of the visible tickets since a time, with the model and what the proxy counted for
  * each (06 §12, Token cost plugin). RLS keeps it to the transaction's projects.
  */
-export async function aiRunsSince(tx: Tx, since: string) {
+export async function aiRunsSince(tx: Tx, since: string, ticketId?: string) {
   const r = await tx.execute<{
     ticket_id: string;
     ticket_no: string;
@@ -65,6 +65,7 @@ export async function aiRunsSince(tx: Tx, since: string) {
      where n.structured_output ? 'usage'
        and jsonb_typeof(n.structured_output->'usage') = 'object'
        and coalesce(n.finished_at, n.started_at, n.created_at) >= ${since}::timestamptz
+       and (${ticketId ?? null}::uuid is null or t.id = ${ticketId ?? null}::uuid)
      order by at`);
   return r.rows.map((x) => ({ ...x, at: new Date(x.at).toISOString() }));
 }

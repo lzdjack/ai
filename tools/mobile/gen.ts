@@ -87,6 +87,7 @@ function fixSealedRefs(dir: string) {
       const type = base.replace(/(^|_)([a-z0-9])/g, (_, __, c: string) => c.toUpperCase());
       src = src
         .replace(m[0], `import '${base}_sealed.dart';`)
+        .replace(`export '${base}.dart';`, `export '${base}_sealed.dart';`)
         .replace(new RegExp(`\\b${type}\\b(?!Sealed)`, 'g'), `${type}Sealed`);
       fixed++;
     }

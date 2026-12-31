@@ -2,6 +2,7 @@
 // person's notices, newest first, a burst merged into one entry; 全部 / 待我处理; reading one (or all)
 // on any device clears the unread mark everywhere through the change stream.
 import type {
+  DecideConfirmRequest,
   NotificationItem,
   NotificationList,
   NotifySettingsView,
@@ -51,7 +52,7 @@ export function NotifyBell(p: {
   /** a clicked notice: open what it is about */
   onOpen: (n: NotificationItem) => void;
   /** answers a plugin's confirmation card (06 §12.3 item 5) */
-  onDecide?: (id: string, approve: boolean) => Promise<unknown>;
+  onDecide?: (id: string, answer: DecideConfirmRequest) => Promise<unknown>;
   /** a plugin's own mark, for the notices it sent */
   pluginMark?: (moduleId: string) => ReactNode;
 }) {
@@ -75,11 +76,11 @@ export function NotifyBell(p: {
   // the confirmation card being answered, and what went wrong answering one
   const [deciding, setDeciding] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<{ id: string; text: string } | null>(null);
-  const decide = (n: NotificationItem, approve: boolean) => {
+  const decide = (n: NotificationItem, answer: DecideConfirmRequest) => {
     if (!p.onDecide || !n.confirm || deciding) return;
     setDeciding(n.confirm.id);
     setRefusal(null);
-    p.onDecide(n.confirm.id, approve)
+    p.onDecide(n.confirm.id, answer)
       .catch((e: unknown) =>
         setRefusal({ id: n.id, text: (e as { message?: string }).message ?? String(e) }),
       )
@@ -149,7 +150,7 @@ export function NotifyBell(p: {
                         mark={p.pluginMark?.(n.confirm.module_id)}
                         busy={deciding === n.confirm.id}
                         refusal={refusal?.id === n.id ? refusal.text : null}
-                        onDecide={p.onDecide ? (approve) => decide(n, approve) : undefined}
+                        onDecide={p.onDecide ? (answer) => decide(n, answer) : undefined}
                       />
                     ) : (
                       <button
@@ -215,20 +216,22 @@ export function NotifyBell(p: {
 
 /**
  * A plugin asks to confirm one of its actions (design tile 3): 不同意 / its own label. Once someone
- * answered, it stays struck through with who did, for everyone it was asked of.
+ * answered, it stays struck through with who did, for everyone it was asked of. The plugin gave no answer:
+ * it waits for somebody to look and say whether it is run again.
  */
 function ConfirmRow(p: {
   n: NotificationItem;
   mark: ReactNode;
   busy: boolean;
   refusal: string | null;
-  onDecide?: (approve: boolean) => void;
+  onDecide?: (answer: DecideConfirmRequest) => void;
 }) {
   const t = useT();
   const c = p.n.confirm!;
-  const done = c.state !== 'pending';
+  const unsure = c.state === 'unsure';
+  const done = c.state !== 'pending' && !unsure;
   return (
-    <div className={`nt-row nt-confirm${done ? ' is-gone' : ''}`}>
+    <div className={`nt-row nt-confirm${done ? ' is-gone' : ''}${unsure ? ' is-unsure' : ''}`}>
       {p.mark ?? <DockTile kind="market" />}
       <div className="col grow" style={{ minWidth: 0 }}>
         <div className="row g6">
@@ -243,7 +246,9 @@ function ConfirmRow(p: {
               ? t(c.state === 'approved' ? 'nt.confirm.approved' : 'nt.confirm.declined', {
                   name: c.decided_by ?? '',
                 })
-              : p.n.body}
+              : unsure
+                ? t('nt.confirm.unsure', { name: c.decided_by ?? '' })
+                : p.n.body}
           </span>
           {done || !p.onDecide ? null : (
             <>
@@ -251,17 +256,21 @@ function ConfirmRow(p: {
                 type="button"
                 className="cc-btn cc-btn-xs cc-btn-sec"
                 disabled={p.busy}
-                onClick={() => p.onDecide?.(false)}
+                onClick={() =>
+                  p.onDecide?.(unsure ? { approve: true, looked: 'done' } : { approve: false })
+                }
               >
-                {t('nt.confirm.decline')}
+                {t(unsure ? 'nt.confirm.done' : 'nt.confirm.decline')}
               </button>
               <button
                 type="button"
                 className="cc-btn cc-btn-xs cc-btn-pri"
                 disabled={p.busy}
-                onClick={() => p.onDecide?.(true)}
+                onClick={() =>
+                  p.onDecide?.(unsure ? { approve: true, looked: 'again' } : { approve: true })
+                }
               >
-                {c.confirm_label ?? t('nt.confirm.approve')}
+                {unsure ? t('nt.confirm.again') : (c.confirm_label ?? t('nt.confirm.approve'))}
               </button>
             </>
           )}

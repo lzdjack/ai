@@ -104,6 +104,12 @@ function alwaysAsked(m: PluginManifest, c: Capability, declared: boolean): Alway
     : null;
 }
 
+/** It has something to ask the core for during a call, so it is told where to reach the Host API. */
+export function callsBack(m: ModuleEntity): boolean {
+  const man = manifestOf(m);
+  return scopesOf(m).length > 0 || !!man.needs?.length || !!man.item_data?.length;
+}
+
 /**
  * 「流程里免确认」 of an installed plugin (06 §12.7 第 4 条): the tools a flow's step asks about first.
  * `declared`: its service gave its manifest; of one that did not, nothing it says of its tools is taken.

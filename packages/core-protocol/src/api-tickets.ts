@@ -3,6 +3,7 @@ import { Type, type Static } from 'typebox';
 import { ActionState } from './actions.ts';
 import { AttachmentIds, TicketAttachment, TicketFile } from './api-attachments.ts';
 import { PluginBadge, PluginCard } from './host-api.ts';
+import { PluginItemData } from './plugin-links.ts';
 import { TicketSourceFields } from './intake.ts';
 import { NoPage } from './browser-repro.ts';
 import { Nullable, Page } from './schema-kit.ts';
@@ -892,6 +893,8 @@ export const TicketDetail = Type.Object({
   plugin_cards: Type.Array(PluginCard),
   /** one per enabled plugin that set it */
   plugin_badges: Type.Array(PluginBadge),
+  /** what plugins put on it for people and each other (docs/10 §7.5) */
+  plugin_data: Type.Array(PluginItemData),
   rounds: Type.Array(TicketRound),
 });
 export type TicketDetail = Static<typeof TicketDetail>;

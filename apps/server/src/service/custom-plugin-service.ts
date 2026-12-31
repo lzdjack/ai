@@ -491,10 +491,11 @@ export function declaredSpecOf(
   if (unlike.length)
     throw new ApiFailure(409, 'custom.tool_mismatch', { tools: unlike, names: unlike.join(', ') });
   const event = tools.find((t) => t.event);
-  if (caps.some((c) => c.kind === 'event')) {
-    if (!event) throw new ApiFailure(409, 'custom.no_event_tool');
-    out.push({ ...event, remote: event.name });
-  }
+  // told of events, or that data it reads has changed; one that has things done may listen for the end
+  const told =
+    caps.some((c) => c.kind === 'event') || m.needs?.some((n) => n.kind === 'data' && n.on_change);
+  if (told && !event) throw new ApiFailure(409, 'custom.no_event_tool');
+  if (event && (told || m.needs?.length)) out.push({ ...event, remote: event.name });
   const view = tools.find((t) => t.view);
   if ((m.contributes?.views ?? []).some((v) => !v.ui && v.slot !== 'dock.items')) {
     if (!view) throw new ApiFailure(409, 'custom.no_view_tool');

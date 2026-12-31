@@ -61,6 +61,9 @@ import type {
   PluginInfo,
   ModuleExecutorList,
   ModuleWaits,
+  LinkOptions,
+  LinkSuggestions,
+  PluginLinks,
   ModuleList,
   ModuleListQuery,
   ModuleRow,
@@ -959,7 +962,7 @@ export function pluginCalls(ws: string): PluginCalls {
         `${w}/modules/${encodeURIComponent(id)}/tools/${encodeURIComponent(tool)}/call`,
         body,
       ),
-    decide: (id, approve) => call<unknown>('POST', `${w}/confirmations/${id}/decide`, { approve }),
+    decide: (id, answer) => call<unknown>('POST', `${w}/confirmations/${id}/decide`, answer),
     settings: (id, projectId) =>
       call<PluginSettingsView>(
         'GET',
@@ -1026,6 +1029,12 @@ export function marketCalls(ws: string): MarketCalls {
       call<ModuleRow>('POST', `${of(id)}/install`, await sealedDeployEnv(ws, id, body)),
     setState: (id, body) => call<ModuleRow>('PUT', `${of(id)}/state`, body),
     waits: (id) => call<ModuleWaits>('GET', `${of(id)}/waits`),
+    links: (id) => call<PluginLinks>('GET', `${of(id)}/links`),
+    linkOptions: (id, need) =>
+      call<LinkOptions>('GET', `${of(id)}/links/${need}/options`).then((r) => r.items),
+    suggestLinks: (id) =>
+      call<LinkSuggestions>('POST', `${of(id)}/links/suggest`).then((r) => r.items),
+    setLink: (id, need, body) => call<PluginLinks>('PUT', `${of(id)}/links/${need}`, body),
     executors: () =>
       call<ModuleExecutorList>('GET', `/v1/workspaces/${ws}/module-executors`).then((l) => l.items),
     setRuntime: async (id, body) =>

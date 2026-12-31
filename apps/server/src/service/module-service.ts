@@ -3,6 +3,7 @@
 // keys are granted to no role; uninstalling takes the grants away and keeps a snapshot, from which a
 // reinstall puts back the deny rules only. Every change of authorisation is recorded as
 // events(security_audit) in the same transaction. Lifecycle writes take cc:modules and cc:roles.
+import { breaksOf, dropLinks, linksOf, placesOf, usedBy } from './plugin-links.ts';
 import { resumeSteps, waitsFor } from './plugin-waits.ts';
 import {
   assistantToolsOf,
@@ -1285,8 +1286,22 @@ async function assertNotConnected(tx: Tx, id: string) {
 export const moduleWaits = (db: Db, userId: string, ws: string, id: string) =>
   inWorkspace(db, userId, ws, async (tx) => {
     await actorPerms(tx, userId, MANAGE);
-    return waitsFor(tx, id);
+    return { ...(await waitsFor(tx, id)), used_by: await usedBy(tx, id) };
   });
+
+/** 「和谁配合」 of a plugin's page, with what the version on offer would break (docs/10 §7.4). */
+export const moduleLinks = (db: Db, s: ModuleSettings, userId: string, ws: string, id: string) =>
+  inWorkspace(db, userId, ws, async (tx) => {
+    const places = await placesOf(tx, userId);
+    const m = await moduleOf(tx, s, id);
+    return linksOf(tx, id, places.everywhere && upgradable(m) ? m.offer : null, places);
+  });
+
+/** What of that the version on offer would break, in the caller's transaction. */
+export async function breaksOn(tx: Tx, s: ModuleSettings, id: string) {
+  const m = await moduleOf(tx, s, id);
+  return upgradable(m) ? breaksOf(tx, m.offer!) : [];
+}
 
 /** Enabled ⇄ disabled; roles and bindings stay as they are. */
 export function setModuleState(
@@ -1330,6 +1345,7 @@ export function uninstallModule(
     if (!m.row || m.row.status === 'uninstalled') throw new ApiFailure(409, 'module.not_installed');
     await assertNotConnected(tx, id);
     const { snapshot, holders } = await takeGrants(tx, ctx, id, m.row.manifestSha256);
+    await dropLinks(tx, ctx, id);
     const row = await updateRow(
       tx,
       ctx,
@@ -1381,8 +1397,11 @@ const upgrading =
     if (sha === m.row.manifestSha256) throw new ApiFailure(409, 'module.up_to_date');
     const review = reviewOf(manifestOf(m.row), manifest);
     const held = review.filter((x) => !WAITS.has(x.kind));
-    if (held.length && !approve)
-      throw new ApiFailure(409, 'module.review_required', { items: held.map((x) => x.name) });
+    const breaks = await breaksOf(tx, manifest);
+    if ((held.length || breaks.length) && !approve)
+      throw new ApiFailure(409, 'module.review_required', {
+        items: [...held.map((x) => x.name), ...breaks.map((b) => b.need)],
+      });
     const agreed = approve ? review : [];
     const next = manifestKeys(manifest);
     const before = approvedOf(m.row);

@@ -6,21 +6,24 @@
 // number of times; the ticket never waits for it.
 import {
   subscribedEvents,
+  type NEED_EVENTS,
   type DeliveryCard,
   type HostEvent,
   type HostEventTopic,
 } from '@cloudcraft/core-protocol';
 import { eq, sql } from 'drizzle-orm';
 import { withLeaseTx, type ActorCtx, type Db, type Lease, type Tx } from '../db/client.ts';
-import { outbox, workItems, workspaceModules } from '../db/schema/index.ts';
+import { outbox, tickets, workItems, workspaceModules } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
 import { claimWork, completeWork, enqueueOutbox, enqueueWork } from '../orchestrator/queue.ts';
 import { isRemote, reachFor, targetsOf } from './custom-plugins.ts';
 import { ApiFailure } from './errors.ts';
 import { manifestOf, moduleRows, scopesOf, type ModuleEntity } from './module-keys.ts';
+import type { Hop } from './plugin-links.ts';
 import { runServed } from './served-modules.ts';
 import { settingsFor } from './plugin-settings-service.ts';
 import type { SourceSettings } from './source-service.ts';
+import { ticketNo } from './ticket-service.ts';
 
 export const OUTBOX_DELIVER = 'outbox_deliver';
 
@@ -53,16 +56,25 @@ export interface PluginSettings {
 interface StoredEvent {
   module_id: string;
   event: Omit<HostEvent, 'id'>;
+  /** what led to it, when plugins did (docs/10 §7.5): what its receiver does goes on from there */
+  chain?: Hop[];
 }
 
 /** The delivered commits of a round, as events carry them. */
 export const reposOf = (card: DeliveryCard | null): HostEvent['repos'] =>
   (card?.repos ?? []).map((r) => ({ repo: r.repo, branch: r.branch, commit_sha: r.head_sha }));
 
-const subscribes = (m: ModuleEntity, topic: string) =>
+const subscribes = (m: ModuleEntity, e: Omit<HostEvent, 'id'>) =>
   m.status === 'enabled' &&
-  subscribedEvents(manifestOf(m)).includes(topic) &&
-  scopesOf(m).includes('tickets:read');
+  // about its own need: it still has it, nothing is subscribed to
+  (e.need
+    ? !!manifestOf(m).needs?.some((n) => n.key === e.need)
+    : subscribedEvents(manifestOf(m)).includes(e.topic) && scopesOf(m).includes('tickets:read'));
+
+const queueEvent = async (tx: Tx, ctx: ActorCtx, stored: StoredEvent) => {
+  const id = await enqueueOutbox(tx, ctx, stored.event.topic, { ...stored });
+  await enqueueWork(tx, ctx, deliverySpec(id));
+};
 
 /** Queues the event for every plugin subscribed to it, with the write it tells about. */
 export async function emitEvent(
@@ -74,22 +86,57 @@ export async function emitEvent(
     'project_id' | 'ticket_id' | 'ticket_no' | 'round_no' | 'repos' | 'reason_code'
   >,
 ): Promise<void> {
-  for (const m of await moduleRows(tx)) {
+  const event = {
+    ...e,
+    topic,
+    occurred_at: new Date().toISOString(),
+    workspace_id: ctx.workspaceId,
+    actor: { user_id: ctx.actorUserId, module_id: ctx.moduleId ?? null },
+  };
+  for (const m of await moduleRows(tx))
     // a plugin is not told about what it did itself
-    if (m.moduleId === ctx.moduleId || !subscribes(m, topic)) continue;
-    const stored: StoredEvent = {
-      module_id: m.moduleId,
-      event: {
-        ...e,
-        topic,
-        occurred_at: new Date().toISOString(),
-        workspace_id: ctx.workspaceId,
-        actor: { user_id: ctx.actorUserId, module_id: ctx.moduleId ?? null },
-      },
-    };
-    const id = await enqueueOutbox(tx, ctx, topic, { ...stored });
-    await enqueueWork(tx, ctx, deliverySpec(id));
-  }
+    if (m.moduleId !== ctx.moduleId && subscribes(m, event))
+      await queueEvent(tx, ctx, { module_id: m.moduleId, event });
+}
+
+/**
+ * Tells one plugin about its own need (docs/10 §7.5). Whose plugin it came from is not said: a plugin
+ * never knows who does what it needs.
+ */
+export async function emitNeed(
+  tx: Tx,
+  ctx: ActorCtx,
+  moduleId: string,
+  e: {
+    topic: (typeof NEED_EVENTS)[number];
+    need: string;
+    projectId: string;
+    ticketId: string | null;
+    userId: string | null;
+    chain: Hop[];
+    request?: HostEvent['request'];
+  },
+): Promise<void> {
+  const target = (await targetsOf(tx))(moduleId);
+  if (!isRemote(target) || !target.module.event) return;
+  const [t] = e.ticketId ? await tx.select().from(tickets).where(eq(tickets.id, e.ticketId)) : [];
+  await queueEvent(tx, ctx, {
+    module_id: moduleId,
+    chain: e.chain,
+    event: {
+      topic: e.topic,
+      occurred_at: new Date().toISOString(),
+      workspace_id: ctx.workspaceId,
+      project_id: e.projectId,
+      ticket_id: t?.id ?? '',
+      ticket_no: t ? ticketNo(t.seqNo) : '',
+      round_no: t?.currentRound ?? 0,
+      repos: [],
+      actor: { user_id: e.userId, module_id: null },
+      need: e.need,
+      ...(e.request ? { request: e.request } : {}),
+    },
+  });
 }
 
 const deliverySpec = (id: string, runAfter?: Date) => ({
@@ -112,7 +159,7 @@ export async function eventOfLease(tx: Tx, workItemId: string) {
     .select()
     .from(workspaceModules)
     .where(eq(workspaceModules.moduleId, stored.module_id));
-  return m ? { row: row.event, event: stored.event, module: m } : null;
+  return m ? { row: row.event, event: stored.event, module: m, chain: stored.chain ?? [] } : null;
 }
 
 // ---------- the credential of one delivery ----------
@@ -133,7 +180,7 @@ async function deliverOne(db: Db, s: SourceSettings, o: PluginSettings, lease: L
     const x = await eventOfLease(tx, lease.workItemId);
     const code = x && (await targetsOf(tx))(x.module.moduleId);
     // disabled, uninstalled, no longer subscribed or reached since: the event is not for it any more
-    if (!x || !isRemote(code) || x.row.deliveredAt || !subscribes(x.module, x.row.topic)) {
+    if (!x || !isRemote(code) || x.row.deliveredAt || !subscribes(x.module, x.event)) {
       await completeWork(tx, lease, 'failed', 'the plugin does not take this event any more');
       return null;
     }

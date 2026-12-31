@@ -406,6 +406,15 @@ export const DeliveryNodeView = Type.Object({
   description: Nullable(Type.String()),
   /** why a running or waiting_human node is waiting (e.g. no_release_runner, queue, approval) */
   wait_reason: Nullable(Type.Enum([...DELIVERY_WAIT_REASONS])),
+  /** a plugin's step that waits for a confirmation card: which plugin, to do what, and whom it asked */
+  asks: Nullable(
+    Type.Object({
+      plugin: Type.String(),
+      title: Type.String(),
+      /** names are in DeliveryView.people */
+      user_ids: Type.Array(Type.String()),
+    }),
+  ),
 });
 export type DeliveryNodeView = Static<typeof DeliveryNodeView>;
 

@@ -31,6 +31,7 @@ export const AI_USAGE_SOURCES = [
   'find',
   'review',
   'learn',
+  'plugin',
 ] as const;
 export type AiUsageSource = (typeof AI_USAGE_SOURCES)[number];
 export const AI_SESSION_STATUSES = ['active', 'archived'] as const;

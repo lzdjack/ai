@@ -181,6 +181,8 @@ export const CARD_ENTITY = 'core:card';
 /** a confirmation card waiting in people's bells (RequestConfirmRequest) */
 export const CONFIRM_ENTITY = 'core:confirm';
 export const BADGE_ENTITY = 'core:badge';
+/** a value of its manifest's `item_data` on a ticket, by its key */
+export const DATA_ENTITY = 'core:item_data';
 
 /** one stored document, as JSON */
 export const HOST_DATA_LIMIT = 64 * 1024;
@@ -204,6 +206,8 @@ export type StorageGetQuery = Static<typeof StorageGetQuery>;
 export const HostUsageQuery = Type.Object({
   since: Type.String({ format: 'date-time' }),
   tz: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+  /** the steps of this ticket only; the assistant's answers are about no ticket and are left out */
+  ticket_id: Type.Optional(Uuid),
 });
 export type HostUsageQuery = Static<typeof HostUsageQuery>;
 /** One AI step of a ticket of the credential's project: its model and what it counted. */

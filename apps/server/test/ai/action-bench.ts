@@ -64,7 +64,7 @@ import { seedSpace, serveTestPlugins, testAccounts, testSources, type Space } fr
 import { newTicket } from '../new-ticket.ts';
 import { asked, scriptedModel, type Script } from './model.ts';
 import { demoLogs, withLogs } from './demo-logs.ts';
-import { pluginServices } from './plugins-bench.ts';
+import { TOGETHER, pluginServices } from './plugins-bench.ts';
 import { demoProxy, settledProject } from './settings-bench.ts';
 
 type Args = Record<string, unknown>;
@@ -301,7 +301,12 @@ export async function actionBench(o: BenchOptions = {}) {
   const evidenceDir = path.join(os.tmpdir(), t.name);
   let logs: Awaited<ReturnType<typeof demoLogs>> | null = null;
   let services: Awaited<ReturnType<typeof pluginServices>> | null = null;
-  const stopPlugins = await serveTestPlugins(db, sources, [visits, SKINS, ...(o.plugins ?? [])]);
+  const stopPlugins = await serveTestPlugins(db, sources, [
+    visits,
+    ...TOGETHER,
+    SKINS,
+    ...(o.plugins ?? []),
+  ]);
   const plugins = {
     hostUrl: 'http://127.0.0.1:9/v1/host',
     timeoutMs: 2000,

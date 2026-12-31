@@ -818,6 +818,24 @@
 .wb-kv + .wb-kv {
   border-top: 1px solid var(--hair);
 }
+/* 插件放在这里的内容（定稿图 PC-插件之间配合-各种状态 第 6 格） */
+.wb-pd {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 0;
+}
+.wb-pd:last-child {
+  padding-bottom: 0;
+}
+.wb-pd + .wb-pd {
+  border-top: 1px solid var(--hair);
+}
+.wb-pd-long {
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 
 /* —— 打回原因 / 手动新建工单（定稿图 PC-打回原因、PC-手动新建工单；同 .dlg 语言） —— */
 .wb-dlg {

@@ -120,6 +120,7 @@ import { notify, settleTicketNotices } from './notify-service.ts';
 import { accountsMissing, personalAccountOf } from './personal-accounts.ts';
 import { opened, projectRepoGraph, type SourceSettings } from './source-service.ts';
 import { emitEvent, reposOf } from './plugin-event-service.ts';
+import { askedBySteps } from './plugin-run-service.ts';
 import {
   eventSubject,
   pickRestart,
@@ -2287,6 +2288,28 @@ export async function releaseProdIn(tx: Tx, ctx: ActorCtx, userId: string, t: Ti
 
 // ---------- 从这一步重试 ----------
 
+/** Why somebody may not run a failed step again; null: they may. The page shows the button by it too. */
+async function retryRefusal(tx: Tx, userId: string, t: Ticket, node: PlanNode) {
+  const c = cfgOf(node);
+  if (node.node_kind === 'cr_merge') {
+    const policy = mrReviewers(await targetOf(tx, t.projectId, c.repo_id), c.direction);
+    return (await allowed(tx, userId, policy, t, 'core:tickets:review'))
+      ? null
+      : new ApiFailure(403, 'merge.not_reviewer');
+  }
+  // what the plugin's tool itself needs is decided when it runs, for the person retrying
+  const policy: ActorPolicy =
+    node.node_kind === 'plugin_step'
+      ? { type: 'anyone' }
+      : deployers(
+          await targetOf(tx, t.projectId, c.repo_id),
+          c.stage === 'production' ? 'production' : 'test',
+        );
+  return (await allowed(tx, userId, policy, t, 'core:releases:run'))
+    ? null
+    : new ApiFailure(403, 'delivery.not_allowed');
+}
+
 /** 停下来的那一步，这个人能不能让它再来一次；没说哪一步就是最近停下的那一步 */
 export async function retryable(tx: Tx, userId: string, t: Ticket, nodeKey?: string) {
   const { flow, plan } = await goingFlow(tx, t);
@@ -2300,30 +2323,18 @@ export async function retryable(tx: Tx, userId: string, t: Ticket, nodeKey?: str
   const node = plan.nodes.find((n) => n.key === run?.nodeKey);
   if (!node || !run) throw new ApiFailure(409, 'delivery.nothing_to_retry');
   const c = cfgOf(node);
+  const no = await retryRefusal(tx, userId, t, node);
+  if (no) throw no;
   // the retry runs with the retrier's own account (06 §7.4 item 1)
-  if (node.node_kind === 'plugin_step') {
-    // what the plugin's tool itself needs is decided when it runs, for the person retrying
-    if (!(await allowed(tx, userId, { type: 'anyone' }, t, 'core:releases:run')))
-      throw new ApiFailure(403, 'delivery.not_allowed');
-  } else if (node.node_kind === 'cr_merge') {
-    const policy = mrReviewers(await targetOf(tx, t.projectId, c.repo_id), c.direction);
-    if (!(await allowed(tx, userId, policy, t, 'core:tickets:review')))
-      throw new ApiFailure(403, 'merge.not_reviewer');
+  if (node.node_kind === 'cr_merge') {
     if (c.step === 'merge') {
       const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
       await needAccount(tx, userId, [repo?.connectorId ?? null]);
     }
-  } else {
-    const policy = deployers(
-      await targetOf(tx, t.projectId, c.repo_id),
-      c.stage === 'production' ? 'production' : 'test',
-    );
-    if (!(await allowed(tx, userId, policy, t, 'core:releases:run')))
-      throw new ApiFailure(403, 'delivery.not_allowed');
-    // publishing a package and upgrading to it are the Bot's own, with no release connector
-    if (node.node_kind === 'release_deploy' && c.slot !== 'build' && c.slot !== 'notify')
-      await needAccount(tx, userId, [(await releaseConfig(tx, c)).providerConnectorId]);
   }
+  // publishing a package and upgrading to it are the Bot's own, with no release connector
+  else if (node.node_kind === 'release_deploy' && c.slot !== 'build' && c.slot !== 'notify')
+    await needAccount(tx, userId, [(await releaseConfig(tx, c)).providerConnectorId]);
   const [repo] = await tx.select().from(repos).where(eq(repos.id, c.repo_id));
   const [env] = c.env_id
     ? await tx.select().from(environments).where(eq(environments.id, c.env_id))
@@ -3125,6 +3136,10 @@ export function deliveryView(
         const x = targets.find((r) => r.repoId === c.repo_id);
         return x ? mrReviewers(x, c.direction) : null;
       };
+      const asked = await askedBySteps(
+        tx,
+        runs.filter((r) => r.status === 'running').map((r) => r.id),
+      );
       const nodes: DeliveryNodeView[] = plan.nodes.map((n) => {
         const r = latest(n.key);
         return {
@@ -3147,6 +3162,7 @@ export function deliveryView(
           approvers: approversOf(n),
           description: cfgOf(n).stage === 'approval' ? (cfgOf(n).description ?? null) : null,
           wait_reason: waitReasonOf(n, r),
+          asks: (r && asked.get(r.id)) ?? null,
         };
       });
       const mrs = await tx
@@ -3197,10 +3213,15 @@ export function deliveryView(
             );
           })()),
         retry:
-          failed?.node_kind === 'plugin_step' &&
-          !(await allowed(tx, userId, { type: 'anyone' }, t, 'core:releases:run'))
-            ? null
-            : (failed?.key ?? null),
+          failed &&
+          !(await retryRefusal(
+            tx,
+            userId,
+            t,
+            plan.nodes.find((n) => n.key === failed.key)!,
+          ))
+            ? failed.key
+            : null,
       };
       // the decision waiting here and where sending it back may start again (06 §5.1a)
       const at: RestartAt | null = reviewing
@@ -3258,7 +3279,7 @@ export function deliveryView(
           t.createdBy,
           ...mrs.flatMap(({ m }) => [m.reviewerId, m.mergedBy]),
           ...history.userIds,
-          ...nodes.flatMap((n) => n.approvers?.users ?? []),
+          ...nodes.flatMap((n) => [...(n.approvers?.users ?? []), ...(n.asks?.user_ids ?? [])]),
         ]),
       };
     },

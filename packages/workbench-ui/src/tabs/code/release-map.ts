@@ -26,7 +26,14 @@ export type TagTone = 'blue' | 'green' | 'orange' | 'red' | 'teal' | 'gray';
 export type WaitBannerVM =
   | { kind: 'no_release_runner'; title: string; body: string; action: string }
   /** a plugin's step waits, or stopped: `retry` is its key when the caller may run it again */
-  | { kind: 'plugin'; title: string; body: string; retry: string | null; unsure: boolean };
+  | {
+      kind: 'plugin';
+      title: string;
+      body: string;
+      retry: string | null;
+      unsure: boolean;
+      asks?: true;
+    };
 
 export interface TrunkStepVM {
   name: string;
@@ -353,15 +360,35 @@ const pluginStop = (d: DeliveryView) =>
     ? d.nodes.find((x) => x.node_kind === 'plugin_step' && x.error !== null)
     : undefined;
 
+/** The plugin's step that waits for somebody to answer its card. */
+const pluginAsks = (d: DeliveryView) =>
+  d.flow?.status === 'running' ? d.nodes.find((x) => x.asks) : undefined;
+
 /** What that step waits for, or why it stopped (docs/10 §13.6). */
-function pluginBanner(d: DeliveryView, t: Translate): WaitBannerVM | null {
+function pluginBanner(
+  d: DeliveryView,
+  t: Translate,
+  name: (id: string) => string,
+): WaitBannerVM | null {
+  const asks = pluginAsks(d)?.asks;
+  if (asks)
+    return {
+      kind: 'plugin',
+      title: t('release.plugin.asks', { who: asks.user_ids.map(name).join(t('ob.list_sep')) }),
+      body: t('release.plugin.asks_sub', { plugin: asks.plugin, title: asks.title }),
+      retry: null,
+      unsure: false,
+      asks: true,
+    };
   const n = pluginStop(d);
   if (!n) return null;
   const failed = n.status === 'failed';
   return {
     kind: 'plugin',
     title: t(failed ? 'release.plugin.stopped' : 'release.plugin.waits', { step: n.title ?? '' }),
-    body: reasonText(n.error!, t),
+    body: [reasonText(n.error!, t), failed && !d.can.retry ? t('rel.retry.no_right') : '']
+      .filter(Boolean)
+      .join(t('rel.sentence_sep')),
     retry: failed && d.can.retry === n.key ? n.key : null,
     unsure: pluginUnsure(n.error),
   };
@@ -492,14 +519,14 @@ export function releaseVM(
             n.wait_reason === 'no_release_runner',
         )
       : undefined;
-  const waitBanner: WaitBannerVM | null = waitingRunnerNode
+  let waitBanner: WaitBannerVM | null = waitingRunnerNode
     ? {
         kind: 'no_release_runner',
         title: t('release.wait.no_release_runner.title'),
         body: t('release.wait.no_release_runner.body'),
         action: t('release.wait.go_executors'),
       }
-    : pluginBanner(d, t);
+    : pluginBanner(d, t, name);
   // one click releases to production and merges to main with it (06 §16.20.1 U9)
   const prodAsk = node('prod_request');
   const once = !inPlan('main_request') && inPlan('prod_request') && hasTest;
@@ -674,6 +701,15 @@ export function releaseVM(
   const envName = env?.name ?? t(stage === 'test' ? 'rel.env.test' : 'rel.env.prod');
   const done = steps.filter((s) => s.tone === 'ok').length;
   const failedStep = steps.find((s) => s.tone === 'err');
+  // nobody here may start it again: it says whom to ask, instead of a button that does nothing
+  if (failed && !waitBanner && !d.can.retry)
+    waitBanner = {
+      kind: 'plugin',
+      title: t('rel.retry.failed', { step: failedStep?.name ?? '' }),
+      body: t('rel.retry.no_right'),
+      retry: null,
+      unsure: false,
+    };
   let pill: ReleaseVM['pill'];
   const rejectedTest =
     testTask?.status === 'retest_rejected' ||
@@ -702,6 +738,7 @@ export function releaseVM(
     pill = { tone: 'red', text: t('rel.pill.failed', { step: failedStep.name }) };
   else if (pluginStop(d)?.status === 'failed')
     pill = { tone: 'red', text: t('rel.pill.failed', { step: pluginStop(d)!.title ?? '' }) };
+  else if (pluginAsks(d)) pill = { tone: 'orange', text: t('release.plugin.asks_pill') };
   else if (stage === 'test' && retest?.status === 'waiting_human')
     pill = { tone: 'green', text: t('rel.pill.pending_retest') };
   else if (steps[0]!.tone === 'you')
@@ -1718,31 +1755,38 @@ export function releaseVM(
         }
         const trunkPill: TrunkVM['pill'] = mainConflict
           ? { tone: 'red', text: t('rel.pill.main_conflict') }
-          : failed
-            ? { tone: 'red', text: t('rel.pill.failed', { step: failedStep?.name ?? '' }) }
-            : waitingRunnerNode
-              ? { tone: 'orange', text: t('release.wait.no_release_runner_pill') }
-              : rev?.status === 'waiting_human'
-                ? {
-                    tone: 'orange',
-                    text: d.can.review_mr ? t('rel.pill.review_you') : t('rel.pill.review_wait'),
-                  }
-                : mainMerged
-                  ? { tone: 'green', text: t('rel.trunk.pill_merged') }
-                  : !d.flow
-                    ? approved?.result === 'approved' || o.ticket.status === 'approved'
-                      ? { tone: 'orange', text: t('rel.trunk.pill_before') }
-                      : { tone: 'gray', text: t('rel.trunk.pill_not_approved') }
-                    : cancelled
-                      ? {
-                          tone: mainMr?.state === 'rejected' ? 'red' : 'gray',
-                          text: t(
-                            mainMr?.state === 'rejected'
-                              ? 'rel.pill.rejected'
-                              : 'rel.pill.cancelled',
-                          ),
-                        }
-                      : { tone: 'teal', text: t('rel.trunk.pill_running') };
+          : failed || pluginStop(d)?.status === 'failed'
+            ? {
+                tone: 'red',
+                text: t('rel.pill.failed', {
+                  step: failedStep?.name ?? pluginStop(d)?.title ?? '',
+                }),
+              }
+            : pluginAsks(d)
+              ? { tone: 'orange', text: t('release.plugin.asks_pill') }
+              : waitingRunnerNode
+                ? { tone: 'orange', text: t('release.wait.no_release_runner_pill') }
+                : rev?.status === 'waiting_human'
+                  ? {
+                      tone: 'orange',
+                      text: d.can.review_mr ? t('rel.pill.review_you') : t('rel.pill.review_wait'),
+                    }
+                  : mainMerged
+                    ? { tone: 'green', text: t('rel.trunk.pill_merged') }
+                    : !d.flow
+                      ? approved?.result === 'approved' || o.ticket.status === 'approved'
+                        ? { tone: 'orange', text: t('rel.trunk.pill_before') }
+                        : { tone: 'gray', text: t('rel.trunk.pill_not_approved') }
+                      : cancelled
+                        ? {
+                            tone: mainMr?.state === 'rejected' ? 'red' : 'gray',
+                            text: t(
+                              mainMr?.state === 'rejected'
+                                ? 'rel.pill.rejected'
+                                : 'rel.pill.cancelled',
+                            ),
+                          }
+                        : { tone: 'teal', text: t('rel.trunk.pill_running') };
         const repoRow = (repo: string): NonNullable<TrunkVM['repos']>[number] => {
           const ns = d.nodes.filter((n) => n.repo === repo);
           const m = mrAt(repo);

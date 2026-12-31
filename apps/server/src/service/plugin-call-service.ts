@@ -7,6 +7,7 @@
 // again with the same call id (the plugin resumes by it), a limited number of times.
 import crypto from 'node:crypto';
 import {
+  argsFault,
   assistantToolsOf,
   extKey,
   fieldsOfSchema,
@@ -15,6 +16,7 @@ import {
   McpToolResult,
   secretFieldsOf,
   type ActionGate,
+  type ArgsFault,
   type CallCapabilityRequest,
   type CapabilityList,
   type CapabilityQuery,
@@ -22,6 +24,7 @@ import {
   type CraftMapping,
   type CraftMappingList,
   type CraftPluginSlot,
+  type NeedAnswer,
   type PluginCall,
   type PluginManifest,
   type PluginToolKind,
@@ -40,6 +43,7 @@ import {
   type Tx,
 } from '../db/client.ts';
 import {
+  moduleRecords,
   craftMappings,
   environments,
   flowInstances,
@@ -71,11 +75,11 @@ import { ApiFailure } from './errors.ts';
 import { gate, inWorkspace, permissionsOf } from './iam-service.ts';
 import {
   aiToolsOf,
+  callsBack,
   flowToolsOf,
   keyGate,
   manifestOf,
   moduleRows,
-  scopesOf,
   type ModuleEntity,
 } from './module-keys.ts';
 import { assertOn, onFor } from './install-policy.ts';
@@ -93,6 +97,9 @@ import {
   startRun,
   type StepNews,
 } from './plugin-run-service.ts';
+import { setCardState, type ConfirmData } from './module-records.ts';
+import { hopOf } from './plugin-needs.ts';
+import { inputNames, settleRequest, type Hop, type Via } from './plugin-links.ts';
 import type { McpTarget } from './mcp-client.ts';
 import { tellChat, type ChatCall } from './plugin-chat.ts';
 import { textOf } from './plugin-answer.ts';
@@ -106,7 +113,7 @@ import { roundStepFinished, ticketNo } from './ticket-service.ts';
 /** A call from a button or a craft slot, run by the caller's process; after a crash by cc-sys. */
 export const PLUGIN_CALL = 'plugin_call';
 /** 操作记录's type of a flow's step that ran without a confirm card. */
-const UNASKED_CALL = 'plugin_calls';
+export const UNASKED_CALL = 'plugin_calls';
 /** A view drawn for someone (plugin-view-service); held only for its Host API credential. */
 export const PLUGIN_VIEW = 'plugin_view';
 
@@ -116,7 +123,7 @@ interface CallPayload {
   module_id: string;
   tool: string;
   arguments: Record<string, unknown>;
-  source: 'ui' | 'craft' | 'assistant';
+  source: 'ui' | 'craft' | 'assistant' | 'plugin';
   project_id: string;
   ticket_id: string | null;
   actor_user_id: string;
@@ -124,6 +131,12 @@ interface CallPayload {
   chat?: ChatCall;
   /** the chat went on without it: what became of it is told there (goesOn) */
   goes_on?: true;
+  /** another plugin asked for it: what became of it is written there (docs/10 §7.5) */
+  via?: Via;
+  /** what plugins did before that led to this call */
+  chain?: Hop[];
+  /** the confirmation card whose answer runs it: what became of it is written there */
+  confirm_id?: string;
   /** it ended and nothing said whether it was done */
   unsure?: true;
 }
@@ -246,7 +259,7 @@ async function callScope(tx: Tx, r: { ticket_id?: string; project_id?: string })
  * else 403/404. `byPerson` false: what the workspace runs as a whole — a craft slot's mapping called from
  * the core's page, a flow's step — which the install policy does not touch.
  */
-async function usable(
+export async function usable(
   tx: Tx,
   moduleId: string,
   tool: string,
@@ -362,19 +375,23 @@ async function runWork(
   w: Work,
   call: PluginCall,
   lease: Lease,
+  /** no more than this for all of it: somebody waits who has only so long */
+  withinMs = Infinity,
 ): Promise<Outcome> {
   if (w.kind === 'ready') return outcomeOf({ error: null, result: w.result });
   // past its share, or left alone for not answering, the call is refused at once: one slow plugin does
   // not hold up the others
   const place = takePlace(w.quota);
   if ('error' in place) return { ...outcomeOf(place), later: true };
+  const until = Date.now() + withinMs;
   try {
-    const most = timeoutOf(w.quota, o.stepTimeoutMs);
+    const most = Math.min(timeoutOf(w.quota, o.stepTimeoutMs), withinMs);
     const r = await runIn(o, w, call, lease, most);
     heardFrom(w.quota, !r.silent);
     if (!r.unsure || w.reads) return { ...outcomeOf(r), ...(r.silent ? { later: true } : {}) };
     // the same id is not carried out twice: asked again, the plugin says what became of it (docs/10 §12.6)
-    const again = w.once ? await runIn(o, w, call, lease, Math.min(most, ASK_AGAIN_MS)) : r;
+    const left = Math.min(most, ASK_AGAIN_MS, until - Date.now());
+    const again = w.once && left > 0 ? await runIn(o, w, call, lease, left) : r;
     const known = again.error === null || !(again.unsure || again.silent);
     return known ? outcomeOf(again) : { ...outcomeOf(r), unsure: true };
   } finally {
@@ -401,17 +418,32 @@ function runIn(
 }
 
 /** Runs a prepared call now and writes its end down. */
-export async function runCall(db: Db, o: PluginSettings, job: Prepared) {
+export async function runCall(db: Db, o: PluginSettings, job: Prepared, withinMs?: number) {
   const { lease, call } = job;
-  const out = await runWork(o, job.work, call, lease);
-  await withLeaseTx(db, lease, (tx) => endCall(tx, lease, out, job.secrets)).catch((e: unknown) => {
-    if (!(e instanceof LeaseLostError)) throw e;
-  });
+  const out = await runWork(o, job.work, call, lease, withinMs);
+  await withLeaseTx(db, lease, (tx, ctx) => endCall(tx, ctx, lease, out, job.secrets)).catch(
+    (e: unknown) => {
+      if (!(e instanceof LeaseLostError)) throw e;
+    },
+  );
   return out;
 }
 
+/**
+ * What a confirmed call came to, on its card: no answer keeps it from being run again until somebody looked;
+ * surely not done, it waits for an answer again. Another plugin asked for it: that one asks anew instead.
+ */
+async function settleCard(tx: Tx, ctx: ActorCtx, id: string, out: Outcome, asked: boolean) {
+  const state = out.unsure ? 'unsure' : out.error !== null && !asked ? 'pending' : null;
+  if (!state) return;
+  const [r] = await tx.select().from(moduleRecords).where(eq(moduleRecords.id, id)).for('update');
+  const d = r?.data as ConfirmData | undefined;
+  if (r && !r.deletedAt && d?.state === 'approved')
+    await setCardState(tx, ctx, r, state, state === 'unsure' ? d.decided_by : null);
+}
+
 /** A call ended: written down, and told in the chat that went on without it. */
-async function endCall(tx: Tx, lease: Lease, out: Outcome, secrets: string[]) {
+async function endCall(tx: Tx, ctx: ActorCtx, lease: Lease, out: Outcome, secrets: string[]) {
   await completeWork(tx, lease, out.error === null ? 'done' : 'failed', out.error ?? undefined);
   // read after it was completed: goesOn either came first and is seen here, or finds it ended
   const [item] = await tx.select().from(workItems).where(eq(workItems.id, lease.workItemId));
@@ -423,6 +455,33 @@ async function endCall(tx: Tx, lease: Lease, out: Outcome, secrets: string[]) {
       .where(eq(workItems.id, item.id));
   const p = item.payload as CallPayload;
   if (p.chat && p.goes_on) await tellChat(tx, p.actor_user_id, p.chat, scrub(out, secrets));
+  if (p.confirm_id) await settleCard(tx, ctx, p.confirm_id, out, !!p.via);
+  if (p.via)
+    await settleRequest(tx, ctx, p.via, answerOf(out, secrets), {
+      ticketId: p.ticket_id,
+      userId: p.actor_user_id,
+    });
+}
+
+/** What became of a call, as the plugin that asked for it is told; whose it was is not said. */
+export function answerOf(
+  out: Outcome,
+  secrets: string[],
+): NeedAnswer & { state: 'done' | 'failed' | 'unsure' } {
+  const { result, error, unsure } = scrub(out, secrets);
+  if (unsure) return { state: 'unsure', reason: tr('error.capability.unsure'), result: null };
+  // the code a plugin puts in front of what it says is for its own page, not for whoever reads this
+  if (error !== null)
+    return {
+      state: 'failed',
+      reason: error.replace(/^[a-z_]+\.[a-z_]+: /, ''),
+      result: null,
+    };
+  return {
+    state: 'done',
+    reason: null,
+    result: { text: textOf(result!), data: result!.structuredContent ?? null },
+  };
 }
 
 /** The chat does not wait for this call any longer; false when it has just ended. */
@@ -449,6 +508,9 @@ async function runNow(db: Db, o: PluginSettings, job: Prepared): Promise<McpTool
   if (out.error !== null) throw new ApiFailure(502, 'capability.failed', { error: out.error });
   return out.result!;
 }
+
+const faultNames = (c: Cap, f: ArgsFault) =>
+  inputNames(c, [...f.missing, ...f.wrong]).join(tr('rv.log.sep'));
 
 export interface Prepared {
   moduleId: string;
@@ -497,7 +559,7 @@ async function firstTime(tx: Tx, of: string[]): Promise<string> {
   throw new ApiFailure(502, 'capability.unsure');
 }
 
-async function prepare(
+export async function prepare(
   tx: Tx,
   ctx: ActorCtx,
   s: SourceSettings,
@@ -511,6 +573,9 @@ async function prepare(
     arguments?: Record<string, unknown>;
     from_app?: boolean;
     chat?: ChatCall;
+    via?: Via;
+    chain?: Hop[];
+    confirm_id?: string;
     /** the click's number: the same one again is the same call */
     key?: string;
   },
@@ -528,6 +593,9 @@ async function prepare(
     r.from_app,
   );
   if (!at) throw new ApiFailure(403, 'module.disabled');
+  // the plugin's own page has its own words for a field left empty; the plugin checks that one itself
+  const fault = r.from_app ? null : argsFault(c.input_schema, r.arguments ?? {});
+  if (fault) throw new ApiFailure(400, 'capability.arguments', { names: faultNames(c, fault) });
   const p: CallPayload = {
     module_id: target.moduleId,
     tool,
@@ -537,6 +605,9 @@ async function prepare(
     ticket_id: ticket?.id ?? null,
     actor_user_id: userId,
     ...(r.chat ? { chat: r.chat } : {}),
+    ...(r.via ? { via: r.via } : {}),
+    ...(r.chain ? { chain: r.chain } : {}),
+    ...(r.confirm_id ? { confirm_id: r.confirm_id } : {}),
   };
   const id =
     r.key && !c.read_only
@@ -570,7 +641,7 @@ const codeWork = (
   code,
   reach,
   settings,
-  host: scopesOf(m).length > 0,
+  host: callsBack(m),
   quota: quotaOf(ctx.workspaceId, m),
   reads: c.read_only === true,
   once: c.idempotent === true,
@@ -892,7 +963,10 @@ export async function runCraft(
  * The plugin and projects a held lease (an event's delivery or a call) lets a plugin act in. `project`:
  * the one it is about; null for a top-bar view's, which only reads, across every project its viewer
  * sees (`projectIds`, 06 §12.3). `caller`: the person whose own click or command it is, with what they
- * sent; null for events, views, flows and the assistant.
+ * sent; null for events, views, flows and the assistant. `acting`: whose keys what it asks of other
+ * plugins goes by (docs/10 §7.5), null for an event; `began`: whose click it all came from, only to be
+ * told; `reads`: it is a call that only reads; `chain`: what
+ * plugins did up to and with this; `until`: when the credential ends.
  */
 export async function accessOfLease(tx: Tx, workItemId: string) {
   const [item] = await tx.select().from(workItems).where(eq(workItems.id, workItemId));
@@ -901,33 +975,71 @@ export async function accessOfLease(tx: Tx, workItemId: string) {
     const x = await eventOfLease(tx, workItemId);
     if (!x) return null;
     const project = x.event.project_id;
-    return { module: x.module, project, projectIds: [project], caller: null };
+    return {
+      module: x.module,
+      project,
+      projectIds: [project],
+      caller: null,
+      itemId: item.id,
+      ticketId: x.event.ticket_id || null,
+      acting: null,
+      began: x.event.actor.user_id,
+      reads: false,
+      chain: x.chain,
+      until: item.leaseExpiresAt!,
+    };
   }
   let moduleId: string;
   let project: string | null;
   let projectIds: string[];
   let caller: { userId: string; arguments: Record<string, unknown> } | null = null;
+  let acting: string | null;
+  let ticketId: string | null = null;
+  /** null: a view */
+  let does: { tool: string; args: unknown } | null = null;
+  let before: Hop[] = [];
   if (item.kind === PLUGIN_CALL || item.kind === PLUGIN_VIEW) {
     const p = item.payload as { module_id: string; project_id?: string; project_ids?: string[] };
     moduleId = p.module_id;
     project = p.project_id ?? null;
     projectIds = p.project_ids ?? (project ? [project] : []);
+    acting = (item.payload as { actor_user_id: string }).actor_user_id;
     if (item.kind === PLUGIN_CALL) {
-      const { actor_user_id, arguments: args, source } = item.payload as CallPayload;
-      caller = source === 'assistant' ? null : { userId: actor_user_id, arguments: args };
+      const { actor_user_id, arguments: args, source, ...c } = item.payload as CallPayload;
+      caller =
+        source === 'assistant' || source === 'plugin'
+          ? null
+          : { userId: actor_user_id, arguments: args };
+      does = { tool: c.tool, args };
+      ticketId = c.ticket_id;
+      before = c.chain ?? [];
     }
   } else if (item.kind === PLUGIN_STEP) {
-    const { run, flow } = await getNodeRunWithFlow(
-      tx,
-      (item.payload as { node_run_id: string }).node_run_id,
-    );
+    const step = item.payload as StepPayload;
+    const { run, flow } = await getNodeRunWithFlow(tx, step.node_run_id);
     const node = (flow.plan as Plan).nodes.find((n) => n.key === run.nodeKey);
     moduleId = String(node?.config?.plugin_id ?? '');
+    acting = step.confirmed_by ?? (await actorOf(tx, run));
+    does = { tool: String(node?.config?.step_id ?? ''), args: node?.config?.arguments ?? {} };
+    ticketId = flow.ticketId;
     project = flow.projectId;
     projectIds = [project];
   } else return null;
   const m = (await moduleRows(tx)).find((x) => x.moduleId === moduleId);
-  return m ? { module: m, project, projectIds, caller } : null;
+  if (!m) return null;
+  return {
+    module: m,
+    project,
+    projectIds,
+    caller,
+    itemId: item.id,
+    ticketId,
+    acting,
+    began: acting,
+    reads: does ? capOf(m, does.tool)?.read_only === true : true,
+    chain: does ? [...before, hopOf(moduleId, does.tool, does.args, ticketId)] : [],
+    until: item.leaseExpiresAt!,
+  };
 }
 
 // ---------- flow steps and calls cut off (cc-sys) ----------
@@ -1056,6 +1168,8 @@ async function stepJob(
       title: t?.title ?? '',
       project: project?.name ?? '',
     }) as Record<string, unknown>;
+    const fault = argsFault(cap.input_schema, args);
+    if (fault) return end(null, `plugin_args:${faultNames(cap, fault)}`);
     const reach = await reachFor(tx, s.masterKey, ctx.workspaceId, moduleId, at, settings, actor);
     // every plugin the same (06 §12.7 第 4 条): what changes something is asked about first, unless who
     // manages plugins waived it for this tool
@@ -1159,7 +1273,7 @@ async function cutOffCall(
   const m = (await moduleRows(tx)).find((x) => x.moduleId === p.module_id);
   const cap = m && capOf(m, p.tool);
   const gone = async (error: string, unsure = false) => {
-    await endCall(tx, lease, { result: null, error, ...(unsure ? { unsure } : {}) }, []);
+    await endCall(tx, ctx, lease, { result: null, error, ...(unsure ? { unsure } : {}) }, []);
     return null;
   };
   if (!isRemote(at) || !m || !cap || item.attempts > o.stepAttempts || !rerunnable(cap))
@@ -1238,7 +1352,7 @@ async function runOne(db: Db, s: SourceSettings, o: PluginSettings, lease: Lease
   if (!job) return;
   const out = await runWork(o, job.work, job.call, lease);
   await withLeaseTx(db, lease, async (tx, ctx) => {
-    if (job.kind === 'call') return endCall(tx, lease, out, job.secrets);
+    if (job.kind === 'call') return endCall(tx, ctx, lease, out, job.secrets);
     const end = (error: string | null) =>
       finishStep(tx, ctx, lease, job.flowId, job.runId, out.result, error);
     if (out.unsure) return end(WAITING.unsure(job.name));

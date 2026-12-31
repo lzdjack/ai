@@ -6,6 +6,7 @@
 // tool only reads, a limited number of times, and stops for people otherwise; a disabled plugin
 // offers nothing and its steps stop.
 import type {
+  DeliveryView,
   ModuleWaits,
   CapabilityList,
   McpToolResult,
@@ -178,7 +179,7 @@ const stepFlow = (
         kind: 'auto',
         node_kind: 'plugin_step',
         title: '执行部署',
-        config: { plugin_id: ID, step_id: tool, arguments: args },
+        config: { stage: 'plugin', plugin_id: ID, step_id: tool, arguments: args },
         hold_on_fail: true,
       },
     ],
@@ -466,10 +467,20 @@ describe('plugin capabilities (06 §12.2)', () => {
     const flow = await stepFlow('ops', {}, 'deploy', { kind: 'delivery', ticketId });
     await until(async () => (await runOf(flow)).find((r) => r.errorRaw));
     await ok('owner', 'PUT', `/modules/${ID}/state`, { state: 'enabled' });
+    const asks = async () =>
+      ((await ok('owner', 'GET', `/tickets/${ticketId}/delivery`)) as unknown as DeliveryView)
+        .nodes[0]!.asks;
     await confirmStep('ops', true, async () => {
       expect((await runOf(flow)).map((r) => [r.status, r.errorRaw])).toEqual([['running', null]]);
+      // the release page says who it waits for, and what the card asks
+      expect(await asks()).toEqual({
+        plugin: '测试插件',
+        title: expect.any(String),
+        user_ids: [userId.ops],
+      });
     });
     expect((await ended(flow)).status).toBe('done');
+    expect(await asks()).toBeNull();
     await stopSys();
   });
 

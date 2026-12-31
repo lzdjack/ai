@@ -144,6 +144,7 @@ Map<String, Object?> _ticketDetail({String id = 't1', String status = 'fixing'})
   'round_task': null,
   'plugin_cards': <Object>[],
   'plugin_badges': <Object>[],
+  'plugin_data': <Object>[],
   'owner_likely': false,
   'stages': null,
   'rounds': [

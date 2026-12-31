@@ -2162,6 +2162,7 @@ export function ticketDetail(
         ...working,
         plugin_cards: plugins.cards,
         plugin_badges: plugins.badges,
+        plugin_data: plugins.data,
         owner_likely: assignees.length === 1 && assignees[0]!.source === 'likely',
         rounds: rs.map((r, i) => {
           const rv = rvs.find((x) => x.roundId === r.id);

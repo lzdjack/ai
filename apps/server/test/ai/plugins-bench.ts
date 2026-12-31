@@ -19,6 +19,42 @@ import { SECRET } from './settings-bench.ts';
 const VISITS = 'visits';
 const REPO = 'demo/plugins';
 
+/** 客户反馈要别的插件替它安排回访；外呼助手和客户回访都做得了 */
+const feedback = {
+  manifest: {
+    id: 'feedback',
+    name: '客户反馈',
+    version: '1.0.0',
+    needs: [{ key: 'arrange_visit', what: '安排回访', gives: { customer: '客户' } }],
+    contributes: { capabilities: [] },
+  },
+  deploy: { run: 'demo/feedback:1', port: 8080, env: [] },
+};
+const caller = {
+  manifest: {
+    id: 'caller',
+    name: '外呼助手',
+    version: '1.0.0',
+    permissions: [{ action: 'call', name: '打电话' }],
+    contributes: {
+      capabilities: [
+        {
+          name: 'call',
+          kind: 'command',
+          title: '打电话回访',
+          required_permission: 'call',
+          input_schema: {
+            type: 'object',
+            properties: { customer: { type: 'string', title: '客户' } },
+          },
+        },
+      ],
+    },
+  },
+  deploy: { run: 'demo/caller:1', port: 8080, env: [] },
+};
+export const TOGETHER = [feedback, caller];
+
 const file = (name: string, craft = '') =>
   [
     `name: ${name}`,
@@ -190,6 +226,19 @@ const BUTTONS: Record<string, (x: PageAt) => Promise<Press>> = {
       },
     };
   },
+  'plugins.link': async ({ args, id }) => ({
+    method: 'PUT',
+    url: '/modules/feedback/links/arrange_visit',
+    body: {
+      project_id: args.project ? id(args.project) : null,
+      to:
+        args.with === null
+          ? null
+          : args.with === '客户回访'
+            ? { module_id: VISITS, target: 'plan' }
+            : { module_id: 'caller', target: 'call' },
+    },
+  }),
   'plugins.add_record': async ({ args, id }) => {
     const { plugin, item, ...body } = args;
     return {
@@ -327,6 +376,21 @@ const MORE: Record<string, Partial<Stage>> = {
       await make(x, '一键回滚', 'rollback');
       const tool = await rollbackOf((url) => x.send('GET', url), old);
       await x.send('PUT', '/craft/rollback/mapping', { capability: { module_id: old, tool } });
+      x.picked.set('商城', x.s.projectId);
+    },
+  },
+  'plugins.link': {
+    now: 'select module_id, need, project_id, to_module_id, target, args from plugin_links where workspace_id = $1 and deleted_at is null order by 1, 2, 3',
+    // 整个空间现在用的是外呼助手
+    async ready(x) {
+      await installed(x);
+      for (const id of ['feedback', 'caller']) await x.send('POST', `/modules/${id}/install`);
+      await x.send('PUT', '/modules/feedback/links/arrange_visit', {
+        project_id: null,
+        to: { module_id: 'caller', target: 'call' },
+      });
+      x.picked.set('客户反馈', 'feedback');
+      x.picked.set('外呼助手', 'caller');
       x.picked.set('商城', x.s.projectId);
     },
   },

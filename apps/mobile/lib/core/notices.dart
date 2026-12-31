@@ -74,15 +74,15 @@ class NoticesNotifier extends AsyncNotifier<NotificationList> {
 
   Future<void> readAll() => _do(() => ref.read(apiProvider).notifications.postWorkspacesNotificationsReadAll(ws: _ws));
 
-  /// Answers a plugin's confirmation card (06 §12.3 item 5).
-  Future<void> decide(String confirmId, {required bool approve}) => _do(
+  /// Answers a plugin's confirmation card (06 §12.3 item 5); [looked]: only on one nobody knows the end of.
+  Future<void> decide(String confirmId, {required bool approve, DecideConfirmRequestLooked? looked}) => _do(
     () => ref
         .read(apiProvider)
         .confirmations
         .postWorkspacesConfirmationsByIdDecide(
           ws: _ws,
           id: confirmId,
-          body: DecideConfirmRequest(approve: approve),
+          body: DecideConfirmRequest(approve: approve, looked: looked),
         ),
   );
 }

@@ -8,6 +8,7 @@ import {
   PluginViewContent,
   extKey,
   type ConfirmState,
+  type DecideConfirmRequest,
   MCP_APP_MIME,
   type McpToolResult,
   type McpUiResourceContent,
@@ -24,18 +25,18 @@ import { LeaseLostError, withLeaseTx, type Db, type Lease, type Tx } from '../db
 import { moduleRecords, projects, roleBindings, tickets } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
 import { completeWork } from '../orchestrator/queue.ts';
-import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { assertOn, onFor } from './install-policy.ts';
-import { keyGate, manifestOf, moduleRows, scopesOf } from './module-keys.ts';
-import { confirmCards, type ConfirmData } from './module-records.ts';
+import { callsBack, keyGate, manifestOf, moduleRows } from './module-keys.ts';
+import { confirmCards, setCardState, type ConfirmData } from './module-records.ts';
 import { readNoticesAbout } from './notify-service.ts';
 import { customView } from './custom-view.ts';
 import { installedRows, isRemote, reachFor, remoteUiOf, targetsOf } from './custom-plugins.ts';
 import { McpError, mcpResource } from './mcp-client.ts';
-import { PLUGIN_VIEW, callCapability, leasedItem, needPlugins } from './plugin-call-service.ts';
+import { PLUGIN_VIEW, leasedItem, needPlugins, prepare, runCall } from './plugin-call-service.ts';
+import { settleRequest } from './plugin-links.ts';
 import { answerAsked, lockAsked } from './plugin-run-service.ts';
 import { tokenOf, type PluginSettings } from './plugin-event-service.ts';
 import { runServed, wordsOf } from './served-modules.ts';
@@ -193,7 +194,7 @@ export async function renderView(
       userId,
     );
     // told where to call back only with Host API scopes approved, as for a call (M2t-2)
-    const host = scopesOf(m).length > 0;
+    const host = callsBack(m);
     return { own: undefined, plugins, module: target.module, reach, lease, view, settings, host };
   });
   if (job.own !== undefined) return { content: job.own };
@@ -347,35 +348,12 @@ async function finish(db: Db, lease: Lease, error: string | null) {
 
 // ---------- confirmation cards ----------
 
-/** Writes a card's state; every recipient's bell reads again (theirs shows who answered it). */
-async function setState(
-  tx: Tx,
-  ctx: Parameters<typeof publish>[1],
-  row: typeof moduleRecords.$inferSelect,
-  state: ConfirmState,
-  by: string | null,
-) {
-  const d = row.data as ConfirmData;
-  const [next] = await tx
-    .update(moduleRecords)
-    .set({ data: { ...d, state, decided_by: by }, rev: row.rev + 1 })
-    .where(eq(moduleRecords.id, row.id))
-    .returning();
-  for (const u of d.user_ids)
-    await publish(tx, ctx, {
-      entity: 'notification',
-      entityId: row.id,
-      op: 'upsert',
-      rev: next!.rev,
-      recipientUserId: u,
-    });
-  return next!;
-}
-
 /**
  * Answers a plugin's confirmation card: declined, or approved and run now as the caller, the
  * plugin's state and the caller's keys checked again (the plugin checks its own data again when it
- * runs). One answer settles it for everyone it was asked of.
+ * runs). One answer settles it for everyone it was asked of. What the call comes to is written on the
+ * card with the call's own end (`settleCard`); after no answer it stays `unsure` until somebody says
+ * they looked.
  */
 export async function decideConfirm(
   db: Db,
@@ -384,14 +362,16 @@ export async function decideConfirm(
   userId: string,
   ws: string,
   id: string,
-  approve: boolean,
+  { approve, looked }: DecideConfirmRequest,
 ): Promise<{ state: ConfirmState; result: McpToolResult | null }> {
-  const { row, done } = await inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const card = and(
-      eq(moduleRecords.id, id),
-      eq(moduleRecords.entityType, CONFIRM_ENTITY),
-      isNull(moduleRecords.deletedAt),
-    );
+  const card = and(
+    eq(moduleRecords.id, id),
+    eq(moduleRecords.entityType, CONFIRM_ENTITY),
+    isNull(moduleRecords.deletedAt),
+  );
+  /** another plugin asked for the call that is being made ready: it is told when it cannot be made */
+  let asker: { by: NonNullable<ConfirmData['asked_by']>; ticketId: string | null } | null = null;
+  const inOne = inWorkspace(db, userId, ws, async (tx, ctx) => {
     const [seen] = await tx.select().from(moduleRecords).where(card);
     const waits =
       seen && (seen.data as ConfirmData).node_run_id ? (seen.data as ConfirmData) : null;
@@ -399,30 +379,80 @@ export async function decideConfirm(
     const [r] = await tx.select().from(moduleRecords).where(card).for('update');
     const d = r?.data as ConfirmData | undefined;
     if (!r || !d?.user_ids.includes(userId)) throw new ApiFailure(404, 'confirm.not_found');
-    if (d.state !== 'pending') {
+    const unsure = d.state === 'unsure';
+    if (d.state !== 'pending' && !(unsure && approve && looked)) {
       const by = (await confirmCards(tx, [r.id])).get(r.id)?.decided_by ?? null;
-      throw new ApiFailure(409, 'confirm.already_decided', { by });
+      throw new ApiFailure(409, unsure ? 'confirm.unsure' : 'confirm.already_decided', { by });
     }
-    await readNoticesAbout(tx, ctx, userId, r.id);
-    const row = await setState(tx, ctx, r, approve ? 'approved' : 'declined', userId);
-    // a flow waits for it: the answer moves the flow, in the same transaction
-    return { row, done: waits ? await answerAsked(tx, ctx, row, userId, approve) : null };
+    if (!unsure && looked) throw new ApiFailure(409, 'confirm.not_unsure');
+    const row = await setCardState(tx, ctx, r, approve ? 'approved' : 'declined', userId);
+    const by = d.asked_by;
+    if (waits || !approve || looked === 'done') {
+      await readNoticesAbout(tx, ctx, userId, r.id);
+      // a flow waits for it: the answer moves the flow, in the same transaction
+      if (waits) return { over: await answerAsked(tx, ctx, row, userId, approve) };
+      if (by)
+        await settleRequest(
+          tx,
+          ctx,
+          by.via,
+          approve
+            ? { state: 'done', reason: null, result: null }
+            : { state: 'declined', reason: tr('need.declined'), result: null },
+          { ticketId: r.ticketId, userId },
+        );
+      return { over: { state: (row.data as ConfirmData).state, result: null } };
+    }
+    if (by && !unsure) asker = { by, ticketId: r.ticketId };
+    const plugins = needPlugins(o);
+    const about = r.ticketId ? { ticket_id: r.ticketId } : { project_id: r.projectId! };
+    const job = await prepare(
+      tx,
+      ctx,
+      s,
+      plugins,
+      userId,
+      { moduleId: r.moduleId, tool: d.tool },
+      'ui',
+      { ...about, arguments: d.arguments, confirm_id: r.id, ...by },
+    );
+    return { plugins, job };
   });
-  if (done) return done;
-  if (!approve) return { state: 'declined', result: null };
-  const d = row.data as ConfirmData;
-  try {
-    const result = await callCapability(db, s, o, userId, ws, row.moduleId, d.tool, {
-      ticket_id: row.ticketId!,
-      arguments: d.arguments,
-    });
-    return { state: 'approved', result };
-  } catch (e) {
-    // not done: it waits for an answer again
-    await inWorkspace(db, userId, ws, async (tx, ctx) => {
-      const [r] = await tx.select().from(moduleRecords).where(eq(moduleRecords.id, id));
-      if (r) await setState(tx, ctx, r, 'pending', null);
-    });
+  const got = await inOne.catch(async (e: unknown) => {
+    // it never became a call, so the card waits as it did. Another plugin asked: it is told this one is
+    // over and may ask anew
+    if (asker) await cannot(asker, e);
     throw e;
+  });
+  if ('over' in got) return got.over!;
+  const out = await runCall(db, got.plugins, got.job);
+  const state = await inWorkspace(db, userId, ws, async (tx, ctx) => {
+    const [r] = await tx.select().from(moduleRecords).where(card);
+    const now = (r?.data as ConfirmData | undefined)?.state ?? 'approved';
+    if (now === 'approved') await readNoticesAbout(tx, ctx, userId, id);
+    return now;
+  });
+  if (state === 'unsure') return { state, result: null };
+  if (out.error !== null) throw new ApiFailure(502, 'capability.failed', { error: out.error });
+  return { state, result: out.result };
+
+  function cannot({ by, ticketId }: NonNullable<typeof asker>, e: unknown) {
+    const reason =
+      e instanceof ApiFailure
+        ? tr(`error.${e.code}`, e.data as Record<string, string>)
+        : tr('need.broke');
+    return inWorkspace(db, userId, ws, async (tx, ctx) => {
+      const [r] = await tx.select().from(moduleRecords).where(card).for('update');
+      if ((r?.data as ConfirmData | undefined)?.state !== 'pending') return;
+      await setCardState(tx, ctx, r!, 'approved', userId);
+      await readNoticesAbout(tx, ctx, userId, id);
+      await settleRequest(
+        tx,
+        ctx,
+        by.via,
+        { state: 'failed', reason, result: null },
+        { ticketId, userId },
+      );
+    });
   }
 }

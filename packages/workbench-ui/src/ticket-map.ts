@@ -1459,6 +1459,27 @@ export function ticketVM(
             },
           }
         : {}),
+      ...(d.plugin_data.length
+        ? {
+            pluginData: d.plugin_data.map((x) => ({
+              key: `${x.module_id}/${x.key}`,
+              name: x.title,
+              value:
+                typeof x.value === 'boolean'
+                  ? t(x.value ? 'mk.lk.yes' : 'mk.lk.no')
+                  : x.type === 'datetime'
+                    ? shortTime(String(x.value), t)
+                    : String(x.value),
+              long: x.type === 'text',
+              note: [
+                x.module_name,
+                ...(x.live
+                  ? [x.by, shortTime(x.updated_at, t)].filter((s) => s !== null)
+                  : [t('wb.rail.plugin_data_off')]),
+              ].join(' · '),
+            })),
+          }
+        : {}),
       ...(nofixer ? { fixerTip: true } : {}),
       ...(latestTriage?.status === 'done' ? { triageTip: true } : {}),
       timeline,

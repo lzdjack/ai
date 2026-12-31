@@ -343,6 +343,8 @@ export interface TicketDetailVM {
     who?: { fixer: string | null; owner?: string; suggested?: string };
     /** the fields brought from the report (06 §4.8); value null: 没填 */
     sourceFields?: { from: string; items: { name: string; value: string | null }[]; note: string };
+    /** what plugins put on it (docs/10 §7.5); long: under its name, not beside it */
+    pluginData?: { key: string; name: string; value: string; long: boolean; note: string }[];
     /** no fixer yet: the hint card on matching members takes the place of environments / progress */
     fixerTip?: boolean;
     /** 分得不对时: tip card shown when team agent has triaged this ticket */

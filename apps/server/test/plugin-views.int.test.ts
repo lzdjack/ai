@@ -526,6 +526,56 @@ describe('plugin views, settings and confirmation cards', () => {
     ).toBe(404);
   });
 
+  it('点了同意、插件没回话：停在「不确定」，谁再点同意都不会再调；看过说再做一次才调', async () => {
+    const asked = await call('ops', 'POST', `/modules/${ID}/tools/ask/call`, {
+      ticket_id: ticketId,
+      arguments: { user_ids: [userId.ops, userId.owner], args: { hang: true } },
+    });
+    expect(asked.status).toBe(200);
+    const card = async (who: Who, id?: string) =>
+      ((await ok(who, 'GET', '/notifications')) as NotificationList).items.find((n) =>
+        id ? n.confirm?.id === id : n.confirm?.state === 'pending',
+      )!;
+    const { id } = (await card('ops')).confirm!;
+    const decide = (who: Who, body: object) =>
+      call(who, 'POST', `/confirmations/${id}/decide`, body);
+    const su = new pg.Client({ connectionString: t.superUrl });
+    await su.connect();
+    const calls = async () =>
+      (
+        await su.query(
+          `select count(*)::int n from work_items where kind = 'plugin_call'
+            and payload->'arguments'->>'hang' = 'true'`,
+        )
+      ).rows[0].n as number;
+
+    const first = await decide('ops', { approve: true });
+    for (const who of ['ops', 'owner'] as const) await decide(who, { approve: true });
+    expect(await calls()).toBe(1);
+    expect(first).toMatchObject({ status: 200, body: { state: 'unsure', result: null } });
+    for (const approve of [true, false])
+      expect((await decide('owner', { approve })).body).toMatchObject({
+        code: 'confirm.unsure',
+        data: { by: 'ops' },
+      });
+    // still theirs to settle, for the one who pressed it too
+    for (const who of ['ops', 'owner'] as const)
+      expect(await card(who, id)).toMatchObject({
+        actionable: true,
+        read_at: null,
+        confirm: { state: 'unsure', decided_by: 'ops' },
+      });
+
+    expect((await decide('ops', { approve: true, looked: 'again' })).body.state).toBe('unsure');
+    expect(await calls()).toBe(2);
+    expect((await decide('ops', { approve: true, looked: 'done' })).body.state).toBe('approved');
+    expect(await calls()).toBe(2);
+    expect((await decide('owner', { approve: true, looked: 'again' })).body.code).toBe(
+      'confirm.already_decided',
+    );
+    await su.end();
+  }, 20_000);
+
   it('a disabled plugin shows nothing and draws nothing', async () => {
     await ok('owner', 'PUT', `/modules/${ID}/state`, { state: 'disabled' });
     expect(((await ok('ops', 'GET', '/views')) as PluginViewList).items).toEqual([]);

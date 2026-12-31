@@ -188,6 +188,8 @@ export interface RollbackRow {
   operator_id: string;
   operator_name: string;
   ticket_id: string | null;
+  /** whose release brought the version it took off; null: not released from here */
+  undone_ticket: { id: string; no: string } | null;
   /** releases it paused, by number (R-12) */
   paused_releases: string[];
   created_at: string;

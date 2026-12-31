@@ -54,6 +54,7 @@ export const SIDE_BLOCKS = [
   'complete',
   'who',
   'source_fields',
+  'plugin_data',
   // 只有手机的「工单信息」里有；电脑上在标题那一行
   'came_from',
   'history',

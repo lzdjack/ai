@@ -176,6 +176,21 @@ export function TicketRail({
         </div>
       </Card>
     ) : null,
+    plugin_data: rail.pluginData ? (
+      <Card style={{ padding: '12px 14px' }}>
+        <div className="wb-mini">{t('ip.side.plugin_data')}</div>
+        {rail.pluginData.map((x) => (
+          <div key={x.key} className="wb-pd">
+            <div className="row g8 f13">
+              <span className="grow t2">{x.name}</span>
+              {x.long ? null : <span className="w6">{x.value}</span>}
+            </div>
+            {x.long ? <div className="f13 wb-pd-long">{x.value}</div> : null}
+            <div className="f11 t3">{x.note}</div>
+          </div>
+        ))}
+      </Card>
+    ) : null,
     history: rail.result ? null : (
       <Card style={{ padding: '12px 14px' }}>
         <div className="wb-mini">{t('wb.rail.history')}</div>

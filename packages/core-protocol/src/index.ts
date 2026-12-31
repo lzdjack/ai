@@ -34,6 +34,18 @@ export * from './host-api.ts';
 export * from './modules.ts';
 export * from './capabilities.ts';
 export * from './plugin-views.ts';
+export * from './plugin-links.ts';
+export {
+  argsFault,
+  isItemValue,
+  NEED_EVENTS,
+  type ArgsFault,
+  type ItemValue,
+  type NeedAnswer,
+  type NeedData,
+  type NeedState,
+  type PluginNeed,
+} from '@cloudcraft/slot-contract';
 export * from './plugin-apps.ts';
 export * from './custom-plugins.ts';
 export * from './plugin-markets.ts';

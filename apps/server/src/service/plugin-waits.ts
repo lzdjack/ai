@@ -78,7 +78,7 @@ async function flowsUsing(tx: Tx, moduleId: string) {
 }
 
 /** Which tickets would stop at a step of this plugin; those out of the person's sight only counted. */
-export async function waitsFor(tx: Tx, moduleId: string): Promise<ModuleWaits> {
+export async function waitsFor(tx: Tx, moduleId: string): Promise<Omit<ModuleWaits, 'used_by'>> {
   const seen = await flowsUsing(tx, moduleId);
   const all = await withAllProjects(tx, () => flowsUsing(tx, moduleId));
   return {

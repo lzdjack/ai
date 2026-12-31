@@ -144,3 +144,53 @@ export function strayExamples(c: Told): { at: number; arg: string }[] {
     ),
   );
 }
+
+/** What is wrong with the arguments of a call, by the names the schema gives them. */
+export interface ArgsFault {
+  /** required and not given */
+  missing: string[];
+  /** not of the kind the schema says, or not taken at all */
+  wrong: string[];
+}
+type Param = { title?: string; type?: unknown; enum?: unknown };
+interface ParamSchema {
+  properties?: Record<string, Param>;
+  required?: string[];
+  additionalProperties?: unknown;
+}
+
+/**
+ * Whether a capability can be called with these arguments (docs/10 §7.5), before it is; null: it can.
+ * One it does not know is only refused when its schema says it takes no others.
+ */
+export function argsFault(
+  schema: object | undefined,
+  args: Record<string, unknown>,
+): ArgsFault | null {
+  const s = (schema ?? {}) as ParamSchema;
+  const takes = s.properties ?? {};
+  const missing = (s.required ?? []).filter((k) => args[k] === undefined || args[k] === null);
+  const wrong = Object.entries(args).flatMap(([k, v]) =>
+    v === undefined || missing.includes(k)
+      ? []
+      : Object.hasOwn(takes, k)
+        ? fits(takes[k]!, v)
+          ? []
+          : [k]
+        : s.additionalProperties === false
+          ? [k]
+          : [],
+  );
+  return missing.length || wrong.length ? { missing, wrong } : null;
+}
+
+const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+/** Whether a value is of the kind an `item_data` of a manifest says. */
+export function isItemValue(type: ItemData['type'], v: unknown): v is ItemValue {
+  if (type === 'number') return typeof v === 'number' && Number.isFinite(v);
+  if (type === 'boolean') return typeof v === 'boolean';
+  if (typeof v !== 'string' || v.length > 500) return false;
+  if (type === 'date') return DAY.test(v);
+  return type === 'text' || (DAY.test(v.slice(0, 10)) && !Number.isNaN(Date.parse(v)));
+}
+export type ItemValue = string | number | boolean;

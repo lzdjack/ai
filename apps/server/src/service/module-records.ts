@@ -6,16 +6,20 @@ import {
   CARD_ENTITY,
   CONFIRM_ENTITY,
   CORE_ENTITY,
+  DATA_ENTITY,
+  isItemValue,
   pluginEventType,
   HOST_DATA_LIMIT,
   type BadgeTone,
   type ConfirmCard,
   type ConfirmState,
+  type ItemValue,
   type ModuleRecordList,
   type ModuleRecordQuery,
   type ModuleRecordRow,
   type PluginBadge,
   type PluginCard,
+  type PluginItemData,
   type PostCardRequest,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNull, notLike, sql } from 'drizzle-orm';
@@ -25,6 +29,7 @@ import { lockModuleRecords } from '../repo/module-repo.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { manifestOf, moduleRows } from './module-keys.ts';
+import type { Hop, Via } from './plugin-links.ts';
 
 type RecordEntity = typeof moduleRecords.$inferSelect;
 
@@ -131,9 +136,15 @@ export async function putRecord(
 
 // ---------- cards and badges on a ticket ----------
 
+/** One of a plugin's `item_data` on a ticket, and whose click put it there. */
+export interface StoredData {
+  value: ItemValue;
+  by: string | null;
+}
+
 type OnTicket = { id: string; projectId: string };
 
-async function publishRecord(tx: Tx, ctx: ActorCtx, t: OnTicket, r: RecordEntity) {
+export async function publishRecord(tx: Tx, ctx: ActorCtx, t: OnTicket, r: RecordEntity) {
   // its own entity: the ticket's rev is what people's confirmations are checked against
   await publish(tx, ctx, {
     entity: 'module_record',
@@ -178,22 +189,27 @@ export async function putBadge(
 export async function onTicket(
   tx: Tx,
   ticketId: string,
-): Promise<{ cards: PluginCard[]; badges: PluginBadge[] }> {
+): Promise<{ cards: PluginCard[]; badges: PluginBadge[]; data: PluginItemData[] }> {
   const rows = await tx
     .select()
     .from(moduleRecords)
     .where(
       and(
         eq(moduleRecords.ticketId, ticketId),
-        inArray(moduleRecords.entityType, [CARD_ENTITY, BADGE_ENTITY]),
+        inArray(moduleRecords.entityType, [CARD_ENTITY, BADGE_ENTITY, DATA_ENTITY]),
         isNull(moduleRecords.deletedAt),
       ),
     )
     .orderBy(asc(moduleRecords.createdAt));
-  if (!rows.length) return { cards: [], badges: [] };
+  if (!rows.length) return { cards: [], badges: [], data: [] };
   const byId = new Map((await moduleRows(tx)).map((m) => [m.moduleId, m]));
   const cards: PluginCard[] = [];
   const badges: PluginBadge[] = [];
+  const data: PluginItemData[] = [];
+  const names = await namesOf(
+    tx,
+    rows.flatMap((r) => (r.entityType === DATA_ENTITY && (r.data as StoredData | null)?.by) || []),
+  );
   for (const r of rows) {
     const m = byId.get(r.moduleId);
     if (!m || m.status === 'uninstalled') continue;
@@ -206,11 +222,38 @@ export async function onTicket(
         created_at: r.createdAt.toISOString(),
         updated_at: r.updatedAt.toISOString(),
       });
-    else if (m.status === 'enabled' && r.data)
+    else if (r.entityType === DATA_ENTITY) {
+      const def = manifestOf(m).item_data?.find((d) => d.key === r.recordKey);
+      const d = r.data as StoredData | null;
+      // taken off, or no longer something this version puts there
+      if (!def || !d || !isItemValue(def.type, d.value)) continue;
+      data.push({
+        ...of,
+        key: def.key,
+        title: def.title,
+        type: def.type,
+        value: d.value,
+        by: d.by ? (names.get(d.by) ?? null) : null,
+        updated_at: r.updatedAt.toISOString(),
+        live: m.status === 'enabled',
+      });
+    } else if (m.status === 'enabled' && r.data)
       badges.push({ ...of, ...(r.data as Pick<PluginBadge, 'text' | 'tone'>) });
   }
-  return { cards, badges };
+  return { cards, badges, data };
 }
+
+const namesOf = async (tx: Tx, ids: string[]) =>
+  new Map(
+    ids.length
+      ? (
+          await tx
+            .select({ id: users.id, name: users.displayName })
+            .from(users)
+            .where(inArray(users.id, ids))
+        ).map((u) => [u.id, u.name])
+      : [],
+  );
 
 // ---------- confirmation cards (06 §12.6 tile 3) ----------
 
@@ -231,6 +274,33 @@ export interface ConfirmData {
   node_run_id?: string;
   /** whoever answers must hold this role */
   role_id?: string;
+  /** another plugin asked for it (docs/10 §7.5): what became of it is told there */
+  asked_by?: { via: Via; chain: Hop[] };
+}
+
+/** Writes a card's state; every recipient's bell reads again (theirs shows who answered it). */
+export async function setCardState(
+  tx: Tx,
+  ctx: ActorCtx,
+  row: RecordEntity,
+  state: ConfirmState,
+  by: string | null,
+) {
+  const d = row.data as ConfirmData;
+  const [next] = await tx
+    .update(moduleRecords)
+    .set({ data: { ...d, state, decided_by: by }, rev: row.rev + 1 })
+    .where(eq(moduleRecords.id, row.id))
+    .returning();
+  for (const u of d.user_ids)
+    await publish(tx, ctx, {
+      entity: 'notification',
+      entityId: row.id,
+      op: 'upsert',
+      rev: next!.rev,
+      recipientUserId: u,
+    });
+  return next!;
 }
 
 /** The cards behind some notices, as their recipients see them. */
@@ -262,7 +332,13 @@ export async function confirmCards(tx: Tx, ids: string[]): Promise<Map<string, C
           id: r.id,
           module_id: r.moduleId,
           // a card whose record went (the plugin uninstalled) can no longer be answered
-          state: r.deletedAt && d.state === 'pending' ? 'declined' : d.state,
+          state: !r.deletedAt
+            ? d.state
+            : d.state === 'pending'
+              ? 'declined'
+              : d.state === 'unsure'
+                ? 'approved'
+                : d.state,
           confirm_label: d.confirm_label,
           decided_by: d.decided_by ? (names.get(d.decided_by) ?? null) : null,
         },

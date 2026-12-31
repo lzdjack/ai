@@ -132,7 +132,7 @@ async function onCall(call: Call, host: Host) {
         title: '测试插件想部署到正式环境',
         body: '确认时按最新数据再核对一次',
         tool: 'deploy',
-        arguments: { env: 'prod' },
+        arguments: (call.arguments.args as Record<string, unknown> | undefined) ?? { env: 'prod' },
         confirm_label: '确认部署',
         ...(call.arguments.user_ids ? { user_ids: call.arguments.user_ids } : {}),
       }),
