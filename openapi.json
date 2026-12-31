@@ -21884,6 +21884,9 @@
               },
               "did": {
                 "type": "string"
+              },
+              "changed": {
+                "type": "boolean"
               }
             }
           },
@@ -23300,7 +23303,8 @@
             "type": "object",
             "required": [
               "id",
-              "state"
+              "state",
+              "asking"
             ],
             "properties": {
               "id": {
@@ -23308,6 +23312,9 @@
               },
               "state": {
                 "$ref": "#/components/schemas/AiOpenTurnState"
+              },
+              "asking": {
+                "type": "boolean"
               }
             },
             "nullable": true

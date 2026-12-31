@@ -243,6 +243,8 @@ export const AiItem = Type.Object({
       outcome: AiCallOutcome,
       about: Type.Optional(Type.String()),
       did: Type.Optional(Type.String()),
+      /** 点了确认才发现内容和卡上写的不一样，没有做 */
+      changed: Type.Optional(Type.Boolean()),
     }),
   ),
   /** tool：它交出来给人看的卡 */
@@ -394,7 +396,14 @@ export type AiSessionLine = Static<typeof AiSessionLine>;
 export const AiSessionDetail = Type.Object({
   session: AiSessionSummary,
   /** 正在进行的回合：编号是它第一条输入的提交编号，插话和停止带上它 */
-  turn: Nullable(Type.Object({ id: Type.Integer(), state: AiOpenTurnState })),
+  turn: Nullable(
+    Type.Object({
+      id: Type.Integer(),
+      state: AiOpenTurnState,
+      /** 正在等模型说话：没有工具在做，也不是停下等人；很久没有第一个字时说「模型有点慢」 */
+      asking: Type.Boolean(),
+    }),
+  ),
   last_end: Nullable(Type.Object({ reason: AiTurnEndReason })),
   queued: Type.Array(AiQueued),
   approvals: Type.Array(AiApprovalCard),

@@ -12,6 +12,7 @@ import {
   type ResetLink,
   type RoleRow,
   type SetMemberOrgUnitsRequest,
+  type SetMemberRolesRequest,
   type UpdateOrgUnitRequest,
   type UpdateRoleRequest,
   type WorkspaceDetail,
@@ -29,7 +30,7 @@ export interface OrgCalls {
   orgUnits(): Promise<OrgUnitRow[]>;
   createOrgUnit(body: CreateOrgUnitRequest): Promise<OrgUnitRow>;
   updateOrgUnit(id: string, body: UpdateOrgUnitRequest): Promise<OrgUnitRow>;
-  setMemberRoles(userId: string, roleIds: string[]): Promise<unknown>;
+  setMemberRoles(userId: string, body: SetMemberRolesRequest): Promise<unknown>;
   setMemberOrgUnits(userId: string, body: SetMemberOrgUnitsRequest): Promise<unknown>;
   /** `key`: the same card opened twice makes one invitation */
   invite(body: CreateInvitationRequest, key?: string): Promise<CreatedInvitation>;

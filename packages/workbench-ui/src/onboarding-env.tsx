@@ -45,6 +45,13 @@ const mmdd = (iso: string) => {
   return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+/** 打开时看到的：别人在这之后改过同一处，先问再改（docs/10 §13.4） */
+const wasOf = ({ role_name, account_name, data_permission }: EnvAccountRow) => ({
+  role_name,
+  account_name,
+  data_permission,
+});
+
 export function StepEnvironments(p: {
   calls: OnboardingCalls;
   projects: ProjectRow[];
@@ -148,7 +155,7 @@ export function StepEnvironments(p: {
   ) => {
     setError(null);
     try {
-      const r = await calls.updateEnvAccount(project, a.id, body as never);
+      const r = await calls.updateEnvAccount(project, a.id, { ...body, was: wasOf(a) } as never);
       put(r.account);
       void watch(project, a.id, r.flow_id);
     } catch (e) {
@@ -614,7 +621,7 @@ export function AccountDrawer(p: {
         const r = await p.calls.updateEnvAccount(
           p.projectId,
           edit.id,
-          change,
+          { ...change, was: wasOf(edit) },
           secret.trim() ? p.start?.key : undefined,
         );
         p.onSaved(r.account, r.flow_id);

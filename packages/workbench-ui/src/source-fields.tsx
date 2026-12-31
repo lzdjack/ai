@@ -114,7 +114,11 @@ export function useSourceFields(p: {
 
   /** Saves the picked fields; the change's event id is what an undo needs. */
   const put = async (keys: string[], fieldUnmatched = saved) => {
-    const r = await calls.saveTicketFields(id!, { keys, field_unmatched: fieldUnmatched });
+    const r = await calls.saveTicketFields(id!, {
+      keys,
+      field_unmatched: fieldUnmatched,
+      was: { keys: picked.map((f) => f.key), field_unmatched: saved },
+    });
     setPicked(r.ticket_fields);
     setSaved(r.field_unmatched);
     void reread();

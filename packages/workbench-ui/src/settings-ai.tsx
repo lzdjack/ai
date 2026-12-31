@@ -5,6 +5,7 @@ import {
   MODEL_APIS,
   type AiLimits,
   type AiSettingsView,
+  type SetAiBackupRequest,
   type SetAiGatewayRequest,
   type UpdateAiSettingsRequest,
 } from '@cloudcraft/core-protocol';
@@ -16,9 +17,10 @@ import {
   RefreshIcon,
   ScrollArea,
   useT,
+  WarnIcon,
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { ago, dayTime } from './intake-parts.tsx';
+import { ago, dayTime, hm } from './intake-parts.tsx';
 import { errText } from './onboarding-parts.tsx';
 import {
   AiEgressCards,
@@ -83,6 +85,8 @@ export function SettingsAi(p: {
   const [error, setError] = useState<string | null>(null);
   const [trying, setTrying] = useState(false);
   const [connect, setConnect] = useState(false);
+  const [fast, setFast] = useState(false);
+  const [backup, setBackup] = useState(false);
   const [reset, setReset] = useState(false);
   const [limits, setLimits] = useState(false);
   /** 改用量和上限：打开时这个月用了多少，读不到是空 */
@@ -157,6 +161,26 @@ export function SettingsAi(p: {
       </span>
     </div>
   );
+  /** 快的模型、备用模型各一行：模型名、说明、改 */
+  const extra = (
+    k: 'fast' | 'backup',
+    model: string | null,
+    note: ReactNode,
+    change: () => void,
+  ) => (
+    <div className="wb-kv">
+      <span className="t2">{t(`ai.${k}`)}</span>
+      <span className="row g8 grow" style={{ minWidth: 0 }}>
+        {model ? <span className="f13 w6">{model}</span> : null}
+        {note}
+        {edit && g.source !== 'none' ? (
+          <button type="button" className="ob-lnk f12" onClick={change}>
+            {t('ai.edit')}
+          </button>
+        ) : null}
+      </span>
+    </div>
+  );
   const act = (mark: ReactNode, k: string) => (
     <div key={k} className="row g10 st-act">
       {mark}
@@ -187,6 +211,10 @@ export function SettingsAi(p: {
                 <span className="wb-sec grow">{t('ai.conn')}</span>
                 {!ai.proxy_online ? (
                   <span className="f12 cn-bad">{t('ai.proxy_off')}</span>
+                ) : ai.main_down_since ? (
+                  <span className="f12 st-todo">
+                    {t('ai.down', { at: hm(ai.main_down_since) })}
+                  </span>
                 ) : tried?.ok ? (
                   <span className="row g6 f12 st-yes">
                     <CheckBoldIcon width={13} height={13} />
@@ -259,6 +287,38 @@ export function SettingsAi(p: {
                   </span>
                 ),
               )}
+            </Card>
+            <Card style={{ padding: '12px 16px 6px' }}>
+              <div className="row g8" style={{ marginBottom: 4 }}>
+                <span className="wb-sec grow">{t('ai.extra')}</span>
+                <span className="f12 t3">{t('ai.extra.sub')}</span>
+              </div>
+              {extra(
+                'fast',
+                ai.fast_model,
+                <span className="f12 t3 grow">
+                  {t(ai.fast_model ? 'ai.fast.d' : 'ai.fast.unset')}
+                </span>,
+                () => setFast(true),
+              )}
+              {extra(
+                'backup',
+                ai.backup?.model ?? null,
+                ai.backup ? (
+                  <span className={`f12 grow ell ${ai.backup.base_url ? 'mono t2' : 't3'}`}>
+                    {ai.backup.base_url ?? t('ai.backup.same_place')}
+                  </span>
+                ) : (
+                  <span className="f12 t3 grow">{t('ai.backup.unset')}</span>
+                ),
+                () => setBackup(true),
+              )}
+              {ai.backup && !ai.backup.examined ? (
+                <div className="row g6 f12 st-todo" style={{ padding: '4px 0 8px' }}>
+                  <WarnIcon width={12} height={12} />
+                  {t('ai.backup.unexamined')}
+                </div>
+              ) : null}
             </Card>
             <EngineRouteCards ai={ai} platform={platform} onError={setError} onAi={done} />
             <Card style={{ padding: '12px 16px 6px' }}>
@@ -508,6 +568,26 @@ export function SettingsAi(p: {
           }}
         />
       ) : null}
+      {fast ? (
+        <FastDialog
+          model={ai.fast_model ?? ''}
+          busy={busy}
+          error={error}
+          onClose={() => setFast(false)}
+          onSave={(fast_model) => void save({ fast_model }).then((ok) => ok && setFast(false))}
+        />
+      ) : null}
+      {backup ? (
+        <BackupDialog
+          ai={ai}
+          platform={platform}
+          onClose={() => setBackup(false)}
+          onDone={(v) => {
+            done(v);
+            setBackup(false);
+          }}
+        />
+      ) : null}
       {reset ? (
         <ResetDialog
           ai={ai}
@@ -540,6 +620,176 @@ export function SettingsAi(p: {
       ) : null}
       {usageLog ? <AiUsageDrawer platform={platform} onClose={() => setUsageLog(false)} /> : null}
     </>
+  );
+}
+
+const field = (label: string, node: ReactNode, note?: string) => (
+  <label className="col">
+    <span className="wb-flabel">{label}</span>
+    {node}
+    {note ? (
+      <span className="f12 t3" style={{ marginTop: 4 }}>
+        {note}
+      </span>
+    ) : null}
+  </label>
+);
+
+/** 快的模型：和主力模型同一家，只要模型名 */
+function FastDialog(p: {
+  model: string;
+  busy: boolean;
+  error: string | null;
+  onClose: () => void;
+  onSave: (model: string) => void;
+}) {
+  const t = useT();
+  const [model, setModel] = useState(p.model);
+  return (
+    <SmallDialog
+      title={t('ai.fast.title')}
+      body={
+        <div className="col g12" style={{ marginTop: 4 }}>
+          <span className="f12 t3">{t('ai.fast.sub')}</span>
+          {field(
+            t('ai.f.model'),
+            <input
+              className="wb-input wb-acct-input"
+              value={model}
+              maxLength={200}
+              autoFocus
+              placeholder={t('ai.f.model.ph')}
+              onChange={(e) => setModel(e.target.value)}
+            />,
+          )}
+        </div>
+      }
+      action={t('rel.acct.save')}
+      cancel={t('ob.cancel')}
+      busy={p.busy}
+      disabled={model.trim() === p.model}
+      error={p.error}
+      onClose={p.onClose}
+      onSubmit={() => p.onSave(model.trim())}
+    />
+  );
+}
+
+/** 备用模型：和主力模型同一家的只要模型名，另一家的再填格式、地址和令牌 */
+export function BackupDialog(p: {
+  ai: AiSettingsView;
+  platform: PlatformCalls;
+  /** 对话里的表单卡先填好的几项，和存的时候用的操作编号 */
+  start?: { key: string; api?: Api; base_url?: string; model?: string };
+  onClose: () => void;
+  onDone: (v: AiSettingsView) => void;
+}) {
+  const t = useT();
+  const now = p.ai.backup;
+  const from = p.start ?? { model: now?.model, api: now?.api as Api, base_url: now?.base_url };
+  const [model, setModel] = useState(from.model ?? '');
+  const [elsewhere, setElsewhere] = useState(!!from.base_url);
+  const [api, setApi] = useState<Api>(from.api ?? MODEL_APIS[0]);
+  const [url, setUrl] = useState(from.base_url ?? '');
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // 存着的令牌只发给当时填的那个地址
+  const keepsKey = !!now?.key_hint && now.api === api && now.base_url === url.trim();
+  const none = !model.trim();
+  const ready = none
+    ? !!now
+    : !elsewhere || (/^https?:\/\/\S+$/.test(url.trim()) && (keepsKey || !!key.trim()));
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    const backup: SetAiBackupRequest['backup'] = none
+      ? null
+      : {
+          model: model.trim(),
+          ...(elsewhere ? { api, base_url: url.trim() } : {}),
+          ...(elsewhere && key.trim() ? { api_key: key.trim() } : {}),
+        };
+    try {
+      p.onDone(await p.platform.setAiBackup({ rev: p.ai.rev, backup }, p.start?.key));
+    } catch (e) {
+      setError(errText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <SmallDialog
+      title={t('ai.backup')}
+      body={
+        <div className="col g12" style={{ marginTop: 4 }}>
+          <span className="f12 t3">{t('ai.backup.sub')}</span>
+          {field(
+            t('ai.f.model'),
+            <input
+              className="wb-input wb-acct-input"
+              value={model}
+              maxLength={200}
+              placeholder={t('ai.f.model.ph')}
+              onChange={(e) => setModel(e.target.value)}
+            />,
+          )}
+          <div className="row g8">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={elsewhere}
+              aria-label={t('ai.backup.elsewhere')}
+              className={`cc-switch${elsewhere ? ' on' : ''}`}
+              onClick={() => setElsewhere(!elsewhere)}
+            />
+            <span className="f13">{t('ai.backup.elsewhere')}</span>
+            <span className="f12 t3">{t('ai.backup.elsewhere.d')}</span>
+          </div>
+          {elsewhere ? (
+            <>
+              <div className="col">
+                <span className="wb-flabel">{t('ai.f.api')}</span>
+                <Pick
+                  value={api}
+                  className="cc-select-lg"
+                  label={t('ai.f.api')}
+                  options={MODEL_APIS.map((k) => [k, t(`ai.api.${k}`)] as const)}
+                  onChange={setApi}
+                />
+              </div>
+              {field(
+                t('ai.f.base_url'),
+                <input
+                  className="wb-input wb-acct-input"
+                  value={url}
+                  placeholder={t('ai.f.url.ph')}
+                  onChange={(e) => setUrl(e.target.value)}
+                />,
+              )}
+              {field(
+                t('ai.key'),
+                <input
+                  className="wb-input wb-acct-input"
+                  type="password"
+                  autoComplete="off"
+                  value={key}
+                  placeholder={keepsKey ? (now?.key_hint ?? '') : t('ai.f.key.ph')}
+                  onChange={(e) => setKey(e.target.value)}
+                />,
+                t(keepsKey ? 'ai.f.key.keep' : 'ai.backup.key.note'),
+              )}
+            </>
+          ) : null}
+        </div>
+      }
+      action={t('rel.acct.save')}
+      cancel={t('ob.cancel')}
+      busy={busy}
+      disabled={!ready}
+      error={error}
+      onClose={p.onClose}
+      onSubmit={() => void submit()}
+    />
   );
 }
 
@@ -579,17 +829,6 @@ export function ModelServiceDialog(p: {
       setBusy(false);
     }
   };
-  const field = (label: string, node: ReactNode, note?: string) => (
-    <label className="col">
-      <span className="wb-flabel">{label}</span>
-      {node}
-      {note ? (
-        <span className="f12 t3" style={{ marginTop: 4 }}>
-          {note}
-        </span>
-      ) : null}
-    </label>
-  );
   return (
     <SmallDialog
       title={t('ai.conn.title')}

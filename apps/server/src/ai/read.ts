@@ -249,6 +249,8 @@ export interface ToolCards {
   refused?: true;
   /** 要改的地方别人刚改过，先没动（docs/10 §13.4） */
   not_run?: true;
+  /** 点了确认才发现内容和卡上写的不一样 */
+  changed?: true;
   layout_draft?: LayoutDraftCard;
   form?: Omit<AiFormCard, 'done'>;
   suggestion?: AiSuggestion;
@@ -517,6 +519,7 @@ export async function transcript(
           outcome: outcomeOf(claims.get(String(e.byTaskId)), tr.details),
           ...(tr.details?.about ? { about: tr.details.about } : {}),
           ...(tr.details?.did ? { did: tr.details.did } : {}),
+          ...(tr.details?.changed ? { changed: true } : {}),
         },
         ...(tr.details?.suggestion ? { suggestion: tr.details.suggestion } : {}),
         ...(tr.details?.explanation ? { explanation: tr.details.explanation } : {}),

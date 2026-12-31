@@ -107,7 +107,14 @@ export async function oneTicket(d: WorkToolDeps, call: AiToolCall, name: string)
 export const Refused = (code: string, problems: string[] = [], why?: WhyNot | null) => ({
   text: `Not done: ${code}.${problems.map((p) => `\n- ${p}`).join('')}${why ? `\n${NEXT[why]}` : ''}`,
   refused: true as const,
-  ...(why === 'seen' ? { cards: { not_run: true as const } } : {}),
+  ...(why === 'seen'
+    ? {
+        cards: {
+          not_run: true as const,
+          ...(code === 'action.card_changed' ? { changed: true as const } : {}),
+        },
+      }
+    : {}),
 });
 
 /** 报错里带着的具体几条：哪里不对，或者谁把哪一处改成了什么 */

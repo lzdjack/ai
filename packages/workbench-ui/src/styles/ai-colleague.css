@@ -373,6 +373,10 @@
   color: var(--ink-orange);
   background: color-mix(in srgb, var(--orange) 11%, transparent);
 }
+.aic-held.is-blue {
+  color: var(--ink-blue);
+  background: color-mix(in srgb, var(--blue) 11%, transparent);
+}
 .aic-held svg {
   flex: none;
 }
