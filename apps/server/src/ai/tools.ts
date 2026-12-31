@@ -56,7 +56,7 @@ import {
 } from './guard.ts';
 import { routineScope } from '../service/ai-routine-service.ts';
 import type { ModelGateway } from '../service/model-proxy.ts';
-import { backupUnexamined, fastModel, gatewayOf } from '../service/ai-settings-service.ts';
+import { backupUnexamined, fastReviewer, gatewayOf } from '../service/ai-settings-service.ts';
 import { countUsage } from '../service/ai-usage-service.ts';
 import { tellLater } from './card-notice.ts';
 import { KEY_BLOCK, opens, underKey, type SessionKey } from './key-rules.ts';
@@ -692,7 +692,7 @@ interface ReviewModels {
 const NO_MODELS: ReviewModels = { gateway: null, fast: null };
 const reviewModels = async (tx: Orm): Promise<ReviewModels> => ({
   gateway: await gatewayOf(tx),
-  fast: await fastModel(tx),
+  fast: await fastReviewer(tx),
 });
 
 /**
@@ -824,7 +824,7 @@ async function rule(
     });
   // 自动审查只看用户原话和要做的动作（D10 第 4 层），不给工具输出和 AI 的说明；在事务外调模型
   const review = async (g: GuardInput, chosen: string, by: ReviewModels) => {
-    // 没另外选审查模型的用快的（docs/10 §12.3）；它没答上来再问一次主力模型
+    // 没另外选审查模型的用快的，快的要考过（docs/10 §12.3）；它没答上来再问一次主力模型
     const fast = !chosen && by.fast;
     return (fast && (await reviewBy(g, fast, by.gateway))) || reviewBy(g, chosen, by.gateway);
   };

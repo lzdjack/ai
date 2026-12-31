@@ -11,8 +11,11 @@ import type { AiSessionView } from '@cloudcraft/core-protocol';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { postAiInbox } from '../../src/ai/inbox.ts';
+import type { AiReviewer } from '../../src/ai/guard.ts';
 import { sessionStreams } from '../../src/ai/models.ts';
+import { aiReviewer } from '../../src/ai/reviewer.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
+import { defineAiTool, type AiTool } from '../../src/ai/tools.ts';
 import { startAiWorker } from '../../src/ai/worker.ts';
 import { createDb, withWorkspaceTx, type Db } from '../../src/db/client.ts';
 import { assistantUsageSince } from '../../src/repo/ai-repo.ts';
@@ -251,6 +254,7 @@ async function proxyProcess(settings: Record<string, string>): Promise<string> {
 async function turn(
   socket: string,
   s: { sessionId: string; durableSessionId: string } = { sessionId: '', durableSessionId: '' },
+  o: { tools?: AiTool[]; reviewer?: AiReviewer } = {},
 ): Promise<AiSessionView> {
   if (!s.sessionId) Object.assign(s, await newAiSession(db, S));
   await withWorkspaceTx(db, S, (tx) =>
@@ -267,8 +271,8 @@ async function turn(
     db,
     settings,
     notifications: n,
-    tools: testTools(db, 'w'),
-    reviewer: null,
+    tools: [...testTools(db, 'w'), ...(o.tools ?? [])],
+    reviewer: o.reviewer ?? null,
     streams: (lease, turnOf) => sessionStreams(db, lease, modelProxy(socket), settings, turnOf),
     onError: (e) => console.error(e),
   });
@@ -454,6 +458,39 @@ describe('备用模型（docs/10 §13.5）', () => {
     const v = await turn(socket);
     expect(v.turn?.state).toBe('waiting');
     expect(v.approvals).toMatchObject([{ tool_name: 'slow', unexamined: true }]);
+  });
+
+  it('快的模型没考过：自动审查问主力的；在这一家考过才问它，它没结论再问主力的', async () => {
+    const tidy = defineAiTool({
+      name: 'tidy',
+      version: '1',
+      description: 'tidy something outside the workspace',
+      parameters: { type: 'object' },
+      effect: 'idempotent',
+      classify: () => ({ tier: 'beyond' }),
+      describe: () => 'tidy',
+      run: async () => ({ text: 'tidied' }),
+    });
+    const examined = async (address: string | null) => {
+      await su.query(
+        `update ai_settings set fast_model = 'mini', examined_models = $2 where workspace_id = $1`,
+        [S.workspaceId, address && JSON.stringify([{ api: API, address, model: 'mini' }])],
+      );
+      seen.length = 0;
+      CALL.name = 'tidy';
+      const o = { tools: [tidy], reviewer: aiReviewer(modelProxy(socket)) };
+      // 假的上游答的不是审查的结论：没结论的转给人
+      expect((await turn(socket, undefined, o)).turn?.state).toBe('waiting');
+      return asked();
+    };
+    expect(await examined(null)).toEqual(['main', 'main']);
+    // 同名的在别家考过不算
+    expect(await examined('http://elsewhere.test/v1')).toEqual(['main', 'main']);
+    expect(await examined(`${base}/v1`)).toEqual(['main', 'mini', 'main']);
+    await su.query(
+      `update ai_settings set fast_model = null, examined_models = null where workspace_id = $1`,
+      [S.workspaceId],
+    );
   });
 
   it('答到一半管理员换了主力模型：这一句用完原来的，下一句才用新的', async () => {

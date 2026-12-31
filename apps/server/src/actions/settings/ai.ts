@@ -111,7 +111,7 @@ export const changeAiSettings = defineAction({
   description:
     '改全局 AI 的共用修复提示词、快的模型、几个开关、一次修复的上限、用量上限和同时最多做几件，所有项目一起变，从下一轮开始用。只改人说到的那几项，别的不动。提示词是整段换掉，要加一句就把原来的和新的一起写上。',
   use_when:
-    '人要改所有项目共用的提示词、要不要开网页复现、要不要从打回里学、同一个问题要不要合到一起修、一次修复最多多久；要给 AI 每个月、每个人每天能用多少设上限，加一些或取消；要改修 Bug、定时这些同时最多做几件；要给核对、整理旧对话换一个快的模型。',
+    '人要改所有项目共用的提示词、要不要开网页复现、要不要从打回里学、同一个问题要不要合到一起修、一次修复最多多久；要给 AI 每个月、每个人每天能用多少设上限，加一些或取消；要改修 Bug、定时这些同时最多做几件；要给整理旧对话这类小事换一个快的模型。',
   not_for: '换模型服务或密钥；备用模型；某类单换模型；AI 能做哪些事；某一个项目自己的流程步骤。',
   examples: [
     {
@@ -127,7 +127,7 @@ export const changeAiSettings = defineAction({
       args: { limits: { month_tokens: 50_000_000 } },
     },
     { say: '别让 AI 从打回里自己学了', args: { learn_from_feedback: false } },
-    { say: '核对和整理旧对话用 model-mini，快一点', args: { fast_model: 'model-mini' } },
+    { say: '整理旧对话用 model-mini，快一点', args: { fast_model: 'model-mini' } },
   ],
   input: Type.Object(
     {
@@ -144,7 +144,7 @@ export const changeAiSettings = defineAction({
         Type.String({
           ...UpdateAiSettingsRequest.properties.fast_model,
           description:
-            '快的模型的名字，和主力模型在同一家，核对「是不是你说的」、整理旧对话用它；空的就是不用',
+            '快的模型的名字，和主力模型在同一家，整理旧对话用它；考过以后，也用它核对「是不是你说的」；空的就是不用',
         }),
       ),
       limits: Type.Optional(

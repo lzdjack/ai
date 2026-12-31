@@ -5634,7 +5634,7 @@
   "ai.model": "主力模型",
   "ai.model.none": "还没有配置，Bot 不能修单",
   "ai.fast": "快的模型",
-  "ai.fast.d": "核对「是不是你说的」、整理旧对话用它",
+  "ai.fast.d": "整理旧对话用它；考过以后，也用它核对「是不是你说的」",
   "ai.fast.none": "不用",
   "ai.fast.unset": "没有设，都用主力模型",
   "ai.fast.title": "快的模型",

@@ -5634,7 +5634,7 @@
   "ai.model": "Primary model",
   "ai.model.none": "No model set up. Bot can’t fix tickets.",
   "ai.fast": "Fast model",
-  "ai.fast.d": "Checks whether you really asked for it, and tidies up old chats",
+  "ai.fast.d": "Tidies up old chats. Once it has passed the exam, it also checks whether you really asked for it",
   "ai.fast.none": "None",
   "ai.fast.unset": "Not set. The main model does it all",
   "ai.fast.title": "Fast model",

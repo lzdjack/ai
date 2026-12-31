@@ -126,7 +126,7 @@ export interface ModelPick {
 export interface ModelChoice {
   /** 按顺序用：前一个一直不行才用后一个；主力模型现在没有回答的，备用的在前 */
   picks: ModelPick[];
-  /** 整理旧对话、核对「是不是你说的」用的；空的是没设 */
+  /** 整理旧对话用的，不用先考；空的是没设 */
   fast: ModelPick | null;
 }
 
@@ -179,24 +179,25 @@ export async function modelChoice(
   };
 }
 
-/** 备用模型考过、及格了没有（docs/10 §11.6）；考的时候记下协议、地址和名字，三样都对上才算 */
-const backupExamined = (r: Row): boolean => {
-  const place = backupPlace(r, null);
-  return !!r?.s.examinedModels?.some(
-    (x) =>
-      x.model === r.s.backupModel &&
-      (place ? samePlace(x, place) : x.address.startsWith('server:')),
+/** 这个模型考过、及格了没有（docs/10 §11.6）；考的时候记下协议、地址和名字，三样都对上才算 */
+const examined = (r: Row, model: string, place: Place): boolean =>
+  !!r?.s.examinedModels?.some(
+    (x) => x.model === model && (place ? samePlace(x, place) : x.address.startsWith('server:')),
   );
-};
+const backupExamined = (r: Row): boolean =>
+  !!r?.s.backupModel && examined(r, r.s.backupModel, backupPlace(r, null));
 /** 设了备用模型、又没考过：它要改东西都先问人 */
 export async function backupUnexamined(tx: Tx | Orm): Promise<boolean> {
   const r = await rowOf(tx);
   return !!r?.s.backupModel && !backupExamined(r);
 }
 
-/** 快的模型的名字；空的是没设 */
-export const fastModel = async (tx: Tx | Orm): Promise<string | null> =>
-  (await rowOf(tx))?.s.fastModel ?? null;
+/** 自动审查用的快的模型；空的是没设，或者没考过：审查决定一件事要不要先问人，没考过的不用 */
+export async function fastReviewer(tx: Tx | Orm): Promise<string | null> {
+  const r = await rowOf(tx);
+  const model = r?.s.fastModel;
+  return model && examined(r, model, placeOf(r, null)) ? model : null;
+}
 
 /** 主力模型一直没有回答：记下来，以后的话先用备用的，每分钟试一次它（model-health-service.ts） */
 export async function modelWentDown(tx: Tx | Orm, model: string): Promise<boolean> {

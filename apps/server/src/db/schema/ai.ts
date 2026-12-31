@@ -68,7 +68,7 @@ export const aiSettings = workspaceTable(
     api: text(),
     baseUrl: text(),
     model: text(),
-    /** 快的模型（docs/10 §12.3）：同一个网关里的另一个，核对「是不是你说的」、整理旧对话用它；null：都用主力模型 */
+    /** 快的模型（docs/10 §12.3）：同一个网关里的另一个，整理旧对话用它，考过以后也核对「是不是你说的」；null：都用主力模型 */
     fastModel: text(),
     secretId: uuid(),
     /** 备用模型（docs/10 §13.5）：主力模型一直不行时换成它；协议、地址、凭据空着就是和主力模型同一家 */
