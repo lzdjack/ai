@@ -81,7 +81,9 @@ export function ticketGroups(tx: Tx, where: SQL | undefined, group: string, days
         ? tickets.priority
         : group === 'phase'
           ? phaseSql
-          : tickets.status;
+          : group === 'kind'
+            ? tickets.kind
+            : tickets.status;
   const label = group === 'project' ? projects.name : key;
   return tx
     .select({

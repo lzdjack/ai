@@ -77,6 +77,7 @@ import { handOnTo, splitsFrom, splitTx } from './same-service.ts';
 import { ticketSummary } from './ticket-service.ts';
 import { canChangeProjectTx, moveTicketProjectTx } from './triage-service.ts';
 import { compareFirst, type SameGate } from './same-judge.ts';
+import { assertCreates, assertCreatesAny } from './item-kind-service.ts';
 
 const PAGE = 50;
 const STATS_DAYS = 30;
@@ -109,7 +110,10 @@ export async function requestable(tx: Tx, userId: string, req: CreateRequest) {
   if (!text && !req.file_ids?.length) throw new ApiFailure(422, 'request.empty');
   await assertMayRequest(tx, userId);
   const asked = req.fields?.project_id;
-  if (asked) await placeIn(tx, userId, asked);
+  const projectId = asked && (await placeIn(tx, userId, asked));
+  // 选了哪一种就要能建那一种；没选的，总要有一种能建
+  if (req.fields?.kind) await assertCreates(tx, userId, req.fields.kind, projectId);
+  else await assertCreatesAny(tx, userId, projectId);
   return text;
 }
 

@@ -33,6 +33,7 @@ import { collectStatus, recentIntake } from './intake-service.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
 import { like } from '../repo/search-repo.ts';
 import { tr } from './i18n.ts';
+import { kindNames } from './item-kind-service.ts';
 import { phaseSql, phasesOf, ticketGroups, withinTickets } from '../repo/ticket-repo.ts';
 import { releaseAsksOf, releaseRows } from './release-list-service.ts';
 import { requestsOpen } from './request-service.ts';
@@ -122,18 +123,23 @@ export async function ticketsNamed(tx: Tx | Orm, names: string[]) {
   const unknown: string[] = [];
   for (const raw of names) {
     const name = raw.trim();
-    const no = /^M-(\d{1,9})$/i.exec(name)?.[1];
     const [t] = await tx
       .select()
       .from(tickets)
       .where(
         and(
           isNull(tickets.deletedAt),
-          no ? eq(tickets.seqNo, Number(no)) : sql`lower(${tickets.externalKey}) = lower(${name})`,
+          or(
+            eq(tickets.no, name.toUpperCase()),
+            sql`lower(${tickets.externalKey}) = lower(${name})`,
+          ),
         ),
       )
-      // the same report handed over again is a newer ticket
-      .orderBy(desc(tickets.seqNo))
+      // 我们自己的编号先认；the same report handed over again is a newer ticket
+      .orderBy(
+        desc(sql`${tickets.no} is not distinct from ${name.toUpperCase()}`),
+        desc(tickets.seqNo),
+      )
       .limit(1);
     if (!t) unknown.push(name);
     else if (!out.some((x) => x.id === t.id)) out.push(t);
@@ -154,7 +160,7 @@ async function rowsOf(
   );
   return found.map(({ t, project }) => ({
     id: t.id,
-    no: ticketNo(t.seqNo),
+    no: ticketNo(t),
     external_key: t.externalKey,
     title: t.title,
     status: t.status,
@@ -210,9 +216,7 @@ async function ticketFilters(
           ilike(tickets.title, like(a.text)),
           ilike(tickets.body, like(a.text)),
           ilike(tickets.externalKey, like(a.text)),
-          /^M-\d{1,9}$/i.test(a.text.trim())
-            ? eq(tickets.seqNo, Number(a.text.trim().slice(2)))
-            : undefined,
+          eq(tickets.no, a.text.trim().toUpperCase()),
         )
       : undefined,
     a.status?.length ? inArray(tickets.status, a.status) : undefined,
@@ -245,7 +249,7 @@ const ticketStats = query<typeof TicketStats>({
   notInTasks: true,
   taints: 'ticket',
   description:
-    'Group visible tickets by project, phase (not started, going on, waiting for a person, done), status or priority. Count arrivals, fixes and rejected rounds in the last within_days days.',
+    'Group visible tickets by project, kind, phase (not started, going on, waiting for a person, done), status or priority. Count arrivals, fixes and rejected rounds in the last within_days days.',
   parameters: TicketStats,
   async data(c, a, { tx, within, values }) {
     const groups = await ticketGroups(
@@ -255,6 +259,10 @@ const ticketStats = query<typeof TicketStats>({
       a.within_days,
     );
     const words = { phase: 'phase.', status: 'ly.status.' }[a.group_by as string];
+    if (a.group_by === 'kind') {
+      const names = await kindNames(tx);
+      return { groups: groups.map((g) => ({ ...g, label: names.get(g.key) ?? g.key })) };
+    }
     return {
       groups: words ? groups.map((g) => ({ ...g, label: tr(words + g.key) })) : groups,
     };
@@ -480,7 +488,7 @@ const intakeStatus = lookup<typeof IntakeStatus>({
           status: triageResults.status,
           suggestions: triageResults.suggestions,
           errorCode: triageResults.errorCode,
-          seqNo: tickets.seqNo,
+          no: tickets.no,
           externalKey: tickets.externalKey,
           title: tickets.title,
           ticketStatus: tickets.status,
@@ -513,7 +521,7 @@ const intakeStatus = lookup<typeof IntakeStatus>({
       }[] = [];
 
       for (const r of latestByTicket.values()) {
-        const no = ticketNo(r.seqNo);
+        const no = ticketNo(r);
         if (r.status === 'done') {
           triaged++;
           const sugs = (r.suggestions ?? []) as StoredTriageSuggestion[];
@@ -545,7 +553,7 @@ const intakeStatus = lookup<typeof IntakeStatus>({
           channel: infoRequests.channel,
           status: infoRequests.status,
           keys: infoRequests.keys,
-          seqNo: tickets.seqNo,
+          no: tickets.no,
           externalKey: tickets.externalKey,
           title: tickets.title,
         })
@@ -566,7 +574,7 @@ const intakeStatus = lookup<typeof IntakeStatus>({
         if (!waitingMap.has(r.ticketId)) waitingMap.set(r.ticketId, r);
       }
       const waitingReporterTickets = [...waitingMap.values()].map((r) => {
-        const no = ticketNo(r.seqNo);
+        const no = ticketNo(r);
         return {
           ref: `ticket:${no}`,
           no,

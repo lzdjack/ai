@@ -93,7 +93,10 @@ function makeCtx(over: Partial<TriageCheckContext> = {}): TriageCheckContext {
       assignee: '负责人',
       labels: '标签',
     },
-    kindLabels: { bug: 'Bug', requirement: '需求' },
+    kinds: new Map([
+      ['bug', 'Bug'],
+      ['requirement', '需求'],
+    ]),
     similarTitle: '可能重复的单',
     cardTitle: '分诊',
     ...over,

@@ -2,6 +2,7 @@
 import { Type, type Static } from 'typebox';
 import { ActionState } from './actions.ts';
 import { AttachmentIds, TicketAttachment, TicketFile } from './api-attachments.ts';
+import { TicketKind } from './api-item-kinds.ts';
 import { PluginBadge, PluginCard } from './host-api.ts';
 import { PluginItemData } from './plugin-links.ts';
 import { TicketSourceFields } from './intake.ts';
@@ -50,8 +51,6 @@ export const PHASE_OF_STATUS: Record<TicketStatus, ItemPhase> = {
   in_review: 'waiting',
   done: 'done',
 };
-export const TICKET_KINDS = ['bug', 'requirement'] as const;
-export type TicketKind = (typeof TICKET_KINDS)[number];
 export const ROUND_STATUSES = ['queued', 'fixing', 'needs_help', 'delivered', 'stopped'] as const;
 /** a round still being worked on: the bot has it or waits for help */
 export const ROUND_ACTIVE: readonly (typeof ROUND_STATUSES)[number][] = [
@@ -537,7 +536,7 @@ const TicketFieldFilter = Type.String({ pattern: '^[^:]+:[^:]+:[^:]*$', maxLengt
 /** GET /v1/workspaces/:ws/tickets 查询筛选（AC9d，06 §16.18.2）：按类型或标签筛 */
 export const TicketListQuery = Type.Object(
   {
-    kind: Type.Optional(Type.Enum(TICKET_KINDS)),
+    kind: Type.Optional(TicketKind),
     phase: Type.Optional(Type.Enum(ITEM_PHASES)),
     label: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
     /**
@@ -563,7 +562,7 @@ export const TicketSummary = Type.Object({
   /** why it is done: completed, cancelled, no_code_fix; null while it is open */
   close_reason: Nullable(Type.String()),
   priority: Type.String(),
-  kind: Type.Enum(TICKET_KINDS),
+  kind: TicketKind,
   labels: Type.Array(Type.String()),
   current_round: Type.Integer(),
   /** who works on the current round */
@@ -843,7 +842,7 @@ export const TicketDetail = Type.Object({
   /** who made it, or reported it on its platform when that person is known here */
   created_by_name: Nullable(Type.String()),
   priority: Type.String(),
-  kind: Type.Enum(TICKET_KINDS),
+  kind: TicketKind,
   labels: Type.Array(Type.String()),
   status: Type.Enum(TICKET_STATUSES),
   /** not started, going on, waiting for a person, or over (10 §8.5) */

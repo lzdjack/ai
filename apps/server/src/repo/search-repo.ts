@@ -22,15 +22,21 @@ function numberIn(word: string, form: RegExp): number | null {
   const n = Number(form.exec(word)?.[1] ?? NaN);
   return n <= NUMBER_MAX ? n : null;
 }
-/** M-12, m12, #12, 12 */
-const ticketNumber = (w: string) => numberIn(w, /^(?:m-?|#)?(\d{1,10})$/i);
-/** only with its letter: a bare 12 is the number of the merge request or release itself */
-const namedTicket = (w: string) => numberIn(w, /^m-?(\d{1,10})$/i);
+const none = sql`false`;
+/** M-12, m12: with the letters of its kind */
+const lettered = (w: string) => {
+  const m = /^([a-z]{1,4})-?(\d{1,10})$/i.exec(w);
+  return m ? eq(tickets.no, `${m[1]!.toUpperCase()}-${Number(m[2])}`) : none;
+};
+/** #12, 12: numbers run through the whole workspace, whatever the kind */
+const bareTicket = (w: string) => {
+  const n = numberIn(w, /^#?(\d{1,10})$/);
+  return n === null ? none : eq(tickets.seqNo, n);
+};
 const releaseNumber = (w: string) => numberIn(w, /^(?:r-?|#)?(\d{1,10})$/i);
 /** !42, #42, 42 */
 const mergeNumber = (w: string) => /^[!#]?(\d{1,10})$/.exec(w)?.[1] ?? null;
 
-const none = sql`false`;
 const every = (words: string[], on: (w: string) => SQL | undefined) => and(...words.map(on))!;
 const some = (words: string[], on: (w: string) => SQL | undefined) => or(...words.map(on)) ?? none;
 
@@ -40,26 +46,20 @@ const linkIs = (column: AnyPgColumn, w: string) =>
     ? sql`starts_with(${w.replace(/[?#].*$/, '')} || '/', rtrim(${column}, '/') || '/')`
     : none;
 
-const ticketNamed = (w: string) => {
-  const n = namedTicket(w);
-  return or(
-    n === null ? none : eq(tickets.seqNo, n),
-    ilike(tickets.externalKey, like(w)),
-    ilike(tickets.title, like(w)),
-  );
-};
+/** only with its letters: a bare 12 is the number of the merge request or release itself */
+const ticketNamed = (w: string) =>
+  or(lettered(w), ilike(tickets.externalKey, like(w)), ilike(tickets.title, like(w)));
 
 const steps = sql`array_to_string(${tickets.reproSteps}, ' ')`;
 
 export function searchTickets(tx: Tx, words: string[], limit: number) {
-  const exact = (w: string) => {
-    const n = ticketNumber(w);
-    return or(
-      n === null ? none : eq(tickets.seqNo, n),
+  const exact = (w: string) =>
+    or(
+      lettered(w),
+      bareTicket(w),
       sql`lower(${tickets.externalKey}) = lower(${w})`,
       linkIs(tickets.sourceUrl, w),
     );
-  };
   const title = (w: string) => ilike(tickets.title, like(w));
   const key = (w: string) => ilike(tickets.externalKey, like(w));
   // one letter is in nearly every report: only numbers and titles are looked at for it
@@ -74,7 +74,7 @@ export function searchTickets(tx: Tx, words: string[], limit: number) {
   return tx
     .select({
       id: tickets.id,
-      seqNo: tickets.seqNo,
+      no: tickets.no,
       externalKey: tickets.externalKey,
       title: tickets.title,
       status: tickets.status,
@@ -101,7 +101,7 @@ export function searchTickets(tx: Tx, words: string[], limit: number) {
 /** the ticket and round of a merge request or release, and where a click on it goes */
 const ofTicket = {
   ticketId: tickets.id,
-  ticketSeqNo: tickets.seqNo,
+  ticketNo: tickets.no,
   ticketTitle: tickets.title,
   roundNo: rounds.roundNo,
   repoPath: repos.path,

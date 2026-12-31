@@ -53,6 +53,7 @@ import { dockerProvider } from '@cloudcraft/docker-sandbox';
 import { k8sProvider } from './service/k8s-provider.ts';
 import { configureLearning } from './service/learning-service.ts';
 import { configureRoundLessons } from './service/lesson-service.ts';
+import { configureItemKinds } from './service/item-kind-service.ts';
 import { configureSkills } from './service/skill-service.ts';
 import { startEgressProxy } from './service/egress-proxy.ts';
 import { egressCa } from './service/egress-tls.ts';
@@ -81,6 +82,7 @@ configureGitAddresses(addressAllowed);
 configureRoundLessons(c.CC_AI_ROUND_LESSON_TOKENS);
 configureLearning(learningLimits(c));
 configureOffers(offerLimits(c));
+configureItemKinds({ max: c.CC_ITEM_KINDS_MAX });
 configureSkills({ catalogMax: c.CC_AI_SKILL_CATALOG_MAX, staleDays: c.CC_LEARNING_STALE_DAYS });
 // the master key is read only where keys are used: never in an AI worker (06 §16.2 D9)
 const sources = role === 'ai-worker' ? null : await sourceSettings(c);

@@ -2,7 +2,8 @@
 // anyone knows whose code it is. A ticket is made from it as soon as the place is known.
 import { Type, type Static } from 'typebox';
 import { ATTACHMENTS_PER_REQUEST, TicketFile, UploadAttachmentQuery } from './api-attachments.ts';
-import { TICKET_KINDS, TICKET_STATUSES } from './api-tickets.ts';
+import { TicketKind } from './api-item-kinds.ts';
+import { TICKET_STATUSES } from './api-tickets.ts';
 import { TICKET_PRIORITIES, UncoveredValue } from './intake.ts';
 import { Nullable, Page } from './schema-kit.ts';
 
@@ -110,7 +111,7 @@ export const RequestFields = Type.Object(
   {
     project_id: Type.Optional(Uuid),
     title: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
-    kind: Type.Optional(Type.Enum([...TICKET_KINDS])),
+    kind: Type.Optional(TicketKind),
     priority: Type.Optional(Type.Enum([...TICKET_PRIORITIES])),
     assignee_user_id: Type.Optional(Uuid),
     /** the environment to reproduce it in; null: none, by tests only; left out: the first test one */

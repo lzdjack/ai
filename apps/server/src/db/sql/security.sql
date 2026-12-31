@@ -606,6 +606,29 @@ drop trigger if exists cc_visible_to_creator on info_requests;
 drop trigger if exists cc_audit_probe on info_requests;
 create trigger cc_audit_probe after insert or update or delete on info_requests for each row execute function cc_audit_probe('workspace_id');
 
+-- item_kind_versions (workspace, append-only)
+alter table item_kind_versions enable row level security;
+alter table item_kind_versions force row level security;
+drop policy if exists cc_tenant on item_kind_versions;
+create policy cc_tenant on item_kind_versions using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on item_kind_versions;
+drop trigger if exists cc_append_only on item_kind_versions;
+revoke update, delete, truncate on item_kind_versions from cc_app;
+create trigger cc_append_only before update or delete on item_kind_versions for each row execute function cc_reject_change();
+drop trigger if exists cc_visible_to_creator on item_kind_versions;
+drop trigger if exists cc_audit_probe on item_kind_versions;
+
+-- item_kinds (workspace, audit)
+alter table item_kinds enable row level security;
+alter table item_kinds force row level security;
+drop policy if exists cc_tenant on item_kinds;
+create policy cc_tenant on item_kinds using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on item_kinds;
+drop trigger if exists cc_append_only on item_kinds;
+drop trigger if exists cc_visible_to_creator on item_kinds;
+drop trigger if exists cc_audit_probe on item_kinds;
+create trigger cc_audit_probe after insert or update or delete on item_kinds for each row execute function cc_audit_probe('workspace_id');
+
 -- log_lookups (project, append-only, definer)
 alter table log_lookups enable row level security;
 alter table log_lookups force row level security;

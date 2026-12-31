@@ -30,6 +30,7 @@ import { sameEvidence } from './same-check.ts';
 import { joinTo, placeOpen, takesReports } from './same-service.ts';
 import { DEFAULT_SAME_SETTINGS, type SameSettings } from './same-settings.ts';
 import { ticketNo } from './ticket-service.ts';
+import { kindToMake } from './item-kind-service.ts';
 
 /** What whoever makes a ticket needs to know to ask first; without it nothing is asked. */
 export interface SameGate {
@@ -199,7 +200,7 @@ export async function shown(tx: Tx, list: SameCandidate[]) {
     ).map((f) => f.requestId),
   );
   return list.map((c) => ({
-    ticket_id: ticketNo(c.ticket.seqNo) || c.ticket.id,
+    ticket_id: ticketNo(c.ticket) || c.ticket.id,
     title: c.ticket.title,
     status: c.ticket.status,
     said: c.reports
@@ -301,12 +302,13 @@ async function urgencyOf(tx: Tx, r: RequestRow, projectId: string) {
   return TICKET_PRIORITIES.find((x) => x === p) ?? null;
 }
 
-/** A bug and a requirement are never one, once both are known to be what they are (第 9 条). */
+/** Two of different kinds are never one, once both are known to be what they are (第 9 条). */
 async function kindFits(tx: Tx, r: RequestRow, found: TicketKind | undefined, c: SameCandidate) {
   const mine = r.fields.kind ?? found;
   if (!mine || mine === c.ticket.kind) return true;
-  // every ticket has a kind; one nobody said anything of is a bug by default
-  if (c.ticket.kind !== 'bug' || c.primary.fields.kind) return false;
+  // every ticket has a kind; what nobody said anything of got one by default
+  const usual = await kindToMake(tx, undefined, null, c.ticket.projectId);
+  if (c.ticket.kind !== usual.kind || c.primary.fields.kind) return false;
   const [said] = await tx
     .select({ id: triageDecisions.id })
     .from(triageDecisions)

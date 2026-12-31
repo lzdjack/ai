@@ -7081,6 +7081,479 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/item-kinds": {
+      "get": {
+        "operationId": "getWorkspacesItemKinds",
+        "tags": [
+          "item-kinds"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemKindList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postWorkspacesItemKinds",
+        "tags": [
+          "item-kinds"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddItemKind"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemKindChanged"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/item-kinds/{kind}": {
+      "put": {
+        "operationId": "putWorkspacesItemKindsByKind",
+        "tags": [
+          "item-kinds"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 36
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveItemKind"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemKindChanged"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteWorkspacesItemKindsByKind",
+        "tags": [
+          "item-kinds"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 36
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemKindChanged"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/item-kinds/{kind}/on": {
+      "put": {
+        "operationId": "putWorkspacesItemKindsByKindOn",
+        "tags": [
+          "item-kinds"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 36
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchItemKind"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemKindChanged"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/item-kinds/{kind}/open": {
+      "get": {
+        "operationId": "getWorkspacesItemKindsByKindOpen",
+        "tags": [
+          "item-kinds"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 36
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemKindOpen"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/item-kinds/{kind}/revert": {
+      "post": {
+        "operationId": "postWorkspacesItemKindsByKindRevert",
+        "tags": [
+          "item-kinds"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 36
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevertItemKind"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemKindChanged"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/item-kinds/{kind}/versions": {
+      "get": {
+        "operationId": "getWorkspacesItemKindsByKindVersions",
+        "tags": [
+          "item-kinds"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 36
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,9}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemKindVersions"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/item-page": {
       "get": {
         "operationId": "getWorkspacesItemPage",
@@ -16927,11 +17400,9 @@
             "in": "query",
             "required": false,
             "schema": {
-              "enum": [
-                "bug",
-                "requirement"
-              ],
-              "type": "string"
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 36
             }
           },
           {
@@ -20343,6 +20814,51 @@
             }
           }
         }
+      },
+      "AddItemKind": {
+        "type": "object",
+        "required": [
+          "name",
+          "prefix",
+          "hint",
+          "create_roles",
+          "edit_roles"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "prefix": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{1,4}$"
+          },
+          "hint": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "create_roles": {
+            "type": "array",
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "edit_roles": {
+            "type": "array",
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "AddMarketRequest": {
         "type": "object",
@@ -24225,7 +24741,8 @@
               "id",
               "no",
               "title",
-              "kind"
+              "kind",
+              "kind_name"
             ],
             "properties": {
               "id": {
@@ -24239,10 +24756,11 @@
                 "type": "string"
               },
               "kind": {
-                "enum": [
-                  "requirement",
-                  "bug"
-                ],
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 36
+              },
+              "kind_name": {
                 "type": "string"
               }
             },
@@ -29165,12 +29683,13 @@
             "type": "string"
           },
           "kind": {
-            "enum": [
-              "bug",
-              "requirement"
-            ],
             "type": "string",
+            "minLength": 1,
+            "maxLength": 36,
             "nullable": true
+          },
+          "kind_name": {
+            "type": "string"
           },
           "phase": {
             "enum": [
@@ -29216,6 +29735,313 @@
                 }
               }
             }
+          }
+        }
+      },
+      "ItemKind": {
+        "type": "object",
+        "required": [
+          "kind",
+          "builtin",
+          "name",
+          "prefix",
+          "hint",
+          "create_roles",
+          "edit_roles",
+          "off",
+          "deleted",
+          "version_no",
+          "changed",
+          "used",
+          "open",
+          "can_create"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 36
+          },
+          "builtin": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "hint": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "create_roles": {
+            "type": "array",
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "edit_roles": {
+            "type": "array",
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "off": {
+            "type": "boolean"
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "version_no": {
+            "type": "integer"
+          },
+          "changed": {
+            "type": "object",
+            "required": [
+              "by",
+              "at",
+              "fields"
+            ],
+            "properties": {
+              "by": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "name",
+                    "prefix",
+                    "hint",
+                    "create_roles",
+                    "edit_roles"
+                  ],
+                  "type": "string"
+                }
+              }
+            },
+            "nullable": true
+          },
+          "used": {
+            "type": "integer",
+            "nullable": true
+          },
+          "open": {
+            "type": "integer",
+            "nullable": true
+          },
+          "can_create": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ItemKindChanged": {
+        "type": "object",
+        "required": [
+          "kind",
+          "run_id"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 36
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "ItemKindList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more",
+          "can_manage",
+          "max",
+          "next_no",
+          "roles"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemKind"
+            }
+          },
+          "next_cursor": {
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "can_manage": {
+            "type": "boolean"
+          },
+          "max": {
+            "type": "integer"
+          },
+          "next_no": {
+            "type": "integer"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyProject"
+            }
+          }
+        }
+      },
+      "ItemKindOpen": {
+        "type": "object",
+        "required": [
+          "n",
+          "list",
+          "items"
+        ],
+        "properties": {
+          "n": {
+            "type": "integer"
+          },
+          "list": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "no"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "no": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ItemKindVersion": {
+        "type": "object",
+        "required": [
+          "version_no",
+          "name",
+          "prefix",
+          "hint",
+          "create_roles",
+          "edit_roles",
+          "origin",
+          "by",
+          "at",
+          "fields"
+        ],
+        "properties": {
+          "version_no": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "hint": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "create_roles": {
+            "type": "array",
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "edit_roles": {
+            "type": "array",
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "origin": {
+            "enum": [
+              "edit",
+              "default",
+              "revert"
+            ],
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "name",
+                "prefix",
+                "hint",
+                "create_roles",
+                "edit_roles"
+              ],
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ItemKindVersions": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ItemKindVersion"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
           }
         }
       },
@@ -36161,11 +36987,9 @@
             "maxLength": 120
           },
           "kind": {
-            "enum": [
-              "bug",
-              "requirement"
-            ],
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 36
           },
           "priority": {
             "enum": [
@@ -37073,6 +37897,19 @@
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]{0,39}$",
             "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
+      "RevertItemKind": {
+        "type": "object",
+        "required": [
+          "version_no"
+        ],
+        "properties": {
+          "version_no": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "additionalProperties": false
@@ -38562,6 +39399,56 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 23
+          }
+        },
+        "additionalProperties": false
+      },
+      "SaveItemKind": {
+        "type": "object",
+        "required": [
+          "name",
+          "prefix",
+          "hint",
+          "create_roles",
+          "edit_roles",
+          "base_version_no"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "prefix": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{1,4}$"
+          },
+          "hint": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "create_roles": {
+            "type": "array",
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "edit_roles": {
+            "type": "array",
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "base_version_no": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "additionalProperties": false
@@ -41055,6 +41942,18 @@
         },
         "additionalProperties": false
       },
+      "SwitchItemKind": {
+        "type": "object",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "TaughtLesson": {
         "type": "object",
         "required": [
@@ -41708,11 +42607,9 @@
             "type": "string"
           },
           "kind": {
-            "enum": [
-              "bug",
-              "requirement"
-            ],
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 36
           },
           "labels": {
             "type": "array",
@@ -42675,11 +43572,9 @@
             "type": "string"
           },
           "kind": {
-            "enum": [
-              "bug",
-              "requirement"
-            ],
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 36
           },
           "labels": {
             "type": "array",

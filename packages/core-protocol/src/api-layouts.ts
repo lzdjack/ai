@@ -85,7 +85,7 @@ export const ListReleases = Type.Object({
 });
 export const TicketStats = Type.Object({
   ...FindTickets.properties,
-  group_by: Type.Enum(['project', 'phase', 'status', 'priority']),
+  group_by: Type.Enum(['project', 'kind', 'phase', 'status', 'priority']),
   within_days: Type.Integer({ minimum: 1, maximum: 90 }),
 });
 const fields = (names: string) =>

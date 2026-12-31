@@ -19,6 +19,7 @@ const rev = Type.Optional(Type.Integer());
 
 export const merge = defineAction({
   id: 'item.merge',
+  edits_item: true,
   fix: 'ticket',
   page: 'tickets',
   description: '两张单是同一个问题：这张停掉，它的内容并到另一张，跟着那张一起修、一起发。',
@@ -51,21 +52,22 @@ export const merge = defineAction({
     const into = await otherTicket(tx, a.into);
     const { tellMax } = host.find?.same ?? DEFAULT_SAME_SETTINGS;
     await mergeIn(tx, ctx, userId, t.id, { into: into.id, rev: a.rev }, tellMax);
-    return { item: ticketNo(t.seqNo), into: ticketNo(into.seqNo) };
+    return { item: ticketNo(t), into: ticketNo(into) };
   },
   async card(tx, _userId, t, a) {
     const into = await otherTicket(tx, a.into);
-    const no = ticketNo(into.seqNo);
+    const no = ticketNo(into);
     return itemCard('item.merge', t, [
       field('into', `${no} ${into.title}`),
       field('now', tr('ai.card.merge.now')),
-      field('after', tr('ai.card.merge.after', { item: ticketNo(t.seqNo), into: no })),
+      field('after', tr('ai.card.merge.after', { item: ticketNo(t), into: no })),
     ]);
   },
 });
 
 export const notSame = defineAction({
   id: 'item.not_same',
+  edits_item: true,
   fix: 'ticket',
   page: 'tickets',
   description: '两张单不是同一个问题，以后不再提示它们可能重复。',
@@ -93,12 +95,10 @@ export const notSame = defineAction({
   async run(tx, ctx, userId, t, a) {
     const other = await otherTicket(tx, a.other);
     await notSameIn(tx, ctx, userId, t.id, { ticket_id: other.id, rev: a.rev });
-    return { item: ticketNo(t.seqNo), other: ticketNo(other.seqNo) };
+    return { item: ticketNo(t), other: ticketNo(other) };
   },
   async card(tx, _userId, t, a) {
     const other = await otherTicket(tx, a.other);
-    return itemCard('item.not_same', t, [
-      field('other', `${ticketNo(other.seqNo)} ${other.title}`),
-    ]);
+    return itemCard('item.not_same', t, [field('other', `${ticketNo(other)} ${other.title}`)]);
   },
 });

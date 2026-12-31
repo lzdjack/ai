@@ -1,7 +1,6 @@
 // 跟着一件事走的三种内容（docs/10 §8.2）：填字段、图片、长文字。打开时按看的人现查，界面里只存放哪几样。
 import {
   grants,
-  TICKET_KINDS,
   TICKET_PRIORITIES,
   TRIAGE_FIELD_KEYS,
   type TriageFieldKey,
@@ -14,7 +13,8 @@ import { loadTeamAgentSettings } from '../repo/triage-repo.ts';
 import { tr } from './i18n.ts';
 import { permissionsOf } from './iam-service.ts';
 import { membersSeeing } from './named.ts';
-import { canChangeProjectTx, kindLabels, ticketFieldSnapshot } from './triage-service.ts';
+import { canChangeProjectTx, ticketFieldSnapshot } from './triage-service.ts';
+import { kindChoices, kindName, mayEdit } from './item-kind-service.ts';
 
 export type ItemRow = typeof tickets.$inferSelect;
 /** 一张卡最多放几张图 */
@@ -43,10 +43,22 @@ export interface ItemField {
   why?: string;
 }
 
-async function optionsOf(tx: Tx, t: ItemRow, key: TriageFieldKey): Promise<Option[]> {
+/** 现在这个已经停用了的，也留在里面 */
+const withNow = (all: Option[], now: Option) =>
+  all.some((x) => x.value === now.value) ? all : [...all, now];
+
+async function optionsOf(
+  tx: Tx,
+  userId: string,
+  t: ItemRow,
+  key: TriageFieldKey,
+): Promise<Option[]> {
   switch (key) {
     case 'kind':
-      return TICKET_KINDS.map((x) => ({ value: x, text: kindLabels()[x] }));
+      return withNow(
+        (await kindChoices(tx, userId, t.projectId)).map((k) => ({ value: k.kind, text: k.name })),
+        { value: t.kind, text: await kindName(tx, t.kind) },
+      );
     case 'severity':
       return TICKET_PRIORITIES.map((x) => ({ value: x, text: x }));
     case 'project':
@@ -74,7 +86,9 @@ export async function itemFields(
   p: LayoutProps<'fields'>,
 ): Promise<{ result_id: string | null; ticket_id: string; items: ItemField[] }> {
   const now = await ticketFieldSnapshot(tx, t);
-  const may = grants(await permissionsOf(tx, c.userId, t.projectId), 'core:tickets:assign');
+  const may =
+    grants(await permissionsOf(tx, c.userId, t.projectId), 'core:tickets:assign') &&
+    (await mayEdit(tx, c.userId, t));
   const [last] = await tx
     .select({ id: triageResults.id, status: triageResults.status })
     .from(triageResults)
@@ -100,7 +114,7 @@ export async function itemFields(
       many: key === 'labels',
       value: now.values[key],
       text: Array.isArray(shown) ? shown.join(tr('ob.list_sep')) : (shown ?? ''),
-      options: why ? [] : await optionsOf(tx, t, key),
+      options: why ? [] : await optionsOf(tx, c.userId, t, key),
       can_change: !why,
       ...(why ? { why: tr(why) } : {}),
     });

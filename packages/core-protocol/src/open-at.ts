@@ -1,6 +1,7 @@
 // 打开工作台的哪里（docs/10 §3.6）：AI 的「打开页面、打开事项、筛选」做完带着它，界面照它真的打开；没有界面的拿到一个能打开的地址。
 import { Type, type Static } from 'typebox';
-import { ITEM_PHASES, TICKET_KINDS } from './api-tickets.ts';
+import { TicketKind } from './api-item-kinds.ts';
+import { ITEM_PHASES } from './api-tickets.ts';
 import { Nullable } from './schema-kit.ts';
 
 const uuid = Type.String({ format: 'uuid' });
@@ -30,7 +31,9 @@ export type ItemTab = (typeof ITEM_TABS)[number];
 /** 事项列表只看哪些；都空着就是不筛 */
 export const ItemFilterAt = Type.Object({
   scope: Type.Enum(['mine', 'all']),
-  kind: Nullable(Type.Enum([...TICKET_KINDS])),
+  kind: Nullable(TicketKind),
+  /** 那一种叫什么，给筛选条显示 */
+  kind_name: Type.Optional(Type.String()),
   /** 没开始、进行中、等人、做完了，哪种事项都这么分（§8.5） */
   phase: Nullable(Type.Enum([...ITEM_PHASES])),
   label: Nullable(Type.String({ maxLength: 40 })),

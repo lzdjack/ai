@@ -365,10 +365,10 @@ export interface ConnectorUsage {
 
 /** 409 repo.in_use: tickets not done yet that still change the repository (data of the error). */
 export interface RepoUsage {
-  /** their numbers (#128) */
-  tickets: number[];
+  /** their numbers (M-128) */
+  tickets: string[];
   n: number;
-  /** #128, #131 */
+  /** M-128, M-131 */
   list: string;
 }
 

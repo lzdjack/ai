@@ -6,11 +6,9 @@
 // - card 可选；交了也要过 ui-spec 通用校验且与 fields 一致，不一致则回退到系统拼的标准卡。
 import {
   INFO_REQUEST_KEYS,
-  TICKET_KINDS,
   TRIAGE_CONFIDENCES,
   TRIAGE_FIELD_KEYS,
   type InfoRequestKey,
-  type TicketKind,
   type TriageConfidence,
   type TriageFieldKey,
 } from '@cloudcraft/core-protocol';
@@ -52,7 +50,7 @@ export interface CheckedSimilarItem {
 
 export interface TriageCurrentValues {
   project: string;
-  kind: TicketKind;
+  kind: string;
   severity: string;
   assignee: string | null;
   labels: string[];
@@ -84,7 +82,8 @@ export interface TriageCheckContext {
   /** 本回合 find_similar_tickets 返回过的相似单：ticketId → { ticketNo, title } */
   foundSimilarTickets: ReadonlyMap<string, SimilarCandidate>;
   fieldLabels: Record<TriageFieldKey, string>;
-  kindLabels: Record<TicketKind, string>;
+  /** 还能选的几种：编号 → 名字 */
+  kinds: ReadonlyMap<string, string>;
   similarTitle: string;
   cardTitle: string;
 }
@@ -406,15 +405,12 @@ export function checkTriageSubmission(raw: unknown, ctx: TriageCheckContext): Tr
           break;
         }
         case 'kind': {
-          if (
-            typeof item.value !== 'string' ||
-            !(TICKET_KINDS as readonly string[]).includes(item.value)
-          ) {
-            errors.push(`${at}.value: kind must be one of ${TICKET_KINDS.join(', ')}`);
-          } else {
-            value = item.value;
-            displayValue = ctx.kindLabels[item.value as TicketKind];
-          }
+          const said = typeof item.value === 'string' ? item.value.trim() : '';
+          const k = [...ctx.kinds].find(([id, name]) => id === said || name === said);
+          if (!k) {
+            const allowed = [...ctx.kinds].map(([id, name]) => `${id} (${plain(name)})`).join(', ');
+            errors.push(`${at}.value: kind must be one of ${allowed}`);
+          } else [value, displayValue] = k;
           break;
         }
         case 'severity': {

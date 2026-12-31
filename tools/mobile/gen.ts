@@ -42,6 +42,9 @@ function nameClashing(api: { components: { schemas: Record<string, Json> } }) {
       const name = pascal(k);
       if (v.properties)
         objects.push({ holder: s.properties as Json, key: k, name, type: owner + name });
+      // 一串里的每一项也按这一项的名字起名：筛选里的 `fields` 和改了哪几样的 `fields`
+      else if ((v.items as Json | undefined)?.properties)
+        objects.push({ holder: v, key: 'items', name, type: owner + name });
       walk(v, owner + name, name);
     }
     if (s.items) walk(s.items as Json, owner, field);

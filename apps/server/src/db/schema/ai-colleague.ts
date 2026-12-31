@@ -67,7 +67,6 @@ import {
   AI_TASK_KINDS,
   AI_TASK_STATUSES,
   AI_TRUST,
-  AI_WORK_ITEM_KINDS,
   GATE_LEVELS,
   GATE_RESULTS,
   USER_CHANGE_KINDS,
@@ -195,7 +194,7 @@ export const aiSessions = workspaceTable(
     parentSessionId: uuid(),
     /** 分叉自父会话的哪一条 */
     forkedFromEntry: big(),
-    /** 需求或 Bug（ai_tasks.work_item_kind 说是哪种）；没有工作项为空 */
+    /** 哪张事项（ai_tasks.work_item_kind 说是哪一种）；没有工作项为空 */
     workItemId: uuid(),
     /** 关于别的什么（§16.1）：skill 是那份 Skill 的编号，setup（开工向导）是空间的编号 */
     aboutKind: text(),
@@ -754,7 +753,6 @@ export const aiTasks = workspaceTable(
     lastActivityAt: ts(),
   },
   (t): PgTableExtraConfigValue[] => [
-    enumCheck('ai_tasks_work_item_kind_check', 'work_item_kind', AI_WORK_ITEM_KINDS),
     enumCheck('ai_tasks_kind_check', 'kind', AI_TASK_KINDS),
     enumCheck('ai_tasks_status_check', 'status', AI_TASK_STATUSES),
     sameWs('ai_tasks_parent_fk', t.workspaceId, t.parentTaskId, aiTasks),

@@ -215,6 +215,8 @@ export const ConfigSchema = Type.Object({
   CC_AI_ASKED_TICKETS: Type.Integer({ minimum: 1, maximum: 10, default: 3 }),
   // 人一说话就照那句话先找好几个最像的操作，一起给 AI（docs/10 §12.3；0 = 不先找）
   CC_AI_ASKED_ACTIONS: Type.Integer({ minimum: 0, maximum: 10, default: 5 }),
+  // 一个工作空间最多几种事项，自带的 Bug、需求也算（docs/10 §8.9）
+  CC_ITEM_KINDS_MAX: Type.Integer({ minimum: 3, maximum: 200, default: 20 }),
   // Skill（06 §16.20）：修单每一步的目录最多列几份给 AI；多少天没被加载或读过就在 Skills 页提醒
   CC_AI_SKILL_CATALOG_MAX: Type.Integer({ minimum: 5, maximum: 100, default: 30 }),
   CC_LEARNING_STALE_DAYS: Type.Integer({ minimum: 1, maximum: 365, default: 60 }),

@@ -2,7 +2,7 @@
 // 读几行、算负责人、交结果。都以会话主人看得到的项目为界（会话事务里数据库就挡着），搜和读经凭据宿主，那边每次
 // 再查一遍权限；没有写代码、开单、发消息的工具，单子由系统核对完依据以后建。
 import fs from 'node:fs/promises';
-import { isRecording, TICKET_KINDS, type IntakeItem } from '@cloudcraft/core-protocol';
+import { isRecording, type IntakeItem } from '@cloudcraft/core-protocol';
 import { arr, fitImage, int, obj, oneOf, opt, str } from '@cloudcraft/durable-session';
 import type { UiCalls } from '@cloudcraft/ui-spec';
 import type { Db, Tx } from '../db/client.ts';
@@ -85,6 +85,7 @@ import type { AiLeaseSettings } from './sessions.ts';
 import type { ActionClass } from './guard.ts';
 import { fencedJson, inTriageTx } from './triage-tools.ts';
 import { defineAiTool, type AiTool, type AiToolCall } from './tools.ts';
+import { kindSaid } from '../service/item-kind-service.ts';
 
 export interface FindCodeToolDeps {
   db: Db;
@@ -552,7 +553,7 @@ async function judged(
       cfg: cfg.same,
       tellMax: cfg.same.tellMax,
       projectId: r.place?.project_id ?? undefined,
-      kind: TICKET_KINDS.find((k) => k === a.kind),
+      kind: (await kindSaid(tx, a.kind))?.kind,
       ...(a.code ? { code: a.code } : {}),
       sawPicture: sawPicture(call.calls ?? new Map()),
       patch: (projectId) => ({
@@ -662,7 +663,9 @@ const submitPlace = (d: FindCodeToolDeps) => {
       fields: opt(
         obj({
           title: opt(str({ maxLength: 120 })),
-          kind: opt(oneOf(TICKET_KINDS)),
+          kind: opt(
+            str({ maxLength: 60, description: 'one of the kinds listed in the instructions' }),
+          ),
           severity: opt(str({ maxLength: 20 })),
           assignee: opt(str({ maxLength: 60, description: 'a user_id of suggest_assignees' })),
           repro_env: opt(str({ maxLength: 32 })),

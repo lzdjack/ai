@@ -4,7 +4,6 @@ import {
   isMine,
   ITEM_TABS,
   ITEM_PHASES,
-  TICKET_KINDS,
   WORKBENCH_PAGES,
   type AiOpen,
   type ItemFilterAt,
@@ -15,6 +14,7 @@ import { Type } from 'typebox';
 import type { Tx } from '../../db/client.ts';
 import { tickets } from '../../db/schema/index.ts';
 import { tr } from '../../service/i18n.ts';
+import { kindIn, kindsNow } from '../../service/item-kind-service.ts';
 import { namedIn, projectNamed } from '../../service/named.ts';
 import { fieldsToFilterBy } from '../../service/source-field-service.ts';
 import { ticketNo, ticketRows } from '../../service/ticket-service.ts';
@@ -109,7 +109,7 @@ export const openItem = defineAction({
   check: async () => null,
   async run(_tx, _ctx, _userId, t, a) {
     const tab = a.tab ?? 'chat';
-    const no = ticketNo(t.seqNo);
+    const no = ticketNo(t);
     return {
       item: no,
       title: t.title,
@@ -128,10 +128,15 @@ export const openItem = defineAction({
 
 interface FilterSaid {
   scope?: 'mine' | 'all' | undefined;
-  kind?: ItemFilterAt['kind'] | undefined;
+  kind?: string | undefined;
   phase?: ItemFilterAt['phase'] | undefined;
   label?: string | undefined;
   fields?: { field: string; values: string[] }[] | undefined;
+}
+
+async function kindOf(tx: Tx, said: string) {
+  const k = kindIn(await kindsNow(tx), said, true);
+  return { kind: k.kind, kind_name: k.name };
 }
 
 /** 人说的名字换成是哪个字段、哪几个值；找不到的说出有哪些 */
@@ -148,7 +153,7 @@ async function filterOf(tx: Tx, a: FilterSaid): Promise<ItemFilterAt> {
     : [];
   return {
     scope: a.scope ?? 'all',
-    kind: a.kind ?? null,
+    ...(a.kind ? await kindOf(tx, a.kind) : { kind: null }),
     phase: a.phase ?? null,
     label: a.label ? namedIn(labels, a.label, 'page.label').name : null,
     fields: (a.fields ?? []).map(({ field, values }) => {
@@ -170,7 +175,7 @@ async function filterOf(tx: Tx, a: FilterSaid): Promise<ItemFilterAt> {
 const filterName = (f: ItemFilterAt) =>
   list([
     tr(`page.scope.${f.scope}`),
-    ...(f.kind ? [tr(`page.kind.${f.kind}`)] : []),
+    ...(f.kind ? [f.kind_name ?? f.kind] : []),
     ...(f.phase ? [tr(`phase.${f.phase}`)] : []),
     ...(f.label ? [f.label] : []),
     ...f.fields.map(
@@ -185,13 +190,13 @@ export const filterItems = defineAction({
   ...looks,
   id: 'page.filter',
   description:
-    '把人屏幕上的事项列表换成只看某些：只看我的或全部、种类（bug 缺陷，requirement 需求）、状态（没开始、进行中、等人、做完了）、标签、原单带来的字段。每次都是整个换掉，没写的那几项就不筛；什么都不写就是看全部。',
+    '把人屏幕上的事项列表换成只看某些：只看我的或全部、种类（Bug、需求和团队自己加的）、状态（没开始、进行中、等人、做完了）、标签、原单带来的字段。每次都是整个换掉，没写的那几项就不筛；什么都不写就是看全部。',
   use_when: '人说列表里只看某些单、按什么筛一下，或者把筛选去掉。',
   not_for: '人只是问有几张、是哪几张，直接查了回答；打开某一张。',
   examples: [
-    { say: '事项列表只看我的 bug', args: { scope: 'mine', kind: 'bug' } },
+    { say: '事项列表只看我的 bug', args: { scope: 'mine', kind: 'Bug' } },
     { say: '把筛选去掉，看全部', args: {} },
-    { say: '列表里只留需求', args: { kind: 'requirement' } },
+    { say: '列表里只留需求', args: { kind: '需求' } },
     { say: '只看还没开始的', args: { phase: 'todo' } },
   ],
   input: Type.Object(
@@ -199,7 +204,7 @@ export const filterItems = defineAction({
       scope: Type.Optional(
         Type.Enum(['mine', 'all'], { description: 'mine 只看我的；不写就是 all 全部' }),
       ),
-      kind: Type.Optional(Type.Enum([...TICKET_KINDS], { description: '哪一种' })),
+      kind: Type.Optional(said('哪一种，用人说的名字，例如「Bug」「需求」「性能优化」')),
       phase: Type.Optional(
         Type.Enum([...ITEM_PHASES], {
           description: 'todo 没开始，doing 进行中，waiting 在等人，done 做完了',

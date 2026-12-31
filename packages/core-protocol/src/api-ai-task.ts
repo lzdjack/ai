@@ -12,6 +12,7 @@ import {
   GATE_LEVELS,
   GATE_RESULTS,
 } from './ai-colleague.ts';
+import { TicketKind } from './api-item-kinds.ts';
 import { ComputerSummary } from './computer.ts';
 import { Nullable } from './schema-kit.ts';
 import { DeliveryStages } from './workflow.ts';
@@ -28,13 +29,15 @@ export const AiTaskStepT = Type.Enum([...AI_TASK_STEPS]);
 export const AiTaskBrief = Type.Object({
   title: Type.String(),
   goal: Type.String(),
-  /** 来源工作项：需求或 Bug；主对话里一句话开的任务为空 */
+  /** 来源工作项：哪一种事项；主对话里一句话开的任务为空 */
   work_item: Nullable(
     Type.Object({
       id: uuid,
       no: Type.String(),
       title: Type.String(),
-      kind: Type.Enum(['requirement', 'bug']),
+      kind: TicketKind,
+      /** 开任务时那一种叫什么 */
+      kind_name: Type.String(),
     }),
   ),
   /** 怎么干活：不是流程步骤的任务才有。子任务用拆它的那一步的说明，对话里开的用出厂的那份 */

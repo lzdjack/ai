@@ -13,6 +13,7 @@ import {
   type DiagnosisCategory,
   type TaskDelivery,
   type TaskPageReproArgs,
+  checksOf,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, isNotNull, isNull, lt, lte, sql } from 'drizzle-orm';
 import {
@@ -1235,7 +1236,7 @@ export async function submitAcceptance(
       workspaceId: t.workspaceId,
       taskId,
       workItemId: t.workItemId,
-      kind: item?.kind === 'requirement' ? 'acceptance' : 'repro',
+      kind: checksOf(item?.kind ?? 'bug'),
       authorKind: 'blind_session',
       branch: t.branch,
       // 只记有检查的仓库
