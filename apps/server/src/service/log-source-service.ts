@@ -442,7 +442,7 @@ export async function saveLogSource(
       logSources,
       now.id,
       { ...next, ...(at ? { ...columnsOf(at.location), lastCheck: at.last } : {}) },
-      { expectedRev: rev },
+      { expectedRev: rev, merge: true },
     ),
   );
 }
@@ -516,7 +516,14 @@ export async function saveLogSettings(
   rev?: number,
 ): Promise<void> {
   await saving(tx, 'projects', projectId, () =>
-    updateRow(tx, ctx, projects, projectId, { logSettings: plan.next }, { expectedRev: rev }),
+    updateRow(
+      tx,
+      ctx,
+      projects,
+      projectId,
+      { logSettings: plan.next },
+      { expectedRev: rev, merge: true },
+    ),
   );
   for (const { id, on } of plan.switched) await updateRow(tx, ctx, logSources, id, { enabled: on });
 }

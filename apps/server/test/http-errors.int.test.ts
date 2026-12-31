@@ -66,7 +66,7 @@ describe('保存冲突', () => {
       });
       expect(r.statusCode).toBe(409);
       const { message, ...rest } = r.json<ApiError>();
-      expect(rest).toEqual({ code: 'common.rev_conflict', data: { rev: 7 } });
+      expect(rest).toEqual({ code: 'common.rev_conflict', data: { rev: 7, by: null, at: null } });
       return message;
     };
     expect(await post('zh-CN')).toMatch(/^刚被别人改过/);

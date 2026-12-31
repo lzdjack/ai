@@ -533,10 +533,13 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
   final _focus = FocusNode();
   var _sending = false;
 
+  /// the AI changed the ticket while this was being written
+  var _touched = false;
+
   @override
   void initState() {
     super.initState();
-    _text.addListener(() => setState(() {}));
+    _text.addListener(() => setState(() => _touched = _touched && _text.text.trim().isNotEmpty));
   }
 
   @override
@@ -600,6 +603,9 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
       _focus.requestFocus();
       ref.read(composerDraftProvider(widget.id).notifier).taken();
     });
+    ref.listen(aiEditsProvider(widget.id), (_, _) {
+      if (_text.text.trim().isNotEmpty) setState(() => _touched = true);
+    });
     final d = ref.watch(ticketProvider(widget.id)).value;
     final placeholder = d == null ? null : composerPlaceholder(d, l);
     final online = ref.watch(onlineProvider);
@@ -617,6 +623,19 @@ class _AiComposerState extends ConsumerState<_AiComposer> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_touched)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
+              child: Row(
+                children: [
+                  Icon(CupertinoIcons.sparkles, size: 12, color: c.text3),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(l.wbAiTouched, style: TextStyle(fontSize: 12, color: c.text3)),
+                  ),
+                ],
+              ),
+            ),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [

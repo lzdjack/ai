@@ -48,11 +48,17 @@ export interface AiEgressStored {
   }[];
 }
 
-/** 一个测过能看图的模型；address：空间自己网关的地址，服务器默认的是 `server:` 加地址的指纹 */
-export interface AiVisionModel {
+/** 哪一家的哪个模型；address：空间自己网关的地址，服务器默认的是 `server:` 加地址的指纹 */
+export interface AiModelPlace {
   api: string;
   address: string;
   model: string;
+}
+export interface AiDownModel {
+  model: string;
+  /** 从什么时候起没有回答、最近一次试是什么时候 */
+  since: string;
+  tried_at: string;
 }
 
 export const aiSettings = workspaceTable(
@@ -62,9 +68,18 @@ export const aiSettings = workspaceTable(
     api: text(),
     baseUrl: text(),
     model: text(),
-    /** the light model for short answers; used by the ticket's AI later (P11c) */
+    /** 快的模型（docs/10 §12.3）：同一个网关里的另一个，整理旧对话用它，考过以后也核对「是不是你说的」；null：都用主力模型 */
     fastModel: text(),
     secretId: uuid(),
+    /** 备用模型（docs/10 §13.5）：主力模型一直不行时换成它；协议、地址、凭据空着就是和主力模型同一家 */
+    backupModel: text(),
+    backupApi: text(),
+    backupBaseUrl: text(),
+    backupSecretId: uuid(),
+    /** 现在没有回答的模型，每分钟试一次，好了就拿掉；直接写，不记操作记录 */
+    downModels: jsonb().$type<AiDownModel[]>(),
+    /** 考过、及格了的模型（docs/10 §11.6），协议、地址、模型都对上才算；null：一个都没有 */
+    examinedModels: jsonb().$type<AiModelPlace[]>(),
     /** price per million tokens, when the gateway bills differently (shown by the cost plugin) */
     modelPricingOverride: jsonb(),
     /** goes into every AI step of every project */
@@ -78,7 +93,7 @@ export const aiSettings = workspaceTable(
     limits: jsonb().$type<AiLimits>(),
     lastTry: jsonb().$type<AiTryResult>(),
     /** 看得懂图的模型（06 §17.1 第 17 条）：测过才记，协议、地址、模型都对上才算；null：一个都没有 */
-    visionModels: jsonb().$type<AiVisionModel[]>(),
+    visionModels: jsonb().$type<AiModelPlace[]>(),
     /** AI 同事能做什么（06 §16.2 D10）；null：推荐默认值 AI_GUARD_DEFAULTS */
     guard: jsonb().$type<AiGuard>(),
     /** 不让 AI 做的操作，按编号（docs/10 §3.5） */
@@ -93,8 +108,13 @@ export const aiSettings = workspaceTable(
       columns: [t.workspaceId, t.secretId],
       foreignColumns: [secretItems.workspaceId, secretItems.id],
     }),
+    foreignKey({
+      name: 'ai_settings_backup_secret_fk',
+      columns: [t.workspaceId, t.backupSecretId],
+      foreignColumns: [secretItems.workspaceId, secretItems.id],
+    }),
   ],
-  // last_try is written by itself, without an event; everything else goes through updateRow. How many a
+  // last_try and down_models are written by themselves, without an event; everything else goes through updateRow. How many a
   // workspace may have running is read when a session is claimed (sys_claim_ai_session)
   { audit: false, definerAccess: true },
 );

@@ -43,6 +43,10 @@ describe('凭据宿主', () => {
       pluginCall: async (c) => {
         seen.push(c);
         if (c.target.tool === 'gone') throw new ApiFailure(403, 'capability.not_found');
+        if (c.target.tool === 'cut') {
+          server!.closeAllConnections();
+          await new Promise(() => {});
+        }
         return { result: { content: [{ type: 'text', text: 'done' }] }, error: null };
       },
       branchToTake: async () => 'ai/t',
@@ -99,6 +103,12 @@ describe('凭据宿主', () => {
     await expect(
       client.pluginCall({ ...call, target: { moduleId: 'm', tool: 'gone' } }),
     ).rejects.toMatchObject({ status: 403, code: 'capability.not_found' });
+
+    // 收到了、还没回话就断了：会改东西的可能已经做了
+    const cut = { ...call, target: { moduleId: 'm', tool: 'cut' } };
+    const lost = (direct: boolean) => client.pluginCall({ ...cut, direct });
+    await expect(lost(false)).rejects.toMatchObject({ code: 'capability.unsure' });
+    await expect(lost(true)).rejects.toMatchObject({ code: 'capability.unavailable' });
 
     // 停止回合：不等它了，凭据宿主那边也不再等
     const stop = new AbortController();

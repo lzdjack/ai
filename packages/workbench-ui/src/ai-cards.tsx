@@ -225,6 +225,9 @@ export function AiCard(p: {
           {t('aic.card.review_failed')}
         </div>
       ) : null}
+      {c.unexamined && c.rationale ? (
+        <div className="f12 t3 aic-card-line">{t('aic.card.unexamined')}</div>
+      ) : null}
       <div className="row g8 aic-card-ft">
         <span className="row g6 f12 grow aic-why">
           {c.rationale ? (
@@ -232,6 +235,8 @@ export function AiCard(p: {
               <SparkleIcon width={12} height={12} />
               <span className="aic-why-txt">{t('aic.card.why', { text: c.rationale })}</span>
             </>
+          ) : c.unexamined ? (
+            <span className="t3">{t('aic.card.unexamined')}</span>
           ) : null}
         </span>
         <button
@@ -286,8 +291,7 @@ export function decidedNote(
   t: Translate,
 ): string | null {
   if (out.status === 'done') return null;
-  if (out.decided_by_name && (out.status === 'approved' || out.status === 'denied'))
-    return t(`aic.card.by.${out.status}`, { name: out.decided_by_name });
+  if (out.decided_by_name) return t('aic.card.by', { name: out.decided_by_name });
   return tOr(t, `aic.card.gone.${out.status}`, 'aic.card.gone.other');
 }
 

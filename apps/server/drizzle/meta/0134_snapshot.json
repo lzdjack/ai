@@ -1,5 +1,5 @@
 {
-  "id": "eb5f753b-aaf7-4f03-a7ca-5b61584d5cfc",
+  "id": "2cbdacbc-ef03-49ab-b46f-d8ae2353d231",
   "prevId": "8b5fce7b-e96d-4cfa-a604-f98c121b0a30",
   "version": "7",
   "dialect": "postgresql",
@@ -712,6 +712,13 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
+        },
+        "by_ai": {
+          "name": "by_ai",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "authz_epoch": {
           "name": "authz_epoch",
@@ -15238,6 +15245,42 @@
           "primaryKey": false,
           "notNull": false
         },
+        "backup_model": {
+          "name": "backup_model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "backup_api": {
+          "name": "backup_api",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "backup_base_url": {
+          "name": "backup_base_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "backup_secret_id": {
+          "name": "backup_secret_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "down_models": {
+          "name": "down_models",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "examined_models": {
+          "name": "examined_models",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "model_pricing_override": {
           "name": "model_pricing_override",
           "type": "jsonb",
@@ -15353,6 +15396,15 @@
           "tableFrom": "ai_settings",
           "tableTo": "secret_items",
           "columnsFrom": ["workspace_id", "secret_id"],
+          "columnsTo": ["workspace_id", "id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "ai_settings_backup_secret_fk": {
+          "name": "ai_settings_backup_secret_fk",
+          "tableFrom": "ai_settings",
+          "tableTo": "secret_items",
+          "columnsFrom": ["workspace_id", "backup_secret_id"],
           "columnsTo": ["workspace_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
@@ -15560,7 +15612,7 @@
       "checkConstraints": {
         "ai_usage_source_check": {
           "name": "ai_usage_source_check",
-          "value": "source in ('talk', 'task', 'routine', 'triage', 'find', 'review', 'learn', 'plugin')"
+          "value": "source in ('talk', 'task', 'routine', 'triage', 'find', 'review', 'learn')"
         }
       },
       "isRLSEnabled": false
@@ -16447,6 +16499,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "unexamined": {
+          "name": "unexamined",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "rev": {
           "name": "rev",
           "type": "integer",
@@ -16889,6 +16948,13 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": false
+        },
+        "models": {
+          "name": "models",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
         },
         "rev": {
           "name": "rev",
@@ -23309,171 +23375,6 @@
       "uniqueConstraints": {
         "module_user_installs_ws_id_key": {
           "name": "module_user_installs_ws_id_key",
-          "nullsNotDistinct": false,
-          "columns": ["workspace_id", "id"]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.plugin_links": {
-      "name": "plugin_links",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "module_id": {
-          "name": "module_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "need": {
-          "name": "need",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "project_id": {
-          "name": "project_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "to_module_id": {
-          "name": "to_module_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "target": {
-          "name": "target",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "args": {
-          "name": "args",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
-        },
-        "agreed_by": {
-          "name": "agreed_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "rev": {
-          "name": "rev",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "plugin_links_level_key": {
-          "name": "plugin_links_level_key",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "module_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "need",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "coalesce(\"project_id\", '00000000-0000-0000-0000-000000000000'::uuid)",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"plugin_links\".\"deleted_at\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "plugin_links_workspace_id_workspaces_id_fk": {
-          "name": "plugin_links_workspace_id_workspaces_id_fk",
-          "tableFrom": "plugin_links",
-          "tableTo": "workspaces",
-          "columnsFrom": ["workspace_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "plugin_links_agreed_by_users_id_fk": {
-          "name": "plugin_links_agreed_by_users_id_fk",
-          "tableFrom": "plugin_links",
-          "tableTo": "users",
-          "columnsFrom": ["agreed_by"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "plugin_links_project_fk": {
-          "name": "plugin_links_project_fk",
-          "tableFrom": "plugin_links",
-          "tableTo": "projects",
-          "columnsFrom": ["workspace_id", "project_id"],
-          "columnsTo": ["workspace_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "plugin_links_ws_id_key": {
-          "name": "plugin_links_ws_id_key",
           "nullsNotDistinct": false,
           "columns": ["workspace_id", "id"]
         }

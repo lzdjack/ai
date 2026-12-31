@@ -241,6 +241,8 @@ export const SavePluginSettingsRequest = Type.Object({
   // checked against the plugin's own schema by the server: a request schema would coerce types
   // (null and '' to false, true to 'true') where a secret's '' and null mean different things
   values: Type.Record(Type.String(), Type.Unknown()),
+  /** 打开时看到的：别人在这之后改过同一处，先不改（docs/10 §13.4）；密钥那几项不带 */
+  was: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
 });
 export type SavePluginSettingsRequest = Static<typeof SavePluginSettingsRequest>;
 

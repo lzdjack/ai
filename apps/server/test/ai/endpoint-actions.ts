@@ -64,6 +64,8 @@ export const ENDPOINTS: Record<string, For> = {
   'POST /v1/computers/enroll': PROGRAM,
   'PUT /v1/host/tickets/:id/cards': PROGRAM,
   'PUT /v1/host/tickets/:id/badge': PROGRAM,
+  'PUT /v1/host/tickets/:id/data/:key': PROGRAM,
+  'POST /v1/host/needs/:key/run': PROGRAM,
   'POST /v1/host/tickets/:id/rework': PROGRAM,
   'POST /v1/host/tickets/:id/confirm': PROGRAM,
   'POST /v1/host/notify': PROGRAM,
@@ -223,6 +225,7 @@ export const ENDPOINTS: Record<string, For> = {
   // 设置 → 全局 AI
   'PATCH ~/ai-settings': 'settings.ai_settings',
   'PUT ~/ai-settings/gateway': ['settings.model_service', 'settings.server_model'],
+  'PUT ~/ai-settings/backup': ['settings.ai_backup', 'settings.no_ai_backup'],
   'POST ~/ai-settings/try': 'settings.try_ai',
   'PUT ~/ai-settings/vision': 'settings.ai_vision',
   'PUT ~/ai-guard': 'settings.ai_guard',

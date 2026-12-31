@@ -28,7 +28,7 @@ import {
   repoTargets,
   secretItems,
 } from '../db/schema/index.ts';
-import { insertRow, softDelete, updateRow } from '../db/write.ts';
+import { insertRow, onTopOf, softDelete, updateRow } from '../db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan, type PlanNode } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { accountAdded } from './account-added.ts';
@@ -232,8 +232,24 @@ export async function updateEnvAccount(
   req: Omit<UpdateEnvAccountRequest, 'sealed_secret'>,
   sealed: SecretColumns | null,
 ) {
+  const said = await onTopOf(
+    tx,
+    ctx,
+    { type: 'env_accounts', id: old.id, rev: old.rev },
+    req.was,
+    {
+      role_name: old.roleName,
+      account_name: old.accountName,
+      data_permission: old.dataPermission,
+    },
+    {
+      role_name: req.role_name?.trim() || undefined,
+      account_name: req.account_name?.trim(),
+      data_permission: req.data_permission,
+    },
+  );
   const type = req.credential_type ?? old.credentialType;
-  const name = type === 'password' ? (req.account_name ?? old.accountName) : null;
+  const name = type === 'password' ? (said.account_name ?? old.accountName) : null;
   if (sealed) {
     const [sec] = await tx.select().from(secretItems).where(eq(secretItems.id, old.secretId));
     await updateRow(tx, ctx, secretItems, old.secretId, {
@@ -243,10 +259,10 @@ export async function updateEnvAccount(
     } as never);
   }
   const a = await updateRow(tx, ctx, envAccounts, old.id, {
-    ...(req.role_name ? { roleName: req.role_name.trim() } : {}),
-    ...(req.data_permission ? { dataPermission: req.data_permission } : {}),
+    ...(said.role_name ? { roleName: said.role_name } : {}),
+    ...(said.data_permission ? { dataPermission: said.data_permission } : {}),
     credentialType: type,
-    accountName: name?.trim() ?? null,
+    accountName: name,
     ...(sealed
       ? {
           expiresAt: req.secret === undefined ? null : expiryOf(type, req.secret),

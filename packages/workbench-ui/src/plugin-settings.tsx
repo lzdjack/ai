@@ -124,6 +124,9 @@ export function PluginSettingsDrawer(p: {
           scope,
           ...(scope === 'project' && p.projectId ? { project_id: p.projectId } : {}),
           values: changes,
+          was: Object.fromEntries(
+            fields.filter((f) => !f.secret).map((f) => [f.key, level.values[f.key] ?? null]),
+          ),
         },
         p.start?.key,
       )

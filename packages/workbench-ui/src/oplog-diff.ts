@@ -58,7 +58,8 @@ export function diffRows(t: Translate, changes: RestorePreview['changes'], w: Wo
   };
   const word = (key: string) =>
     (w.plugin && has(`plugin.${w.plugin}.${key}`)) || has(`ol.key.${key}`) || null;
-  const label = (key: string) => word(key) ?? has(`ol.field.${key}`) ?? t('ol.field.other');
+  const label = (key: string) =>
+    w.names[key] ?? word(key) ?? has(`ol.field.${key}`) ?? t('ol.field.other');
 
   const text = (key: string, v: unknown, side: 'restored' | 'current', other: unknown): string => {
     if (isSecret(v))
@@ -78,7 +79,8 @@ export function diffRows(t: Translate, changes: RestorePreview['changes'], w: Wo
       return String(v);
     }
     const s = String(v);
-    if (UUID.test(s)) return w.names[s] ?? t('ol.val.set');
+    if (w.names[s]) return w.names[s];
+    if (UUID.test(s)) return t('ol.val.set');
     return (
       has(`ol.v.${s}`) ??
       (key === 'env_tier' ? has(`ob.tier.${s}`) : null) ??
@@ -89,8 +91,8 @@ export function diffRows(t: Translate, changes: RestorePreview['changes'], w: Wo
 
   /** an entry of a list: what it says */
   const entry = (v: unknown, n: number): string => {
-    if (typeof v === 'string' && !UUID.test(v)) return has(`ol.v.${v}`) ?? v;
     if (typeof v === 'string' && w.names[v]) return w.names[v];
+    if (typeof v === 'string' && !UUID.test(v)) return has(`ol.v.${v}`) ?? v;
     // a group the AI may look in, and what it may do there
     if (isObj(v) && typeof v.path === 'string' && typeof v.level === 'string')
       return `${v.path} · ${has(`ol.v.${v.level}`) ?? v.level}`;

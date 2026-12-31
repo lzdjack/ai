@@ -11,6 +11,7 @@ const change = (entity: string, entity_id: string): ChangeData => ({
   entity,
   entity_id,
   op: 'upsert',
+  by_ai: false,
   rev: 1,
   row: null,
 });

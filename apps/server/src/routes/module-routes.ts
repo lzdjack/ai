@@ -71,7 +71,7 @@ import * as cfg from '../service/plugin-settings-service.ts';
 import * as view from '../service/plugin-view-service.ts';
 import type { PluginSettings } from '../service/plugin-event-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
-import { pressed } from './action-routes.ts';
+import { actionKey, pressed } from './action-routes.ts';
 import { sendPluginApp } from './plugin-app-answer.ts';
 
 const uuid = Type.String({ format: 'uuid' });
@@ -339,6 +339,7 @@ export function moduleRoutes(
         t.id,
         t.tool,
         req.body as CallCapabilityRequest,
+        actionKey(req),
       );
     },
   );

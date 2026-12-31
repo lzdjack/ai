@@ -55,6 +55,8 @@ function watched({ docs, entries }: ConversationView) {
       ? { reason: noted?.reason ?? endReason(runFailure), detail: runFailure.detail ?? null }
       : null,
     queued: (inbox?.items ?? []).filter((x) => x.mode !== 'write').map((x) => x.id),
+    /** 有工具在做 */
+    busy: (live?.tools ?? []).some((t) => t.status !== 'done'),
     tools: (live?.tools ?? []).map((t) => `${t.callId}:${t.status}`),
   };
 }
@@ -144,7 +146,11 @@ export class SessionView {
         .where(and(eq(aiTasks.sessionId, sessionId), eq(aiTasks.status, 'active')));
       const cards = await pendingCards(tx, sessionId);
       const view: AiSessionView = {
-        turn: now.run && { ...now.run, state: cards.length ? 'waiting' : 'running' },
+        turn: now.run && {
+          ...now.run,
+          state: cards.length ? 'waiting' : 'running',
+          asking: !cards.length && !now.busy,
+        },
         last_end: now.end,
         queued: now.queued.map((id) => ({
           turn_input: id,

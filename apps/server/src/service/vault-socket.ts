@@ -114,11 +114,21 @@ export async function serveVault(socketPath: string, v: Vault): Promise<http.Ser
   return server;
 }
 
+/** Nobody was there to take the call. */
+const NEVER_SENT = new Set(['ECONNREFUSED', 'ENOENT']);
+
 /** The vault as a turn worker reaches it. */
 export function vaultClient(socketPath: string): Vault {
-  const call = <T>(path: string, body: unknown, timeoutMs: number, signal?: AbortSignal) =>
+  const call = <T>(
+    path: string,
+    body: unknown,
+    timeoutMs: number,
+    signal?: AbortSignal,
+    cut = new ApiFailure(503, 'capability.unavailable'),
+  ) =>
     new Promise<T>((resolve, reject) => {
-      const away = () => reject(new ApiFailure(503, 'capability.unavailable'));
+      const away = (e: NodeJS.ErrnoException) =>
+        reject(NEVER_SENT.has(e.code ?? '') ? new ApiFailure(503, 'capability.unavailable') : cut);
       const at = { socketPath, method: 'POST', path, timeout: timeoutMs, signal };
       const req = http.request(at, (res) => {
         let text = '';
@@ -140,7 +150,15 @@ export function vaultClient(socketPath: string): Vault {
       req.end(JSON.stringify(body));
     });
   return {
-    pluginCall: (c) => call('/plugin-call', { c }, CALL_MS),
+    // it had the call and went away: one that changes something may have been made
+    pluginCall: (c) =>
+      call(
+        '/plugin-call',
+        { c },
+        CALL_MS,
+        undefined,
+        c.direct ? undefined : new ApiFailure(502, 'capability.unsure'),
+      ),
     repoGuides: (ws, userId) => call('/repo-guides', { ws, userId }, GUIDES_MS),
     taskGit: (ws, userId, taskId) => call('/task-git', { ws, userId, taskId }, GUIDES_MS),
     branchToTake: (ws, userId, ticketId) =>

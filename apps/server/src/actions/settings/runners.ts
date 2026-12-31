@@ -78,6 +78,7 @@ export const addRunner = defineAction({
   ref: null,
   check: async () => null,
   // 安装命令里的令牌只还给点按钮的人，不进操作记录
+  repeat: 'safe',
   prepare: async () => newEnrollToken(),
   async run(tx, ctx, userId, _w, a, { prepared }) {
     const { runner } = await enroll(
@@ -161,6 +162,7 @@ export const drainRunner = defineAction({
     closed,
   ),
   level: 'undoable',
+  no_rev: 'pick',
   check: (tx, _userId, r) => refusalFrom(() => live(tx, r.id)),
   async run(tx, ctx, _userId, r, a) {
     await setRunnerDrain(tx, ctx, r.id, a.pause);
@@ -301,16 +303,18 @@ export const runnerAddress = defineAction({
       url: Type.Union([...SaveRunnerConnectRequest.properties.url.anyOf], {
         description: 'http:// 或 https:// 开头的地址，用人给的原样；改回默认写 null',
       }),
+      was: SaveRunnerConnectRequest.properties.was,
     },
     closed,
   ),
+  page_only: ['was'],
   level: 'confirm',
   permission: 'core:workspace:manage',
   on: SPACE,
   ref: null,
   check: (_tx, _userId, _w, a) => refusalFrom(async () => a?.url && normalizeRunnerUrl(a.url)),
   async run(tx, ctx, _userId, _w, a) {
-    await saveRunnerConnect(tx, ctx, a.url);
+    await saveRunnerConnect(tx, ctx, a.url, a.was);
     return { address: address(a.url && normalizeRunnerUrl(a.url)) };
   },
   card: async (tx, _userId, w, a) => ({
@@ -360,6 +364,7 @@ export const checkRunnerAddress = defineAction({
       if (a.url) return void normalizeRunnerUrl(a.url);
       if (!(await savedRunnerUrl(tx, w.id))) throw new ApiFailure(409, 'runner.connect_none');
     }),
+  repeat: 'safe',
   async prepare(host, who, w, a): Promise<Checked> {
     const url =
       a.url ?? (await inWorkspace(host.db, who.userId, who.ws, (tx) => savedRunnerUrl(tx, w.id)))!;

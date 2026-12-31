@@ -306,13 +306,15 @@ export function MemberDialog(p: {
     try {
       const sameRoles =
         roleIds.length === startRoles.length && roleIds.every((x) => startRoles.includes(x));
-      if (!sameRoles) await p.calls.setMemberRoles(m.user_id, roleIds);
+      if (!sameRoles)
+        await p.calls.setMemberRoles(m.user_id, { role_ids: roleIds, was: startRoles });
       await p.calls.setMemberOrgUnits(m.user_id, {
         primary_org_unit_id: primary,
         secondments: seconds.map((s) => ({
           org_unit_id: s.org_unit_id,
           expires_at: s.expires ? new Date(`${s.expires}T23:59:59`).toISOString() : null,
         })),
+        was: m.org_units,
       });
       p.onSaved();
     } catch (e) {

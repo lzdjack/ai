@@ -102,6 +102,7 @@ export const addEnvironment = defineAction({
     closed,
   ),
   level: 'undoable',
+  no_rev: 'new',
   permission: MANAGE,
   on: PROJECT,
   ref: 'project',

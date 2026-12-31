@@ -63,6 +63,7 @@ export const addUnit = defineAction({
   ),
   page_only: ['parent_id'],
   level: 'undoable',
+  no_rev: 'new',
   permission: 'core:members:manage',
   on: SPACE,
   ref: null,

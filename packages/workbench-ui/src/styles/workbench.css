@@ -660,6 +660,9 @@
 .wb-composer {
   padding: 4px 22px 16px;
 }
+.wb-touched {
+  padding: 4px 26px 2px;
+}
 .wb-composer-box {
   height: 52px;
   padding: 0 6px 0 8px;

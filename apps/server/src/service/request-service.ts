@@ -40,7 +40,7 @@ import {
   users,
 } from '../db/schema/index.ts';
 import type { StoredPlace } from '../db/schema/intake.ts';
-import { insertRow, RevConflictError, softDelete, updateRow } from '../db/write.ts';
+import { insertRow, mustBeRev, softDelete, updateRow } from '../db/write.ts';
 import {
   lookingAt,
   PERM_MANAGE,
@@ -317,7 +317,7 @@ export async function answerable(tx: Tx, userId: string, r: Row, req: Said) {
         ? 'request.already_ticketed'
         : 'request.not_asking',
     );
-  sameRev(r, req.rev);
+  await mustBeRev(tx, ticketRequests, r, req.rev);
   return { text, place: req.place && (await placeIn(tx, userId, req.place)) };
 }
 
@@ -388,7 +388,7 @@ export async function movable(tx: Tx, userId: string, r: Row, req: Said, lock = 
   }
   if (r.createdBy !== userId && !(await mayCreateIn(tx, userId, t.projectId)))
     throw new ApiFailure(404, 'request.not_found');
-  sameRev(r, req.rev);
+  await mustBeRev(tx, ticketRequests, r, req.rev);
   await assertMovable(tx, t);
   return { t, place: req.place && (await placeIn(tx, userId, req.place)) };
 }
@@ -484,7 +484,7 @@ async function moveIn(tx: Tx, ctx: ActorCtx, userId: string, r: Row, req: Said):
 export async function restartable(tx: Tx, userId: string, r: Row, rev?: number) {
   await assertMine(tx, userId, r);
   if (!mayRestart(r, userId)) throw new ApiFailure(409, 'request.not_asking');
-  sameRev(r, rev);
+  await mustBeRev(tx, ticketRequests, r, rev);
 }
 
 /** 重新找, and 找一找 of whoever was asked to look (第 38 条): as that person. */
@@ -505,7 +505,7 @@ export async function splittable(tx: Tx, userId: string, r: Row, rev?: number) {
       throw new ApiFailure(404, 'request.not_found');
   }
   // 「还没好」 clicked twice makes one
-  if (!r.same?.again_id) sameRev(r, rev);
+  if (!r.same?.again_id) await mustBeRev(tx, ticketRequests, r, rev);
   await splitsFrom(tx, r);
 }
 
@@ -520,7 +520,7 @@ export async function attachable(tx: Tx, userId: string, r: Row, rev?: number) {
   // to anyone else there is no such repository (第 38 条)
   if (r.reason !== 'not_connected' || !(await managesProjects(tx, userId)))
     throw new ApiFailure(409, 'request.not_asking');
-  sameRev(r, rev);
+  await mustBeRev(tx, ticketRequests, r, rev);
 }
 
 /** 「加进来，开始修 / 不是这个」 (第 40 条), of whoever manages projects: the first answer counts. */
@@ -542,7 +542,7 @@ const managesProjects = async (tx: Tx, userId: string) =>
 export async function handsOver(tx: Tx, userId: string, r: Row, rev?: number) {
   await assertMine(tx, userId, r);
   if (!mayHandOver(r, userId)) throw new ApiFailure(409, 'request.not_asking');
-  sameRev(r, rev);
+  await mustBeRev(tx, ticketRequests, r, rev);
   const to = await helperFor(tx, userId);
   if (!to) throw new ApiFailure(404, 'request.no_helper');
   return to;
@@ -608,10 +608,6 @@ export function requestStats(
 
 const withWords = (r: Row, text: string) => [r.text, text].filter(Boolean).join('\n');
 
-function sameRev(r: Row, rev: number | undefined) {
-  if (rev !== undefined && r.rev !== rev) throw new RevConflictError(r.rev);
-}
-
 /** Someone else looks into it now (第 38 条): what they find is not its author's to read. */
 const handedOver = (r: Row, userId: string) =>
   r.origin !== 'collect' && r.createdBy === userId && !!r.scopeUserId && r.scopeUserId !== userId;
@@ -652,7 +648,7 @@ export async function droppable(tx: Tx, userId: string, r: Row, rev?: number) {
   await assertMine(tx, userId, r);
   if (r.status === 'ticketed' || r.status === 'joined')
     throw new ApiFailure(409, 'request.already_ticketed');
-  sameRev(r, rev);
+  await mustBeRev(tx, ticketRequests, r, rev);
 }
 
 /** 不修了: off the list, back from 操作记录. */

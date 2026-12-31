@@ -5,7 +5,8 @@
 // plugins let it through as a reading one; everything else waits for a confirm card, as a plugin's word that
 // a tool only reads cannot be checked.
 import { resultOf } from './plugin-answer.ts';
-import { WORKING, type ChatCall } from './plugin-chat.ts';
+import { UNSURE, WORKING, type ChatCall } from './plugin-chat.ts';
+import type { LeftOpen } from '../ai/outlet.ts';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import { givenOf, inRead, material, ticketsNamed, type LookupCtx } from './assistant-tools.ts';
@@ -92,7 +93,7 @@ export async function runUse(
   c: LookupCtx,
   u: PluginUse,
   chat?: ChatCall,
-): Promise<{ text: string; error: string | null; working?: true }> {
+): Promise<{ text: string; error: string | null; open?: LeftOpen }> {
   try {
     needPlugins(c.plugins);
     const out = await c.vault.pluginCall({
@@ -103,7 +104,10 @@ export async function runUse(
       direct: true,
       ...(chat ? { chat } : {}),
     });
-    if (!out.result && out.error === null) return { text: WORKING, error: null, working: true };
+    if (!out.result && out.error === null) return { text: WORKING, error: null, open: 'working' };
+    // let through as a reading one, but its manifest does not say it only reads
+    if (out.error !== null && out.unsure)
+      return { text: UNSURE, error: 'capability.unsure', open: 'unsure' };
     return out.error === null
       ? { text: material(resultOf(out.result!)), error: null }
       : {

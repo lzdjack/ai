@@ -2,6 +2,7 @@
 // prepare 里做完；允许改代码和换地方每次都先确认。
 import {
   RepoSettings,
+  UpdateRepoRequest,
   type CodeSourceCheck,
   type SetCodeSourceRequest,
 } from '@cloudcraft/core-protocol';
@@ -74,6 +75,7 @@ export const checkCode = defineAction({
   ref: 'repo',
   check: async (_tx, _userId, r) =>
     r.connectorId ? null : { status: 409, code: 'repo.no_connector' },
+  repeat: 'safe',
   prepare: (host, who, r) => host.vault.setting(who, 'code', r.id),
   async run(_tx, _ctx, _userId, r, _a, { prepared }) {
     const c = prepared as CodeSourceCheck;
@@ -114,6 +116,7 @@ export const readRepoSetup = defineAction({
       : (await placed(tx, r.id))
         ? null
         : { status: 409, code: 'repo.no_project' },
+  repeat: 'safe',
   prepare: (host, who, r) => host.vault.setting(who, 'setup', { id: r.id }),
   async run(tx, ctx, _userId, r, _a, { prepared }) {
     const read = prepared as ProbeResult | null;
@@ -182,10 +185,12 @@ export const addRepos = defineAction({
   ),
   page_only: ['remote_ids'],
   level: 'undoable',
+  no_rev: 'new',
   on: CODE_PLATFORM,
   ref: 'connector',
   check: async (_tx, _userId, c) =>
     c.status === 'enabled' ? null : { status: 409, code: 'connector.disabled' },
+  repeat: 'safe',
   prepare: (host, who, c, a) =>
     host.vault.setting(who, 'repos', {
       connector_id: c.id,
@@ -301,9 +306,11 @@ export const repoSettings = defineAction({
           description: '还原成自动识别的几项；人说恢复默认、用自动识别的才写',
         }),
       ),
+      was: UpdateRepoRequest.properties.was,
     },
     closed,
   ),
+  page_only: ['was'],
   level: 'undoable',
   on: REPO,
   ref: 'repo',
@@ -318,7 +325,13 @@ export const repoSettings = defineAction({
   async run(tx, ctx, _userId, r, a) {
     const e = editOf(a);
     const what = changedNames(await settingChanges(tx, r, e));
-    await saveRepoSettings(tx, ctx, r.id, e as Parameters<typeof saveRepoSettings>[3]);
+    await saveRepoSettings(
+      tx,
+      ctx,
+      r.id,
+      e as Parameters<typeof saveRepoSettings>[3],
+      a.was as Partial<RepoSettings> | undefined,
+    );
     return { repo: r.path, what };
   },
   undo: undoOf('repo_targets'),
@@ -378,6 +391,7 @@ export const repoAccess = defineAction({
       if ((a.access_mode ?? r.accessMode) !== 'read_write' && !(await placed(tx, r.id)))
         throw new ApiFailure(409, 'repo.read_only');
     }),
+  repeat: 'safe',
   prepare: (host, who, r, a) =>
     (a.access_mode ?? r.accessMode) === 'read_write'
       ? host.vault.setting(who, 'setup', { id: r.id, joining: true })
@@ -479,6 +493,7 @@ export const codeSource = defineAction({
   ),
   by_person: ['token', 'username'],
   level: 'confirm',
+  no_rev: 'checked',
   on: REPO,
   ref: 'repo',
   check: (tx, userId, _r, a) =>
@@ -486,6 +501,7 @@ export const codeSource = defineAction({
       await need(tx, userId, 'core:connectors:manage');
       if (a) await placeSaid(tx, a);
     }),
+  repeat: 'safe',
   async prepare(host, who, r, a) {
     const { url, service } = await inWorkspace(host.db, who.userId, who.ws, (tx) =>
       placeSaid(tx, a),

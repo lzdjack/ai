@@ -46,6 +46,7 @@ import { ensureDigests, runDigests } from './service/platform-digest-service.ts'
 import { deliveryStepInterrupted } from './service/release-step-service.ts';
 import { runSecondReviews, type SecondReviewSettings } from './service/second-review-service.ts';
 import { deliverRounds, roundStepFinished } from './service/ticket-service.ts';
+import { runModelChecks, type ModelHealthSettings } from './service/model-health-service.ts';
 import { relayFrom } from './service/runner-relay.ts';
 import type { SameGate } from './service/same-judge.ts';
 
@@ -112,6 +113,8 @@ export function startSysLoop(
     triage?: TriageSettings;
     /** 自己找代码（06 §16.20.1 第 33 条）：认领 find_code / find_code_watch */
     find?: FindCodeSettings;
+    /** 没有回答的模型隔一会儿试一次（10 §13.5）；没有就不试 */
+    models?: ModelHealthSettings;
     /** 收来的先看有没有人提过（06 §16.22 第 35 条）；没有就直接建单 */
     sameGate?: () => Promise<SameGate>;
     /** how often cc-sys looks for triage work items */
@@ -308,6 +311,16 @@ export function startSysLoop(
         await runInfoRequests(db, o.sources, owner).catch((e: unknown) => o.onError?.(e));
     });
   }, o.triageIntervalMs ?? 2_000);
+  // 没有回答的模型（10 §13.5）：要等模型，自己一条线
+  let trying: Promise<unknown> = Promise.resolve();
+  const { models } = o;
+  const health = models
+    ? setInterval(() => {
+        trying = trying.then(() =>
+          runModelChecks(db, models, owner).catch((e: unknown) => o.onError?.(e)),
+        );
+      }, o.triageIntervalMs ?? 2_000)
+    : null;
   // 找到的代码还没接进来的（06 §16.20.1 第 40 条）：要等代码平台，自己一条线，不耽误上面的
   let connecting: Promise<unknown> = Promise.resolve();
   const connect = o.sources
@@ -404,6 +417,7 @@ export function startSysLoop(
       if (routine) clearInterval(routine);
       clearInterval(triage);
       if (connect) clearInterval(connect);
+      if (health) clearInterval(health);
       stopped = true;
       if (preset) clearTimeout(preset);
       await presetting;
@@ -415,6 +429,7 @@ export function startSysLoop(
       await routining;
       await triaging;
       await connecting;
+      await trying;
       await handing;
       await Promise.all(handling);
       await running;

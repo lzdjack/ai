@@ -404,7 +404,7 @@ export function sourceRoutes(
     },
     async (req) => {
       const { ws, id } = p<Static<typeof Item>>(req);
-      const { settings, reset_overrides, access_mode, project_id, rev } = req.body as Static<
+      const { settings, reset_overrides, access_mode, project_id, was, rev } = req.body as Static<
         typeof UpdateRepoRequest
       >;
       // 改构建设置和允许改代码是两个操作，一次只做一个
@@ -418,6 +418,7 @@ export function sourceRoutes(
         ? press(req, repoSettings, {
             repo: id,
             ...settings,
+            was,
             ...(reset_overrides ? { reset: reset_overrides } : {}),
           })
         : press(req, repoAccess, {

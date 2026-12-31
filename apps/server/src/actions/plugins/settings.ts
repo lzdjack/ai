@@ -1,5 +1,6 @@
 // 插件自己的设置：普通的能直接改、能撤回；密钥由 AI 打开表单，人自己填。做事的代码在 service/plugin-settings-service.ts。
 import { SavePluginSettingsRequest, type PluginSettingScope } from '@cloudcraft/core-protocol';
+import { onTopOf } from '../../db/write.ts';
 import { Type } from 'typebox';
 import type { Tx } from '../../db/client.ts';
 import { ApiFailure } from '../../service/errors.ts';
@@ -92,9 +93,11 @@ export const settings = defineAction({
       plugin: PluginRef,
       ...where,
       values: { ...S.values, description: '{ 设置项的名字: 新的值 }；null 是清掉' },
+      was: S.was,
     },
     closed,
   ),
+  page_only: ['was'],
   level: 'undoable',
   check: async (tx, userId, p, a) =>
     notRunning(p) ??
@@ -103,8 +106,22 @@ export const settings = defineAction({
         await assertMaySet(tx, userId, (await plain(tx, p, a)).level);
       }))),
   async run(tx, ctx, userId, p, a) {
-    const { values, touched, level } = await plain(tx, p, a);
+    const { values: said, touched, level } = await plain(tx, p, a);
     const { scope, project_id } = level;
+    const values = a.was
+      ? await onTopOf(
+          tx,
+          ctx,
+          {
+            type: 'plugins',
+            id: p.id,
+            names: Object.fromEntries(fieldsOf(p.shown).map((f) => [f.key, f.title])),
+          },
+          a.was,
+          await settingsAt(tx, userId, p.moduleId, level),
+          said,
+        )
+      : said;
     await saveSettingsIn(tx, ctx, {}, userId, p.moduleId, { scope, project_id, values });
     return { name: p.name, module_id: p.moduleId, fields: list(touched.map((f) => f.title)) };
   },
@@ -155,6 +172,7 @@ export const fillSecret = defineAction({
       if (!secret.length) throw new ApiFailure(409, 'plugin_settings.no_secret', { name: p.name });
       if (a) await assertMaySet(tx, userId, await secretLevel(tx, p, a));
     })),
+  repeat: 'safe',
   prepare: async (host, who, p, a) =>
     host.vault.setting(who, 'seal', toSeal(fieldsOf(p.shown), a.values)),
   async run(tx, ctx, userId, p, a, { prepared }) {

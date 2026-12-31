@@ -40,6 +40,7 @@ export const checkAccount = defineAction({
   input: Type.Object({ connector: Which }, closed),
   level: 'direct',
   check: (tx, userId, c) => refusalFrom(() => saved(tx, c.id, userId)),
+  repeat: 'safe',
   prepare: (host, who, c) => host.vault.setting(who, 'personal_check', c.id),
   async run(_tx, _ctx, _userId, c, _a, { prepared }) {
     const v = prepared as PersonalAccountCheck;
@@ -79,6 +80,7 @@ export const saveAccount = defineAction({
   by_person: ['credential'],
   level: 'person',
   check: async () => null,
+  repeat: 'safe',
   async prepare(host, who, c, { credential }): Promise<TriedAccount> {
     if (!credential) throw new ApiFailure(400, 'account.credential_required');
     return host.vault.setting(who, 'personal_save', { id: c.id, credential });

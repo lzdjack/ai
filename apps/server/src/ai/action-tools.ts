@@ -1,10 +1,13 @@
 // 操作清单怎么给 AI 用（docs/10 §3.2 第 3 条、§4.3）：放在手边的那几个直接是工具；其余的和插件的功能用 find_action 找到，
 // 再用 do_action 做。说明、参数、要不要确认、怎么做都来自登记的那一份，这里不另写；执行走 runAction，和人在页面上点按钮
 // 是同一处。工具列表人人一样，谁能用插件的哪个，在找和做的时候按本人的权限现查，跑之前再查一遍。
-import { queueOf, type AiSessionKind } from '@cloudcraft/core-protocol';
-import { resultOf } from '../service/plugin-answer.ts';
-import { UNSURE, WORKING } from '../service/plugin-chat.ts';
-import { openLink, type AiOpen, type PluginToolKind } from '@cloudcraft/core-protocol';
+import {
+  openLink,
+  queueOf,
+  type AiOpen,
+  type AiSessionKind,
+  type PluginToolKind,
+} from '@cloudcraft/core-protocol';
 import { map, obj, opt, str, unknown, type ToolArgs } from '@cloudcraft/durable-session';
 import { Type, type TObject } from 'typebox';
 import { Value } from 'typebox/value';
@@ -19,12 +22,15 @@ import { ApiFailure } from '../service/errors.ts';
 import { tr } from '../service/i18n.ts';
 import type { TaughtRecord } from '../service/teach-service.ts';
 import { manifestOf } from '../service/module-keys.ts';
+import { resultOf } from '../service/plugin-answer.ts';
 import { needPlugins, type AssistantTool } from '../service/plugin-call-service.ts';
+import { UNSURE, WORKING } from '../service/plugin-chat.ts';
 import { DO_ACTION, FIND_ACTION } from './action-names.ts';
 import { ctxOf, ownerOf, Refused, refusing, sessionOf, type WorkToolDeps } from './as-owner.ts';
 import { offActionsOf, type ActionClass } from './guard.ts';
 import { mayFind } from './key-rules.ts';
 import { FOUND_RULE } from './role-rules.ts';
+import { RETRY, retrying } from './why-not.ts';
 import { defineAiTool, type AiTool, type AiToolCall, type AiToolWho } from './tools.ts';
 
 /** 说「刚才做的」的，要知道是哪次对话 */
@@ -39,19 +45,23 @@ export async function doAction(
   args: Record<string, unknown>,
 ) {
   const s = call.source;
-  const { result, runId } = await runAction(d, ownerOf(call), a, inChat(a, args, call), {
-    key: call.idempotencyKey,
-    clientSource: 'ai',
-    ...(s?.said ? { said: { sessionId: call.sessionId, ...s.said } } : {}),
-    turn: {
-      sessionId: call.sessionId,
-      no: call.turn,
-      said: call.said ?? '',
-      sure: call.approved === true,
-    },
-    ...(s?.confirmed ? { confirmed: s.confirmed } : {}),
-    ...(call.key ? { accessKey: call.key } : {}),
-  });
+  const once = () =>
+    runAction(d, ownerOf(call), a, inChat(a, args, call), {
+      key: call.idempotencyKey,
+      clientSource: 'ai',
+      ...(s?.said ? { said: { sessionId: call.sessionId, ...s.said } } : {}),
+      turn: {
+        sessionId: call.sessionId,
+        no: call.turn,
+        said: call.said ?? '',
+        sure: call.approved === true,
+      },
+      ...(s?.confirmed ? { confirmed: s.confirmed } : {}),
+      ...(call.key ? { accessKey: call.key } : {}),
+    });
+  // 同一个编号：上一次其实做成了的，再来得到的是那次的结果
+  const { result, runId } =
+    a.repeat === 'once' ? await once() : await retrying(once, d.retry ?? RETRY, call.signal);
   const { taught, undid, open, ...told } = result;
   const { request_id } = result;
   const cards = {
@@ -368,7 +378,7 @@ const doFound = (d: WorkToolDeps) =>
             : undefined;
         if (use.tool.direct) {
           const r = await runUse(c, use, chat);
-          return { text: r.text, ...(r.working ? { open: 'working' as const } : {}) };
+          return { text: r.text, ...(r.open ? { open: r.open } : {}) };
         }
         // 出卡以后又改成要确认的：没有卡就不做
         if (!call.approved) return Refused('capability.needs_confirmation');

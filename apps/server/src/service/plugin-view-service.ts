@@ -425,6 +425,7 @@ export async function decideConfirm(
       row.moduleId,
       d.tool,
       { ...about, arguments: d.arguments },
+      undefined,
       by,
     );
     return { state: 'approved', result };

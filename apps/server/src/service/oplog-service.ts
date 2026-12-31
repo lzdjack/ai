@@ -63,6 +63,7 @@ import {
   workflowTemplateVersions,
 } from '../db/schema/index.ts';
 import { SOFT_DELETABLE_TABLES } from '../db/soft-deletable.ts';
+import { namesIn } from '../db/same-spot.ts';
 import { restore, softDelete, updateRow, type TenantTable } from '../db/write.ts';
 import { zoneOfMe } from '../repo/account-repo.ts';
 import type { Lesson } from '../repo/lessons-repo.ts';
@@ -603,19 +604,6 @@ async function conflicts(tx: Tx, ctx: ActorCtx, p: Plan): Promise<boolean> {
     throw e;
   }
   return false;
-}
-
-const UUIDS = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
-
-/** The people the two sides mention by id, as names (who reviews, who releases). */
-async function namesIn(tx: Tx, changes: RestorePreview['changes']) {
-  const ids = [...new Set(JSON.stringify(changes).match(UUIDS) ?? [])];
-  if (!ids.length) return {};
-  const rows = await tx
-    .select({ id: users.id, name: users.displayName })
-    .from(users)
-    .where(inArray(users.id, ids));
-  return Object.fromEntries(rows.map((r) => [r.id, r.name]));
 }
 
 async function pluginOf(tx: Tx, type: string, row: Row | null): Promise<string | null> {

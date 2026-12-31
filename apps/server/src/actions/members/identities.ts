@@ -166,6 +166,7 @@ export const unknownPerson = defineAction({
     closed,
   ),
   level: 'confirm',
+  no_rev: 'checked',
   // 三种办法各要一项权限，在 check 里判断
   permission: null,
   on: IDENTITY_ISSUE,

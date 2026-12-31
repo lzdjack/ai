@@ -2863,7 +2863,10 @@ describe('跨仓升版（M2j）：组件包发新版，下游在自己的修复�
       v = await waitNode(id, `test_relay@${adminId}`, 'failed');
       u = units(v);
       expect(u['demo/demo-admin']).toMatchObject({ status: 'waiting_human', needs_relay: true });
-      expect(v.can.retry).toBe(`test_relay@${adminId}`);
+      // the button is only for who may carry it on: the lead, not the starter
+      expect(v.can.retry).toBeNull();
+      const seen = await call('GET', `${ws()}/tickets/${id}/delivery`, undefined, lead.auth);
+      expect((seen.body as unknown as DeliveryView).can.retry).toBe(`test_relay@${adminId}`);
       expect(v.bundles[0]!.notify_sent_at).toBeNull();
       // the site, which the starter may release, went first and is done
       expect(u['demo/demo-site']).toMatchObject({ status: 'done', needs_relay: false });

@@ -147,6 +147,7 @@ lesson：写下一句以后都照做的话。说代码在哪的，to 写 triage�
   // 页面上：说的是哪张单，打回时勾了「以后都这样」，换掉哪一条（null 是两条都留）
   page_only: ['about', 'source', 'replaces_id'],
   level: 'undoable',
+  no_rev: 'new',
   // 认不定是他说的：记一句的只算提交，不惊动人；只换单子的先问
   unsaid: (a) => (a.lesson ? 'submit' : undefined),
   on: SPACE,

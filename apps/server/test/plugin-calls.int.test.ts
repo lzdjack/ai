@@ -179,7 +179,7 @@ const stepFlow = (
         kind: 'auto',
         node_kind: 'plugin_step',
         title: '执行部署',
-        config: { plugin_id: ID, step_id: tool, arguments: args },
+        config: { stage: 'plugin', plugin_id: ID, step_id: tool, arguments: args },
         hold_on_fail: true,
       },
     ],

@@ -402,6 +402,61 @@ describe('推送', () => {
     }
   });
 
+  it('AI 正在回答时断线：连上以后先补上说到哪儿，接着往下收，最后是完整的回答', async () => {
+    const apiDb = createDb(t.appUrl);
+    const apiNotes = notifications(apiDb);
+    const conns = new Set<AiConn & { got: AiWsEvent[] }>();
+    const stream = await startAiStream(apiDb, apiNotes, () => conns);
+    const watch = async (sessionId: string, seq: number) => {
+      const got: AiWsEvent[] = [];
+      const c = {
+        ...A,
+        got,
+        socket: { send: (x: string) => got.push(JSON.parse(x) as AiWsEvent) },
+      };
+      conns.add(c);
+      await stream.watch(c, {
+        op: 'ai.watch',
+        sessions: [{ session_id: sessionId, last_seq: seq }],
+      });
+      return c;
+    };
+    const live = (got: AiWsEvent[]) =>
+      got.some((e) => e.op === 'ai.delta' || e.op === 'ai.snapshot');
+    try {
+      const s = await newTopic(A);
+      const c1 = await watch(s.id, 0);
+      const long = Array.from({ length: 3000 }, (_, i) => `第${i}句。`).join('');
+      await say(A, s.id, { calls: [], say: long });
+      await until('some words', async () => live(c1.got));
+      conns.delete(c1);
+      const seen = c1.got.flatMap((e) => (e.op === 'ai.ev' ? [e.data.head_seq] : [])).at(-1) ?? 0;
+      expect((await readAiSession(db, A, s.id, {})).turn).not.toBeNull();
+      const c2 = await watch(s.id, seen);
+      const answer = await until('the whole answer', async () =>
+        c2.got
+          .flatMap((e) => (e.op === 'ai.ev' ? e.data.items : []))
+          .find((x) => x.kind === 'assistant'),
+      );
+      expect(answer.text).toBe(long);
+      // 先给说到哪儿，后面的字接得上，不缺也不重
+      const words = c2.got.filter((e) => e.op === 'ai.delta' || e.op === 'ai.snapshot');
+      expect(words[0]?.op).toBe('ai.snapshot');
+      let text = '';
+      for (const e of words) {
+        if (e.op === 'ai.snapshot') text = e.data.text;
+        if (e.op === 'ai.delta') {
+          expect(e.data.offset).toBe(text.length);
+          text += e.data.text;
+        }
+      }
+      expect(long.startsWith(text)).toBe(true);
+    } finally {
+      await apiNotes.close();
+      await apiDb.close();
+    }
+  });
+
   it('回合开始和结束、出卡、卡被处理：没在看这个会话的另一端也收到，照着重读列表就是新的', async () => {
     const apiDb = createDb(t.appUrl);
     const apiNotes = notifications(apiDb);

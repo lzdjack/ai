@@ -83,6 +83,7 @@ GENERATORS = [
     ("gen-server-logs.py",),        # 依赖 shell_pc、pages_pc、se_parts（SE10 查服务器日志）
     ("gen-mobile-server-logs.py",),  # 依赖 se_parts_m（SE10）
     ("gen-unattended.py",),         # 依赖 shell_pc、pages_pc、se_parts（SE1 不停下来问）
+    ("gen-ai-trouble.py",),         # 依赖 shell_pc、se_parts、se_parts_m（AL4b 模型慢了、四种结果、两边同时改）
     ("gen-ai-limits.py",),          # 依赖 shell_pc、pages_pc、se_parts、se_parts_m（AL1b 发测试确认、只能看、停下来）
     ("gen-ai-usage.py",),           # 依赖 shell_pc、se_parts、se_parts_m（AL4a 排队、用量用完了）
     ("gen-ai-forms.py",),           # 依赖 shell_pc、se_parts、se_parts_m（AL3c 差一步，你来填）
@@ -111,6 +112,8 @@ RENDERS = [
     ("v5/pc-ai-stop.html", "", "pages/PC-AI同事-任务已停止"),
     ("v5/pc-ai-cards.html", "", "pages/PC-AI同事-确认卡"),
     ("v5/pc-ai-usage.html", "", "pages/PC-AI同事-排队和用量用完"),
+    ("v5/pc-ai-trouble.html", "", "pages/PC-AI同事-模型慢了和四种结果"),
+    ("v5/pc-ai-clash.html", "", "pages/PC-AI同事-两边同时改"),
     ("v5/pc-ai-limits.html", "", "pages/PC-AI同事-发测试确认和停下来"),
     ("v5/pc-ai-forms.html", "", "pages/PC-AI同事-差一步你来填"),
     ("v5/pc-ai-several.html", "", "pages/PC-AI同事-一张确认卡和打开页面", 1440, 1060),
@@ -327,6 +330,9 @@ RENDERS = [
     ("v5/pc-aiset-only-look.html", "", "pages/PC-设置-全局AI-AI只能看不能改", 1440, 1060),
     ("v5/pc-aiset-usage.html", "", "pages/PC-设置-全局AI-用量和上限"),
     ("v5/pc-aiset-usage-log.html", "", "pages/PC-设置-全局AI-AI用量"),
+    ("v5/pc-aiset-models.html", "", "pages/PC-设置-全局AI-快的模型和备用模型"),
+    ("v5/pc-aiset-models-down.html", "", "pages/PC-设置-全局AI-正在用备用模型"),
+    ("v5/pc-aiset-backup-dlg.html", "", "pages/PC-设置-全局AI-填备用模型"),
     ("v5/pc-aiset-usage-dlg.html", "", "pages/PC-设置-全局AI-改用量和上限"),
     ("v5/pc-aiset-blocked.html", "", "pages/PC-设置-全局AI-被拦记录"),
     ("v5/pc-aiset-egress.html", "", "pages/PC-设置-全局AI-AI同事出网"),
@@ -370,6 +376,8 @@ RENDERS = [
     ("v5/m-ai-topics.html", "", "pages/移动端-AI同事-话题与任务", 1440, 1000),
     ("v5/m-ai-cards.html", "", "pages/移动端-AI同事-确认卡", 1440, 1000),
     ("v5/m-ai-usage.html", "", "pages/移动端-AI同事-排队和用量用完", 1440, 1000),
+    ("v5/m-ai-trouble.html", "", "pages/移动端-AI同事-模型慢了和四种结果", 1440, 1000),
+    ("v5/m-ai-clash.html", "", "pages/移动端-AI同事-两边同时改", 1440, 1000),
     ("v5/m-ai-limits.html", "", "pages/移动端-AI同事-发测试确认和停下来", 1440, 1000),
     ("v5/m-ai-forms.html", "", "pages/移动端-AI同事-差一步你来填", 1440, 1000),
     ("v5/m-ai-undo.html", "", "pages/移动端-AI同事-撤回和一起撤回", 1440, 1000),

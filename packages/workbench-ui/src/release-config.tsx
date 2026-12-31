@@ -350,6 +350,13 @@ export function ReleaseConfigDrawer(p: {
     setBusy(true);
     setError(null);
     setBadFields([]);
+    // 打开时看到的：别人在这之后改过同一处，先问再改（docs/10 §13.4）
+    const was = {
+      provider_connector_id: item.config?.provider_connector_id ?? null,
+      target_ref: item.config?.target_ref ?? null,
+      test_branch: item.test_branch,
+      ...item.policies,
+    };
     try {
       if (noRelease) {
         await p.calls.saveReleaseConfig(p.projectId, {
@@ -357,6 +364,7 @@ export function ReleaseConfigDrawer(p: {
           // a workflow that never releases leaves the release settings as they are
           ...(releases ? { provider_connector_id: null } : {}),
           ...form.who,
+          was,
         } as ReleaseConfigRequest);
         return p.onSaved();
       }
@@ -379,6 +387,7 @@ export function ReleaseConfigDrawer(p: {
       if (isCmd && form.build.trim() !== (item.build_command ?? ''))
         await p.calls.updateRepo(item.repo_id, {
           settings: { build_command: form.build.trim() || null },
+          was: { build_command: item.build_command },
         });
       const deploy = Object.fromEntries(
         Object.entries(form.deploy)
@@ -393,6 +402,7 @@ export function ReleaseConfigDrawer(p: {
           : { ...target, env_map: form.envMap },
         test_branch: form.testBranch.trim() || null,
         ...form.who,
+        was,
       } as ReleaseConfigRequest);
       p.onSaved();
     } catch (e) {

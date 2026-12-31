@@ -69,6 +69,7 @@ import {
   type Target,
 } from './custom-plugins.ts';
 import { stepFailed } from './delivery-service.ts';
+import { sha256 } from './auth-crypto.ts';
 import { ApiFailure } from './errors.ts';
 import { gate, inWorkspace, permissionsOf } from './iam-service.ts';
 import {
@@ -132,6 +133,8 @@ interface CallPayload {
   via?: Via;
   /** what plugins did before that led to this call */
   chain?: Hop[];
+  /** it ended and nothing said whether it was done */
+  unsure?: true;
 }
 
 // ---------- the registry ----------
@@ -299,11 +302,19 @@ function outcomeOf(r: { error: string | null; result?: unknown }) {
 
 /** The leased work item a button's or craft slot's call runs under, in the caller's transaction. */
 /** A work item this process holds from the start: its lease is the plugin's Host API credential. */
-export async function leasedItem(tx: Tx, ctx: ActorCtx, kind: string, p: object, seconds: number) {
+export async function leasedItem(
+  tx: Tx,
+  ctx: ActorCtx,
+  kind: string,
+  p: object,
+  seconds: number,
+  id?: string,
+) {
   const leaseToken = crypto.randomUUID();
   const [row] = await tx
     .insert(workItems)
     .values({
+      ...(id ? { id } : {}),
       workspaceId: ctx.workspaceId,
       kind,
       payload: p,
@@ -420,6 +431,11 @@ async function endCall(tx: Tx, ctx: ActorCtx, lease: Lease, out: Outcome, secret
   // read after it was completed: goesOn either came first and is seen here, or finds it ended
   const [item] = await tx.select().from(workItems).where(eq(workItems.id, lease.workItemId));
   if (item?.kind !== PLUGIN_CALL) return;
+  if (out.unsure)
+    await tx
+      .update(workItems)
+      .set({ payload: sql`${workItems.payload} || '{"unsure": true}'::jsonb` })
+      .where(eq(workItems.id, item.id));
   const p = item.payload as CallPayload;
   if (p.chat && p.goes_on) await tellChat(tx, p.actor_user_id, p.chat, scrub(out, secrets));
   if (p.via)
@@ -497,6 +513,28 @@ function appTool(at: Target | null, tool: string): string {
   return at.spec.tools.find((t) => t.remote === tool)?.name ?? tool;
 }
 
+/**
+ * The id a click's call goes by, made from the click's number. The same number again is not a second call
+ * (docs/10 §13.2): what became of the first is said instead, 'unsure' while nothing says it.
+ */
+async function firstTime(tx: Tx, of: string[]): Promise<string> {
+  const h = sha256(JSON.stringify(of));
+  const id = [
+    h.slice(0, 8),
+    h.slice(8, 12),
+    `4${h.slice(13, 16)}`,
+    `8${h.slice(17, 20)}`,
+    h.slice(20, 32),
+  ].join('-');
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext('cc:plugin_call'), hashtext(${id}))`);
+  const [was] = await tx.select().from(workItems).where(eq(workItems.id, id));
+  if (!was) return id;
+  if (was.status === 'done') throw new ApiFailure(409, 'capability.done_before');
+  if (was.status === 'failed' && !(was.payload as CallPayload).unsure)
+    throw new ApiFailure(502, 'capability.failed', { error: was.lastError });
+  throw new ApiFailure(502, 'capability.unsure');
+}
+
 export async function prepare(
   tx: Tx,
   ctx: ActorCtx,
@@ -513,6 +551,8 @@ export async function prepare(
     chat?: ChatCall;
     via?: Via;
     chain?: Hop[];
+    /** the click's number: the same one again is the same call */
+    key?: string;
   },
 ): Promise<Prepared> {
   const { projectId, ticket } = await callScope(tx, r);
@@ -543,7 +583,11 @@ export async function prepare(
     ...(r.via ? { via: r.via } : {}),
     ...(r.chain ? { chain: r.chain } : {}),
   };
-  const { lease } = await leasedItem(tx, ctx, PLUGIN_CALL, p, leaseSeconds(o));
+  const id =
+    r.key && !c.read_only
+      ? await firstTime(tx, [ctx.workspaceId, userId, m.moduleId, tool, r.key])
+      : undefined;
+  const { lease } = await leasedItem(tx, ctx, PLUGIN_CALL, p, leaseSeconds(o), id);
   const work = await workOf(tx, ctx, s, m, c, at, {
     projectId,
     ticketId: ticket?.id ?? null,
@@ -641,12 +685,13 @@ export async function callCapability(
   moduleId: string,
   tool: string,
   req: CallCapabilityRequest,
+  key?: string,
   /** the person confirmed what another plugin asked for */
   asked?: { via: Via; chain: Hop[] },
 ): Promise<McpToolResult> {
   const plugins = needPlugins(o);
   const job = await inWorkspace(db, userId, ws, (tx, ctx) =>
-    prepare(tx, ctx, s, plugins, userId, { moduleId, tool }, 'ui', { ...req, ...asked }),
+    prepare(tx, ctx, s, plugins, userId, { moduleId, tool }, 'ui', { ...req, key, ...asked }),
   );
   return runNow(db, plugins, job);
 }

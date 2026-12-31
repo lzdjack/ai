@@ -34,6 +34,7 @@ import {
   RunnerEnrollment,
   RunnerList,
   RunnerSummary,
+  SetAiBackupRequest,
   SetAiGatewayRequest,
   SetAiVisionRequest,
   SetRunnerDrainRequest,
@@ -53,7 +54,9 @@ import {
   addAiRoute,
   changeAiGuard,
   changeAiSettings,
+  backupModel,
   modelService,
+  noBackupModel,
   serverModel,
   deleteAiRoute,
   editAiRoute,
@@ -300,6 +303,16 @@ export function settingsRoutes(
     async (req) => {
       const { gateway, rev } = req.body as SetAiGatewayRequest;
       await act(req, gateway ? modelService : serverModel, { ...gateway, rev });
+      return ai.getAiSettings(db, proxy, user(req), p(req).ws);
+    },
+  );
+  app.put(
+    `${AI}/backup`,
+    { schema: { params: Ws, headers: ActionHeaders, body: SetAiBackupRequest, response: Ai } },
+    async (req) => {
+      const { backup, rev } = req.body as SetAiBackupRequest;
+      if (backup) await act(req, backupModel, { ...backup, rev });
+      else await act(req, noBackupModel, { rev });
       return ai.getAiSettings(db, proxy, user(req), p(req).ws);
     },
   );

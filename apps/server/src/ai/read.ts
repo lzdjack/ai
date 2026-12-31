@@ -27,12 +27,14 @@ import {
   type ConversationId,
   type EntryRecord,
   type SessionTransaction,
+  byBackup,
 } from '@cloudcraft/durable-session';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { PoolClient } from 'pg';
 import type { Db, Orm } from '../db/client.ts';
 import type { TaughtRecord } from '../service/teach-service.ts';
 import * as schema from '../db/schema/index.ts';
+import { outcomeOf } from './outlet.ts';
 import { askOf, ASKED_KINDS, textOf } from './refs.ts';
 import { TOO_MANY, USED_UP } from './turn-end.ts';
 
@@ -158,6 +160,21 @@ function lineageOf(convs: Map<number, Conv>, conversationId: number) {
   return out;
 }
 
+/** 接着读时往前多看几条：认版本，认重新答之前断过几次 */
+const LOOK_BACK = 20;
+
+/** 第 at 条之前紧挨着的、答到一半出错的那几条：这条是重新答的，那几条不留。它们可能早一步推给页面了，所以要写明 */
+function cutBefore(all: EntryRecord[], at: number): number[] {
+  const ids: number[] = [];
+  for (let i = at - 1; i >= 0; i--) {
+    const e = all[i]!;
+    const m = e.model?.[0] as { stopReason?: string } | undefined;
+    if (e.kind !== 'pi.assistant' || m?.stopReason !== 'error') break;
+    ids.push(Number(e.id));
+  }
+  return ids;
+}
+
 /** 整理掉了多少条：摘要起点之前，这条对话看得到的用户的话和回答 */
 async function coveredBy(
   r: Reader,
@@ -245,6 +262,10 @@ export interface ToolCards {
   /** 改了什么，一句话；做到一半发现不能做的带上 refused */
   did?: string;
   refused?: true;
+  /** 要改的地方别人刚改过，先没动（docs/10 §13.4） */
+  not_run?: true;
+  /** 点了确认才发现内容和卡上写的不一样 */
+  changed?: true;
   /** 放到后台接着做了；有结果以后看认领 */
   working?: true;
   layout_draft?: LayoutDraftCard;
@@ -330,10 +351,10 @@ export async function transcript(
     );
     const before = await storage.scanEntries(
       { conversationId, maxEntryId: (first - 1) as never },
-      1,
+      LOOK_BACK,
       undefined,
     );
-    all = [...before.items, ...page.items];
+    all = [...before.items.toReversed(), ...page.items];
     shown = [...page.items];
     hasMore = page.next !== undefined;
   } else {
@@ -363,13 +384,22 @@ export async function transcript(
   // 动过东西的调用：出口认领里不是只读的
   const callKeys = all.filter((e) => e.byTaskId !== undefined).map((e) => String(e.byTaskId));
   const writes = new Set<string>();
+  const claims = new Map<string, { effect: string; status: string; resultRef: string | null }>();
   if (callKeys.length) {
-    const { rows } = await r.client.query<{ call_key: string }>(
-      `select call_key from ai_outlet_claims
-       where durable_session_id = $1 and effect_class <> 'read' and call_key = any($2::text[])`,
+    const { rows } = await r.client.query<{
+      call_key: string;
+      effect: string;
+      status: string;
+      resultRef: string | null;
+    }>(
+      `select call_key, effect_class effect, status, result_ref "resultRef" from ai_outlet_claims
+       where durable_session_id = $1 and call_key = any($2::text[])`,
       [o.durableSessionId, callKeys],
     );
-    for (const x of rows) writes.add(x.call_key);
+    for (const x of rows) {
+      claims.set(x.call_key, x);
+      if (x.effect !== 'read') writes.add(x.call_key);
+    }
   }
 
   // 只补新内容时，动过东西的那次调用和它答的那句话可能不在同一批：那句话已经推过，写着「能重答」，要带上它再推一次
@@ -399,6 +429,8 @@ export async function transcript(
 
   const items: AiItem[] = [];
   let lastUser: AiItem | undefined;
+  /** 这一回合里备用模型说的最近一句 */
+  let backed: AiItem | null = null;
   for (const e of shown) {
     const at = all.indexOf(e);
     const m = e.model?.[0];
@@ -456,26 +488,47 @@ export async function transcript(
         versions,
       };
       items.push(lastUser);
+      backed = null;
     } else if (e.kind === 'pi.assistant') {
       const text = textOf(m);
       const { stopReason: stop, errorMessage } = (m ?? {}) as {
         stopReason?: string;
         errorMessage?: string;
       };
+      const over = cutBefore(all, at);
+      while (over.includes(items.at(-1)?.id ?? -1)) items.pop();
       // 用量用完，这次没有问模型：没有回答可看，后面那句会说清楚
       if (!text && errorMessage?.includes(USED_UP)) continue;
-      if (text || stop === 'aborted' || stop === 'error')
-        items.push({
+      if (text || stop === 'aborted' || stop === 'error') {
+        const said: AiItem = {
           ...base,
           kind: 'assistant',
           text,
           aborted: stop === 'aborted' || stop === 'error',
-        });
+          ...(over.length ? { replaces: over } : {}),
+        };
+        // 「这句是备用模型答的」一回合只写一次，写在最后那句下面
+        if (text && byBackup(m as { provider?: string })) {
+          if (backed) delete backed.backup;
+          said.backup = true;
+          backed = said;
+        }
+        items.push(said);
+      }
     } else if (e.kind === 'pi.tool-result') {
       const tr = m as { toolName?: string; isError?: boolean; details?: ToolCards };
+      // 重新答的那次没说话、直接去用功能：由它的结果写明顶替
+      const asker = all.findLastIndex((x, i) => i < at && x.kind === 'pi.assistant');
+      const over = asker < 0 ? [] : cutBefore(all, asker);
       // 分段线：结果文字就是段名
       if (tr.toolName === TOPIC_TOOL) {
-        if (!tr.isError) items.push({ ...base, kind: 'segment', text: textOf(m) });
+        if (!tr.isError)
+          items.push({
+            ...base,
+            kind: 'segment',
+            text: textOf(m),
+            ...(over.length ? { replaces: over } : {}),
+          });
         continue;
       }
       if (tr.details?.taught) taught.set(base.id, tr.details.taught);
@@ -489,11 +542,13 @@ export async function transcript(
         ...base,
         kind: 'tool',
         text: '',
+        ...(over.length ? { replaces: over } : {}),
         tool: {
           name: tr.toolName ?? '',
-          failed: tr.isError === true || tr.details?.refused === true,
+          outcome: outcomeOf(claims.get(String(e.byTaskId)), tr.details),
           ...(tr.details?.about ? { about: tr.details.about } : {}),
           ...(tr.details?.did ? { did: tr.details.did } : {}),
+          ...(tr.details?.changed ? { changed: true } : {}),
         },
         ...(tr.details?.suggestion ? { suggestion: tr.details.suggestion } : {}),
         ...(tr.details?.explanation ? { explanation: tr.details.explanation } : {}),

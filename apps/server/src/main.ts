@@ -106,6 +106,7 @@ const toolSet = (vault: Vault) => {
       joining: joiningSettings(c),
       oplog: oplogSettings(c),
       askMax: c.CC_AI_TASK_ASK_MAX,
+      retry: { times: c.CC_AI_ACTION_RETRIES, waitMs: c.CC_AI_ACTION_RETRY_MS },
       find,
     },
     layout: { timeoutMs: c.CC_LAYOUT_QUERY_TIMEOUT_MS, viewTimeoutMs: c.CC_LAYOUT_VIEW_TIMEOUT_MS },
@@ -201,6 +202,10 @@ if (role === 'sys' || role === 'all')
     routines: routineSettings(c),
     triage: triageSettings(c),
     find: findCodeSettings(c),
+    models: {
+      proxy: modelProxy(llmProxySocket(c)),
+      everyMs: c.CC_AI_MODEL_CHECK_SECONDS * 1000,
+    },
     sameGate: () => sameGate(sameSettings(c), modelProxy(llmProxySocket(c))),
     onError: (e) => console.error('cc-sys', e),
   });
@@ -247,7 +252,7 @@ if (role === 'ai-worker' || role === 'all') {
     notifications: notifications(db),
     tools: toolSet(vault),
     reviewer: aiReviewer(proxy),
-    streams: (lease) => sessionStreams(db, lease, proxy, settings),
+    streams: (lease, turnOf) => sessionStreams(db, lease, proxy, settings, turnOf),
     onError: (e, session) => console.error('cc-ai', session, e),
   });
   // a release drains: the step under way is finished, then the session goes back for another process. In

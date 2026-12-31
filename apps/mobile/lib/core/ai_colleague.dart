@@ -124,7 +124,7 @@ const _keep = Object();
 
 @immutable
 class AiSessionView {
-  const AiSessionView({this.detail, this.failed = false, this.streaming, this.sent = const [], this.line});
+  const AiSessionView({this.detail, this.failed = false, this.streaming, this.sent = const [], this.line, this.late});
   final AiSessionDetail? detail;
 
   /// the session could not be read
@@ -135,18 +135,23 @@ class AiSessionView {
   /// not its turn yet: how many are ahead and about how many seconds (docs/10 §12.8)
   final Line? line;
 
+  /// 点晚了的卡：别人先点了，是谁。卡收成一行以后还说着，AI 又开始做事时去掉
+  final String? late;
+
   AiSessionView copy({
     Object? detail = _keep,
     bool? failed,
     Object? streaming = _keep,
     List<AiSent>? sent,
     Object? line = _keep,
+    Object? late = _keep,
   }) => AiSessionView(
     detail: identical(detail, _keep) ? this.detail : detail as AiSessionDetail?,
     failed: failed ?? this.failed,
     streaming: identical(streaming, _keep) ? this.streaming : streaming as AiStreaming?,
     sent: sent ?? this.sent,
     line: identical(line, _keep) ? this.line : line as Line?,
+    late: identical(late, _keep) ? this.late : late as String?,
   );
 
   /// words wait to be read, or a task goes on: ask how many are ahead
@@ -167,7 +172,7 @@ class AiSessionView {
 
 int _users(AiSessionDetail? d) => d?.items.where((x) => x.kind == AiItemKind.user).length ?? 0;
 
-/// New items: the same id replaces, the rest go after.
+/// New items: the same id replaces, the rest go after; one answered again takes the place of its cut-off half.
 List<AiItem> _merged(List<AiItem> items, List<AiItem> more) {
   if (more.isEmpty) return items;
   final at = {for (var i = 0; i < items.length; i++) items[i].id: i};
@@ -181,7 +186,8 @@ List<AiItem> _merged(List<AiItem> items, List<AiItem> more) {
       out.add(x);
     }
   }
-  return out;
+  final gone = {for (final x in more) ...?x.replaces};
+  return out.where((x) => !gone.contains(x.id)).toList();
 }
 
 List<T> _list<T>(Object? v, T Function(Map<String, Object?>) of) => [
@@ -317,8 +323,11 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
       if (left.length != v.sent.length) v = v.copy(sent: left);
     }
     if (v.line != null && !v.mayWait) v = v.copy(line: null);
+    if (v.late != null && d?.turn != null && d!.turn!.id != _lateTurn) v = v.copy(late: null);
     state = v;
   }
+
+  int? _lateTurn;
 
   @override
   void reconnected() => unawaited(_load(watch: false));
@@ -495,7 +504,9 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
     // counted, or already settled: either way the card is not answered again
     final d = state.detail;
     if (ref.mounted && d != null && out.status != AiApprovalOutcomeStatus.notAllowed) {
+      _lateTurn = d.turn?.id;
       state = state.copy(
+        late: out.status == AiApprovalOutcomeStatus.done ? null : out.decidedByName,
         detail: AiSessionDetail(
           session: d.session,
           turn: d.turn,

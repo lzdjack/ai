@@ -1,6 +1,6 @@
 // 登录钥匙（docs/10 §9.3、§6.7）：让本人的程序、本人在用的别的 AI、外面的人，经 SDK 找 AI 同事说话。
 import { Type, type Static } from 'typebox';
-import { AI_CALL_OUTCOMES, AI_TURN_END_REASONS } from './ai-colleague.ts';
+import { AI_TURN_END_REASONS } from './ai-colleague.ts';
 import { Nullable } from './schema-kit.ts';
 
 /** 谁拿着它说话：本人的程序；本人在用的别的 AI；外面的人（官网上的反馈窗口） */
@@ -140,8 +140,8 @@ export const CliLogin = Type.Object({
 });
 export type CliLogin = Static<typeof CliLogin>;
 
-/** later：要本人点头，先记下来没做 */
-export const AI_DONE_OUTCOMES = [...AI_CALL_OUTCOMES, 'later'] as const;
+/** later：要本人点头，先记下来没做。还在后台做的不列，做完另外说 */
+export const AI_DONE_OUTCOMES = ['done', 'failed', 'not_run', 'in_doubt', 'later'] as const;
 export type AiDoneOutcome = (typeof AI_DONE_OUTCOMES)[number];
 
 /** 做了的一件事 */

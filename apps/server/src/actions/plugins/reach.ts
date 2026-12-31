@@ -176,6 +176,7 @@ export const runtime = defineAction({
   page_only: ['rev'],
   by_person: ['deploy_env', 'sealed_deploy_env'],
   check: async (_tx, _userId, p) => notInstalled(p),
+  repeat: 'safe',
   prepare: async (host, who, p, a) =>
     envGiven(a)
       ? host.vault.setting(who, 'plugin_env', {
@@ -259,6 +260,7 @@ const toApprove = (
 export const approve = defineAction({
   ...managed,
   id: 'plugins.approve',
+  no_rev: 'pick',
   fix: 'change_back',
   description:
     '同意一个装着的插件还在等的权限和要读的数据。同意以后可以在角色里勾给别人，不会自动给任何人。',
@@ -459,6 +461,7 @@ export const useMyself = defineAction({
     closed,
   ),
   level: 'undoable',
+  no_rev: 'pick',
   on: INSTALLED,
   ref: 'plugin',
   check: async (_tx, _userId, p) => notInstalled(p),
@@ -563,6 +566,7 @@ export const slot = defineAction({
   input: SlotInput,
   page_only: ['capability'],
   level: 'undoable',
+  no_rev: 'pick',
   on: SPACE,
   ref: null,
   check: (tx, _userId, _w, a) => refusalFrom(async () => a && (await slotAsked(tx, a))),
@@ -703,6 +707,7 @@ export const link = defineAction({
   ],
   input: LinkInput,
   page_only: ['chosen'],
+  no_rev: 'pick',
   level: 'undoable',
   on: INSTALLED,
   ref: 'plugin',
@@ -827,6 +832,7 @@ export const keepRecord = defineAction({
     closed,
   ),
   level: 'confirm',
+  no_rev: 'new',
   on: INSTALLED,
   ref: 'plugin',
   // 没装、停用着、没有这项权限，都由保存的代码说：和看记录是同一处判断

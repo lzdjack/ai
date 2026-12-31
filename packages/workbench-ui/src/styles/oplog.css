@@ -289,3 +289,29 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* 刚刚被改过（PC-两边同时改） */
+.cl-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: min(56vh, 520px);
+  overflow: auto;
+}
+.cl-side {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--fill);
+  border: 1px solid var(--hair);
+}
+.cl-side.is-mine {
+  border-color: var(--focus-ring);
+}
+.cl-text {
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

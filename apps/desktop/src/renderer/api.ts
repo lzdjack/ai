@@ -2,7 +2,13 @@
 // refresh token. The tokens are kept through HostPlatformAdapter.secureStorage: in the desktop client
 // encrypted with the system keychain, in a plain browser localStorage ("remember me") or
 // sessionStorage. Nothing is asked of the server before sessionReady.
-import { ACTION_KEY_HEADER, grants } from '@cloudcraft/core-protocol';
+import {
+  ACTION_KEY_HEADER,
+  ANSWERED_CODES,
+  grants,
+  OVER_REV_HEADER,
+} from '@cloudcraft/core-protocol';
+import { askClash, clashOf } from '@cloudcraft/workbench-ui';
 import type {
   CliLoginCode,
   CliLoginRequest,
@@ -288,8 +294,10 @@ async function raw(
 
 // the server writes its error messages in the language on screen (06 §9.3)
 let requestLocale = 'zh-CN';
-export const setRequestLocale = (l: string) => {
+let words: (key: string) => string = (key) => key;
+export const setRequestLocale = (l: string, messages: Record<string, string>) => {
   requestLocale = l;
+  words = (key) => messages[key] ?? key;
 };
 
 // one refresh at a time: the token works once, and calls that expired together share its result
@@ -350,7 +358,39 @@ function together(path: string, ask: () => Promise<Answer>): Promise<Answer> {
   return mine;
 }
 
+/**
+ * 改东西的都带一个编号（docs/10 §13.2）：没收到回答、服务出错的，再点还是同一个，服务器认得出来，不会做两遍；有了明确
+ * 的回答就换新的
+ */
+const unanswered = new Map<string, string>();
+
 export async function call<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  given?: Record<string, string>,
+): Promise<T> {
+  if (method === 'GET' || given?.['idempotency-key']) return asked<T>(method, path, body, given);
+  const same = JSON.stringify([method, path, body]);
+  const key = unanswered.get(same) ?? crypto.randomUUID();
+  unanswered.set(same, key);
+  const headers = { ...given, 'idempotency-key': key };
+  try {
+    const r = await asked<T>(method, path, body, headers);
+    unanswered.delete(same);
+    return r;
+  } catch (e) {
+    if (!(e instanceof ApiError) || (e.status >= 500 && !ANSWERED_CODES.includes(e.code))) throw e;
+    unanswered.delete(same);
+    // 别人刚改过同一处：看两边再选
+    const clash = clashOf(e.code, e.data);
+    if (!clash) throw e;
+    if (!(await askClash(clash))) throw new ApiError(409, 'common.kept_now', words('clash.kept'));
+    return call<T>(method, path, body, { ...given, [OVER_REV_HEADER]: String(clash.rev) });
+  }
+}
+
+async function asked<T>(
   method: string,
   path: string,
   body?: unknown,
@@ -771,8 +811,7 @@ export function orgCalls(ws: string): OrgCalls {
     orgUnits: () => call<Page<OrgUnitRow>>('GET', `${w}/org-units`).then((r) => r.items),
     createOrgUnit: (body) => call<OrgUnitRow>('POST', `${w}/org-units`, body),
     updateOrgUnit: (id, body) => call<OrgUnitRow>('PATCH', `${w}/org-units/${id}`, body),
-    setMemberRoles: (user, role_ids) =>
-      call<unknown>('PUT', `${w}/members/${user}/roles`, { role_ids }),
+    setMemberRoles: (user, body) => call<unknown>('PUT', `${w}/members/${user}/roles`, body),
     setMemberOrgUnits: (user, body) => call<unknown>('PUT', `${w}/members/${user}/org-units`, body),
     invite: (body, key) => call<CreatedInvitation>('POST', `${w}/invitations`, body, withKey(key)),
     handover: (user) => call<MemberHandover>('GET', `${w}/members/${user}/handover`),
@@ -807,7 +846,7 @@ export function platformCalls(ws: string): PlatformCalls {
     runners: () => call<Page<RunnerSummary>>('GET', `${w}/runners`).then((r) => r.items),
     createRunner: (body, key) => call<RunnerEnrollment>('POST', `${w}/runners`, body, withKey(key)),
     runnerConnect: () => call<RunnerConnectInfo>('GET', `${w}/runners/connect`),
-    saveRunnerConnect: (url) => call<RunnerConnectInfo>('PUT', `${w}/runners/connect`, { url }),
+    saveRunnerConnect: (body) => call<RunnerConnectInfo>('PUT', `${w}/runners/connect`, body),
     checkRunnerConnect: (url) =>
       call<RunnerConnectCheck>('POST', `${w}/runners/connect/check`, { url }),
     renameRunner: (id, name, rev) =>
@@ -839,6 +878,8 @@ export function platformCalls(ws: string): PlatformCalls {
     saveAi: (body) => call<AiSettingsView>('PATCH', `${w}/ai-settings`, body),
     setGateway: (body, key) =>
       call<AiSettingsView>('PUT', `${w}/ai-settings/gateway`, body, withKey(key)),
+    setAiBackup: (body, key) =>
+      call<AiSettingsView>('PUT', `${w}/ai-settings/backup`, body, withKey(key)),
     tryAi: () => call<AiTryResult>('POST', `${w}/ai-settings/try`),
     setAiVision: (body) => call<AiVisionResult>('PUT', `${w}/ai-settings/vision`, body),
     engineRoutes: () => call<EngineRouteList>('GET', `${w}/engine-routes`),
