@@ -2,7 +2,12 @@
 // refresh token. The tokens are kept through HostPlatformAdapter.secureStorage: in the desktop client
 // encrypted with the system keychain, in a plain browser localStorage ("remember me") or
 // sessionStorage. Nothing is asked of the server before sessionReady.
-import { ACTION_KEY_HEADER, grants, OVER_REV_HEADER } from '@cloudcraft/core-protocol';
+import {
+  ACTION_KEY_HEADER,
+  ANSWERED_CODES,
+  grants,
+  OVER_REV_HEADER,
+} from '@cloudcraft/core-protocol';
 import { askClash, clashOf } from '@cloudcraft/workbench-ui';
 import type {
   CliLoginCode,
@@ -372,7 +377,7 @@ export async function call<T>(
     unanswered.delete(same);
     return r;
   } catch (e) {
-    if (!(e instanceof ApiError) || e.status >= 500) throw e;
+    if (!(e instanceof ApiError) || (e.status >= 500 && !ANSWERED_CODES.includes(e.code))) throw e;
     unanswered.delete(same);
     // 别人刚改过同一处：看两边再选
     const clash = clashOf(e.code, e.data);

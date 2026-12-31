@@ -1178,6 +1178,7 @@
   "error.capability.failed": "插件没有执行成功：{error}",
   "error.capability.unavailable": "插件服务没有运行，稍后再试",
   "error.capability.unsure": "插件没有回答，不确定做成没有，先去看一下再决定要不要重做",
+  "error.capability.done_before": "刚才那次已经做成了，没有再做一遍",
   "error.capability.not_unsure": "这一步不是「不确定做成没有」，不能直接当成做成了",
   "error.capability.no_actor": "这一步是写操作，但没有人推动过这个流程，不能代为执行",
   "error.view.not_found": "这个插件没有这个视图",

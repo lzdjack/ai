@@ -1178,6 +1178,7 @@
   "error.capability.failed": "Plugin action failed: {error}",
   "error.capability.unavailable": "The plugin service isn't running. Try again later",
   "error.capability.unsure": "The plugin gave no answer. It is not certain whether this was done; check before doing it again",
+  "error.capability.done_before": "That click already went through; it was not done again",
   "error.capability.not_unsure": "This step did not end with an unknown result, so it cannot be marked as done",
   "error.capability.no_actor": "No one has advanced this workflow, so this write can't run on anyone's behalf",
   "error.view.not_found": "This view isn't available in the plugin",

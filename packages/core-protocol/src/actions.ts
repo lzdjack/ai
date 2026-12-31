@@ -11,6 +11,8 @@ export type ActionRepeat = (typeof ACTION_REPEATS)[number];
 
 /** 每次操作的编号放在这个请求头里：同一个编号送两次只做一次，第二次得到上次的结果 */
 export const ACTION_KEY_HEADER = 'idempotency-key';
+/** 是 502，但已经有了回答：说清楚了没做成，或者不确定。人看过再点，是新的一次，换新的编号 */
+export const ANSWERED_CODES: readonly string[] = ['capability.failed', 'capability.unsure'];
 /** 看过第几版以后，仍然要「改成我写的」（docs/10 §13.4） */
 export const OVER_REV_HEADER = 'x-cc-over-rev';
 export const ActionHeaders = Type.Object({

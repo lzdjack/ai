@@ -1178,6 +1178,7 @@
   "error.capability.failed": "abfe68c38f09",
   "error.capability.unavailable": "76f940296907",
   "error.capability.unsure": "0eea756bf3f8",
+  "error.capability.done_before": "3145a939652c",
   "error.capability.not_unsure": "3afba69d5bf4",
   "error.capability.no_actor": "cb2c9baa5ec8",
   "error.view.not_found": "2440f389c3ca",
