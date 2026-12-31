@@ -101,6 +101,7 @@ describe('外观与语言', () => {
 
     const bad = (tokens: Record<string, string>) =>
       parseManifest({
+        about: { does: '换颜色', not_for: '别的不管' },
         id: 'skin',
         name: 'Skin',
         version: '1.0.0',

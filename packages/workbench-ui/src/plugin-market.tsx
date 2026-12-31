@@ -1628,7 +1628,30 @@ const REVIEW_TONE: Record<ReviewItem['kind'], string> = {
   read_only: 'o',
   contribution: 'n',
   permission: 'n',
+  told: 'g',
 };
+
+/** What the author reworded, before and after: the AI goes by these words, so they are read side by side. */
+function ToldChanges({ changes }: { changes: NonNullable<ReviewItem['changes']> }) {
+  const t = useT();
+  const said = (field: string, text: string) =>
+    field === 'undoable'
+      ? t(text ? 'mk.told.can_undo' : 'mk.told.no_undo')
+      : text || t('mk.told.none');
+  return (
+    <div className="col g8" style={{ marginTop: 5 }}>
+      {changes.map((c) => (
+        <div key={c.field} className="mk-told">
+          <span className="f12 w7">{t(`mk.told.${c.field}`)}</span>
+          <span className="f12 t3">{t('mk.rv.before')}</span>
+          <span className="f12 t2 mk-told-text">{said(c.field, c.before)}</span>
+          <span className="f12 t3">{t('mk.rv.after')}</span>
+          <span className="f12 w6 mk-told-text">{said(c.field, c.after)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /**
  * 复核新版本 (06 §12.7 第 2 条): what the service's new manifest brings that the admin agrees to first.
@@ -1669,6 +1692,8 @@ function ReviewDrawer(p: {
           `${x.title} · ${t(x.read_only ? 'mk.rv.reads' : 'mk.rv.writes')}`,
           t(x.read_only ? 'mk.rv.sub.capability_read' : 'mk.rv.sub.capability'),
         ];
+      case 'told':
+        return [x.title, t(x.name === m.id ? 'mk.rv.sub.told_about' : 'mk.rv.sub.told')];
       default:
         return [x.title, t(`mk.rv.sub.${x.kind}`)];
     }
@@ -1726,6 +1751,7 @@ function ReviewDrawer(p: {
                 <span className="col grow" style={{ gap: 3, minWidth: 0 }}>
                   <span className="f13 w7">{title}</span>
                   <span className="f12 t2">{sub}</span>
+                  {x.changes?.length ? <ToldChanges changes={x.changes} /> : null}
                 </span>
               </div>
             );

@@ -5,6 +5,7 @@ import {
   SetModuleStateRequest,
   UpgradeModuleRequest,
   type PluginManifest,
+  type ReviewItem,
 } from '@cloudcraft/core-protocol';
 import { Type, type Static } from 'typebox';
 import type { Tx } from '../../db/client.ts';
@@ -220,12 +221,26 @@ async function asked(tx: Tx, p: Plugin, a: Install): Promise<InstallModuleReques
   };
 }
 
+const toldSaid = (x: ReviewItem) =>
+  (x.changes ?? []).map((c) =>
+    tr('ai.card.plugin.told', {
+      name: x.title,
+      field: tr(`mk.told.${c.field}`),
+      before: saidIn(c.field, c.before),
+      after: saidIn(c.field, c.after),
+    }),
+  );
+const saidIn = (field: string, text: string) =>
+  field === 'undoable'
+    ? tr(text ? 'mk.told.can_undo' : 'mk.told.no_undo')
+    : text || tr('mk.told.none');
+
 export const upgrade = defineAction({
   ...same,
   id: 'plugins.upgrade',
   fix: 'idle',
   description:
-    '把装着的插件升级到市场上的新版本。新版本多要的权限、数据、密钥列在确认卡上，人点了就算同意。',
+    '把装着的插件升级到市场上的新版本。新版本多要的权限、数据、密钥和改过的说明都列在确认卡上，人点了就算同意。',
   use_when: '人说要升级某个插件，或者说同意新版本。',
   not_for: '换谁来运行；改插件的设置；同意已经升级过、还在等复核的权限。',
   examples: [
@@ -262,6 +277,8 @@ export const upgrade = defineAction({
   async card(tx, userId, p, _a, host) {
     const s = settingsOf(host);
     const review = await reviewOn(tx, s, p.moduleId);
+    const told = review.filter((x) => x.kind === 'told');
+    const agree = review.filter((x) => x.kind !== 'told');
     await tryOut(tx, userId, (sp, ctx) =>
       upgradeModule(sp, ctx, s, userId, p.moduleId, { approve: true }),
     );
@@ -273,7 +290,7 @@ export const upgrade = defineAction({
         row(
           'plugin_agree',
           orNone(
-            review.map((x) =>
+            agree.map((x) =>
               tr('ai.card.plugin.set', {
                 name: tr(`mk.rv.kind.${x.kind}`),
                 value: x.kind === 'host_scope' ? tr(`mk.scope.${x.name}`) : x.title,
@@ -281,6 +298,8 @@ export const upgrade = defineAction({
             ),
           ),
         ),
+        // 说明改了的，改前改后都写在卡上，点了才算看过
+        ...(told.length ? [row('plugin_told', told.flatMap(toldSaid).join('\n'))] : []),
       ],
     };
   },

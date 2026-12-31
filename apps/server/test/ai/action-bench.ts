@@ -178,11 +178,22 @@ const delivery = (branch: string): DeliveryCard => ({
 
 /** 演示空间里可以装的插件：查的直接用，改的先确认 */
 export const VISITS = 'visits';
-const visitsTool = (name: string, title: string, description: string, more: object = {}) => ({
+const visitsTool = (
+  name: string,
+  title: string,
+  description: string,
+  use_when: string,
+  not_for: string,
+  say: string,
+  more: object = {},
+) => ({
   name,
   kind: 'tool',
   title,
   description,
+  use_when,
+  not_for,
+  examples: [{ say, args: { customer: '张工' } }],
   input_schema: { type: 'object', properties: { customer: { type: 'string', title: '客户' } } },
   ...more,
 });
@@ -191,6 +202,7 @@ const visits = {
     id: VISITS,
     name: '客户回访',
     version: '1.0.0',
+    about: { does: '给客户安排回访，记下约在哪天。', not_for: '不给客户发消息。' },
     permissions: [{ action: 'visits:edit', name: '改回访' }],
     host_scopes: ['projects:read', 'tickets:read'],
     contributes: {
@@ -208,13 +220,33 @@ const visits = {
         },
       },
       capabilities: [
-        visitsTool('list', '查回访', '看有哪些回访、约在什么时候', { read_only: true }),
-        visitsTool('plan', '约回访', '给一个客户新约一次回访', {
-          required_permission: 'visits:edit',
-        }),
-        visitsTool('move', '改回访时间', '把约好的回访挪到别的时间', {
-          required_permission: 'visits:edit',
-        }),
+        visitsTool(
+          'list',
+          '查回访',
+          '看有哪些回访、约在什么时候。',
+          '人问约了哪些回访、哪天去回访。',
+          '约新的回访，用 plan。',
+          '张工的回访约在哪天',
+          { read_only: true },
+        ),
+        visitsTool(
+          'plan',
+          '约回访',
+          '给一个客户新约一次回访。',
+          '人要约客户回访。',
+          '已经约好、只改时间的，用 move。',
+          '帮我约张工回访一次',
+          { required_permission: 'visits:edit' },
+        ),
+        visitsTool(
+          'move',
+          '改回访时间',
+          '把约好的回访挪到别的时间。',
+          '人要改已经约好的回访时间。',
+          '还没约过的，用 plan。',
+          '张工的回访往后推一推',
+          { required_permission: 'visits:edit' },
+        ),
       ],
     },
   },

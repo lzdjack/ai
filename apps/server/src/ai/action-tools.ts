@@ -21,7 +21,8 @@ import { sha256 } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { tr } from '../service/i18n.ts';
 import type { TaughtRecord } from '../service/teach-service.ts';
-import { needPlugins } from '../service/plugin-call-service.ts';
+import { manifestOf } from '../service/module-keys.ts';
+import { needPlugins, type AssistantTool } from '../service/plugin-call-service.ts';
 import { DO_ACTION, FIND_ACTION } from './action-names.ts';
 import { ctxOf, ownerOf, Refused, refusing, sessionOf, type WorkToolDeps } from './as-owner.ts';
 import { offActionsOf, type ActionClass } from './guard.ts';
@@ -185,7 +186,6 @@ const toolOf = (d: WorkToolDeps, a: Action, name: string) =>
 const inTask = async (d: WorkToolDeps, who: AiToolWho) =>
   (await sessionOf(d, who))?.kind === 'task';
 
-const SAYS_CHARS = 1_000;
 /** 管理员不让 AI 做的照样找得到，不然它会说没有这个功能 */
 const turnedOff = (x: Found) => ({
   action: x.id,
@@ -193,6 +193,10 @@ const turnedOff = (x: Found) => ({
   turned_off: 'an admin has turned this off for the AI; the person can still do it on the page',
 });
 const offNow = (c: LookupCtx) => inRead(c, offActionsOf);
+const pluginAbout = (x: AssistantTool) => {
+  const { about } = manifestOf(x.m);
+  return about ? { plugin_about: about } : {};
+};
 const foundOf = (x: Found) =>
   'own' in x
     ? {
@@ -205,9 +209,8 @@ const foundOf = (x: Found) =>
     : {
         action: x.id,
         plugin: pluginNameOf(x.plugin),
-        about: [x.plugin.c.title, x.plugin.c.description?.slice(0, SAYS_CHARS)]
-          .filter(Boolean)
-          .join('\n'),
+        ...pluginAbout(x.plugin),
+        about: [x.plugin.c.title, promptOf(x.plugin.c)].filter(Boolean).join('\n'),
         confirms_first: !x.plugin.direct,
         projects: x.plugin.projects.map((p) => p.name),
         arguments: x.plugin.c.input_schema ?? { type: 'object' },

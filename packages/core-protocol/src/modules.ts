@@ -6,7 +6,18 @@ import { AI_PLUGIN_TOOL_MODES } from './ai-colleague.ts';
 import { EgressHost } from './api-ai-egress.ts';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
-import { ConnectorType, PluginRecommend } from '@cloudcraft/slot-contract';
+import {
+  CapabilityTold,
+  ConnectorType,
+  ItemData,
+  PluginAbout,
+  PluginNeed,
+  PluginRecommend,
+  strayExamples,
+  TOLD_FIELDS,
+  untoldIn,
+  type Untold,
+} from '@cloudcraft/slot-contract';
 import { CraftSlotSchema } from './capabilities.ts';
 import { CredentialEnvelope } from './connectors.ts';
 import {
@@ -103,9 +114,8 @@ export const PluginCapability = Type.Object({
    * down is run again by itself; otherwise it stops there for people (06 §12.7 第 4 条)
    */
   idempotent: Type.Optional(Type.Boolean()),
-  /** as MCP describes a tool: what people and models read, and what it takes */
-  title: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
-  description: Type.Optional(Type.String({ maxLength: 500 })),
+  /** what people and the AI choose it by (docs/10 §7.2), the same as the core's own actions say */
+  ...CapabilityTold.properties,
   input_schema: Type.Optional(
     Type.Object({ type: Type.Literal('object') }, { additionalProperties: true }),
   ),
@@ -195,6 +205,8 @@ export const PluginManifest = Type.Object({
   name: Type.String({ minLength: 1, maxLength: 40 }),
   version: Type.String({ pattern: '^\\d+\\.\\d+\\.\\d+' }),
   icon: Type.Optional(Type.String()),
+  /** what the whole plugin is for (docs/10 §7.2) */
+  about: Type.Optional(PluginAbout),
   permissions: Type.Optional(Type.Array(PluginPermission, { maxItems: 50 })),
   /** Host API scopes it asks for (06 §12.3); it calls none a workspace did not approve */
   host_scopes: Type.Optional(Type.Array(HostScopeSchema, { uniqueItems: true })),
@@ -214,6 +226,9 @@ export const PluginManifest = Type.Object({
   contributes: Type.Optional(PluginContributes),
   /** when the first-run wizard suggests it (06 §12.6 第 3 条); read only for official plugins */
   recommend: Type.Optional(PluginRecommend),
+  /** data it puts on tickets, and what it needs of others (docs/10 §7.4, §7.5) */
+  item_data: Type.Optional(Type.Array(ItemData, { maxItems: 20 })),
+  needs: Type.Optional(Type.Array(PluginNeed, { maxItems: 20 })),
 });
 export type PluginManifest = Static<typeof PluginManifest>;
 
@@ -248,14 +263,19 @@ export interface ManifestIssue {
  * Validates a manifest and its cross references: permission actions unique and outside reserved
  * namespaces, every `required_permission` declared, writing tools and commands bound to one; events
  * subscribed to exist and come with `tickets:read`, since they tell about tickets; a page of the core's
- * comes with every tool it works through.
+ * comes with every tool it works through. What it has to say and does not is in `untold` (docs/10
+ * §7.3), unless it is a `draft` the core made for something with no manifest of its own.
  */
 export function parseManifest(
   raw: unknown,
-): { ok: true; manifest: PluginManifest } | { ok: false; issues: ManifestIssue[] } {
+  { draft = false } = {},
+):
+  | { ok: true; manifest: PluginManifest }
+  | { ok: false; issues: ManifestIssue[]; untold: Untold[] } {
   if (!Value.Check(PluginManifest, raw))
     return {
       ok: false,
+      untold: [],
       issues: [...Value.Errors(PluginManifest, raw)].map((e) => ({
         path: e.instancePath || '/',
         code: 'manifest.invalid',
@@ -314,6 +334,14 @@ export function parseManifest(
     if (slots.has(slot.name)) issues.push({ path, code: 'manifest.duplicate_name' });
     slots.add(slot.name);
   });
+  for (const part of ['item_data', 'needs'] as const) {
+    const keys = new Set<string>();
+    m[part]?.forEach((x, i) => {
+      if (keys.has(x.key))
+        issues.push({ path: `/${part}/${i}/key`, code: 'manifest.duplicate_name' });
+      keys.add(x.key);
+    });
+  }
   const names = new Set<string>();
   (c.capabilities ?? []).forEach((cap, i) => {
     if (names.has(cap.name))
@@ -349,8 +377,16 @@ export function parseManifest(
       issues.push({ path: name, code: 'manifest.scope_required' });
     if (cap.kind !== 'event' && !cap.read_only && !cap.required_permission)
       issues.push({ path, code: 'manifest.permission_required' });
+    if (cap.read_only && cap.undoable)
+      issues.push({ path: `/contributes/capabilities/${i}/undoable`, code: 'manifest.invalid' });
+    for (const x of strayExamples(cap))
+      issues.push({
+        path: `/contributes/capabilities/${i}/examples/${x.at}/args/${x.arg}`,
+        code: 'manifest.example_args',
+      });
   });
-  return issues.length ? { ok: false, issues } : { ok: true, manifest: m };
+  const untold = draft ? [] : untoldIn(m);
+  return issues.length || untold.length ? { ok: false, issues, untold } : { ok: true, manifest: m };
 }
 
 /**
@@ -378,8 +414,9 @@ export const subscribedEvents = (m: PluginManifest): string[] =>
 /**
  * What a new version of a plugin changes that a workspace's admin must agree to before it is used
  * (06 §12.7 第 2 条): data it newly asks for, events it newly takes, secrets it newly wants sent, new
- * capabilities, contributions and keys, and a tool that wrote before and now says it only reads. Other
- * changes (input fields, texts) go with the version.
+ * capabilities, contributions and keys, a tool that wrote before and now says it only reads, and
+ * anything it tells the AI worded another way (docs/10 §7.3), with both wordings. Other changes (input
+ * fields, what its own page says) go with the version.
  */
 export const REVIEW_KINDS = [
   'host_scope',
@@ -389,16 +426,28 @@ export const REVIEW_KINDS = [
   'read_only',
   'contribution',
   'permission',
+  'told',
 ] as const;
 export type ReviewKind = (typeof REVIEW_KINDS)[number];
+/** What was worded another way: a field of a capability or of `about`; inputs: what its inputs are. */
+export const TOLD_PARTS = [...TOLD_FIELDS, 'undoable', 'inputs'] as const;
+export const ToldChange = Type.Object({
+  field: Type.Enum(TOLD_PARTS),
+  /** as people read it, a line each; '' where there was nothing */
+  before: Type.String(),
+  after: Type.String(),
+});
+export type ToldChange = Static<typeof ToldChange>;
 export const ReviewItem = Type.Object({
   kind: Type.Enum(REVIEW_KINDS),
-  /** the scope, topic, field key, capability name, view id or key */
+  /** the scope, topic, field key, capability name, view id or key; told of the whole plugin: its id */
   name: Type.String(),
   /** what people read: a capability's title, a secret's purpose */
   title: Type.String(),
   /** capability: whether it only reads */
   read_only: Type.Optional(Type.Boolean()),
+  /** told: each thing worded another way */
+  changes: Type.Optional(Type.Array(ToldChange)),
 });
 export type ReviewItem = Static<typeof ReviewItem>;
 
@@ -418,6 +467,51 @@ export function secretFieldsOf(
   return Object.entries(propsOf(m))
     .filter(([, f]) => f?.format === 'secret')
     .map(([key, f]) => ({ key, title: f.title ?? key, purpose: f.purpose ?? '' }));
+}
+
+/** The words on a capability's inputs, a line each, however deep they sit. */
+function inputLines(schema: unknown, at = ''): string[] {
+  if (!schema || typeof schema !== 'object') return [];
+  if (Array.isArray(schema)) return schema.flatMap((x) => inputLines(x, at));
+  const s = schema as Record<string, unknown>;
+  const said = [s.title, s.description].filter((x) => typeof x === 'string' && x).join(' · ');
+  return [
+    ...(said ? [at ? `${at}: ${said}` : said] : []),
+    ...Object.entries(s)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .flatMap(([k, v]) =>
+        k === 'properties' && v && typeof v === 'object'
+          ? Object.entries(v)
+              .sort(([a], [b]) => (a < b ? -1 : 1))
+              .flatMap(([name, x]) => inputLines(x, at ? `${at}.${name}` : name))
+          : inputLines(v, at),
+      ),
+  ];
+}
+const argsLine = (args: Record<string, unknown>) =>
+  Object.keys(args)
+    .sort()
+    .map((k) => `${k}: ${typeof args[k] === 'string' ? args[k] : JSON.stringify(args[k])}`)
+    .join(', ');
+const toldOf = (c: PluginCapability): Partial<Record<ToldChange['field'], string>> => ({
+  title: c.title,
+  description: c.description,
+  use_when: c.use_when,
+  not_for: c.not_for,
+  examples: (c.examples ?? [])
+    .map((e) => [e.say, argsLine(e.args)].filter(Boolean).join(' → '))
+    .join('\n'),
+  undoable: c.undoable ? 'true' : '',
+  inputs: inputLines(c.input_schema).join('\n'),
+});
+function toldChanges(
+  from: Partial<Record<ToldChange['field'], string | undefined>>,
+  to: Partial<Record<ToldChange['field'], string | undefined>>,
+): ToldChange[] {
+  return TOLD_PARTS.flatMap((field) => {
+    const [before, after] = [from[field] ?? '', to[field] ?? ''];
+    return before === after ? [] : [{ field, before, after }];
+  });
 }
 
 /** What `to` brings that needs the review; empty: it may be taken as it is. */
@@ -462,6 +556,13 @@ export function reviewOf(from: PluginManifest, to: PluginManifest): ReviewItem[]
   for (const p of to.permissions ?? [])
     if (!keys.has(p.action) && !named.has(p.action))
       out.push({ kind: 'permission', name: p.action, title: p.name });
+  const about = toldChanges(from.about ?? {}, to.about ?? {});
+  if (about.length) out.push({ kind: 'told', name: to.id, title: to.name, changes: about });
+  for (const c of assistantToolsOf(to)) {
+    const was = caps.get(c.name);
+    const changes = was && was.kind !== 'event' ? toldChanges(toldOf(was), toldOf(c)) : [];
+    if (changes.length) out.push({ kind: 'told', name: c.name, title: c.title ?? c.name, changes });
+  }
   return out;
 }
 

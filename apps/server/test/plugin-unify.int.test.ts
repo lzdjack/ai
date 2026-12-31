@@ -3,6 +3,7 @@
 // one the workspace fills, one each person fills — and the events it subscribes to reach its event
 // tool. Its manifest is the one its service declares at `cloudcraft://manifest` (M2w-2), read once when
 // it is registered.
+import { told } from '../../../fixtures/plugins/told.ts';
 import {
   APP_HOST_META,
   CAPABILITY_META,
@@ -54,7 +55,7 @@ const TOOLS = [
     _meta: { [EVENT_META]: true },
   },
 ];
-const MANIFEST = {
+const MANIFEST = told({
   id: 'team-notes',
   name: '团队笔记',
   version: '1.0.0',
@@ -87,7 +88,7 @@ const MANIFEST = {
       },
     },
   },
-};
+});
 /** the key the core signs with for this plugin, known once it is registered */
 let signing: string | null = null;
 const signed = (token: string) => {
