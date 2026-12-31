@@ -1,11 +1,12 @@
 // 「AI 同事」页：准备好本人的记忆、要求、动态、等确认的卡，页面上的按钮怎么点。
 import type { AiSessionDetail, AiSessionList } from '@cloudcraft/core-protocol';
-import { aiFeedItems } from '../../src/db/schema/index.ts';
+import { aiFeedItems, memoryItems, sharedLessons } from '../../src/db/schema/index.ts';
+import { enrollDevice, myComputers } from '../../src/repo/computer-repo.ts';
 import { withWorkspaceTx } from '../../src/db/client.ts';
 import { insertRow } from '../../src/db/write.ts';
 import { createRoutine, updateRoutine } from '../../src/service/ai-routine-service.ts';
 import { rememberTx } from '../../src/service/ai-memory-service.ts';
-import type { Ready, Stage } from './action-stages.ts';
+import { sorted, type Ready, type Stage } from './action-stages.ts';
 import type { Script } from './model.ts';
 
 const own = { own: true, unlogged: true } as const;
@@ -73,6 +74,38 @@ const scheduled = async (x: Ready) => {
     }
   });
 };
+/** 全队共用的几条：在用的，或者等点头的 */
+const taught =
+  (status: 'active' | 'pending', texts: string[], place?: string) => async (x: Ready) => {
+    if (place) await sorted()(x);
+    await withWorkspaceTx(x.db, x.s, async (tx, ctx) => {
+      const by = { proposedBy: x.s.userId, source: 'manual', sourceTrust: 'trusted' } as const;
+      const base = { status, ...by };
+      for (const text of texts)
+        x.picked.set(text, (await insertRow(tx, ctx, sharedLessons, { ...base, text })).id);
+      if (place)
+        x.picked.set(
+          place,
+          (
+            await insertRow(tx, ctx, sharedLessons, {
+              ...base,
+              usedFor: 'triage',
+              projectId: x.picked.get('会员中心')!,
+              match: place,
+              text: `提到「${place}」的单，代码在会员中心`,
+            })
+          ).id,
+        );
+    });
+  };
+const kept = taught('active', ['导出走异步任务'], '优惠券');
+const waiting = taught('pending', ['发版前要跑回归', '排班表按周分表']);
+const LESSONS = `select jsonb_build_array(text, status, match, project_id, deleted_at is null) as row
+  from shared_lessons where workspace_id = $1 and deleted_at is null order by text`;
+/** 全队记着的，和每张单在哪个项目 */
+const TAUGHT = `${LESSONS.replace(' order by text', '')} union all
+  select jsonb_build_array(seq_no, project_id) from tickets
+  where workspace_id = $1 and deleted_at is null order by 1`;
 const ROUTINES = `select jsonb_build_array(title, prompt, rule, deliver, status, pause_reason,
     next_at) as row
   from schedules where workspace_id = $1 and deleted_at is null order by title`;
@@ -225,6 +258,106 @@ export const COLLEAGUE_STAGES: Record<string, Stage> = {
   'colleague.proactive': {
     ...own,
     press: async ({ args }) => ({ method: 'PATCH', url: '/ai/proactive', body: args }),
+  },
+  'colleague.teach': {
+    own: true,
+    from: 'new',
+    async ready(x) {
+      await sorted()(x);
+      // 还没开始修的，原地就能换
+      await x.su.query(`update tickets set status = 'pending' where id = any($1)`, [
+        [...x.items.values()],
+      ]);
+      await x.su.query(
+        `update rounds set status = 'queued', queue_reason = 'waiting_triage' where ticket_id = any($1)`,
+        [[...x.items.values()]],
+      );
+    },
+    press: async ({ args, picked, id }) => {
+      const { ticket, lesson } = args as {
+        ticket?: { ref: string; project: string };
+        lesson?: { text: string };
+      };
+      // 两件一起说的，页面上是两个按钮
+      if (ticket && lesson) return null;
+      return ticket
+        ? {
+            url: `/tickets/${id(ticket.ref)}/project`,
+            body: { project_id: picked.get(ticket.project) },
+          }
+        : { url: '/lessons', body: { text: lesson!.text } };
+    },
+    now: TAUGHT,
+  },
+  'colleague.edit_lesson': {
+    ready: kept,
+    press: async ({ args, id }) => ({
+      method: 'PATCH',
+      url: `/lessons/${id(args.lesson)}`,
+      body: { rev: 0, ...(args.match ? { match: args.match } : { text: args.text }) },
+    }),
+    now: LESSONS,
+  },
+  'colleague.delete_lesson': {
+    ready: kept,
+    press: async ({ args, id }) => ({
+      method: 'DELETE',
+      url: `/lessons/${id(args.lesson)}?rev=0`,
+    }),
+  },
+  'colleague.approve_lesson': {
+    ready: waiting,
+    press: async ({ args, id }) => ({
+      url: `/lessons/${id(args.lesson)}/approve`,
+      body: { rev: 0, ...(args.text ? { text: args.text } : {}) },
+    }),
+  },
+  'colleague.reject_lesson': {
+    ready: waiting,
+    press: async ({ args, id }) => ({
+      url: `/lessons/${id(args.lesson)}/reject`,
+      body: { rev: 0, ...(args.reason ? { reason: args.reason } : {}) },
+    }),
+  },
+  'colleague.share_memories': {
+    own: true,
+    async ready(x) {
+      await withWorkspaceTx(x.db, x.s, async (tx, ctx) => {
+        for (const text of ['导出走异步任务', '测试环境周三重置']) {
+          const m = await insertRow(tx, ctx, memoryItems, {
+            ownerUserId: x.s.userId,
+            text,
+            share: 'suggested',
+            sourceTrust: 'trusted',
+          });
+          x.picked.set(text, m.id);
+        }
+      });
+    },
+    press: async ({ args, id }) => ({
+      url: '/lessons/from-memories',
+      body: {
+        items: (args.items as { memory: string; text?: string }[]).map(({ memory, text }) => ({
+          memory_id: id(memory),
+          rev: 0,
+          ...(text ? { text } : {}),
+        })),
+      },
+    }),
+  },
+  'colleague.connect_computer': {
+    ...own,
+    press: async () => ({ url: '/ai/computers/device-code' }),
+  },
+  'colleague.remove_computer': {
+    ...own,
+    ready: (x) =>
+      withWorkspaceTx(x.db, x.s, async (tx) => {
+        const { workspaceId, userId } = x.s;
+        await enrollDevice(tx, { workspaceId, userId, fpr: 'f'.repeat(64), isolation: 'sandbox' });
+        x.picked.set('我的电脑', (await myComputers(tx, userId))[0]!.id);
+      }),
+    press: async ({ id }) => ({ method: 'DELETE', url: `/ai/computers/${id('我的电脑')}` }),
   },
   'colleague.check_now': { ...own, press: async () => ({ url: '/ai/proactive/run' }) },
 };

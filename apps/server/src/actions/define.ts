@@ -1,6 +1,7 @@
 // 登记一个操作（docs/10 §3.1）：做什么、什么时候用、要什么权限、现在能不能做、怎么做，写在一处，按钮和 AI 都从这里走。
 // 说明文字就是发给 AI 的提示词，也原样显示在「能做的操作」里。
 import type {
+  ComputerDeviceCode,
   ActionLevel,
   ActionRepeat,
   AiCardField,
@@ -53,6 +54,8 @@ export interface ActionHost {
   find?: { same: SameSettings };
   /** 换空间、改密码要用的限流和邮件设置；没有就做不了 */
   joining?: Joining | undefined;
+  /** 登记电脑用的码：要主密钥，只有页面接口给得出 */
+  deviceCode?: (who: { userId: string; ws: string }) => ComputerDeviceCode;
   /** 操作记录留多久、删掉的多久以内能恢复；不传用推荐默认值 */
   oplog?: OplogSettings | undefined;
   /** 主动检查查什么算要关注（CC_AI_ATTENTION_*）；不传用推荐默认值 */
@@ -77,6 +80,8 @@ export interface SpokenTurn {
   /** 这一回合读过外面来的内容 */
   outside: boolean;
 }
+
+type Unsaid = 'do' | 'submit';
 
 /** 做的时候另外给的 */
 export interface RunWith<P = unknown> {
@@ -111,9 +116,9 @@ export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown>
   level: ActionLevel;
   /**
    * 认不定是人这一回合说的时候怎么办；不写就先出卡问他。`do`：AI 自己可以做，不问（记一件事）；`submit`：不出卡，
-   * 照样来做，由 run 看 `spoken.sure` 只算提交
+   * 照样来做，由 run 看 `spoken.sure` 只算提交。看给了哪几项才知道的写成函数
    */
-  unsaid?: 'do' | 'submit';
+  unsaid?: Unsaid | ((args: Static<I>) => Unsaid | undefined);
   /** 会动到云匠外面时必填 */
   repeat?: ActionRepeat;
   /** 要哪项权限；不看权限项的写 null，在 check 里判断 */

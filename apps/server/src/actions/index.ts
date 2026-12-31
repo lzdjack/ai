@@ -1,6 +1,15 @@
 // 总清单（docs/10 §3.2）：每个操作在这里列一行。谁能用谁：routes、ai → actions → service，service 不能反过来用这里
 // 的（`cc/boundaries` 管着）。
+import { connectComputer, removeComputer } from './colleague/computers.ts';
 import { newTopic, readFeed, sendCard } from './colleague/inbox.ts';
+import {
+  agreeLesson,
+  dropLesson,
+  editLesson,
+  refuseLesson,
+  shareAll,
+  teach,
+} from './colleague/lessons.ts';
 import { confirmed, editMemory, forget, remember } from './colleague/memory.ts';
 import { checkNow, proactive } from './colleague/proactive.ts';
 import { dropRoutine, editRoutine, newRoutine } from './colleague/routines.ts';
@@ -240,6 +249,14 @@ export const ACTIONS = checkActions([
   dropRoutine,
   proactive,
   checkNow,
+  teach,
+  editLesson,
+  dropLesson,
+  agreeLesson,
+  refuseLesson,
+  shareAll,
+  connectComputer,
+  removeComputer,
   // 页面布局
   saveLayout,
   defaultLayout,

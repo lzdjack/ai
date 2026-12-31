@@ -1174,7 +1174,8 @@ export function aiCalls(ws: string): AiCalls {
     takeOver: (id) => call<ComputerView>('POST', `${a}/computers/${id}/takeover`),
     computerInput: (id, input) => call<unknown>('POST', `${a}/computers/${id}/input`, input),
     handBack: (id) => call<unknown>('POST', `${a}/computers/${id}/handback`),
-    deviceCode: () => call<ComputerDeviceCode>('POST', `${a}/computers/device-code`),
+    deviceCode: (key) =>
+      call<ComputerDeviceCode>('POST', `${a}/computers/device-code`, undefined, withKey(key)),
     removeComputer: (id) => call<unknown>('DELETE', `${a}/computers/${id}`),
     aiGuard: () => call<AiGuardView>('GET', `/v1/workspaces/${ws}/ai-guard`),
     task: (id) => call<AiTaskDetail>('GET', `${a}/sessions/${id}/task`),

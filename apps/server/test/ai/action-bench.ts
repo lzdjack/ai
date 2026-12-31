@@ -101,6 +101,8 @@ const WHERE_FROM: Record<string, string[]> = {
   ticket_requests: ['origin'],
   memory_items: ['source_session_id'],
   constraints: ['source_session_id', 'source_entry_id'],
+  // 页面上写的，还是对话里教的
+  shared_lessons: ['source'],
   action_runs: [
     'client_source',
     'said_via',
@@ -358,7 +360,7 @@ export async function actionBench(o: BenchOptions = {}) {
     const from = stage?.from ?? (own && at?.of.startsWith('release.') ? 'approved' : undefined);
     const stateOf = (no: string) => (own && !at?.items.includes(no) ? own[no]!.state : from);
     // 新单子的编号从 1 往上排，先建编号大的才不会撞上
-    const nos = (own ? Object.keys(own) : settings ? [] : itemsSaid(ready)).sort(
+    const nos = (own ? Object.keys(own) : itemsSaid(ready)).sort(
       (a, b) => Number(b.slice(2)) - Number(a.slice(2)),
     );
     for (const no of nos) items.set(no, await deliveredItem(base, no, own?.[no], stateOf(no)));
@@ -545,10 +547,9 @@ export async function actionBench(o: BenchOptions = {}) {
   /** 例子说到的单子；不写操作就是每个操作的 */
   const itemsSaid = (a?: Action) => [
     ...new Set(
-      (a ? [a] : ACTIONS)
-        .filter(onItem)
-        .flatMap((x) => x.examples.flatMap((e) => Object.values(e.args as Args)))
-        .filter((v): v is string => typeof v === 'string' && /^M-\d+$/.test(v)),
+      (a ? [a] : ACTIONS).flatMap((x) =>
+        [...JSON.stringify(x.examples.map((e) => e.args)).matchAll(/"(M-\d+)"/g)].map((m) => m[1]!),
+      ),
     ),
   ];
 

@@ -146,7 +146,7 @@ async function approved(x: Ready) {
 }
 
 /** 分诊给过建议；`suggest`：每张单建议了什么 */
-const sorted =
+export const sorted =
   (suggest?: (no: string, x: Ready) => StoredTriageSuggestion[]) =>
   async (x: Ready): Promise<void> => {
     x.picked.set('王敏', await x.person('王敏'));

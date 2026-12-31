@@ -20,6 +20,7 @@ import { material } from '../service/assistant-tools.ts';
 import { sha256 } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { tr } from '../service/i18n.ts';
+import type { TaughtRecord } from '../service/teach-service.ts';
 import { needPlugins } from '../service/plugin-call-service.ts';
 import { DO_ACTION, FIND_ACTION } from './action-names.ts';
 import { ctxOf, ownerOf, Refused, refusing, sessionOf, type WorkToolDeps } from './as-owner.ts';
@@ -48,11 +49,17 @@ export async function doAction(
     ...(s?.confirmed ? { confirmed: s.confirmed } : {}),
     ...(call.key ? { accessKey: call.key } : {}),
   });
+  const { taught, ...told } = result;
   const { request_id } = result;
-  return {
-    text: `Done: ${a.id} ${JSON.stringify(result)}`,
+  const cards = {
     // 对着一个问题做的，回答下面跟着那张问题卡
-    ...(typeof request_id === 'string' ? { cards: { request_id } } : {}),
+    ...(typeof request_id === 'string' ? { request_id } : {}),
+    // 教了一次的，跟着能撤销、能改的结果卡
+    ...(taught ? { taught: taught as TaughtRecord } : {}),
+  };
+  return {
+    text: `Done: ${a.id} ${JSON.stringify(told)}`,
+    ...(Object.keys(cards).length ? { cards } : {}),
   };
 }
 
@@ -125,11 +132,12 @@ const effectOf = (a: Action) =>
  * 人这回合说过就直接做，没说过的先问（§16.20.1 U4），登记时写了 `unsaid` 的照它；要确认的每次都问；只准备表单的
  * 什么都没改，不用问
  */
-function classOf(a: Action): ActionClass {
+function classOf(a: Action, args: Record<string, unknown>): ActionClass {
   if (a.level === 'person') return { tier: 'read' };
   if (a.level === 'confirm') return { tier: 'workspace', ask: true };
-  if (a.unsaid === 'do') return { tier: 'workspace' };
-  return { tier: 'workspace', asked: a.unsaid ?? true };
+  const unsaid = typeof a.unsaid === 'function' ? a.unsaid(args) : a.unsaid;
+  if (unsaid === 'do') return { tier: 'workspace' };
+  return { tier: 'workspace', asked: unsaid ?? true };
 }
 
 /** 要知道是照哪句话做的、这一回合说了什么、读没读过外面的内容 */
@@ -145,7 +153,7 @@ const toolOf = (d: WorkToolDeps, a: Action, name: string) =>
     notInTasks: true,
     ...NEEDS,
     effect: effectOf(a),
-    classify: () => classOf(a),
+    classify: (args) => classOf(a, args),
     refuse: async (args, who) =>
       (await inTask(d, who)) ? Refused('task.not_here').text : cannot(d, who, a, args),
     describe: async (args, who) => (await saysOf(d, who, a, args)).text,
@@ -267,7 +275,7 @@ const doFound = (d: WorkToolDeps) =>
     },
     async classify(a, who) {
       const own = ownOf(a);
-      if (own) return classOf(own);
+      if (own) return classOf(own, a.arguments ?? {});
       const x = await pluginOf(d, who, a);
       // 找和做之间刚好拿掉了的，按会改东西的算
       return x?.direct ? { tier: 'read' } : { ...PLUGIN_TIER[x?.kind ?? 'write'], ask: true };

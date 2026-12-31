@@ -7,7 +7,6 @@ import { logTools } from './log-tools.ts';
 import { recallTools } from './recall-tools.ts';
 import { routineTools } from './routine-tools.ts';
 import { taskTools } from './task-tools.ts';
-import { teachTools } from './teach-tools.ts';
 import type { AiTool } from './tools.ts';
 import { triageTools, type TriageToolDeps } from './triage-tools.ts';
 import { workTools } from './work-tools.ts';
@@ -32,7 +31,6 @@ export function aiToolSet(d: ToolSetDeps): AiTool[] {
     ...layoutTools(work, d.layout.timeoutMs, d.layout.viewTimeoutMs),
     ...taskTools(work),
     ...routineTools(work, () => all.filter((t) => !t.triageOnly).map((t) => t.name)),
-    ...teachTools(work),
     ...recallTools(work, d.taskRecallMax),
     ...logTools(work, d.logs),
     ...computer.tools,

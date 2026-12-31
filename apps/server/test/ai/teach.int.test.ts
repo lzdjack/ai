@@ -16,10 +16,11 @@ import type {
 } from '@cloudcraft/core-protocol';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { teach as teachAction } from '../../src/actions/colleague/lessons.ts';
+import { runAction } from '../../src/actions/run.ts';
 import type { AiReviewer } from '../../src/ai/guard.ts';
 import { recallTools } from '../../src/ai/recall-tools.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
-import { teachTools } from '../../src/ai/teach-tools.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker, type AiWorker } from '../../src/ai/worker.ts';
 import { workTools } from '../../src/ai/work-tools.ts';
@@ -48,7 +49,7 @@ import {
 } from '../../src/service/ai-colleague-service.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
 import { createRequestTx } from '../../src/service/request-service.ts';
-import { teachTx } from '../../src/service/teach-service.ts';
+import { uiSource } from '../../src/service/request-source.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testAccounts, testSources } from '../fixtures.ts';
@@ -150,7 +151,7 @@ beforeAll(async () => {
     settings: { ...AI_WORKER_DEFAULTS, modelRetryMs: 100, failureBackoffMs: 200, pollMs: 100 },
     name: 'worker',
     notifications: notes,
-    tools: [...workTools(deps), ...recallTools(deps, 0), ...teachTools(deps)],
+    tools: [...workTools(deps), ...recallTools(deps, 0)],
     reviewer: async () => verdict,
     streams: () => scriptedModel,
     onError: (e) => errors.push(e),
@@ -293,7 +294,7 @@ describe('教一次', () => {
         can_undo: true,
       },
     });
-    expect(told).toContain('the whole team has it now');
+    expect(told).toContain('"state":"active"');
     expect(await projectOf(a.id)).toBe(attendance);
 
     // 说过的再说一遍：不另记，卡上也不给撤销别人早就教过的
@@ -340,7 +341,7 @@ describe('教一次', () => {
       lesson: alwaysAttendance('调班申请'),
     });
     expect(card).toMatchObject({ ticket: null, lesson: { state: 'active', match: '调班申请' } });
-    expect(told).toContain('already there');
+    expect(told).toContain('"state":"already_there"');
     expect(await projectOf(a.id)).toBe(attendance);
 
     // 只说改到哪、本来就在那儿：没有卡
@@ -425,10 +426,7 @@ describe('教一次', () => {
     // 看不到的项目：和不存在的名字逐字相同，回给 AI 的名单里也没有它
     const refusal = async (project: string) => {
       const r = await teach(lina, { ticket: { ref: a.no, project } });
-      expect(r.card.ticket).toMatchObject({
-        state: 'refused',
-        refused: 'request.place_unavailable',
-      });
+      expect(r.told).toContain('request.place_unavailable');
       return r.told;
     };
     const hidden = await refusal('薪酬机密');
@@ -519,7 +517,8 @@ describe('教一次', () => {
 
     // 那段话单子里没有，人也没这么说（引号在原话里是转义过的）：不记
     const made = await teach(boss, { lesson: alwaysAttendance('编的"词') });
-    expect(made.card.lesson).toMatchObject({ state: 'refused', refused: 'lesson.text_invalid' });
+    expect(made.told).toContain('lesson.text_invalid');
+    expect(await lessons()).toHaveLength(1);
   });
 
   it('单子里写的话不当成人说的：只算提交，不惊动人，谁都不用，单子不动；点了头才生效', async () => {
@@ -535,8 +534,8 @@ describe('教一次', () => {
       ticket: null,
       lesson: { state: 'unsaid', outside: true, can_undo: true, can_edit: false },
     });
-    expect(told).toContain('Not in use yet');
-    expect(told).toContain('was not moved');
+    expect(told).toContain('"state":"unsaid"');
+    expect(told).toContain('"state":"not_moved"');
     expect(await projectOf(a.id)).toBe(approval);
     expect((await lessons()).map((x) => x.status)).toEqual(['pending']);
     const notices = await su.query(
@@ -572,31 +571,20 @@ describe('教一次', () => {
   });
 
   it('同一次调用断了重来：用的还是已经记下的那条，不多记，也不当成以前教过的', async () => {
-    const said = '导出的表头要冻结，补签失败的都去考勤，以后都这样';
-    const again = (lessonId: string, lesson: { to: 'team' | 'triage'; text: string }) =>
-      withWorkspaceTx(db, boss, (tx, ctx) =>
-        teachTx(tx, ctx, boss.userId, {
-          lesson,
-          aboutTicketId: null,
-          lessonId,
-          said,
-          trusted: true,
-          outside: false,
-        }),
-      );
-    for (const lesson of [
-      { to: 'team' as const, text: '导出的表头要冻结' },
-      { ...alwaysAttendance('补签失败'), to: 'triage' as const },
-    ]) {
-      const id = randomUUID();
-      const count = (await lessons()).length;
-      for (let i = 0; i < 2; i++) {
-        const done = await again(id, lesson);
-        expect(done).toMatchObject({ record: { lesson: { id } }, failures: [] });
-        expect(done.record.lesson).not.toHaveProperty('known');
-      }
-      expect(await lessons()).toHaveLength(count + 1);
-    }
+    const host = {
+      db,
+      vault: localVault(db, testSources(), undefined),
+      connectors: testSources().connectors,
+      plugins: undefined,
+    };
+    const who = { userId: boss.userId, ws: boss.workspaceId };
+    const args = { lesson: { to: 'team', text: '导出的表头要冻结' } };
+    const pressed = { key: crypto.randomUUID(), clientSource: uiSource() };
+    const first = await runAction(host, who, teachAction, args, pressed);
+    const second = await runAction(host, who, teachAction, args, pressed);
+    expect(second).toMatchObject({ again: true, result: first.result });
+    expect(first.result).toMatchObject({ lesson: { state: 'active' } });
+    expect(await lessons()).toHaveLength(1);
   });
 
   it('对话原文和会话号不进共用的表、通知和操作记录', async () => {

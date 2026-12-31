@@ -12,6 +12,12 @@ import type {
 import { LockIcon, useT } from '@cloudcraft/ui-kit';
 import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import {
+  pickMyComputer,
+  RegisterComputerDialog,
+  type ComputerCalls,
+  type ThisComputer,
+} from './ai-computer.tsx';
 import { ConnectorDrawer } from './onboarding-drawers.tsx';
 import { AccountDrawer, type AccountStart } from './onboarding-env.tsx';
 import { errText, type OnboardingCalls } from './onboarding-parts.tsx';
@@ -29,6 +35,8 @@ export interface FormWorld {
   email: string;
   /** 浏览器打开云匠用的地址 */
   browserUrl: string;
+  /** 正在用的这台电脑；网页版没有，登记本机要到桌面端去点 */
+  computer?: { tc: ThisComputer; calls: ComputerCalls };
 }
 
 interface Opened {
@@ -40,9 +48,12 @@ interface Opened {
 type Values = Record<string, never>;
 
 const RUNNERS_EVERY_MS = 5000;
+const CONNECT_COMPUTER = 'colleague.connect_computer';
 
 /** 每种表单打开前先读什么、怎么摆 */
 const FORMS: Record<string, (p: Opened) => ReactNode> = {
+  [CONNECT_COMPUTER]: ({ w, ...p }) =>
+    w.computer ? <ComputerForm {...p} computer={w.computer} /> : null,
   'settings.add_account': (p) => <AccountForm {...p} />,
   'settings.account_password': (p) => <AccountForm {...p} />,
   'settings.connect': (p) => <PlatformForm {...p} />,
@@ -173,6 +184,29 @@ function RunnerForm({ w, card, onClose, onDone }: Opened) {
   );
 }
 
+function ComputerForm({
+  computer,
+  card,
+  onDone,
+}: Omit<Opened, 'w'> & { computer: NonNullable<FormWorld['computer']> }) {
+  const { tc, calls } = computer;
+  const { data, error } = useRead(async () => ({
+    status: await tc.status(),
+    pc: pickMyComputer((await calls.computers()).items),
+  }));
+  if (!data) return <Opening error={error} onClose={onDone} />;
+  return (
+    <RegisterComputerDialog
+      tc={tc}
+      calls={calls}
+      status={data.status}
+      pc={data.pc}
+      cardId={card.id}
+      onClose={onDone}
+    />
+  );
+}
+
 function ModelForm({ w, card, onClose, onDone }: Opened) {
   const { data, error } = useRead<AiSettingsView>(() => w.platform.ai());
   if (!data) return <Opening error={error} onClose={onClose} />;
@@ -218,7 +252,9 @@ export function FormCard(p: {
   const t = useT();
   const { card } = p;
   const [open, setOpen] = useState(false);
-  const form = FORMS[card.action];
+  // 登记本机只有桌面端能做
+  const here = card.action !== CONNECT_COMPUTER || !!p.world?.computer;
+  const form = here ? FORMS[card.action] : undefined;
   return (
     <section className="cc-card cc-uis">
       <div className="cc-uis-hd">

@@ -15,7 +15,6 @@ import { recallTools } from '../../src/ai/recall-tools.ts';
 import { routineTools } from '../../src/ai/routine-tools.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { taskTools } from '../../src/ai/task-tools.ts';
-import { teachTools } from '../../src/ai/teach-tools.ts';
 import { forTask, type AiTool } from '../../src/ai/tools.ts';
 import { workTools } from '../../src/ai/work-tools.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
@@ -57,7 +56,6 @@ const everyTool = (d: WorkToolDeps): AiTool[] => [
   ...layoutTools(d, 2000),
   ...taskTools(d),
   ...routineTools(d, () => []),
-  ...teachTools(d),
   ...recallTools(d, 0),
   ...logTools(d, { maxHours: 1, perRound: 1, maxItems: 1 }),
   ...computerTools(d.db),

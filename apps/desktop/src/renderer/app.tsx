@@ -435,8 +435,9 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       password,
       email: me.email,
       browserUrl: window.location.origin,
+      ...(thisComputer ? { computer: { tc: thisComputer, calls: aiApi } } : {}),
     }),
-    [setup, platform, password, me.email],
+    [setup, platform, password, me.email, thisComputer, aiApi],
   );
   const skills = useMemo(() => skillCalls(ws), [ws]);
   const market = useMemo(() => marketCalls(ws), [ws]);
