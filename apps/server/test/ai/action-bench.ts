@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   ACTION_KEY_HEADER,
+  OVER_REV_HEADER,
   KERNEL_COMMAND,
   LAYOUT_BUTTON_TOOLS,
   type AiSessionDetail,
@@ -304,16 +305,18 @@ export async function actionBench(o: BenchOptions = {}) {
     onError: (e) => errors.push(e),
   });
 
-  const headersOf = (userId: string, o: { key?: string; client?: LoginClient }) => ({
+  const headersOf = (userId: string, o: { key?: string; client?: LoginClient; over?: number }) => ({
     authorization: `Bearer ${signAccessToken(accounts, userId, Date.now(), o.client)}`,
     ...(o.key ? { [ACTION_KEY_HEADER]: o.key } : {}),
+    // 看过第几版以后，仍然要「改成我写的」
+    ...(o.over === undefined ? {} : { [OVER_REV_HEADER]: String(o.over) }),
   });
   async function call(
     s: Space,
     userId: string,
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     url: string,
-    o: { body?: object; key?: string; client?: LoginClient } = {},
+    o: { body?: object; key?: string; client?: LoginClient; over?: number } = {},
   ) {
     const res = await app.inject({
       method,

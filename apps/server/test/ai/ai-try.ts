@@ -4,7 +4,7 @@
 // 「找」：说一句中文，自带的操作和插件的功能都找得到，找到以后用「做操作」做，和直接叫一样。第 2 条：同一件事从页面按钮、卡上的按钮、和 AI 说话、别的程序用 SDK 各做一遍，改到的数据和留下的记录一样，只有「从哪来」
 // 不同；同一次点击送两遍只做一次；要人自己填的（密码、令牌），说话和 SDK 都只准备好表单，人存了才算做。「确认」：先确认的操作没人点就不做，内容变了要重新点，连点两下只做一次；打开
 // 「AI 只能看、不能改」以后 AI 做不了，按钮照常。「钥匙」：三种用途的登录钥匙各说同一句话，看谁来确认；作废以后马上不能用。「命令行」：登录、说一句、
-// 要确认的、没有人看着、给程序读、退出，终端里显示什么、退出时的数字是几。「考试」：pnpm exam 用假模型考一遍。以后登记进清单的操作自动加进来。有一条不过，退出码是 1。
+// 要确认的、没有人看着、给程序读、退出，终端里显示什么、退出时的数字是几。「弄断」：点按钮时数据库断了、两个人同时点同一个、同时改同一处、AI 要改的刚被人改过。「考试」：pnpm exam 用假模型考一遍。以后登记进清单的操作自动加进来。有一条不过，退出码是 1。
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import { once } from 'node:events';
@@ -25,6 +25,7 @@ import {
 } from './action-bench.ts';
 import { STAGES } from './action-stages.ts';
 import { fromReportToProduction } from './action-walk.ts';
+import { BROKEN } from './broken.ts';
 import { computer, ENTER, type CliOptions } from './cli-bench.ts';
 
 const say = (line = '') => console.log(line);
@@ -332,6 +333,13 @@ const STEPS: Record<string, { title: string; run(b: ActionBench): Promise<void> 
   确认: { title: '先确认的要人点；AI 只能看、不能改', run: confirmAndLook },
   钥匙: { title: '三种用途的登录钥匙：谁来确认，作废马上生效', run: threeKeys },
   命令行: { title: '在终端里用：谁来确认，退出时的数字', run: commandLine },
+  弄断: {
+    title: '故意弄断、两边同时改（docs/10 §13.4、§14.4）',
+    async run(b) {
+      for (const run of Object.values(BROKEN))
+        for (const [what, wrong] of await run(b)) check(what, wrong);
+    },
+  },
   考试: {
     title: '把题库考一遍（假模型）',
     async run() {

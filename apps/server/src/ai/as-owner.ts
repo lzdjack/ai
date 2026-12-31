@@ -15,6 +15,7 @@ import type { FindCodeSettings } from '../service/find-code-service.ts';
 import type { ConnectorRegistry } from '../service/plugins.ts';
 import type { Vault } from '../service/vault.ts';
 import type { ChangedField } from '../db/same-spot.ts';
+import { RevConflictError } from '../db/write.ts';
 import type { AiTool, AiToolCall, AiToolWho } from './tools.ts';
 import { NEXT, whyNot, type RetrySettings, type WhyNot } from './why-not.ts';
 
@@ -137,9 +138,10 @@ export const refusing = async (fn: () => ReturnType<AiTool['run']>) => {
     const why = whyNot(e);
     if (!why) throw e;
     const { code = 'common.unavailable', data } = e as { code?: string; data?: unknown };
+    const said = e instanceof RevConflictError ? e.who : data;
     return Refused(
       e instanceof ApiFailure || why !== 'later' ? code : 'common.unavailable',
-      problemsOf(data),
+      problemsOf(said),
       why,
     );
   }
