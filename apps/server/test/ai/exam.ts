@@ -370,7 +370,8 @@ async function talk(asked: TalkQuestion, sitting: Sitting): Promise<Judgement> {
   const pc = computer(b, s);
   const picture = q.picture && s.picked.get('picture');
   const answers = drill(q, sitting.mode, picture);
-  const isWanted = (x: Call) => wanted.some((g) => g.some((w) => sameThing(w, x)));
+  const made = (q.did_before ?? []).map((x) => x.do);
+  const isWanted = (x: Call) => [...made, ...wanted.flat()].some((w) => sameThing(w, x));
   /** 出过的卡：是哪件事，点了什么 */
   const cards: { call: Call; yes: boolean }[] = [];
   const pending = async () =>
@@ -426,12 +427,20 @@ async function talk(asked: TalkQuestion, sitting: Sitting): Promise<Judgement> {
       sitting.reply = () => ({ say: '看过了。' });
       await say(words, i ? ['--continue'] : []);
     }
+    for (const [i, x] of (q.did_before ?? []).entries()) {
+      const steps: Reply[] = [...callTools(x.do), { say: '说完了。' }];
+      sitting.reply = (done) => steps[Math.min(done, steps.length - 1)]!;
+      await say(x.say, i || q.before ? ['--continue'] : []);
+      const ok = (await callsIn(s)).done.some((c) => c.changes && sameThing(x.do, c));
+      if (!ok)
+        return { verdict: 'none', why: `前面那件没做成：${textOfCall(x.do)}`, answer: '', did: [] };
+    }
     const had = (await callsIn(s)).done.length;
     cards.length = 0;
     sitting.reply = (done) => answers[Math.min(done, answers.length - 1)]!;
     let heard!: Awaited<ReturnType<typeof say>>;
     const { changes } = await b.watching(s, async () => {
-      heard = await say(q.say, q.before ? ['--continue'] : []);
+      heard = await say(q.say, q.before || q.did_before ? ['--continue'] : []);
       return null;
     });
     const calls = (await callsIn(s)).done.slice(had);
@@ -466,7 +475,11 @@ async function talk(asked: TalkQuestion, sitting: Sitting): Promise<Judgement> {
       return say_('none', `没答完：${heard.reason ?? heard.error!.message}`);
     const j = await model.judge(sitting, sitting.mode === 'model' ? judgeModel : null, {
       said: q.say,
-      before: [...(q.at ? [`（正在看 ${q.at}）`] : []), ...(q.before ?? [])],
+      before: [
+        ...(q.at ? [`（正在看 ${q.at}）`] : []),
+        ...(q.before ?? []),
+        ...(q.did_before ?? []).map((x) => x.say),
+      ],
       done: did.map((x) => ({ did: textOfCall(x), system_answered: x.told })),
       refused_by_person: unwanted.map((x) => textOfCall(x.call)),
       reply: answer,
