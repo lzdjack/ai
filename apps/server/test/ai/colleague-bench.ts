@@ -3,6 +3,7 @@ import type { AiSessionDetail, AiSessionList } from '@cloudcraft/core-protocol';
 import { aiFeedItems } from '../../src/db/schema/index.ts';
 import { withWorkspaceTx } from '../../src/db/client.ts';
 import { insertRow } from '../../src/db/write.ts';
+import { createRoutine, updateRoutine } from '../../src/service/ai-routine-service.ts';
 import { rememberTx } from '../../src/service/ai-memory-service.ts';
 import type { Ready, Stage } from './action-stages.ts';
 import type { Script } from './model.ts';
@@ -56,6 +57,25 @@ const knows = async (x: Ready) => {
     await x.press('colleague.remember', { text });
   await pick(x, 'memory_items', ['负责审批中心', '周五下午不在']);
 };
+/** 有两个定时：一个在跑，一个停着 */
+const scheduled = async (x: Ready) => {
+  await withWorkspaceTx(x.db, x.s, async (tx, ctx) => {
+    for (const title of ['早报', '周五查发布']) {
+      const { id } = await createRoutine(tx, ctx, x.s, {
+        title,
+        prompt: '汇总一遍',
+        rule: { kind: 'daily', time: '09:00' },
+        tools: ['find_tickets'],
+        deliver: 'routine',
+      });
+      x.picked.set(title, id);
+      if (title === '周五查发布') await updateRoutine(tx, ctx, x.s, id, { status: 'paused' });
+    }
+  });
+};
+const ROUTINES = `select jsonb_build_array(title, prompt, rule, deliver, status, pause_reason,
+    next_at) as row
+  from schedules where workspace_id = $1 and deleted_at is null order by title`;
 const MEMORIES = `select jsonb_build_array(text, status, share, source_trust) as row
   from memory_items where workspace_id = $1 and deleted_at is null order by text`;
 const RULES = `select jsonb_build_array(text, scope, session_id, expires_at) as row
@@ -175,4 +195,36 @@ export const COLLEAGUE_STAGES: Record<string, Stage> = {
     asks: true,
     press: async ({ args }) => ({ url: '/ai/sessions', body: args }),
   },
+  // 页面上没有「建定时」的按钮，只能说
+  'colleague.create_routine': {
+    ...own,
+    no_button: true,
+    press: async () => null,
+  },
+  'colleague.edit_routine': {
+    ...own,
+    ready: scheduled,
+    press: async ({ args, id }) =>
+      args.status
+        ? {
+            method: 'PATCH',
+            url: `/ai/routines/${id(args.routine)}`,
+            body: { status: args.status },
+          }
+        : null,
+    now: ROUTINES,
+  },
+  'colleague.delete_routine': {
+    ...own,
+    ready: scheduled,
+    press: async ({ args, id }) => ({
+      method: 'DELETE',
+      url: `/ai/routines/${id(args.routine)}`,
+    }),
+  },
+  'colleague.proactive': {
+    ...own,
+    press: async ({ args }) => ({ method: 'PATCH', url: '/ai/proactive', body: args }),
+  },
+  'colleague.check_now': { ...own, press: async () => ({ url: '/ai/proactive/run' }) },
 };

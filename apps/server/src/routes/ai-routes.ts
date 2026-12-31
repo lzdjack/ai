@@ -42,6 +42,8 @@ import { Type, type Static } from 'typebox';
 import type { AiWaker } from '../ai/wake.ts';
 import { newTopic, readFeed, sendCard } from '../actions/colleague/inbox.ts';
 import { confirmed, editMemory, forget, remember } from '../actions/colleague/memory.ts';
+import { checkNow, proactive } from '../actions/colleague/proactive.ts';
+import { dropRoutine, editRoutine } from '../actions/colleague/routines.ts';
 import { addRule, deleteRule, editRule } from '../actions/colleague/rules.ts';
 import type { Action, ActionHost } from '../actions/define.ts';
 import { runAction } from '../actions/run.ts';
@@ -60,20 +62,14 @@ import {
   readAiSession,
 } from '../service/ai-colleague-service.ts';
 import {
-  deleteRoutine,
   listRoutineResults,
   listRoutines,
   readRoutine,
   seenRoutine,
-  setRoutineStatus,
 } from '../service/ai-routine-service.ts';
 import { readMemory } from '../service/ai-memory-service.ts';
 import { dismissFeedItem, listFeed, readFeedItem } from '../service/ai-feed-service.ts';
-import {
-  readProactiveConfig,
-  runProactiveNow,
-  updateProactiveConfig,
-} from '../service/ai-proactive-service.ts';
+import { readProactiveConfig } from '../service/ai-proactive-service.ts';
 import { DEFAULT_ROUTINE_SETTINGS, type RoutineSettings } from '../service/ai-routine-service.ts';
 import { answerOffer, listOffers } from '../service/offer-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
@@ -319,7 +315,7 @@ export function aiRoutes(
       return reply.code(204).send();
     },
   );
-  // 定时（§16.2 D13，AC7a）：建只在对话里由本人确认卡；这里看、暂停继续、删除、记下看过了
+  // 定时（§16.2 D13，AC7a）：建和改内容在对话里说；这里看、暂停继续、删除、记下看过了
   app.get(
     `${B}/routines`,
     { schema: { params: Ws, response: { 200: AiRoutineList } } },
@@ -338,20 +334,25 @@ export function aiRoutes(
   );
   app.patch(
     `${B}/routines/:id`,
-    { schema: { params: One, body: UpdateAiRoutineRequest, response: { 200: AiRoutine } } },
-    async (req) =>
-      setRoutineStatus(
-        db,
-        who(req),
-        (req.params as Static<typeof One>).id,
-        (req.body as UpdateAiRoutineRequest).status,
-      ),
+    {
+      schema: {
+        params: One,
+        headers: ActionHeaders,
+        body: UpdateAiRoutineRequest,
+        response: { 200: AiRoutine },
+      },
+    },
+    async (req) => {
+      const { status } = req.body as UpdateAiRoutineRequest;
+      await act(req, editRoutine, { routine: idOf(req), status });
+      return readRoutine(db, who(req), idOf(req));
+    },
   );
   app.delete(
     `${B}/routines/:id`,
-    { schema: { params: One, response: { 204: Type.Null() } } },
+    { schema: { params: One, headers: ActionHeaders, response: { 204: Type.Null() } } },
     async (req, reply) => {
-      await deleteRoutine(db, who(req), (req.params as Static<typeof One>).id);
+      await act(req, dropRoutine, { routine: idOf(req) });
       return reply.code(204).send();
     },
   );
@@ -400,16 +401,28 @@ export function aiRoutes(
     {
       schema: {
         params: Ws,
+        headers: ActionHeaders,
         body: UpdateAiProactiveConfigRequest,
         response: { 200: AiProactiveConfig },
       },
     },
-    async (req) =>
-      updateProactiveConfig(db, who(req), req.body as UpdateAiProactiveConfigRequest, routines),
+    async (req) => {
+      await act(req, proactive, req.body as UpdateAiProactiveConfigRequest);
+      return readProactiveConfig(db, who(req), routines);
+    },
   );
   app.post(
     `${B}/proactive/run`,
-    { schema: { params: Ws, response: { 200: RunAiProactiveResponse } } },
-    async (req) => runProactiveNow(db, who(req), routines),
+    { schema: { params: Ws, headers: ActionHeaders, response: { 200: RunAiProactiveResponse } } },
+    async (req) => {
+      const { result } = await act(req, checkNow, {});
+      const config = await readProactiveConfig(db, who(req), routines);
+      return {
+        checked_at: config.last_checked_at,
+        findings: result.found,
+        created: result.new,
+        config,
+      };
+    },
   );
 }

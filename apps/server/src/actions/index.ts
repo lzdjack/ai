@@ -2,6 +2,8 @@
 // 的（`cc/boundaries` 管着）。
 import { newTopic, readFeed, sendCard } from './colleague/inbox.ts';
 import { confirmed, editMemory, forget, remember } from './colleague/memory.ts';
+import { checkNow, proactive } from './colleague/proactive.ts';
+import { dropRoutine, editRoutine, newRoutine } from './colleague/routines.ts';
 import { addRule, deleteRule, editRule } from './colleague/rules.ts';
 import { defaultLayout, revertLayout, saveLayout } from './layout/layouts.ts';
 import { aiReach, changeMyPassword, changePreferences } from './me/account.ts';
@@ -233,6 +235,11 @@ export const ACTIONS = checkActions([
   readFeed,
   sendCard,
   newTopic,
+  newRoutine,
+  editRoutine,
+  dropRoutine,
+  proactive,
+  checkNow,
   // 页面布局
   saveLayout,
   defaultLayout,

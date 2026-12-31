@@ -189,6 +189,7 @@ export function buildApp(o: {
     plugins: o.plugins,
     joining: o.accounts,
     oplog: o.oplog,
+    attention: o.routines?.attention,
     ...(o.modelProxy ? { proxy: o.modelProxy } : {}),
     ...(o.same ? { find: { same: o.same } } : {}),
   };

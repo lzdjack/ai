@@ -69,7 +69,7 @@ const checkDone = (actions: readonly Action[]) =>
       const shown = Object.keys(parametersOf(a).properties);
       expect(shown.filter((k) => (mine as readonly string[]).includes(k))).toEqual([]);
       expect(a.examples.filter((x) => mine.some((k) => k in args(x)))).toEqual([]);
-      expect(b.waysToPress(a).length).toBeGreaterThan(0);
+      expect(b.waysToPress(a).length + b.waysToTalk(a).length).toBeGreaterThan(0);
       // 「同一个编号、内容换了」要用第二个例子
       expect(a.examples.length).toBeGreaterThan(1);
     });
@@ -231,7 +231,9 @@ const checkDone = (actions: readonly Action[]) =>
       for (const as of b.waysToTalk(a))
         expect(await b.talk(s, s.userId, a, b.argsOf(s, a, e), { as }), as).toBe('ai.read_only');
       expect(await b.runs(s)).toEqual([]);
-      const { press } = b.waysToPress(a)[0]!;
+      const [button] = b.waysToPress(a);
+      if (!button) return;
+      const { press } = button;
       const held = b.held(a);
       expect(b.refusal(await press(s, s.userId, a, b.argsOf(s, a, e)))).toBe(
         held ? 'ai.read_only' : null,

@@ -84,6 +84,8 @@ export interface Stage {
   more?(picked: Map<string, string>): Args;
   /** 页面上的按钮；这个例子页面上没有对应的按钮就是 null */
   press(x: PageAt): Promise<Press | null>;
+  /** 页面上没有这个按钮，只能说 */
+  no_button?: true;
   /** 看得见单子的人都能做：只有看不见的人做不了 */
   anyone?: true;
   /** 本人自己的事：空间里的人都能做，只动自己的；不在这个空间的人做不了 */

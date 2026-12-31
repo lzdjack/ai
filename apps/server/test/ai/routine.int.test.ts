@@ -37,7 +37,7 @@ import {
   readRoutine,
   runRoutines,
   seenRoutine,
-  setRoutineStatus,
+  updateRoutine,
 } from '../../src/service/ai-routine-service.ts';
 import { setSkillStage } from '../../src/service/skill-stages.ts';
 import { localVault } from '../../src/service/vault.ts';
@@ -294,10 +294,13 @@ describe('AI 同事的定时', () => {
 
     // 看过、继续：清零，从现在起算下一次
     await seenRoutine(db, A, r.id);
-    const resumed = await setRoutineStatus(db, A, r.id, 'active');
+    const resume = (w: typeof A) =>
+      withWorkspaceTx(db, w, (tx, ctx) => updateRoutine(tx, ctx, w, r.id, { status: 'active' }));
+    await resume(A);
+    const resumed = await readRoutine(db, A, r.id);
     expect(resumed).toMatchObject({ status: 'active', pause_reason: null, unseen_runs: 0 });
     expect(resumed.next_at).not.toBeNull();
-    await expect(setRoutineStatus(db, O, r.id, 'paused')).rejects.toMatchObject({
+    await expect(resume(O)).rejects.toMatchObject({
       code: 'routine.not_found',
     });
 

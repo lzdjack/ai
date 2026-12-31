@@ -1085,7 +1085,7 @@ export async function actionBench(o: BenchOptions = {}) {
     /** 这个操作在页面上有哪几种按钮 */
     waysToPress: (a: Action) =>
       [
-        { name: '页面上的按钮', press: page },
+        ...(STAGES[a.id]!.no_button ? [] : [{ name: '页面上的按钮', press: page }]),
         ...(onCards(a) ? [{ name: '卡上的按钮', press: card }] : []),
       ] as const,
     /** 页面上有没有和这个例子对应的按钮 */

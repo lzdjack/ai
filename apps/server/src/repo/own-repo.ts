@@ -9,6 +9,7 @@ import {
   constraints,
   memoryItems,
   notifySettings,
+  schedules,
   users,
 } from '../db/schema/index.ts';
 import { recordEvent, updateRow } from '../db/write.ts';
@@ -45,6 +46,12 @@ const OWN = {
     table: constraints,
     owner: constraints.ownerUserId,
     fields: ['scope', 'sessionId', 'expiresAt', 'deletedAt'],
+  },
+  // 不含下一次什么时候跑：改回去以后从那时起重新算
+  schedules: {
+    table: schedules,
+    owner: schedules.ownerUserId,
+    fields: ['title', 'prompt', 'rule', 'deliver', 'status', 'pauseReason', 'deletedAt'],
   },
 } satisfies Record<string, Own>;
 export type OwnTable = keyof typeof OWN;

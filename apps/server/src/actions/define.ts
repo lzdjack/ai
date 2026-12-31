@@ -9,6 +9,7 @@ import type {
 import type { Static, TObject } from 'typebox';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import type { LoginClient, SpokenVia } from '../db/events.ts';
+import type { AttentionSettings } from '../service/attention-settings.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { hasText } from '../service/i18n.ts';
 import type { Joining } from '../service/account-service.ts';
@@ -54,6 +55,8 @@ export interface ActionHost {
   joining?: Joining | undefined;
   /** 操作记录留多久、删掉的多久以内能恢复；不传用推荐默认值 */
   oplog?: OplogSettings | undefined;
+  /** 主动检查查什么算要关注（CC_AI_ATTENTION_*）；不传用推荐默认值 */
+  attention?: AttentionSettings | undefined;
 }
 
 /** 换空间、改密码要用的设置 */
