@@ -73,6 +73,7 @@ export const complete = defineAction({
 export const platformDone = defineAction({
   id: 'item.platform_done',
   fix: 'outside',
+  repeat: 'safe',
   page: 'tickets',
   description: '记下本人已经在原平台把原单处理好了。只在云匠里记，不会替人去改原平台。',
   use_when: '工单在等人回原平台确认，人说原单已经改好状态了。',

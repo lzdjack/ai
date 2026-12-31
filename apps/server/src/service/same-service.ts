@@ -18,7 +18,7 @@ import {
   triageResults,
 } from '../db/schema/index.ts';
 import type { StoredSame } from '../db/schema/intake.ts';
-import { insertRow, RevConflictError, updateRow } from '../db/write.ts';
+import { insertRow, mustBeRev, updateRow } from '../db/write.ts';
 import { joinedTo, primaryOf, type RequestRow } from '../repo/request-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { findAgain } from './find-code-service.ts';
@@ -186,7 +186,7 @@ export async function mergeable(tx: Tx, userId: string, id: string, into: string
   const { t, o } = await heldTickets(tx, id, into);
   await needCancel(tx, userId, t.projectId);
   if (!(await mayCreateIn(tx, userId, o.projectId))) throw new ApiFailure(404, 'ticket.not_found');
-  if (rev !== undefined && t.rev !== rev) throw new RevConflictError(t.rev);
+  await mustBeRev(tx, tickets, t, rev);
   if (t.projectId !== o.projectId) throw new ApiFailure(409, 'ticket.merge_other_project');
   if (t.status === 'approved' || t.status === 'done' || (await hasActiveRelease(tx, t.id)))
     throw new ApiFailure(409, 'ticket.merge_approved');
@@ -239,7 +239,7 @@ export async function mergeTx(
 export async function separable(tx: Tx, userId: string, id: string, other: string, rev?: number) {
   const { t, o } = await heldTickets(tx, id, other);
   await needCancel(tx, userId, t.projectId);
-  if (rev !== undefined && t.rev !== rev) throw new RevConflictError(t.rev);
+  await mustBeRev(tx, tickets, t, rev);
   return { t, o };
 }
 

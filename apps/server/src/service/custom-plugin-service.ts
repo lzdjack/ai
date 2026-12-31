@@ -41,7 +41,7 @@ import {
   roles,
   workspaceMembers,
 } from '../db/schema/index.ts';
-import { recordEvent, RevConflictError } from '../db/write.ts';
+import { recordEvent, mustBeRev } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { lockModules, moduleRows } from './module-keys.ts';
@@ -176,7 +176,7 @@ export const logged = (p: PackageRow, name: string) => ({
 async function locked(tx: Tx, id: string, rev?: number): Promise<PackageRow> {
   const [p] = await tx.select().from(pluginPackages).where(eq(pluginPackages.id, id)).for('update');
   if (!p) throw new ApiFailure(404, 'module.not_found');
-  if (rev !== undefined && p.rev !== rev) throw new RevConflictError(p.rev);
+  await mustBeRev(tx, pluginPackages, p, rev);
   return p;
 }
 

@@ -80,13 +80,16 @@ const front = http.createServer((req, res) => {
 });
 const frontUrl = () => `http://127.0.0.1:${(front.address() as AddressInfo).port}/mcp`;
 
-async function call(who: 'a' | 'b', method: string, url: string, payload?: unknown) {
+async function call(who: 'a' | 'b', method: string, url: string, payload?: unknown, key?: string) {
   const ws = who === 'a' ? A.workspaceId : B.workspaceId;
   const res = await server.inject({
     method: method as 'GET',
     url: `/v1/workspaces/${ws}${url}`,
     payload: payload as object,
-    headers: { authorization: `Bearer ${token[who]}` },
+    headers: {
+      authorization: `Bearer ${token[who]}`,
+      ...(key ? { 'idempotency-key': key } : {}),
+    },
   });
   return { status: res.statusCode, body: (res.body ? res.json() : {}) as Record<string, unknown> };
 }
@@ -97,8 +100,14 @@ async function ok<T>(who: 'a' | 'b', method: string, url: string, payload?: unkn
 }
 const row = async (who: 'a' | 'b', id: string) =>
   (await ok<{ items: ModuleRow[] }>(who, 'GET', '/modules')).items.find((m) => m.id === id)!;
-const press = (id: string) =>
-  call('b', 'POST', `/modules/${id}/tools/list-items/call`, { ticket_id: ticketB, arguments: {} });
+const press = (id: string, key?: string) =>
+  call(
+    'b',
+    'POST',
+    `/modules/${id}/tools/list-items/call`,
+    { ticket_id: ticketB, arguments: {} },
+    key,
+  );
 const failure = (r: { body: Record<string, unknown> }) =>
   String((r.body.data as { error?: string } | undefined)?.error ?? r.body.code);
 const refill = (id: string) =>
@@ -295,7 +304,7 @@ describe('由谁运行（M2v-4）', () => {
       ).toMatchObject({ status: 400, body: { code: 'module.timeout_over_server' } });
       hang = true;
       const started = Date.now();
-      const stuck = press(self.id);
+      const stuck = press(self.id, 'click-1');
       while (held === 0) await new Promise((done) => setTimeout(done, 20));
 
       // its one place is taken: the next call to it is refused at once
@@ -314,9 +323,16 @@ describe('由谁运行（M2v-4）', () => {
       expect(cut.body).toMatchObject({ code: 'capability.unsure' });
       expect(Date.now() - started).toBeLessThan(plugins.stepTimeoutMs - 3000);
 
-      // the place is back once it ended
+      // the place is back once it ended; the same click sent again is not a second call, a new click is
       hang = false;
-      expect((await press(self.id)).status).toBe(200);
+      const reached = callsTo(ours);
+      const again = await press(self.id, 'click-1');
+      expect([again.status, again.body.code]).toEqual([502, 'capability.unsure']);
+      expect(callsTo(ours)).toBe(reached);
+      expect((await press(self.id, 'click-2')).status).toBe(200);
+      const twice = await press(self.id, 'click-2');
+      expect([twice.status, twice.body.code]).toEqual([409, 'capability.done_before']);
+      expect(callsTo(ours)).toBe(reached + 1);
 
       // five without a reply in a row: left alone for a minute, the next is not even sent (docs/10 §12.6)
       hang = true;

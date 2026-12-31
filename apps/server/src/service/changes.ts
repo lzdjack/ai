@@ -27,5 +27,6 @@ export async function publish(tx: Tx | Orm, ctx: ActorCtx, c: Change): Promise<v
     row,
     projectId: c.projectId ?? null,
     recipientUserId: c.recipientUserId ?? null,
+    byAi: ctx.clientSource === 'ai',
   });
 }

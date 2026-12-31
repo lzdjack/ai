@@ -87,7 +87,7 @@ export async function saveProjectNoOwnerPolicy(
   projectId: string,
   req: SaveProjectNoOwnerPolicyRequest,
 ): Promise<void> {
-  await updateRow(
+  const saved = await updateRow(
     tx,
     ctx,
     projects,
@@ -96,9 +96,10 @@ export async function saveProjectNoOwnerPolicy(
       noOwnerPolicy: req.policy,
       fallbackOwnerUserId: req.policy === 'fallback' ? req.fallback_owner_user_id : null,
     } as never,
-    { expectedRev: req.rev },
+    { expectedRev: req.rev, merge: true },
   );
-  if (req.policy !== 'wait') {
+  // 照存进去的看，不照送来的：没动过的可能别人刚改过
+  if (saved.noOwnerPolicy !== 'wait') {
     await startWaitingOwnerRoundsForProject(tx, ctx, projectId);
   }
 }

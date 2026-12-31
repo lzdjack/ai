@@ -86,6 +86,7 @@ export const changePreferences = defineAction({
   ),
   page_only: ['ai_instructions'],
   level: 'undoable',
+  no_rev: 'own',
   check: (tx, userId, _w, a) => refusalFrom(async () => a && themeSaid(tx, userId, a.theme_id)),
   async run(tx, ctx, userId, _w, a) {
     const { edits, to } = await preferences(tx, userId, a);
@@ -150,6 +151,7 @@ export const aiReach = defineAction({
     { ...closed, minProperties: 1 },
   ),
   level: 'confirm',
+  no_rev: 'own',
   check: async () => null,
   async run(tx, ctx, userId, _w, a) {
     const { to, edits } = await reach(tx, userId, a);
@@ -191,6 +193,7 @@ export const changeMyPassword = defineAction({
   by_person: ['current_password', 'password'],
   level: 'person',
   check: async () => null,
+  repeat: 'safe',
   async prepare(host, who, _w, { current_password, password }) {
     if (!current_password || !password) throw new ApiFailure(400, 'account.password_required');
     return provePassword(host.db, joiningOf(host), who.userId, { current_password, password });

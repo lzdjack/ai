@@ -35,6 +35,7 @@ import {
   scopedConfigs,
   type ActorPolicy,
 } from '../db/schema/index.ts';
+import { whoChanged } from '../db/same-spot.ts';
 import { RevConflictError, insertRow, recordEvent, updateRow } from '../db/write.ts';
 import { asAdmin } from './admin-service.ts';
 import { ApiFailure } from './errors.ts';
@@ -294,7 +295,11 @@ export function updateConfig(
       sql`select pg_advisory_xact_lock(hashtext('cc:scoped_configs'), hashtext(${ctx.workspaceId}))`,
     );
     const row = await workspaceRow(tx);
-    if (revOf(row) !== req.rev) throw new RevConflictError(revOf(row));
+    if (revOf(row) !== req.rev)
+      throw new RevConflictError(
+        revOf(row),
+        row ? await whoChanged(tx, 'scoped_configs', row.id) : undefined,
+      );
     if (req.locked && UNIFORM.has(k)) throw new ApiFailure(400, 'config.invalid', { key: k });
     const value = await checkValue(tx, row, k, req.value);
     const wasLocked = lockedIn(row, k);

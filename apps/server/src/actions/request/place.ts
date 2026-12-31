@@ -76,6 +76,7 @@ export const answerPlace = defineAction({
   on: request('asking', 'waiting'),
   ref: 'request',
   check: (tx, userId, r, a) => refusalFrom(async () => a && answerable(tx, userId, r, said(a))),
+  repeat: 'safe',
   prepare: (host) => sameGate(host.find?.same, host.proxy),
   run: async (tx, ctx, userId, r, a, { prepared }) =>
     requestNow(tx, userId, await answerIn(tx, ctx, userId, r, said(a), prepared)),

@@ -47,7 +47,7 @@ import {
   skills,
   users,
 } from '../db/schema/index.ts';
-import { RevConflictError, insertRow, updateRow } from '../db/write.ts';
+import { mustBeRev, insertRow, updateRow } from '../db/write.ts';
 import { placeRules } from '../repo/lessons-repo.ts';
 import { skillLastUsed, skillUseCounts } from '../repo/skill-use-repo.ts';
 import { ApiFailure } from './errors.ts';
@@ -955,7 +955,7 @@ export async function saveSkillDraftTx(
     saved_by: userId,
     lesson_ids: req.lesson_ids ?? draftOf(s)?.lesson_ids ?? [],
   };
-  return updateRow(tx, ctx, skills, s.id, { draft }, { expectedRev: req.rev });
+  return updateRow(tx, ctx, skills, s.id, { draft }, { expectedRev: req.rev, merge: true });
 }
 
 /**
@@ -1058,7 +1058,7 @@ export async function rolloutSkillTx(
   const [locked] = await tx.select().from(skills).where(eq(skills.id, skillId)).for('update');
   if (!locked || locked.deletedAt) throw new ApiFailure(404, 'skill.not_found');
   let s = locked;
-  if (s.rev !== req.rev) throw new RevConflictError(s.rev);
+  await mustBeRev(tx, skills, s, req.rev);
   let versionId = req.version_id ?? null;
   let picked: Version | null = null;
   let written: string[] = [];

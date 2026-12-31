@@ -903,7 +903,7 @@ export function ComputerViewDialog(p: {
                         <Step
                           label={toolLabel(t, x.tool)}
                           state={
-                            x.tool?.failed
+                            x.tool && x.tool.outcome !== 'done'
                               ? 'failed'
                               : p.running && i === recent.length - 1
                                 ? 'run'

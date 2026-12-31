@@ -24,6 +24,20 @@ class ComposerDraftNotifier extends Notifier<String?> {
   void taken() => state = null;
 }
 
+/// How many times the AI colleague changed this ticket while its page is open: the input says so while something is
+/// being written in it (docs/10 §13.4).
+final aiEditsProvider = NotifierProvider.autoDispose.family<AiEditsNotifier, int, String>(AiEditsNotifier.new);
+
+class AiEditsNotifier extends Notifier<int> {
+  AiEditsNotifier(this.id);
+  final String id;
+
+  @override
+  int build() => 0;
+
+  void one() => state++;
+}
+
 /// What the input at the bottom says before anything is typed: it asks the ticket's AI.
 String composerPlaceholder(TicketDetail d, L l) {
   final fixing = d.status == TicketDetailStatus.fixing || queued(d);

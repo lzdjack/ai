@@ -37,7 +37,7 @@ import {
   secretItems,
   workItems,
 } from '../db/schema/index.ts';
-import { insertRow, recordEvent, RevConflictError, updateRow } from '../db/write.ts';
+import { insertRow, recordEvent, mustBeRev, updateRow } from '../db/write.ts';
 import { cancelWork, claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { declaredSpecOf, logged, rolesByName, writtenManifest } from './custom-plugin-service.ts';
 import {
@@ -757,7 +757,7 @@ async function marketOf(tx: Tx, id: string, rev?: number): Promise<MarketRow> {
     .from(pluginMarkets)
     .where(and(eq(pluginMarkets.id, id), isNull(pluginMarkets.deletedAt)));
   if (!m) throw new ApiFailure(404, 'market.not_found');
-  if (rev !== undefined && m.rev !== rev) throw new RevConflictError(m.rev);
+  await mustBeRev(tx, pluginMarkets, m, rev);
   return m;
 }
 

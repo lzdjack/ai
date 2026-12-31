@@ -54,6 +54,7 @@ export const newRequest = defineAction({
   on: SPACE,
   ref: null,
   check: (tx, userId, _t, a) => refusalFrom(async () => a && requestable(tx, userId, a)),
+  repeat: 'safe',
   prepare: (host) => sameGate(host.find?.same, host.proxy),
   async run(tx, ctx, userId, _t, a, { prepared }) {
     const origin = ctx.clientSource === 'ai' ? 'chat' : 'manual';

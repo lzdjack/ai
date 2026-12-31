@@ -440,7 +440,10 @@ class AicComputerViewPage extends ConsumerWidget {
                         padding: const EdgeInsets.symmetric(vertical: 13),
                         child: Row(
                           children: [
-                            _StepDot(running: running && holder != ComputerViewHolder.human, failed: last.tool!.failed),
+                            _StepDot(
+                              running: running && holder != ComputerViewHolder.human,
+                              failed: last.tool!.outcome == AiCallOutcome.failed,
+                            ),
                             const SizedBox(width: 12),
                             Expanded(
                               child: Column(

@@ -347,6 +347,9 @@ describe('AI 同事用插件的功能', () => {
 
   it('等久了放到后台接着等，做完自己来说；会改东西的没有回话，说不确定，不再做一次', async () => {
     const topic = await createAiTopic(db, A, {});
+    const shown = async () =>
+      (await readAiSession(db, A, topic.id, {})).items.findLast((x) => x.kind === 'tool')?.tool
+        ?.outcome;
     const made = async () => (await callsMade()).length;
     const n = await made();
     await say(topic.id, {
@@ -363,10 +366,12 @@ describe('AI 同事用插件的功能', () => {
     await ended(topic.id, 1);
     expect(lastAsked()).toContain('Still running');
     expect(lastAsked()).not.toContain('has ended');
+    expect(await shown()).toBe('working');
     await ended(topic.id, 2);
     expect(lastAsked()).toContain('has ended. It is done.');
     expect(lastAsked()).toContain('状态正常 M-7');
     expect(await made()).toBe(n + 1);
+    expect(await shown()).toBe('done');
 
     await say(topic.id, {
       calls: [
@@ -387,6 +392,7 @@ describe('AI 同事用插件的功能', () => {
       [topic.id],
     );
     expect(rows[0]!.status).toBe('in_doubt');
+    expect(await shown()).toBe('in_doubt');
   }, 30_000);
 
   it('没有插件权限的人搜不到也调不了；插件停用后谁都用不了', async () => {

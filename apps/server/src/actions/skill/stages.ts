@@ -38,6 +38,7 @@ const wanted = async (tx: Tx, a: Pick) => ({
 export const setStage = defineAction({
   ...same,
   id: 'skills.set_stage',
+  no_rev: 'pick',
   description:
     '换掉一个固定环节照哪份技能做：分诊、搭界面、AI 同事、定时、认出同一个问题、二次审查、从纠正里学。不写技能就恢复成平台内置的。',
   use_when: '人说某个环节以后照哪份技能做，或者让某个环节恢复默认的做法。',

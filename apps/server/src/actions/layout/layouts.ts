@@ -115,6 +115,7 @@ export const revertLayout = defineAction({
 export const defaultLayout = defineAction({
   ...same,
   id: 'layout.default',
+  no_rev: 'pick',
   description: '去掉团队自己搭的一处页面，回到没搭过的样子。',
   use_when: '人说团队搭的那块不要了、恢复默认。',
   not_for: '回到以前的某一版；只去掉里面的一张卡（重新起草）；改自己的外观和语言。',

@@ -83,6 +83,6 @@ export async function saveEvidenceRetention(
       evidenceKeepFrom: req.keep_from,
       evidencePurgeHour: req.purge_hour,
     } as never,
-    { expectedRev: req.rev },
+    { expectedRev: req.rev, merge: true },
   );
 }

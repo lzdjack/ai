@@ -463,7 +463,9 @@ export async function liveState(
   });
   return {
     view,
-    turn: view?.turn ? { id: view.turn.id, state: view.turn.state } : null,
+    turn: view?.turn
+      ? { id: view.turn.id, state: view.turn.state, asking: view.turn.asking }
+      : null,
     last_end: view?.last_end ? { reason: view.last_end.reason } : null,
     queued,
     approvals: view?.approvals ?? [],

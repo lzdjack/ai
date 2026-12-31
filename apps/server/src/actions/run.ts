@@ -1,12 +1,12 @@
 // 统一执行（docs/10 §2.6、§13.2）：找到对象、查权限、看现在能不能做、去做、留记录，全在一个事务里。按钮、AI 都走这里。
 import crypto from 'node:crypto';
 import { canonicalJson, type ActionState } from '@cloudcraft/core-protocol';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { Value } from 'typebox/value';
 import { guardOf, offActionsOf, taintOf } from '../ai/guard.ts';
 import type { Db, Tx } from '../db/client.ts';
 import type { ClientSource, LoginClient, SpokenVia } from '../db/events.ts';
-import { actionRuns } from '../db/schema/index.ts';
+import { actionRuns, users } from '../db/schema/index.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { sha256 } from '../service/auth-crypto.ts';
 import { tr, type Locale } from '../service/i18n.ts';
@@ -35,7 +35,7 @@ export interface ActionVia {
   key: string;
   clientSource: ClientSource;
   /** AI 照哪句话做的 */
-  said?: { sessionId: string; entryId: number; via: SpokenVia | null };
+  said?: { sessionId: string; entryId: number; via: SpokenVia | null; at: Date | null };
   /** AI 做的：在哪个会话、第几回合，这一回合人说了什么，认没认定是他要做的 */
   turn?: { sessionId: string; no: number | undefined; said: string; sure: boolean };
   /** 拿哪把登录钥匙说的 */
@@ -158,6 +158,25 @@ async function spokenIn(tx: Tx, { turn, said }: ActionVia): Promise<SpokenTurn |
 const clientOf = (via: ActionVia): LoginClient =>
   (via.confirmed?.via ?? via.said?.via ?? spokenVia()) === 'mobile' ? 'mobile' : 'pc';
 
+/** 同一个对象上的同一件事，别人几分钟前刚做过：说清楚是谁，不只说现在不能做（docs/10 §13.4） */
+async function justDoneBy(tx: Tx, userId: string, a: Action, targetId: string) {
+  const [r] = await tx
+    .select({ name: users.displayName })
+    .from(actionRuns)
+    .innerJoin(users, eq(users.id, actionRuns.userId))
+    .where(
+      and(
+        eq(actionRuns.action, a.id),
+        eq(actionRuns.targetId, targetId),
+        ne(actionRuns.userId, userId),
+        sql`${actionRuns.createdAt} > now() - interval '10 minutes'`,
+      ),
+    )
+    .orderBy(desc(actionRuns.createdAt))
+    .limit(1);
+  return r?.name;
+}
+
 export async function runAction(
   host: ActionHost,
   who: ActionWho,
@@ -207,7 +226,14 @@ export async function runAction(
       }
       const target = await a.on.find(tx, saidOf(a, args), true);
       const no = await refusalOf(tx, who.userId, a, target, args);
-      if (no) throw new ApiFailure(no.status, no.code, no.data);
+      if (no) {
+        const first = no.status === 409 && (await justDoneBy(tx, who.userId, a, target.id));
+        throw new ApiFailure(
+          no.status,
+          no.code,
+          first ? { ...(no.data as object | undefined), done_by: first } : no.data,
+        );
+      }
       // 点的是卡上写的那些内容；出卡以后变了（换了环境、换了复测人）就不做，重新问
       if (
         via.confirmed &&
@@ -250,7 +276,14 @@ export async function runAction(
       return { runId: id, targetId: target.id, result, again: false, prepared };
     },
     undefined,
-    { clientSource: via.clientSource, requestId: id },
+    {
+      clientSource: via.clientSource,
+      requestId: id,
+      // 他说了以后别人改过同一处的，先停下来问；点过卡的，上面已经按卡上的内容比过
+      ...((a.undo || a.fix === 'change_back') && via.said?.at && !via.confirmed
+        ? { asked: { sessionId: via.said.sessionId, at: via.said.at } }
+        : {}),
+    },
   );
 }
 

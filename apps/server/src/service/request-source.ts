@@ -1,15 +1,18 @@
 // Which app a person's request came from, for the operation log (docs/06 §2.8). The services open their
 // transactions far from the route, so the request's own context carries it instead of every call.
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { ACCESS_KEY_PREFIX, CLIENT_HEADER } from '@cloudcraft/core-protocol';
+import { ACCESS_KEY_PREFIX, CLIENT_HEADER, OVER_REV_HEADER } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { ClientSource, LoginClient, SpokenVia } from '../db/events.ts';
 import { readAccessToken, type AuthSecrets } from './auth-crypto.ts';
 
-const source = new AsyncLocalStorage<SpokenVia>();
+const source = new AsyncLocalStorage<{ via: SpokenVia; over?: number }>();
 
 /** Where the person making this request signed in; `sdk`: a program holding one of their access keys. */
-export const spokenVia = (): SpokenVia => source.getStore() ?? 'pc';
+export const spokenVia = (): SpokenVia => source.getStore()?.via ?? 'pc';
+
+/** 看过第几版以后，仍然要「改成我写的」（docs/10 §13.4） */
+export const overRev = (): number | undefined => source.getStore()?.over;
 
 /** The two apps only: for what a key can never reach. */
 export const loginClient = (): LoginClient => (spokenVia() === 'mobile' ? 'mobile' : 'pc');
@@ -31,6 +34,7 @@ const clientOf = (s: AuthSecrets, req: FastifyRequest): SpokenVia => {
 export function trackSource(app: FastifyInstance, s: AuthSecrets): void {
   // after the body is read: reading it leaves the context of an earlier hook
   app.addHook('preHandler', (req, _reply, done) => {
-    source.run(clientOf(s, req), done);
+    const over = Number(req.headers[OVER_REV_HEADER] ?? NaN);
+    source.run({ via: clientOf(s, req), ...(Number.isInteger(over) ? { over } : {}) }, done);
   });
 }

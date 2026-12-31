@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   ACTION_KEY_HEADER,
+  OVER_REV_HEADER,
   KERNEL_COMMAND,
   LAYOUT_BUTTON_TOOLS,
   type AiSessionDetail,
@@ -101,6 +102,8 @@ const WHERE_FROM: Record<string, string[]> = {
   // 同一个密钥每次封出来的都不一样
   secret_items: ['ciphertext', 'wrapped_dek'],
   events: ['client_source', 'seq', 'txid'],
+  // 是不是 AI 改的：说话和点按钮本来就不一样（同 client_source）
+  change_stream: ['by_ai'],
   ticket_requests: ['origin'],
   memory_items: ['source_session_id'],
   constraints: ['source_session_id', 'source_entry_id'],
@@ -347,16 +350,18 @@ export async function actionBench(o: BenchOptions = {}) {
     onError: (e) => errors.push(e),
   });
 
-  const headersOf = (userId: string, o: { key?: string; client?: LoginClient }) => ({
+  const headersOf = (userId: string, o: { key?: string; client?: LoginClient; over?: number }) => ({
     authorization: `Bearer ${signAccessToken(accounts, userId, Date.now(), o.client)}`,
     ...(o.key ? { [ACTION_KEY_HEADER]: o.key } : {}),
+    // 看过第几版以后，仍然要「改成我写的」
+    ...(o.over === undefined ? {} : { [OVER_REV_HEADER]: String(o.over) }),
   });
   async function call(
     s: Space,
     userId: string,
     method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     url: string,
-    o: { body?: object; key?: string; client?: LoginClient } = {},
+    o: { body?: object; key?: string; client?: LoginClient; over?: number } = {},
   ) {
     const res = await app.inject({
       method,
@@ -1045,7 +1050,7 @@ export async function actionBench(o: BenchOptions = {}) {
       c.args,
       key,
       {
-        said: { entryId: 1, via: 'pc' },
+        said: { at: null, entryId: 1, via: 'pc' },
         ...(card ? { confirmed: { by: s.userId, via: 'pc', card } } : {}),
       },
       wordsOf(a, args, as),

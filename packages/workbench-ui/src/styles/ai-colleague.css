@@ -352,7 +352,14 @@
 .aic-tool .cc-btn {
   flex: none;
 }
-.aic-tool.is-failed svg,
+.aic-tool.is-failed svg {
+  color: var(--ink-red);
+}
+.aic-tool.is-not_run svg,
+.aic-tool.is-working svg {
+  color: var(--text-3);
+}
+.aic-tool.is-in_doubt svg,
 .aic-end,
 .aic-warn {
   color: var(--ink-orange);
@@ -366,6 +373,10 @@
   line-height: 1.5;
   color: var(--ink-orange);
   background: color-mix(in srgb, var(--orange) 11%, transparent);
+}
+.aic-held.is-blue {
+  color: var(--ink-blue);
+  background: color-mix(in srgb, var(--blue) 11%, transparent);
 }
 .aic-held svg {
   flex: none;

@@ -129,6 +129,7 @@ export async function startHub(db: Db, notes: Notifications): Promise<Hub> {
               op: r.op,
               rev: r.entityRev,
               row: r.row,
+              by_ai: r.byAi,
             }),
           );
         }

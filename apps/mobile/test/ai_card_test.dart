@@ -44,6 +44,7 @@ Map<String, Object?> _card(
   'taint_sources': taint,
   'can_remember': remember,
   'review_failed': false,
+  'unexamined': false,
   'items': <Object>[],
   'total': null,
 };

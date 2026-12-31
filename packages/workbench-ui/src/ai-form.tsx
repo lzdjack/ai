@@ -31,7 +31,7 @@ import { PasswordDialog, type PasswordCalls } from './password-dialog.tsx';
 import { PluginSettingsDrawer, type PluginSettingsCalls } from './plugin-settings.tsx';
 import { AccountDialog } from './account-dialog.tsx';
 import { ConnectDialog } from './runner-connect.tsx';
-import { ModelServiceDialog } from './settings-ai.tsx';
+import { BackupDialog, ModelServiceDialog } from './settings-ai.tsx';
 import type { PlatformCalls } from './settings-parts.tsx';
 
 export interface FormWorld {
@@ -67,7 +67,8 @@ const FORMS: Record<string, (p: Opened) => ReactNode> = {
   'settings.account_password': (p) => <AccountForm {...p} />,
   'settings.connect': (p) => <PlatformForm {...p} />,
   'settings.add_runner': (p) => <RunnerForm {...p} />,
-  'settings.model_service': (p) => <ModelForm {...p} />,
+  'settings.model_service': (p) => <ModelForm {...p} dialog={ModelServiceDialog} />,
+  'settings.ai_backup': (p) => <ModelForm {...p} dialog={BackupDialog} />,
   'members.invite': (p) => <InviteForm {...p} />,
   'members.reset_link': (p) => <ResetForm {...p} />,
   'plugins.fill_secret': ({ w, card, onClose, onDone }) => {
@@ -235,11 +236,18 @@ function ComputerForm({
   );
 }
 
-function ModelForm({ w, card, onClose, onDone }: Opened) {
+/** 主力模型和备用模型各有一个对话框，打开前都要读现在的设置 */
+function ModelForm({
+  w,
+  card,
+  onClose,
+  onDone,
+  dialog: Dialog,
+}: Opened & { dialog: typeof ModelServiceDialog }) {
   const { data, error } = useRead<AiSettingsView>(() => w.platform.ai());
   if (!data) return <Opening error={error} onClose={onClose} />;
   return (
-    <ModelServiceDialog
+    <Dialog
       ai={data}
       platform={w.platform}
       start={{ ...(card.values as object), key: card.id }}

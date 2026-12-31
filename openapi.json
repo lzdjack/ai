@@ -2480,6 +2480,65 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai-settings/backup": {
+      "put": {
+        "operationId": "putWorkspacesAiSettingsBackup",
+        "tags": [
+          "ai-settings"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetAiBackupRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSettingsView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/ai-settings/gateway": {
       "put": {
         "operationId": "putWorkspacesAiSettingsGateway",
@@ -20184,7 +20243,8 @@
           "can_remember",
           "review_failed",
           "items",
-          "total"
+          "total",
+          "unexamined"
         ],
         "properties": {
           "id": {
@@ -20263,6 +20323,9 @@
           "total": {
             "type": "integer",
             "nullable": true
+          },
+          "unexamined": {
+            "type": "boolean"
           }
         }
       },
@@ -20433,7 +20496,8 @@
           "done",
           "failed",
           "not_run",
-          "in_doubt"
+          "in_doubt",
+          "working"
         ],
         "type": "string"
       },
@@ -21858,20 +21922,23 @@
             "type": "object",
             "required": [
               "name",
-              "failed"
+              "outcome"
             ],
             "properties": {
               "name": {
                 "type": "string"
               },
-              "failed": {
-                "type": "boolean"
+              "outcome": {
+                "$ref": "#/components/schemas/AiCallOutcome"
               },
               "about": {
                 "type": "string"
               },
               "did": {
                 "type": "string"
+              },
+              "changed": {
+                "type": "boolean"
               }
             }
           },
@@ -21991,6 +22058,15 @@
             }
           },
           "aborted": {
+            "type": "boolean"
+          },
+          "replaces": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "backup": {
             "type": "boolean"
           },
           "covered": {
@@ -23285,7 +23361,8 @@
             "type": "object",
             "required": [
               "id",
-              "state"
+              "state",
+              "asking"
             ],
             "properties": {
               "id": {
@@ -23293,6 +23370,9 @@
               },
               "state": {
                 "$ref": "#/components/schemas/AiOpenTurnState"
+              },
+              "asking": {
+                "type": "boolean"
               }
             },
             "nullable": true
@@ -23530,6 +23610,9 @@
           "server_default",
           "last_try",
           "vision_models",
+          "fast_model",
+          "backup",
+          "main_down_since",
           "prompt",
           "browser_repro",
           "learn_from_feedback",
@@ -23567,6 +23650,45 @@
             "items": {
               "type": "string"
             }
+          },
+          "fast_model": {
+            "type": "string",
+            "nullable": true
+          },
+          "backup": {
+            "type": "object",
+            "required": [
+              "model",
+              "api",
+              "base_url",
+              "key_hint",
+              "examined"
+            ],
+            "properties": {
+              "model": {
+                "type": "string"
+              },
+              "api": {
+                "type": "string",
+                "nullable": true
+              },
+              "base_url": {
+                "type": "string",
+                "nullable": true
+              },
+              "key_hint": {
+                "type": "string",
+                "nullable": true
+              },
+              "examined": {
+                "type": "boolean"
+              }
+            },
+            "nullable": true
+          },
+          "main_down_since": {
+            "type": "string",
+            "nullable": true
           },
           "prompt": {
             "type": "string"
@@ -23709,7 +23831,8 @@
             "enum": [
               "succeeded",
               "failed",
-              "in_doubt"
+              "in_doubt",
+              "working"
             ],
             "type": "string",
             "nullable": true
@@ -33440,6 +33563,10 @@
           },
           "retest_policy": {
             "$ref": "#/components/schemas/ActorPolicy"
+          },
+          "was": {
+            "type": "object",
+            "additionalProperties": {}
           }
         }
       },
@@ -37532,6 +37659,10 @@
           "values": {
             "type": "object",
             "additionalProperties": {}
+          },
+          "was": {
+            "type": "object",
+            "additionalProperties": {}
           }
         }
       },
@@ -37571,6 +37702,10 @@
             "type": "string",
             "maxLength": 300,
             "pattern": "^https?://",
+            "nullable": true
+          },
+          "was": {
+            "type": "string",
             "nullable": true
           }
         },
@@ -37661,6 +37796,28 @@
               "skip"
             ],
             "type": "string"
+          },
+          "was": {
+            "type": "object",
+            "required": [
+              "keys",
+              "field_unmatched"
+            ],
+            "properties": {
+              "keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "field_unmatched": {
+                "enum": [
+                  "queue",
+                  "skip"
+                ],
+                "type": "string"
+              }
+            }
           }
         },
         "additionalProperties": false
@@ -38040,6 +38197,53 @@
           }
         }
       },
+      "SetAiBackupRequest": {
+        "type": "object",
+        "required": [
+          "rev",
+          "backup"
+        ],
+        "properties": {
+          "rev": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "backup": {
+            "type": "object",
+            "required": [
+              "model"
+            ],
+            "properties": {
+              "model": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "api": {
+                "enum": [
+                  "openai-completions",
+                  "openai-responses",
+                  "anthropic-messages"
+                ],
+                "type": "string"
+              },
+              "base_url": {
+                "type": "string",
+                "maxLength": 500,
+                "pattern": "^https?://"
+              },
+              "api_key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              }
+            },
+            "additionalProperties": false,
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
       "SetAiGatewayRequest": {
         "type": "object",
         "required": [
@@ -38285,6 +38489,12 @@
                 }
               }
             }
+          },
+          "was": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemberOrgUnit"
+            }
           }
         }
       },
@@ -38298,6 +38508,13 @@
             "type": "array",
             "minItems": 1,
             "maxItems": 10,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "was": {
+            "type": "array",
             "items": {
               "type": "string",
               "format": "uuid"
@@ -42561,6 +42778,10 @@
           "join_same": {
             "type": "boolean"
           },
+          "fast_model": {
+            "type": "string",
+            "maxLength": 200
+          },
           "limits": {
             "$ref": "#/components/schemas/AiLimits"
           }
@@ -42630,6 +42851,30 @@
               "read_only",
               "read_write"
             ]
+          },
+          "was": {
+            "type": "object",
+            "required": [
+              "role_name",
+              "account_name",
+              "data_permission"
+            ],
+            "properties": {
+              "role_name": {
+                "type": "string"
+              },
+              "account_name": {
+                "type": "string",
+                "nullable": true
+              },
+              "data_permission": {
+                "type": "string",
+                "enum": [
+                  "read_only",
+                  "read_write"
+                ]
+              }
+            }
           }
         },
         "additionalProperties": false
@@ -42871,6 +43116,53 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "was": {
+            "type": "object",
+            "properties": {
+              "default_branch": {
+                "type": "string"
+              },
+              "package_manager": {
+                "type": "string",
+                "enum": [
+                  "pnpm",
+                  "npm",
+                  "yarn"
+                ],
+                "nullable": true
+              },
+              "build_command": {
+                "type": "string",
+                "nullable": true
+              },
+              "test_command": {
+                "type": "string",
+                "nullable": true
+              },
+              "typecheck_command": {
+                "type": "string",
+                "nullable": true
+              },
+              "dist_dir": {
+                "type": "string",
+                "nullable": true
+              },
+              "verify_strategy": {
+                "type": "string",
+                "enum": [
+                  "browser_dist_replace",
+                  "test_suite",
+                  "service_api_probe"
+                ]
+              },
+              "asset_url_patterns": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
             }
           },
           "rev": {

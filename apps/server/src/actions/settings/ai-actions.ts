@@ -42,6 +42,7 @@ export const switchOne = (ids: () => readonly string[]) =>
     page: 'ai',
     permission: 'core:workspace:manage',
     level: 'confirm',
+    no_rev: 'pick',
     id: 'settings.ai_action',
     fix: 'change_back',
     description:

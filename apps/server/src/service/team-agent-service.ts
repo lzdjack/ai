@@ -85,7 +85,7 @@ export async function updateTeamAgent(
   const row = await ensureTeamAgentRow(tx, ctx.workspaceId);
   const current = readTeamAgentSettings(row.settings, serverTeamAgentDefaults());
   const next = changedTeamAgent(current, req);
-  await updateRow(
+  const saved = await updateRow(
     tx,
     ctx,
     aiAgentProfiles,
@@ -96,13 +96,15 @@ export async function updateTeamAgent(
       status: next.enabled ? 'active' : 'disabled',
       settings: next,
     },
-    { expectedRev: req.rev },
+    { expectedRev: req.rev, merge: true },
   );
-  // 关闭团队同事或调小等待时长时，立刻放行已到点的 waiting_triage 轮次，不让单子空等（06 §16.18.9）
-  if (!next.enabled || next.wait_before_fix_min === 0) {
+  // 关闭团队同事或调小等待时长时，立刻放行已到点的 waiting_triage 轮次，不让单子空等（06 §16.18.9）。
+  // 照存进去的看：送来的里没动过的那几项，可能别人刚改过
+  const now = readTeamAgentSettings(saved.settings, serverTeamAgentDefaults());
+  if (!now.enabled || now.wait_before_fix_min === 0) {
     await releaseWaitingTriageRoundsForWorkspace(tx, ctx);
-  } else if (next.wait_before_fix_min < current.wait_before_fix_min) {
-    await releaseWaitingTriageRoundsForWorkspace(tx, ctx, next.wait_before_fix_min);
+  } else if (now.wait_before_fix_min < current.wait_before_fix_min) {
+    await releaseWaitingTriageRoundsForWorkspace(tx, ctx, now.wait_before_fix_min);
   }
 }
 

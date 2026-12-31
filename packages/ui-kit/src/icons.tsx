@@ -659,6 +659,15 @@ export const GearIcon = line(
     <circle cx="12" cy="12" r="3" />
   </>,
 );
+export const MoreIcon = line(
+  15,
+  2,
+  <>
+    <circle cx="12" cy="12" r="1" />
+    <circle cx="19" cy="12" r="1" />
+    <circle cx="5" cy="12" r="1" />
+  </>,
+);
 /** The warning triangle (design icon "alert"), e.g. 「本项目发布参数还没填」. */
 export const WarnIcon = line(
   15,

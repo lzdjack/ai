@@ -39,7 +39,7 @@ import {
   secretItems,
 } from '../db/schema/index.ts';
 import { PROJECT_CHILD_TABLES } from '../db/soft-deletable.ts';
-import { insertRow, softDelete, updateRow } from '../db/write.ts';
+import { insertRow, onTopOf, softDelete, updateRow } from '../db/write.ts';
 import { PLAN_SCHEMA_VERSION, type Plan } from '../orchestrator/advance.ts';
 import { pgOrchestrator } from '../orchestrator/flow.ts';
 import { queueCodeFetch } from './code-fetch-queue.ts';
@@ -949,12 +949,20 @@ export async function saveRepoSettings(
   ctx: ActorCtx,
   repoId: string,
   { settings, reset }: { settings?: Partial<RepoSettings>; reset?: string[] },
+  was?: Partial<RepoSettings>,
 ) {
   const target = await placeOf(tx, repoId);
   if (!target) throw new ApiFailure(409, 'repo.no_project');
   const overrides: Record<string, unknown> = {
     ...(target.manualOverrides as Record<string, unknown>),
-    ...settings,
+    ...(await onTopOf(
+      tx,
+      ctx,
+      { type: 'repo_targets', id: target.id, rev: target.rev },
+      was,
+      { ...effective(target) },
+      { ...settings },
+    )),
   };
   for (const k of reset ?? []) delete overrides[k];
   await updateRow(tx, ctx, repoTargets, target.id, { manualOverrides: overrides } as never);

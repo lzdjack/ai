@@ -39,7 +39,7 @@ import { publish } from './changes.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { tr } from './i18n.ts';
 import { notify } from './notify-service.ts';
-import { uiSource } from './request-source.ts';
+import { overRev, uiSource } from './request-source.ts';
 
 /** A user's transaction in a workspace; not being a member reads as "no such workspace". */
 export async function inWorkspace<T>(
@@ -49,10 +49,26 @@ export async function inWorkspace<T>(
   fn: (tx: Tx, ctx: ActorCtx) => Promise<T>,
   config?: PgTransactionConfig,
   /** what the writes are recorded as coming from, and under which request */
-  via: { clientSource?: ClientSource; requestId?: string } = {},
+  {
+    asked,
+    ...via
+  }: Pick<ActorCtx, 'requestId' | 'asked'> & {
+    clientSource?: ClientSource;
+  } = {},
 ): Promise<T> {
+  const over = overRev();
   return membersOnly(
-    withWorkspaceTx(db, { userId, workspaceId, clientSource: uiSource(), ...via }, fn, config),
+    withWorkspaceTx(
+      db,
+      { userId, workspaceId, clientSource: uiSource(), ...via },
+      (tx, ctx) =>
+        fn(tx, {
+          ...ctx,
+          ...(over === undefined ? {} : { over }),
+          ...(asked ? { asked } : {}),
+        }),
+      config,
+    ),
   );
 }
 async function membersOnly<T>(run: Promise<T>): Promise<T> {

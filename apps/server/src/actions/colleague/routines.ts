@@ -253,6 +253,7 @@ export const editRoutine = defineAction({
   ],
   input: EditInput,
   level: 'undoable',
+  no_rev: 'own',
   on: ROUTINE,
   ref: 'routine',
   check: (tx, userId, r, a) =>

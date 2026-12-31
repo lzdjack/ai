@@ -114,7 +114,14 @@ export async function renameRunner(
   req: { name: string; rev?: number },
 ) {
   await live(tx, id);
-  await updateRow(tx, ctx, runners, id, { name: runnerName(req.name) }, { expectedRev: req.rev });
+  await updateRow(
+    tx,
+    ctx,
+    runners,
+    id,
+    { name: runnerName(req.name) },
+    { expectedRev: req.rev, merge: true },
+  );
 }
 
 /** The name as it is kept. */
@@ -155,7 +162,7 @@ export async function updateRunnerComputers(
       runnerRoles: req.enabled ? [...base, 'computer'] : base,
       ...(req.slots !== undefined ? { computerSlots: req.slots } : {}),
     },
-    { expectedRev: req.rev },
+    { expectedRev: req.rev, merge: true },
   );
 }
 

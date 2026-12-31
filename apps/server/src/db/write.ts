@@ -2,10 +2,30 @@
 // into the same transaction. Redaction happens here and nowhere else. Tables made with the table
 // helper carry an audit-probe trigger, so a write that bypasses these functions shows up as a probe
 // without an event (findUnmatchedProbes).
-import { eq, getTableColumns, getTableName, sql, type InferSelectModel } from 'drizzle-orm';
+import {
+  eq,
+  getTableColumns,
+  getTableName,
+  is,
+  SQL,
+  sql,
+  type InferSelectModel,
+} from 'drizzle-orm';
 import { toSnakeCase } from 'drizzle-orm/casing';
 import type { PgColumn, PgInsertValue, PgTable, PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import type { ActorCtx, Tx } from './client.ts';
+import {
+  BOOKKEEPING,
+  type ChangedField,
+  type JustChanged,
+  mergeOne,
+  namesIn,
+  sameValue,
+  snapshotAt,
+  snapshotBefore,
+  whoChanged,
+} from './same-spot.ts';
+import { redact } from './redact.ts';
 import { events, type ActionKind, type RevertMode } from './events.ts';
 import { updateRevertMode } from './revert-policy.ts';
 import {
@@ -38,36 +58,35 @@ export class NotFoundError extends Error {
 /** Someone else changed the row since the client read it (06 §3.5). */
 export class RevConflictError extends Error {
   readonly code = 'common.rev_conflict';
-  constructor(readonly currentRev: number) {
+  constructor(
+    readonly currentRev: number,
+    readonly who: JustChanged = { by: null, at: null },
+  ) {
     super('row was changed by someone else');
   }
 }
 
-const SECRET_KEY =
-  /password|secret|token|api_?key|hash|credential|private_?key|ciphertext|wrapped_?dek/i;
-// a password inside a URL (https://user:pass@host) or a token in its query (06 §2.11 item 2)
-const URL_USERINFO = /(\/\/)[^/@\s:]+:[^/@\s]+@/g;
-const URL_TOKEN = /([?&](?:access_token|private_token|token|api_key|key)=)[^&#\s]+/gi;
-
-export function redact(value: unknown): unknown {
-  if (typeof value === 'string')
-    return value.replace(URL_USERINFO, '$1[redacted]@').replace(URL_TOKEN, '$1[redacted]');
-  if (Array.isArray(value)) return value.map(redact);
-  if (value && typeof value === 'object' && !(value instanceof Date)) {
-    return Object.fromEntries(
-      Object.entries(value).map(([k, v]) => [k, SECRET_KEY.test(k) ? '[redacted]' : redact(v)]),
-    );
-  }
-  return value;
+/** 看到的是第 `rev` 版，现在已经不是了：带上谁、几点改的 */
+export async function mustBeRev(
+  tx: Tx,
+  table: PgTable,
+  row: { id: string; rev: number },
+  rev: number | undefined,
+): Promise<void> {
+  if (rev !== undefined && row.rev !== rev)
+    throw new RevConflictError(row.rev, await whoChanged(tx, getTableName(table), row.id));
 }
+
+export { redact };
 
 type Row = Record<string, unknown>;
 
 /** Row as stored: column names (snake_case) instead of property names, secrets redacted. */
+const columnName = (col: PgColumn) => (col.keyAsName ? toSnakeCase(col.name) : col.name);
 function snapshot(table: PgTable, row: Row): Row {
   const out: Row = {};
   for (const [prop, col] of Object.entries(getTableColumns(table)))
-    out[col.keyAsName ? toSnakeCase(col.name) : col.name] = row[prop];
+    out[columnName(col)] = row[prop];
   return redact(JSON.parse(JSON.stringify(out))) as Row;
 }
 
@@ -166,11 +185,100 @@ export async function insertRow<T extends TenantTable>(
 export interface UpdateOptions {
   /** optimistic concurrency: fail with RevConflictError if the row moved on */
   expectedRev?: number;
+  /**
+   * 版本对不上时，不是同一处的两边都留下，同一处才停下来问（docs/10 §13.4）。几列要一起换的（地址和密钥）、权限和角色
+   * 不写它：别人动过就整个停下来
+   */
+  merge?: true;
   action?: ActionKind;
   /** default: what revert-policy.ts allows for this table and these fields */
   revertMode?: RevertMode;
   revertOf?: string | null;
   batchOpId?: string | null;
+}
+
+/** 记账用的列：谁、什么时候动的，不是人写的内容 */
+/** 从 `base` 到现在别人改过的，和这次要写的合到一起；两边都改了同一处的，`mine` 为真照这次的，不然抛出来 */
+async function mergedPatch(
+  tx: Tx,
+  table: PgTable,
+  now: Row,
+  patch: Row,
+  base: Row,
+  o: { meant: boolean; mine: boolean },
+): Promise<Row> {
+  const cols = getTableColumns(table);
+  const out = { ...patch };
+  const fields: ChangedField[] = [];
+  for (const [prop, value] of Object.entries(patch)) {
+    const field = cols[prop] && columnName(cols[prop]);
+    if (!field || value === undefined || is(value, SQL) || BOOKKEEPING.test(field)) continue;
+    const [current, mine] = JSON.parse(JSON.stringify([now[prop] ?? null, value])) as unknown[];
+    const m = mergeOne(field, { base: base[field], now: current, mine }, o.meant);
+    if (m.clash) fields.push({ field, ...m.clash });
+    // 日期这类的列不能写回文字，留着别人改的就原样给回去
+    if (!sameValue(m.value, mine)) out[prop] = sameValue(m.value, current) ? now[prop] : m.value;
+  }
+  if (!fields.length || o.mine) return out;
+  const names = fields.map((f) => f.field);
+  throw new RevConflictError(now.rev as number, {
+    ...(await whoChanged(tx, getTableName(table), now.id as string, names)),
+    fields,
+    names: await namesIn(tx, fields),
+  });
+}
+
+/** 写之前看这中间别人动过没有；没有就照原样写 */
+async function reconciled(
+  tx: Tx,
+  ctx: ActorCtx,
+  table: PgTable,
+  now: Row,
+  patch: Row,
+  opts: UpdateOptions,
+): Promise<Row> {
+  const id = now.id as string;
+  const type = getTableName(table);
+  const rev = opts.expectedRev;
+  if (rev !== undefined) {
+    if (now.rev === rev) return patch;
+    const base = opts.merge ? await snapshotAt(tx, type, id, rev) : null;
+    if (!base) throw new RevConflictError(now.rev as number, await whoChanged(tx, type, id));
+    return mergedPatch(tx, table, now, patch, base, { meant: false, mine: ctx.over === now.rev });
+  }
+  const base = ctx.asked && (await snapshotBefore(tx, type, id, ctx.asked, ctx.requestId));
+  return base ? mergedPatch(tx, table, now, patch, base, { meant: true, mine: false }) : patch;
+}
+
+/**
+ * 页面上一处内容存在好几行里、没有一个版本号的：页面把打开时看到的（`was`）一起送来，和现在的比。返回这次该写成
+ * 什么：没动过的留着别人改的；两边都改了同一处的抛出来
+ */
+export async function onTopOf<T extends Row>(
+  tx: Tx,
+  ctx: ActorCtx,
+  at: { type: string; id: string; rev?: number; names?: Record<string, string> },
+  was: Row | undefined,
+  now: Row,
+  mine: T,
+): Promise<T> {
+  if (!was) return mine;
+  const out: Row = { ...mine };
+  const fields: ChangedField[] = [];
+  for (const [field, value] of Object.entries(mine)) {
+    if (!(field in was) || value === undefined) continue;
+    const m = mergeOne(field, { base: was[field], now: now[field], mine: value }, false);
+    out[field] = m.value;
+    if (m.clash) fields.push({ field, ...m.clash });
+  }
+  const rev = at.rev ?? 0;
+  if (fields.length && ctx.over !== rev)
+    throw new RevConflictError(rev, {
+      ...(await whoChanged(tx, at.type, at.id)),
+      fields,
+      names: { ...(await namesIn(tx, fields)), ...at.names },
+    });
+  return out as T;
 }
 
 export async function updateRow<T extends TenantTable>(
@@ -188,11 +296,10 @@ export async function updateRow<T extends TenantTable>(
     .for('update')) as Row[];
   const before = found[0];
   if (!before) throw new NotFoundError(`${getTableName(table)} ${id} not found`);
-  if (opts.expectedRev !== undefined && before.rev !== opts.expectedRev)
-    throw new RevConflictError(before.rev as number);
+  const values = await reconciled(tx, ctx, table, before, patch as Row, opts);
   const rows = (await tx
     .update(table)
-    .set({ ...patch, rev: sql`${table.rev} + 1`, updatedAt: sql`now()` } as never)
+    .set({ ...values, rev: sql`${table.rev} + 1`, updatedAt: sql`now()` } as never)
     .where(eq(table.id, id))
     .returning()) as Row[];
   const after = rows[0]!;

@@ -57,6 +57,7 @@ export const addMarket = defineAction({
   on: SPACE,
   ref: null,
   check: (tx, _userId, _w, a) => refusalFrom(async () => a && (await assertNewMarket(tx, a))),
+  repeat: 'safe',
   prepare: (host, who, _w, a): Promise<MarketRead> => host.vault.setting(who, 'market_new', a),
   async run(tx, ctx, userId, _w, a, { host, prepared }) {
     const req = { url: a.url, ...(a.branch ? { branch: a.branch } : {}) };

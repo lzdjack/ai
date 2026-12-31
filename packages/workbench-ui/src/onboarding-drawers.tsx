@@ -1081,7 +1081,7 @@ export function RepoTuneDrawer(p: {
         for (const k of changed)
           (settings as Record<string, string | null>)[k] = v[k].trim() || null;
         if (settings.default_branch === null) delete settings.default_branch;
-        row = await p.calls.updateRepo(r.id, { settings, rev: r.rev });
+        row = await p.calls.updateRepo(r.id, { settings, was: eff ?? undefined, rev: r.rev });
         p.onSaved(row);
       }
       if (andBuild && row.project_id) await p.startBuild(row.project_id);

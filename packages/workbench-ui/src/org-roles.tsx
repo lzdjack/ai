@@ -72,11 +72,12 @@ export function OrgRoles(p: {
     }
   };
   const removeFrom = async (m: Member) => {
-    const keep = p.roles
-      .filter((r) => m.roles.includes(r.key) && r.id !== role.id)
-      .map((r) => r.id);
+    const was = p.roles.filter((r) => m.roles.includes(r.key)).map((r) => r.id);
     try {
-      await p.calls.setMemberRoles(m.user_id, keep);
+      await p.calls.setMemberRoles(m.user_id, {
+        role_ids: was.filter((id) => id !== role.id),
+        was,
+      });
       p.onChanged();
     } catch (e) {
       setError(errText(e));

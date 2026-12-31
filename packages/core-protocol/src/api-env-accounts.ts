@@ -43,6 +43,14 @@ export const UpdateEnvAccountRequest = Type.Object(
     secret: Type.Optional(Type.String({ minLength: 1, maxLength: 16000 })),
     sealed_secret: Type.Optional(CredentialEnvelope),
     data_permission: Type.Optional(DataPermission),
+    /** 打开时看到的：别人在这之后改过同一处，先不改（docs/10 §13.4） */
+    was: Type.Optional(
+      Type.Object({
+        role_name: Type.String(),
+        account_name: Nullable(Type.String()),
+        data_permission: DataPermission,
+      }),
+    ),
   },
   { additionalProperties: false },
 );

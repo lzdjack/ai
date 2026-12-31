@@ -163,6 +163,10 @@ export const SaveTicketFieldsRequest = Type.Object(
       uniqueItems: true,
     }),
     field_unmatched: Type.Enum(FIELD_UNMATCHED),
+    /** 打开时看到的：别人在这之后改过同一处，先不改（docs/10 §13.4） */
+    was: Type.Optional(
+      Type.Object({ keys: Type.Array(Type.String()), field_unmatched: Type.Enum(FIELD_UNMATCHED) }),
+    ),
   },
   { additionalProperties: false },
 );
