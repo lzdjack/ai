@@ -111,8 +111,12 @@ async function team({ s, db, su, picked }: Ready) {
 /** 收进来的 M-41 上写的人，认不出是谁 */
 async function unknown(x: Ready) {
   await team(x);
-  const { id } = await newTicket(x.db, x.s, { title: '示例 M-41', body: '点了没反应' });
-  await x.su.query('update tickets set seq_no = 41 where id = $1', [id]);
+  // 试这个操作时，例子里说到的单子已经建好了；考题库时没有
+  let id = x.items.get('M-41');
+  if (!id) {
+    ({ id } = await newTicket(x.db, x.s, { title: '示例 M-41', body: '点了没反应' }));
+    await x.su.query('update tickets set seq_no = 41 where id = $1', [id]);
+  }
   const issue = await withWorkspaceTx(x.db, x.s, (tx, ctx) =>
     insertRow(tx, ctx, identityIssues, {
       projectId: x.s.projectId,
@@ -122,6 +126,8 @@ async function unknown(x: Ready) {
       externalDisplay: '那个人',
     }),
   );
+  // 页面上点的是「认不出的人」这一条，不是单子
+  x.items.delete('M-41');
   x.picked.set('M-41', issue.id);
 }
 
@@ -280,7 +286,7 @@ const BUTTONS: Record<string, (x: PageAt) => Promise<Press>> = {
 const MORE: Record<string, Partial<Stage>> = {
   'members.invite': { once: 'invitation.already_shown' },
   'members.reset_link': { once: 'member.reset_link_shown' },
-  'members.unknown_person': { ready: unknown },
+  'members.unknown_person': { from: 'new', ready: unknown },
 };
 
 export const MEMBER_STAGES: Record<string, Stage> = Object.fromEntries(
