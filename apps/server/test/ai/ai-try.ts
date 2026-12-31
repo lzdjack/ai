@@ -6,15 +6,17 @@
 // 「AI 只能看、不能改」以后 AI 做不了，按钮照常。「钥匙」：三种用途的登录钥匙各说同一句话，看谁来确认；作废以后马上不能用。「命令行」：登录、说一句、
 // 要确认的、没有人看着、给程序读、退出，终端里显示什么、退出时的数字是几。「弄断」：点按钮时数据库断了、两个人同时点同一个、同时改同一处、AI 要改的刚被人改过。
 // 「考试」：pnpm exam 用假模型考一遍。「插件」：清单里的例子都找得到对应的功能；停用以前问得到谁在等它，停用以后 AI 找不到它；再把例子当题目用假模型考一遍。
-// 以后登记进清单的操作自动加进来。有一条不过，退出码是 1。
+// 第 4 条：说一句话改页面，改好了能撤回。以后登记进清单的操作自动加进来。有一条不过，退出码是 1。
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import { once } from 'node:events';
 import path from 'node:path';
+import { KEPT_TABS, placedEntries } from '@cloudcraft/core-protocol';
 import type { Action } from '../../src/actions/define.ts';
 import { ACTIONS } from '../../src/actions/index.ts';
 import { MEMORY_ACTIONS } from '../../src/ai/action-names.ts';
 import { tr } from '../../src/service/i18n.ts';
+import { itemPageView } from '../../src/service/layout-service.ts';
 import type { AccessKeyList, ModuleWaits } from '@cloudcraft/core-protocol';
 import { connect } from '@cloudcraft/sdk';
 import {
@@ -324,6 +326,41 @@ async function noPage(b: ActionBench) {
     ]);
 }
 
+/** 「把证据放到第一个，执行日志收起来」：页面马上变，存成新的一版；撤回以后和原来一样；没有权限的人改不了 */
+async function sayThePage(b: ActionBench) {
+  const a = ACTIONS.find((x) => x.id === 'layout.arrange')!;
+  const s = await b.demoSpace(a);
+  const see = async () => {
+    const v = await itemPageView({ db: b.db, userId: s.userId, ws: s.workspaceId });
+    const shown = placedEntries(v.page.tabs, KEPT_TABS, []).map((x) => x.id);
+    return { no: v.layout?.version_no ?? 0, shown: shown.join(' ') };
+  };
+  const args = {
+    changes: [
+      { where: 'tabs', do: 'move', what: '证据', to: 'first' },
+      { where: 'tabs', do: 'remove', what: '执行日志' },
+    ],
+  };
+  const was = await see();
+  say(`  原来的标签：${was.shown}`);
+  const refused = await b.talk(s, s.userId, a, args as never);
+  const now = await see();
+  say(`  说完以后：${now.shown}`);
+  check('说一句「把证据放到第一个，执行日志收起来」，页面马上变', [
+    ...(refused ? [refused] : []),
+    ...(now.shown.startsWith('evidence') ? [] : ['证据不在第一个']),
+    ...(now.shown.split(' ').includes('log') ? ['执行日志还在'] : []),
+    ...(now.no === was.no + 1 ? [] : [`是第 ${now.no} 版`]),
+  ]);
+  const [run] = await b.runs(s);
+  const left = run ? await b.undo(s, s.userId, run.id) : '没有留下记录';
+  const back = await see();
+  check('撤回以后和原来一样', [
+    ...(left ? [left] : []),
+    ...(back.shown === was.shown ? [] : [back.shown]),
+  ]);
+}
+
 /** 跑另一个程序，看它退出时的数字 */
 async function exam(what: string, ...args: string[]) {
   const p = spawn(
@@ -367,6 +404,7 @@ const STEPS: Record<string, { title: string; run(b: ActionBench): Promise<void> 
       for (const a of ALONE) await sameEitherWay(b, a);
     },
   },
+  4: { title: '说一句话改页面，能撤回', run: sayThePage },
   确认: { title: '先确认的要人点；AI 只能看、不能改', run: confirmAndLook },
   钥匙: { title: '三种用途的登录钥匙：谁来确认，作废马上生效', run: threeKeys },
   命令行: { title: '在终端里用：谁来确认，退出时的数字', run: commandLine },

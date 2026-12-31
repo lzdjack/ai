@@ -134,3 +134,88 @@
 .ly-warn > span {
   color: var(--text);
 }
+
+/* —— 编辑页面（docs/10 §8.1） —— */
+.ip-panel {
+  width: 320px;
+  flex: none;
+  min-height: 0;
+  overflow: hidden;
+}
+.ip-head {
+  padding: 13px 14px 9px;
+}
+.ip-seg {
+  padding: 0 14px 8px;
+}
+.ip-seg .cc-seg {
+  display: flex;
+  width: 100%;
+}
+.ip-seg .cc-seg > * {
+  flex: 1;
+  justify-content: center;
+}
+.ip-warn {
+  margin: 0 14px 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: var(--fs-sm);
+  color: var(--ink-orange);
+  background: color-mix(in srgb, var(--orange) 10%, transparent);
+}
+.ip-warn.cc-uis-fail {
+  color: var(--ink-red);
+  background: color-mix(in srgb, var(--red) 10%, transparent);
+}
+.ip-list {
+  padding: 2px 14px 10px;
+}
+.ip-sec {
+  padding: 8px 2px 2px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-3);
+}
+.ip-note {
+  padding: 10px 2px 0;
+  line-height: 1.6;
+}
+.ip-foot {
+  padding: 10px 14px;
+  border-top: 1px solid var(--hair);
+}
+/* 占位和它里面的一样，不另起一层 */
+.ip-see {
+  display: contents;
+}
+.ip-see iframe {
+  pointer-events: none;
+}
+.ip-see-note {
+  margin: 10px 22px 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--fill);
+}
+.wb-row-pick {
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--glass-2);
+  cursor: pointer;
+}
+.wb-row:hover .wb-row-pick,
+.wb-row-pick:focus-visible,
+.wb-list.is-picking .wb-row-pick {
+  display: flex;
+}
+.wb-pick-foot {
+  padding: 10px 8px 2px;
+  border-top: 1px solid var(--hair);
+}

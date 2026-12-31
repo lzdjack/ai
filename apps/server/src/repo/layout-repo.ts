@@ -1,5 +1,5 @@
 import { and, eq, sql, desc, gt, isNull, lt, or } from 'drizzle-orm';
-import { projects, tickets } from '../db/schema/index.ts';
+import { connectors, projects, tickets } from '../db/schema/index.ts';
 import type { Db, Tx } from '../db/client.ts';
 
 import { withinTickets } from './ticket-repo.ts';
@@ -13,7 +13,8 @@ import {
 } from '../db/schema/index.ts';
 import type { ActorCtx } from '../db/client.ts';
 import { recordEvent } from '../db/write.ts';
-import { UI_SPEC_VERSION, type UiSpec } from '@cloudcraft/ui-spec';
+import type { LayoutContent } from '@cloudcraft/core-protocol';
+import { UI_SPEC_VERSION } from '@cloudcraft/ui-spec';
 
 /** Projects of the workspace, for the editor's 项目 filter (RLS keeps it to this workspace). */
 export async function projectNames(tx: Tx) {
@@ -89,7 +90,7 @@ export async function active(tx: Tx, user: string) {
 }
 export async function layoutTicket(tx: Tx, no: string | undefined, within?: string[]) {
   const [t] = await tx
-    .select({ seq: tickets.seqNo, project: projects.name, projectId: projects.id })
+    .select({ t: tickets, project: projects.name })
     .from(tickets)
     .innerJoin(projects, eq(projects.id, tickets.projectId))
     .where(
@@ -104,7 +105,15 @@ export async function layoutTicket(tx: Tx, no: string | undefined, within?: stri
     )
     .orderBy(desc(tickets.updatedAt))
     .limit(1);
-  return t;
+  return t && { t: t.t, seq: t.t.seqNo, project: t.project };
+}
+/** 工单能按哪些来源字段筛：各个连接器选中的，按名字 */
+export async function sourceFieldNames(tx: Tx) {
+  const rows = await tx
+    .select({ picked: connectors.ticketFields })
+    .from(connectors)
+    .where(isNull(connectors.deletedAt));
+  return [...new Set(rows.flatMap((r) => r.picked.map((f) => f.name)))].sort();
 }
 export async function timed<T>(tx: Tx, ms: number, run: (sub: Tx) => Promise<T>) {
   return tx.transaction(async (sub) => {
@@ -122,7 +131,7 @@ export async function append(
   ctx: ActorCtx,
   slot: string,
   current: Current | undefined,
-  spec: UiSpec,
+  spec: LayoutContent,
   note: string,
   from?: number,
   skill?: { id: string; skillId: string | null; skillVersionNo: number | null },
@@ -161,7 +170,7 @@ export async function append(
     before: current ? { slot, version_no: current.v.versionNo } : null,
     after: { slot, version_no: versionNo },
   });
-  return { version_no: versionNo };
+  return { id: row!.id, version_no: versionNo };
 }
 export async function remove(tx: Tx, ctx: ActorCtx, current: Current) {
   const { id, slot, currentVersionNo } = current.layout;
@@ -189,7 +198,7 @@ export async function storeDraft(
   workspaceId: string,
   userId: string,
   slot: string,
-  spec: UiSpec,
+  spec: LayoutContent,
   note: string,
   baseVersionNo: number | null,
   skill: { skillId: string; skillVersionNo: number },

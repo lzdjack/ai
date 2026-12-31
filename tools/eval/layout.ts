@@ -3,7 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Config } from '@cloudcraft/config';
-import type { AiSessionDetail, AiSessionList, LayoutDraft } from '@cloudcraft/core-protocol';
+import type {
+  AiSessionDetail,
+  AiSessionList,
+  LayoutDraft,
+  UiSpec,
+} from '@cloudcraft/core-protocol';
 import { accountSettings, signAccessToken } from '@cloudcraft/server';
 import { startDrillAi } from '../runner/drill-model.ts';
 import { startHarness, waitFor } from '../runner/harness.ts';
@@ -53,7 +58,7 @@ export async function evalLayout(c: Config) {
       const row = await call<LayoutDraft>('/layouts/drafts/' + id);
       if (
         row.slot !== 'ticket_side' ||
-        !Object.values(row.spec.elements).some((el) => {
+        !Object.values((row.spec as UiSpec).elements).some((el) => {
           const bind = el.props.bind as
             { query?: string; args?: Record<string, unknown> } | undefined;
           return (

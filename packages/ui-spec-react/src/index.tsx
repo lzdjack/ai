@@ -17,6 +17,7 @@ import {
 } from '@cloudcraft/ui-kit';
 import {
   blocksOf,
+  LAYOUT_CHILDREN,
   type UiElement,
   type UiFieldKey,
   type UiMissingKey,
@@ -24,7 +25,16 @@ import {
   type UiSpec,
   type UiTone,
 } from '@cloudcraft/ui-spec';
+import {
+  FieldsPart,
+  ImagePart,
+  LongText,
+  type UiItemField,
+  type UiItemWorld,
+} from './item-parts.tsx';
 import { Fragment, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+
+export type { UiItemField, UiItemWorld } from './item-parts.tsx';
 
 export interface UiFieldDecision {
   action: 'applied_auto' | 'adopted' | 'changed' | 'undone';
@@ -83,6 +93,10 @@ export interface UiCardProps {
   fields?: UiFieldContext;
   /** suggestion 场合的 missing 渲染上下文 */
   missing?: UiMissingContext;
+  /** 填字段、图片用到的；没给就只能看 */
+  item?: UiItemWorld;
+  /** 填的字段存好了 */
+  onSaved?: () => void;
   /** 按钮点过、还在发 */
   busy?: boolean;
 }
@@ -446,6 +460,23 @@ function UiPart({ id, el, p }: { id: string; el: UiElement; p: UiCardProps }) {
         </button>
       ) : null;
     }
+    case 'fields':
+      return (
+        <FieldsPart
+          data={el.props as { result_id: string | null; ticket_id: string; items: UiItemField[] }}
+          {...(p.item ? { world: p.item } : {})}
+          {...(p.onSaved ? { onSaved: p.onSaved } : {})}
+        />
+      );
+    case 'image':
+      return (
+        <ImagePart
+          items={(el.props as { items: { id: string; name: string }[] }).items}
+          {...(p.item ? { world: p.item } : {})}
+        />
+      );
+    case 'longtext':
+      return <LongText text={String(el.props.text ?? '')} />;
     case 'missing': {
       const x = el.props as UiProps<'missing'>;
       const keyLabel = p.missing?.keyLabel ?? ((k: UiMissingKey) => k);
@@ -733,7 +764,10 @@ export function UiFormCard(p: UiFormCardProps) {
   );
 }
 
-type LayoutProps = Pick<UiCardProps, 'onAction' | 'onLink' | 'onRef' | 'busy'> & {
+type LayoutProps = Pick<
+  UiCardProps,
+  'onAction' | 'onLink' | 'onRef' | 'busy' | 'item' | 'onSaved'
+> & {
   view: { spec: UiSpec | null } | null;
   onRetry?: () => void;
   toolbar?: ReactNode;
@@ -793,12 +827,7 @@ export function UiLayout({ view, onRetry, toolbar, mobile, ...handlers }: Layout
                 <span className="cc-uis-note">{note}</span>
               </div>
             )}
-            {children.some(
-              (k) =>
-                !['text', 'stats', 'list', 'table', 'link', 'button'].includes(
-                  elements[k]?.type ?? '',
-                ),
-            ) ? (
+            {children.some((k) => !LAYOUT_CHILDREN.card!.includes(elements[k]?.type ?? '')) ? (
               unknown
             ) : state === 'failed' ? (
               <div className="cc-uis-fail">
@@ -811,7 +840,14 @@ export function UiLayout({ view, onRetry, toolbar, mobile, ...handlers }: Layout
                 )}
               </div>
             ) : state === 'empty' ? (
-              <div className="cc-uis-empty">{empty || t('ly.empty')}</div>
+              <div className="cc-uis-empty">
+                {empty ||
+                  t(
+                    children.length && children.every((k) => elements[k]?.type === 'image')
+                      ? 'uis.no_images'
+                      : 'ly.empty',
+                  )}
+              </div>
             ) : (
               children.map((k) => (
                 <UiPart

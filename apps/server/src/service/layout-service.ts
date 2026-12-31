@@ -12,20 +12,45 @@ import {
   type LayoutView,
   type LayoutVersions,
   type UiSpec,
+  type ItemPageView,
+  type LayoutContent,
+  isItemPage,
+  ITEM_PAGE_SLOT,
+  ItemPage,
+  MY_TABS_MAX,
+  tidyItemPage,
 } from '@cloudcraft/core-protocol';
 import type { Static } from 'typebox';
+import { Value } from 'typebox/value';
 import { hasText, tr } from './i18n.ts';
-import { bindArgs, type UiAction, checkLayout, LAYOUT_PARTS, plain } from '@cloudcraft/ui-spec';
+import {
+  bindArgs,
+  type UiAction,
+  checkLayout,
+  LAYOUT_PARTS,
+  onItem,
+  plain,
+} from '@cloudcraft/ui-spec';
 import type { ActorCtx, Tx } from '../db/client.ts';
 import { uiLayouts } from '../db/schema/index.ts';
 import { recordEvent, restore } from '../db/write.ts';
 import * as repo from '../repo/layout-repo.ts';
 import { inRead } from './assistant-tools.ts';
+import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { permissionsOf, inWorkspace } from './iam-service.ts';
 import { namedIn } from './named.ts';
 import { resolveLayout, type LayoutContext as C } from './layout-resolve.ts';
 
+import { itemFieldList } from './layout-item.ts';
+import {
+  changedPage,
+  pageLines,
+  pageNow,
+  pageOf,
+  DraftChanges,
+  type PageChange,
+} from './item-page-service.ts';
 import { pluginQueries, pluginSlot } from './layout-plugins.ts';
 const MANAGE = 'core:layouts:manage';
 async function known(tx: Tx, c: Pick<C, 'userId'>, slot: string) {
@@ -45,6 +70,8 @@ async function catalog(tx: Tx, c: Who): Promise<LayoutCatalog> {
     tools: [...LAYOUT_BUTTON_TOOLS],
     parts: Object.keys(LAYOUT_PARTS),
     projects: await repo.projectNames(tx),
+    item_fields: itemFieldList(),
+    source_fields: await repo.sourceFieldNames(tx),
   };
 }
 export function layoutCatalog(c: C, slot: string) {
@@ -53,7 +80,26 @@ export function layoutCatalog(c: C, slot: string) {
     return catalog(tx, c);
   });
 }
-async function checked(tx: Tx, c: Who, slot: string, raw: unknown) {
+/** 要存的内容：一份界面，或者整个事项页（里面自己搭的每个标签各查一遍） */
+async function checked(tx: Tx, c: Who, slot: string, raw: unknown): Promise<LayoutContent> {
+  if (slot !== ITEM_PAGE_SLOT) return checkedUi(tx, c, slot, raw);
+  const failed = (problems: object[]) => new ApiFailure(422, 'layout.check_failed', { problems });
+  if (!Value.Check(ItemPage, raw))
+    throw failed([{ element: '', code: 'layout.structure', params: {} }]);
+  const page = tidyItemPage(Value.Clean(ItemPage, structuredClone(raw)) as ItemPage);
+  if (Object.keys(page.built).length > MY_TABS_MAX)
+    throw failed([{ element: '', code: 'layout.my_tabs', params: { n: MY_TABS_MAX } }]);
+  const cat = await catalog(tx, c);
+  const problems: object[] = [];
+  for (const [id, spec] of Object.entries(page.built)) {
+    const r = checkLayout(spec, { slot, catalog: cat });
+    if (r.ok) page.built[id] = r.spec;
+    else problems.push(...r.problems.map((p) => ({ ...p, params: { ...p.params, tab: id } })));
+  }
+  if (problems.length) throw failed(problems);
+  return page;
+}
+async function checkedUi(tx: Tx, c: Who, slot: string, raw: unknown) {
   const result = checkLayout(raw, { slot, catalog: await catalog(tx, c) });
   if (!result.ok) throw new ApiFailure(422, 'layout.check_failed', { problems: result.problems });
   return result.spec;
@@ -67,21 +113,21 @@ async function view(
   tx: Tx,
   c: C,
   slot: string,
-  ticket?: string,
+  { ticket, tab }: { ticket?: string | undefined; tab?: string | undefined } = {},
   preview?: { spec: UiSpec; within?: string[] },
 ): Promise<LayoutView> {
   await known(tx, c, slot);
-  const t =
-    slot === 'ticket_side'
-      ? await repo.layoutTicket(tx, preview ? ticket : (ticket ?? ''), preview?.within)
-      : undefined;
-  if (slot === 'ticket_side' && !t && !preview) throw new ApiFailure(404, 'ticket.not_found');
-  if (slot === 'ticket_side' && !t && ticket) throw new ApiFailure(404, 'ticket.not_found');
+  const t = onItem(slot)
+    ? await repo.layoutTicket(tx, preview ? ticket : (ticket ?? ''), preview?.within)
+    : undefined;
+  if (onItem(slot) && !t && !preview) throw new ApiFailure(404, 'ticket.not_found');
+  if (onItem(slot) && !t && ticket) throw new ApiFailure(404, 'ticket.not_found');
   const permissions = await permissionsOf(tx, c.userId);
   if (!t && !grants(permissions, 'core:tickets:view'))
     throw new ApiFailure(403, 'layout.forbidden');
   const current = await repo.version(tx, slot);
-  const spec = preview?.spec ?? current?.v.spec;
+  const spec = preview?.spec ?? uiIn(current?.v.spec, tab);
+  if (tab && !spec) throw new ApiFailure(404, 'layout.not_found');
   return {
     layout: current ? info(current) : null,
     can_edit: grants(permissions, MANAGE),
@@ -89,14 +135,28 @@ async function view(
     spec: spec ? await resolveLayout(tx, c, spec, t, preview?.within) : null,
   };
 }
-export function layoutView(c: C, slot: string, ticket?: string) {
-  return inRead(c, (tx) => view(tx, c, slot, ticket));
+/** 存下来的里面要画的那一份：事项页的是自己搭的哪个标签 */
+const uiIn = (x: LayoutContent | undefined, tab?: string): UiSpec | undefined =>
+  x && isItemPage(x) ? (tab ? x.built[tab] : undefined) : x;
+export function layoutView(c: C, slot: string, q: { ticket?: string; tab?: string }) {
+  return inRead(c, (tx) => view(tx, c, slot, q));
+}
+/** 现在用的事项页，空间里的人都能看；自己搭的标签里放什么不在这里给 */
+export function itemPageView(c: Pick<C, 'db' | 'userId' | 'ws'>): Promise<ItemPageView> {
+  return inRead(c as C, async (tx) => {
+    const current = await repo.version(tx, ITEM_PAGE_SLOT);
+    return {
+      layout: current ? info(current) : null,
+      can_edit: grants(await permissionsOf(tx, c.userId), MANAGE),
+      page: { ...pageOf(current?.v.spec), built: {} },
+    };
+  });
 }
 export async function layoutPreview(c: C, slot: string, p: LayoutPreview) {
   if (!p.as_user)
     return inRead(c, async (tx) => {
       await manage(tx, c, slot);
-      return view(tx, c, slot, p.ticket, { spec: await checked(tx, c, slot, p.spec) });
+      return view(tx, c, slot, p, { spec: await checkedUi(tx, c, slot, p.spec) });
     });
   const userId = p.as_user;
   await inWorkspace(c.db, c.userId, c.ws, async (tx, ctx) => {
@@ -112,14 +172,14 @@ export async function layoutPreview(c: C, slot: string, p: LayoutPreview) {
   const preview = await inRead(c, async (tx) => {
     await manage(tx, c, slot);
     if (!(await repo.active(tx, userId))) throw new ApiFailure(404, 'layout.not_found');
-    const spec = await checked(tx, c, slot, p.spec);
+    const spec = await checkedUi(tx, c, slot, p.spec);
     const max = c.maxTickets ?? 5000;
     const within = await repo.visibleIds(tx, max);
     if (within.length > max) throw new ApiFailure(422, 'layout.preview_too_wide');
     return { spec, within };
   });
   const other = { ...c, userId, intersectWith: c.userId };
-  return inRead(other, (tx) => view(tx, other, slot, p.ticket, preview));
+  return inRead(other, (tx) => view(tx, other, slot, p, preview));
 }
 export function source(c: C, slot: string, no?: number) {
   return inRead(c, async (tx) => {
@@ -157,8 +217,13 @@ export async function createDraft(
 ) {
   const { spec, preview } = await inRead(c, async (tx) => {
     await known(tx, c, slot);
-    const spec = await checked(tx, c, slot, raw);
-    return { spec, preview: await view(tx, c, slot, undefined, { spec }) };
+    const spec = await checked(
+      tx,
+      c,
+      slot,
+      slot === ITEM_PAGE_SLOT ? await draftedPage(tx, c, raw) : raw,
+    );
+    return { spec, preview: await drafted(tx, c, slot, spec, null) };
   });
   const clean = plain(note);
   const id = await inWorkspace(c.db, c.userId, c.ws, (tx) =>
@@ -169,7 +234,7 @@ export async function createDraft(
       slot,
       spec,
       clean,
-      preview.layout?.version_no ?? null,
+      preview.view.layout?.version_no ?? null,
       skill,
     ),
   );
@@ -177,23 +242,48 @@ export async function createDraft(
     draft_id: id,
     note: clean,
     slot,
-    view: preview,
-    can_save: preview.can_edit,
+    ...preview,
     saved_no: null,
+  };
+}
+async function draftedPage(tx: Tx, c: C, raw: unknown) {
+  if (!Value.Check(DraftChanges, raw))
+    throw new ApiFailure(422, 'layout.check_failed', {
+      problems: [{ element: '', code: 'layout.changes', params: {} }],
+    });
+  return (await changedPage(tx, c.userId, await pageNow(tx), raw)).page;
+}
+/** 草稿给人看的样子：一份界面直接画；事项页写清改了什么，点开在编辑页面里看 */
+async function drafted(tx: Tx, c: C, slot: string, spec: LayoutContent, was: number | null) {
+  if (!isItemPage(spec)) {
+    const v = await view(tx, c, slot, {}, { spec });
+    return { view: v, can_save: v.can_edit };
+  }
+  const current = await repo.version(tx, slot);
+  const from = was === null ? current : await repo.version(tx, slot, was);
+  const can_edit = grants(await permissionsOf(tx, c.userId), MANAGE);
+  return {
+    view: {
+      layout: current ? info(current) : null,
+      can_edit,
+      resolved_at: new Date().toISOString(),
+      spec: null,
+    },
+    can_save: can_edit,
+    changes: await pageLines(tx, c.userId, pageOf(from?.v.spec), spec),
   };
 }
 
 export function previewDraft(c: C, id: string) {
   return inRead(c, async (tx) => {
     const d = await draftOf(tx, c, id);
-    const v = await view(tx, c, d.slot, undefined, { spec: d.spec });
+    const v = await drafted(tx, c, d.slot, d.spec, d.baseVersionNo);
     const saved = await repo.savedDraft(tx, id);
     return {
       draft_id: id,
       note: d.note,
       slot: d.slot,
-      view: v,
-      can_save: v.can_edit,
+      ...v,
       saved_no: saved?.version_no ?? null,
     };
   });
@@ -241,6 +331,21 @@ export interface LayoutSavedAs {
 }
 type SaveOf = Partial<LayoutSave> & { slot?: string };
 
+/** 存好、去掉、放回来都说一声：开着这一处的页面马上重新读 */
+const tell = (tx: Tx, ctx: ActorCtx, id: string, slot: string, rev: number) =>
+  publish(tx, ctx, { entity: 'ui_layouts', entityId: id, op: 'upsert', rev, row: { slot } });
+async function append(...a: Parameters<typeof repo.append>) {
+  const done = await repo.append(...a);
+  const [tx, ctx, slot] = a;
+  await tell(tx, ctx, done.id, slot, done.version_no);
+  return done;
+}
+async function remove(...a: Parameters<typeof repo.remove>) {
+  await repo.remove(...a);
+  const [tx, ctx, was] = a;
+  await tell(tx, ctx, was.layout.id, was.layout.slot, was.v.versionNo);
+}
+
 /** 要存的是哪一处、存成第几版；草稿起草以后有人存过新的，先去看看 */
 export async function toSave(tx: Tx, userId: string, p: SaveOf) {
   const d = p.draft_id ? await draftOf(tx, { userId }, p.draft_id) : undefined;
@@ -257,7 +362,7 @@ export async function saveIn(tx: Tx, ctx: ActorCtx, c: Who, p: SaveOf): Promise<
   const { slot } = await toSave(tx, c.userId, p);
   await repo.lockSlot(tx, c.ws, slot);
   const { spec, current, d } = await toSave(tx, c.userId, p);
-  const { version_no } = await repo.append(
+  const { version_no } = await append(
     tx,
     ctx,
     slot,
@@ -268,6 +373,31 @@ export async function saveIn(tx: Tx, ctx: ActorCtx, c: Who, p: SaveOf): Promise<
     d,
   );
   return { slot, version_no, was: current?.v.versionNo ?? null };
+}
+
+/** 说一句话改事项页：照现在这一版改，改好存成新的一版 */
+export async function toArrange(tx: Tx, userId: string, changes: PageChange[]) {
+  const current = await repo.version(tx, ITEM_PAGE_SLOT);
+  const next = await changedPage(tx, userId, pageOf(current?.v.spec), changes);
+  return { ...next, current, no: (current?.v.versionNo ?? 0) + 1 };
+}
+export async function arrangeIn(tx: Tx, ctx: ActorCtx, c: Who, changes: PageChange[]) {
+  await repo.lockSlot(tx, c.ws, ITEM_PAGE_SLOT);
+  const { page, lines, current } = await toArrange(tx, c.userId, changes);
+  const { version_no } = await append(
+    tx,
+    ctx,
+    ITEM_PAGE_SLOT,
+    current,
+    await checked(tx, c, ITEM_PAGE_SLOT, page),
+    lines.join(tr('ip.did_sep')).slice(0, 80),
+  );
+  const saved: LayoutSavedAs = {
+    slot: ITEM_PAGE_SLOT,
+    version_no,
+    was: current?.v.versionNo ?? null,
+  };
+  return { ...saved, changes: lines };
 }
 
 export async function toRemove(tx: Tx, slot: string) {
@@ -294,21 +424,13 @@ export async function revertIn(
   await repo.lockSlot(tx, c.ws, slot);
   const { current, old } = await toRevert(tx, slot, p);
   const spec = await checked(tx, c, slot, old.v.spec);
-  const { version_no } = await repo.append(
-    tx,
-    ctx,
-    slot,
-    current,
-    spec,
-    old.v.note,
-    old.v.versionNo,
-  );
+  const { version_no } = await append(tx, ctx, slot, current, spec, old.v.note, old.v.versionNo);
   return { slot, version_no, was: current.v.versionNo };
 }
 export async function removeIn(tx: Tx, ctx: ActorCtx, slot: string) {
   await repo.lockSlot(tx, ctx.workspaceId, slot);
   const current = await toRemove(tx, slot);
-  await repo.remove(tx, ctx, current);
+  await remove(tx, ctx, current);
   return { slot, layout_id: current.layout.id };
 }
 
@@ -317,14 +439,15 @@ export async function undoSave(tx: Tx, ctx: ActorCtx, done: LayoutSavedAs) {
   await repo.lockSlot(tx, ctx.workspaceId, done.slot);
   const current = await repo.version(tx, done.slot);
   if (current?.v.versionNo !== done.version_no) throw changed(done.slot);
-  if (done.was === null) return repo.remove(tx, ctx, current);
+  if (done.was === null) return remove(tx, ctx, current);
   const old = (await repo.version(tx, done.slot, done.was))!;
-  await repo.append(tx, ctx, done.slot, current, old.v.spec, old.v.note, done.was);
+  await append(tx, ctx, done.slot, current, old.v.spec, old.v.note, done.was);
 }
 export async function undoRemove(tx: Tx, ctx: ActorCtx, done: { slot: string; layout_id: string }) {
   await repo.lockSlot(tx, ctx.workspaceId, done.slot);
   if (await repo.version(tx, done.slot)) throw changed(done.slot);
   await restore(tx, ctx, uiLayouts, done.layout_id);
+  await tell(tx, ctx, done.layout_id, done.slot, 0);
 }
 const changed = (slot: string) =>
   new ApiFailure(409, 'action.changed_since', { name: slotName(slot) });
@@ -344,24 +467,32 @@ export function layoutAction(c: C, r: AiRef): Promise<AiRef> {
       };
     }
     const a = r.layout!;
-    if (a.slot === 'ticket_side' && !a.ticket) throw new ApiFailure(404, 'ticket.not_found');
+    if (onItem(a.slot) && !a.ticket) throw new ApiFailure(404, 'ticket.not_found');
     const stale = () => new ApiFailure(409, 'layout.stale');
     const current = await repo.version(tx, a.slot);
     if (!current || current.v.versionNo !== a.version_no) throw stale();
-    const el = current.v.spec.elements[a.element];
+    const source = uiIn(current.v.spec, a.tab);
+    if (!source) throw stale();
+    const el = source.elements[a.element];
     if (!el || !['button', 'list'].includes(el.type)) throw stale();
     const button = (el.type === 'button' ? el.props : el.props.button) as UiAction | undefined;
     if (!button || !LAYOUT_BUTTON_TOOLS.some((t) => t === button.tool)) throw stale();
-    const card = Object.values(current.v.spec.elements).find(
+    const card = Object.values(source.elements).find(
       (e) => e.type === 'card' && e.children?.includes(a.element),
     );
     if (!card) throw stale();
-    const v = await view(tx, c, a.slot, a.ticket, {
-      spec: {
-        root: 'card',
-        elements: { card: { type: 'card', props: {}, children: ['target'] }, target: el },
+    const v = await view(
+      tx,
+      c,
+      a.slot,
+      { ticket: a.ticket },
+      {
+        spec: {
+          root: 'card',
+          elements: { card: { type: 'card', props: {}, children: ['target'] }, target: el },
+        },
       },
-    });
+    );
     if (!v.spec || v.spec.elements.card!.props.state !== 'ok') throw stale();
     let item: Record<string, unknown> = {};
     if (el.type === 'list') {

@@ -31,6 +31,7 @@ import type { OpenFile } from './ticket-files.tsx';
 import { TakeoverCard, type TakeoverCalls } from './takeover-card.tsx';
 import type { FixerWay } from './fixer-dialog.tsx';
 import {
+  type AiRef,
   placedEntries,
   type AiApprovalOutcome,
   type ItemPage,
@@ -39,6 +40,7 @@ import {
 import { MoreTabs } from './plugin-slots.tsx';
 import { tabBar, type TabCard } from './tabs/index.ts';
 import type { AiDecision } from './ai-data.ts';
+import { RefChips } from './ai-refs.tsx';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
   DeliveryVM,
@@ -308,7 +310,7 @@ interface ReviewActions {
   /** from a delivery card to the round's change or screenshots */
   onOpenRound?: (round: number, what: 'code' | 'prev' | 'evidence' | 'log') => void;
   /** asks this ticket's AI (its work-item topic); while it answers, what is sent is read at its next step */
-  onAsk?: (text: string) => Promise<void>;
+  onAsk?: (text: string, refs?: AiRef[]) => Promise<void>;
   /** answers a confirm card of the ticket's AI */
   onDecide?: ((cardId: string, decision: AiDecision) => Promise<AiApprovalOutcome>) | undefined;
   /** opens a picture or a recording of a message large */
@@ -780,22 +782,51 @@ export function TicketView(
     found?: ReactNode;
     /** what became of what several people said (06 §16.22), under the tabs */
     same?: ReactNode;
+    /** 编辑页面；没有「搭团队界面」权限的人没有这个入口 */
+    onEditPage?: () => void;
     /** counts up each time the AI colleague changes this ticket while it is open */
     aiEdits?: number;
   } & ReviewActions,
 ) {
   const t = useT();
   const k = p.ticket;
-  const bar = tabBar(p.page, k, t, p.pluginTabs);
+  const bar = tabBar(p.page, k, t, p.pluginTabs, p.tab);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  // 指着正在看的标签问（docs/10 §4.2）：只带编号，跟着下一句话交出去
+  const [about, setAbout] = useState<AiRef[]>([]);
+  const input = useRef<HTMLInputElement>(null);
+  const [toInput, setToInput] = useState(0);
+  useEffect(() => {
+    if (toInput) input.current?.focus();
+  }, [toInput]);
+  const pointHere = () => {
+    const at = [...bar.row, ...bar.more].find((x) => x.key === p.tab);
+    const tab = at && at.key !== 'chat' ? at : null;
+    setAbout([
+      {
+        kind: 'page',
+        ticket_no: k.id,
+        ...(tab ? { tab: tab.key } : {}),
+        title: [k.id, tab?.label].filter(Boolean).join(' · '),
+      },
+    ]);
+    p.onTab('chat');
+    setToInput((n) => n + 1);
+  };
   // a draft belongs to its ticket
-  useEffect(() => setText(''), [k.id]);
+  useEffect(() => {
+    setText('');
+    setAbout([]);
+  }, [k.id]);
   const send = (run: () => Promise<void>) => {
     if (sending) return;
     setSending(true);
     run()
-      .then(() => setText(''))
+      .then(() => {
+        setText('');
+        setAbout([]);
+      })
       .catch(() => {})
       .finally(() => setSending(false));
   };
@@ -804,7 +835,7 @@ export function TicketView(
     const v = text.trim();
     if (!v || blocked) return;
     if (r) asked.current = `${k.id}:${r.round}`;
-    send(() => p.onAsk?.(v) ?? Promise.resolve());
+    send(() => p.onAsk?.(v, about.length ? about : undefined) ?? Promise.resolve());
   };
   // the triage follows what came in: the maker's words, or the first round's line
   const opening = k.flow.findIndex((f) => f.kind === 'user' && f.opening);
@@ -896,6 +927,30 @@ export function TicketView(
               ) : null}
             </Fragment>
           ))}
+          {p.onAsk ? (
+            <button
+              type="button"
+              className="cc-uis-link row g4 f12"
+              style={{ flex: 'none', marginLeft: 12, alignSelf: 'center' }}
+              title={t('ip.point_hint')}
+              onClick={pointHere}
+            >
+              <SparkleOutlineIcon width={12} height={12} />
+              {t('ip.point')}
+            </button>
+          ) : null}
+          {p.onEditPage ? (
+            <button
+              type="button"
+              className="cc-ip-x"
+              style={{ marginLeft: 8 }}
+              title={t('ip.edit')}
+              aria-label={t('ip.edit')}
+              onClick={p.onEditPage}
+            >
+              <PencilIcon width={13} height={13} />
+            </button>
+          ) : null}
         </div>
         {p.banner}
       </header>
@@ -1007,6 +1062,7 @@ export function TicketView(
             </div>
           ) : null}
           <div className="wb-composer">
+            <RefChips refs={about} onDrop={() => setAbout([])} />
             <div className="row g10 wb-composer-box">
               <span className="row g6 wb-composer-tag">
                 <span>
@@ -1016,6 +1072,7 @@ export function TicketView(
                 <span className="f12 t3 mono">{k.id}</span>
               </span>
               <input
+                ref={input}
                 className="f14 grow wb-composer-input"
                 value={text}
                 maxLength={2000}

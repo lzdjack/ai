@@ -15,6 +15,8 @@ export const aboutOrg = (c: ChangeData) =>
   c.entity === 'member' || c.entity === 'role' || c.entity === 'org_unit' || c.entity === 'module';
 /** the caller's notices (the stream only carries one's own): the bell's list and unread mark */
 export const aboutNotices = (c: ChangeData) => c.entity === 'notification';
+/** 团队搭的页面存了新的一版 */
+export const aboutLayouts = (c: ChangeData) => c.entity === 'ui_layouts';
 /** a plugin installed, switched on or off, or set up again: its slots read again */
 export const aboutModules = (c: ChangeData) => c.entity === 'module';
 /** the plugins' entries: also when the caller's own permissions changed (a role edited, given or taken) */

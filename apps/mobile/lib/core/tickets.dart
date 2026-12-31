@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../l10n/app_localizations.dart';
-import 'item_page.dart';
 import 'local_store.dart';
 import 'request.dart' show progressText;
 import 'session.dart';
@@ -177,6 +176,9 @@ Map<TicketGroup, List<TicketRow>> groupTickets(
   L l,
   DateTime now, {
   OpenReports reports = (items: const [], me: '', names: const {}),
+
+  /// 分的组的先后，照页面配置
+  List<ItemPageListGroups> order = const [],
 }) {
   final by = <TicketGroup, List<TicketRow>>{};
   // 「我的」: assigned to me, a delivery step waits on me, waiting on me to supply info, or nobody fixes yet
@@ -273,7 +275,7 @@ Map<TicketGroup, List<TicketRow>> groupTickets(
   }
   return {
     // 配置里写的在前，漏写的跟在后面：不会有事项看不到
-    for (final g in {for (final id in itemPage.groups) ?_groupOf[id], ...TicketGroup.values})
+    for (final g in {for (final x in order) ?_groupOf[x.json], ...TicketGroup.values})
       if (by.containsKey(g)) g: by[g]!,
   };
 }

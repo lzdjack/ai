@@ -1,4 +1,14 @@
-import type { LayoutVersion, LayoutView, OpLogItem, UiSpec } from '@cloudcraft/core-protocol';
+import {
+  isItemPage,
+  ITEM_PAGE_SLOT,
+  PAGE_PARTS,
+  type ItemPage,
+  type LayoutContent,
+  type LayoutVersion,
+  type LayoutView,
+  type OpLogItem,
+  type UiSpec,
+} from '@cloudcraft/core-protocol';
 import { HistoryIcon, PencilIcon, ScrollArea, UndoIcon, useT } from '@cloudcraft/ui-kit';
 import { UiLayout } from '@cloudcraft/ui-spec-react';
 import { useEffect, useState } from 'react';
@@ -7,9 +17,45 @@ import { dayTime } from './intake-parts.tsx';
 import type { SlotProps } from './layout-slot.tsx';
 import { compareTabs } from './layout-editor-parts.ts';
 import { LayoutConfirm } from './layout-confirm.tsx';
+import { pageLines, shownRows, type PagePlugins } from './item-page-parts.ts';
 
 /** 「第 N 版和现在比」: one line per kind of change, tab names after a tag (design PC-可搭界面-历史版本). */
-function Compare({ old, now }: { old: UiSpec; now: UiSpec }) {
+function Compare(p: { old: LayoutContent; now: LayoutContent; plugins: PagePlugins }) {
+  const t = useT();
+  if (!isItemPage(p.old) && !isItemPage(p.now)) return <CompareTabs old={p.old} now={p.now} />;
+  if (!isItemPage(p.old) || !isItemPage(p.now)) return null;
+  const lines = pageLines(t, p.now, p.old, p.plugins);
+  if (!lines.length) return <div>{t('ly.same')}</div>;
+  return <Lines xs={lines} />;
+}
+const Lines = ({ xs }: { xs: string[] }) => (
+  <div className="col g6 f13">
+    {xs.map((x) => (
+      <span key={x}>{x}</span>
+    ))}
+  </div>
+);
+/** 事项页那时候的样子：每一处放了什么，按先后 */
+function PageThen({ page, plugins }: { page: ItemPage; plugins: PagePlugins }) {
+  const t = useT();
+  return (
+    <div className="col g12">
+      {PAGE_PARTS.map((part) => (
+        <div key={part} className="col g6">
+          <b className="f12 t3">{t('ip.part.' + part)}</b>
+          <div className="row g6 ly-wrap">
+            {shownRows(t, page, part, plugins).map((x) => (
+              <span key={x.id} className="cc-tag cc-tag-n">
+                {x.name}
+              </span>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+function CompareTabs({ old, now }: { old: UiSpec; now: UiSpec }) {
   const t = useT();
   const d = compareTabs(old, now);
   if (!d.missing.length && !d.added.length && !d.changed.length) return <div>{t('ly.same')}</div>;
@@ -36,7 +82,12 @@ function Compare({ old, now }: { old: UiSpec; now: UiSpec }) {
   );
 }
 
-export function LayoutHistory({ slot, ticket, host }: SlotProps) {
+export function LayoutHistory({
+  slot,
+  ticket,
+  host,
+  plugins = {},
+}: SlotProps & { plugins?: PagePlugins }) {
   const t = useT(),
     c = host.calls;
   const [rev, refresh] = useState(0);
@@ -44,8 +95,8 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
   const [cursor, next] = useState<string | null>(null);
   const [removed, setRemoved] = useState<OpLogItem[]>([]);
   const [selected, select] = useState(0);
-  const [source, setSource] = useState<UiSpec>();
-  const [now, setNow] = useState<UiSpec>();
+  const [source, setSource] = useState<LayoutContent>();
+  const [now, setNow] = useState<LayoutContent>();
   const [view, show] = useState<LayoutView | null>(null);
   const [error, fail] = useState('');
   const [busy, setBusy] = useState(false);
@@ -88,6 +139,7 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
         .then(async (r) => {
           if (!live || !r.layout) return;
           setSource(r.layout.spec);
+          if (isItemPage(r.layout.spec)) return;
           const v = await c.preview(slot, { spec: r.layout.spec, ticket });
           if (live) show(v);
         })
@@ -139,21 +191,27 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
               <>
                 <div className="row">
                   <b className="grow">{t('ly.selected', { n: selected })}</b>
-                  <span className="t3 f12">{t('ly.history_preview')}</span>
+                  <span className="t3 f12">
+                    {t(slot === 'item_page' ? 'ip.history_preview' : 'ly.history_preview')}
+                  </span>
                 </div>
                 <div className="cc-card ly-body">
-                  <UiLayout
-                    view={view}
-                    onRetry={() => {
-                      const n = selected;
-                      select(0);
-                      setTimeout(() => select(n));
-                    }}
-                    onRef={host.onRef}
-                    onLink={host.onLink}
-                    onAction={() => {}}
-                    busy
-                  />
+                  {source && isItemPage(source) ? (
+                    <PageThen page={source} plugins={plugins} />
+                  ) : (
+                    <UiLayout
+                      view={view}
+                      onRetry={() => {
+                        const n = selected;
+                        select(0);
+                        setTimeout(() => select(n));
+                      }}
+                      onRef={host.onRef}
+                      onLink={host.onLink}
+                      onAction={() => {}}
+                      busy
+                    />
+                  )}
                 </div>
               </>
             ) : (
@@ -225,7 +283,7 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
             {current && current !== selected && source && now ? (
               <div className="cc-card col g10 ly-stack ly-compare">
                 <b className="t2 f13">{t('ly.compare', { n: selected })}</b>
-                <Compare old={source} now={now} />
+                <Compare old={source} now={now} plugins={plugins} />
                 <span className="t2 f13 ly-rule">
                   {t('ly.revert_hint_named', {
                     n: current + 1,
@@ -245,7 +303,9 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
             ) : null}
             {removed.length > 0 && (
               <div className="cc-card col g8 ly-stack">
-                <b className="t3 f12">{t('ly.deleted')}</b>
+                <b className="t3 f12">
+                  {t(slot === ITEM_PAGE_SLOT ? 'ip.reset_before' : 'ly.deleted')}
+                </b>
                 {removed.map((r) => (
                   <div key={r.id} className="row g6">
                     <div className="col grow g4">
@@ -280,7 +340,7 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
                 disabled={busy}
                 onClick={() => askDelete(true)}
               >
-                {t('ly.delete')}
+                {t(slot === ITEM_PAGE_SLOT ? 'ip.reset' : 'ly.delete')}
               </button>
             )}
           </div>
@@ -289,9 +349,17 @@ export function LayoutHistory({ slot, ticket, host }: SlotProps) {
       {deleting && (
         <LayoutConfirm
           danger
-          title={t('ly.delete_title', { name: t('ly.' + slot) })}
-          text={t('ly.delete_confirm', { name: t('ly.' + slot) })}
-          ok={t('ly.delete')}
+          title={
+            slot === ITEM_PAGE_SLOT
+              ? t('ip.reset_title')
+              : t('ly.delete_title', { name: t('ly.' + slot) })
+          }
+          text={
+            slot === ITEM_PAGE_SLOT
+              ? t('ip.reset_text')
+              : t('ly.delete_confirm', { name: t('ly.' + slot) })
+          }
+          ok={t(slot === ITEM_PAGE_SLOT ? 'ip.reset' : 'ly.delete')}
           onOk={() => void run(() => c.remove(slot))}
           onClose={() => askDelete(false)}
         />

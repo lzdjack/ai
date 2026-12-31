@@ -19,5 +19,7 @@ final commonTabs = [
     menu: (l) => l.mTkMenuLog,
     view: (at) => LogTab(id: at.id),
     round: (d) => d.rounds.lastOrNull,
+    // Bot 停下来等人：在这里补充信息、再试、说「已经做成了」
+    due: canRetry,
   ),
 ];

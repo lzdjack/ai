@@ -28,7 +28,12 @@ import type {
   WorkspaceKey,
 } from '@cloudcraft/core-protocol';
 import {
+  type AiRef,
+  type TriageFieldKey,
   DEFAULT_ITEM_PAGE,
+  isMyTab,
+  KEPT_TABS,
+  placedEntries,
   SEND_TO_PC,
   aiSessionLink,
   grants,
@@ -95,6 +100,13 @@ import {
   LayoutSlot,
   LayoutHistory,
   LayoutEditor,
+  type LayoutPage,
+  ItemPageEditor,
+  OwnTab,
+  ownTabEdit,
+  SeeNote,
+  SeeOnly,
+  useItemPage,
   useLayouts,
   useLayoutView,
   BoardRow,
@@ -126,6 +138,7 @@ import {
   FileViewer,
   type OpenFile,
   OpenSaid,
+  isOwnTab,
 } from '@cloudcraft/workbench-ui';
 import {
   useCallback,
@@ -161,6 +174,7 @@ import { host } from './host.ts';
 import { onLink } from './links.ts';
 import {
   aboutEncryption,
+  aboutLayouts,
   aboutModules,
   aboutNotices,
   aboutOrg,
@@ -272,8 +286,6 @@ function Shell(p: {
   );
 }
 
-/** 事项的页面长什么样：每种事项一份（docs/10 §8.1），现在都用自带的这份 */
-const itemPage = DEFAULT_ITEM_PAGE;
 /** 照配置或 AI 说的那样筛 */
 const filterFrom = (f: ItemFilterAt): TicketFilterValue => ({
   kind: f.kind ?? '',
@@ -301,7 +313,7 @@ function DemoApp({ me }: { me: Me }) {
       releaseBadge={demo.badges.release}
     >
       <TicketList
-        page={itemPage}
+        page={DEFAULT_ITEM_PAGE}
         groups={demo.groups as TicketGroupVM[]}
         total={demo.total}
         scope={scope}
@@ -310,8 +322,8 @@ function DemoApp({ me }: { me: Me }) {
         onSelect={setSelected}
         onNew={() => {}}
       />
-      <TicketView ticket={ticket} page={itemPage} tab={tab} onTab={setTab} />
-      <TicketRail page={itemPage} rail={ticket.rail} />
+      <TicketView ticket={ticket} page={DEFAULT_ITEM_PAGE} tab={tab} onTab={setTab} />
+      <TicketRail page={DEFAULT_ITEM_PAGE} rail={ticket.rail} />
     </Shell>
   );
 }
@@ -403,8 +415,8 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   const aiApi = useMemo(() => aiCalls(ws), [ws]);
   const setup = useMemo(() => onboardingCalls(ws), [ws]);
   const [items, setItems] = useState<TicketSummary[]>([]);
-  const [scope, setScope] = useState(itemPage.list.filter.scope);
-  const [filter, setFilter] = useState(() => filterFrom(itemPage.list.filter));
+  const [scope, setScope] = useState(DEFAULT_ITEM_PAGE.list.filter.scope);
+  const [filter, setFilter] = useState(() => filterFrom(DEFAULT_ITEM_PAGE.list.filter));
   const [availableLabels, setAvailableLabels] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   // said or collected, and nobody knows yet whose code it is (06 §16.20.1)
@@ -485,6 +497,26 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   );
   // 全局 AI 打开就显示被拦记录（AI 同事话题右栏「看被拦记录 ›」），关掉抽屉就清掉
   const [aiBlocked, setAiBlocked] = useState(false);
+  const live = useLive(ws);
+  // 事项的页面长什么样（docs/10 §8.1）：团队搭的那份，编辑的时候是草稿
+  const lyCalls = useMemo(() => layoutCalls(ws), [ws]);
+  const [page, openLayout] = useState<LayoutPage | null>(null);
+  const followLayouts = useCallback(
+    (read: () => Promise<unknown>) => live.follow(read, aboutLayouts),
+    [live],
+  );
+  const pageEdit = useItemPage({ calls: lyCalls, follow: followLayouts, at: page });
+  const itemPage = pageEdit.page;
+  // 打开时怎么筛：第一次读到团队的那份时用上，已经换过筛选的不动
+  const { ready: pageReady } = pageEdit;
+  useEffect(() => {
+    if (!pageReady) return;
+    const own = DEFAULT_ITEM_PAGE.list.filter;
+    const { filter: f } = itemPage.list;
+    setScope((x) => (x === own.scope ? f.scope : x));
+    setFilter((x) => (JSON.stringify(x) === JSON.stringify(filterFrom(own)) ? filterFrom(f) : x));
+    // 只在第一次读到时
+  }, [pageReady]);
   // bumped when a settings page resolved something: the menu badges are read again
   const [navVersion, setNavVersion] = useState(0);
   // the numbers of the settings menu; executors only show to who may see them
@@ -515,7 +547,6 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   // a project whose modifiable repositories still lack release parameters (Dock 发布's empty state)
   const [releaseTodo, setReleaseTodo] = useState<string | null>(null);
 
-  const live = useLive(ws);
   // this ticket's AI: the caller's work-item topic about it (06 §16.9)
   const topic = useAboutTopic(
     aiApi,
@@ -985,7 +1016,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
         },
         itemPage.list.groups,
       ),
-    [items, scope, t, sourceNames, reports, filter, me.id, nameOf],
+    [items, scope, t, sourceNames, reports, filter, me.id, nameOf, itemPage.list.groups],
   );
   // the open 缺修复人 issue of the ticket on screen
   const missingFixer = detail?.missing_fixer ? detail.id : null;
@@ -1141,7 +1172,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   // 停下了: the task that asked still listens, or the round starts again with what was said
   const listening =
     detail?.is_assignee && detail.round_task?.asked ? detail.round_task.session_id : null;
-  const answerHalted = async (text: string) => {
+  const answerHalted = async (text: string, refs?: AiRef[]) => {
     if (!listening) return retry(text);
     await aiApi.command({
       type: 'send',
@@ -1149,6 +1180,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       session_id: listening,
       mode: 'auto',
       text,
+      ...(refs?.length ? { refs } : {}),
     });
     if (selected) await loadDetail(selected);
     void loadList();
@@ -1359,15 +1391,40 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
         onNext: () => openTicket(waitingMine[0]!.id, 'chat'),
       }
     : undefined;
-  const lyCalls = useMemo(() => layoutCalls(ws), [ws]);
   const [aiText, setAiText] = useState<string>();
+  const [aiRefs, setAiRefs] = useState<AiRef[]>();
+  const layoutItem = useMemo(
+    () => ({
+      save: async (x: {
+        ticket_id: string;
+        result_id: string;
+        key: string;
+        value: string | string[];
+      }) => {
+        const next = await triageApi.change(x.ticket_id, x.result_id, x.key as TriageFieldKey, {
+          value: x.value,
+        });
+        setTriageView((now) => (now ? next : now));
+        // 标题那一行和列表也跟着换，不等通知
+        loadDetail(x.ticket_id).catch(() => {});
+        loadList().catch(() => {});
+      },
+      image: calls.image,
+      open: (x: { id: string; name: string }) => setOpenFile({ ...x, video: false }),
+    }),
+    [triageApi, calls, loadDetail, loadList],
+  );
   const [aiKey, setAiKey] = useState(0);
-  const { page, host: layoutHost } = useLayouts({
+  const { host: layoutHost } = useLayouts({
+    page,
+    open: openLayout,
     me: me.id,
     calls: lyCalls,
+    item: layoutItem,
     ai: aiApi,
     tickets: items,
     goAi: (id, text) => {
+      setAiRefs(undefined);
       setAiText(text);
       setAiKey((k) => k + 1);
       setAiOpen(id);
@@ -1384,13 +1441,36 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   const board = useLayoutView(
     lyCalls,
     'board',
-    undefined,
+    {},
     (dock === 'chat' || page?.page === 'board') && (!page || page.page === 'board'),
+  );
+  // 正在看的标签被团队去掉了：回到「对话」。早就去掉的自带标签，从「看日志」这类地方点进来的留着
+  const barTabs = placedEntries(
+    itemPage.tabs,
+    KEPT_TABS,
+    slots.placed.tabs.map((x) => x.id),
+  ).map((e) => e.id);
+  const hadTabs = useRef<string[]>([]);
+  useEffect(() => {
+    if (!pageReady) return;
+    const had = hadTabs.current;
+    hadTabs.current = barTabs;
+    if (!barTabs.includes(tab) && (had.includes(tab) || !isOwnTab(tab))) setTab('chat');
+  }, [pageReady, barTabs.join(' '), tab]);
+  const ownTab = detail && isMyTab(tab) && (
+    <OwnTab
+      key={`${detail.id}:${tab}`}
+      host={layoutHost}
+      id={tab}
+      ticket={detail.no}
+      draft={pageEdit.draft?.now.built[tab]}
+    />
   );
   const openDock = (d: DockKind, section?: SettingsSection) =>
     layoutHost.leave(() => {
       layoutHost.open(null);
       setAiText(undefined);
+      setAiRefs(undefined);
       setWorkflowOf(null);
       slots.closePage();
       if (section) setSettingsSection(section);
@@ -1594,16 +1674,25 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     );
   }
 
-  if (page?.page === 'edit')
+  /** 改「列表」时把真的列表也显示出来 */
+  const inList = pageEdit.editing && ['fields', 'groups'].includes(pageEdit.part);
+  const editingTab =
+    pageEdit.editing && page?.tab ? ownTabEdit(pageEdit, layoutHost, page.tab) : null;
+  if (page?.page === 'edit' && (!pageEdit.editing || editingTab))
     return (
       <Shell {...shell}>
-        <LayoutEditor host={layoutHost} {...page} />
+        <LayoutEditor
+          key={page.slot + (page.tab ?? '')}
+          host={layoutHost}
+          {...page}
+          {...(editingTab ? { own: editingTab, ticket: detail?.no } : {})}
+        />
       </Shell>
     );
   if (page?.page === 'history')
     return (
       <Shell {...shell}>
-        <LayoutHistory host={layoutHost} {...page} />
+        <LayoutHistory host={layoutHost} {...page} plugins={slots.placed} />
       </Shell>
     );
   if (dock === 'ai' && !page)
@@ -1612,6 +1701,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
         <AiColleaguePage
           key={ws + aiKey}
           initialText={aiText}
+          initialRefs={aiRefs}
           onDraft={(slot, draft) => layoutHost.open({ page: 'edit', slot, draft })}
           team={<LayoutSlot host={layoutHost} slot="ai_side" />}
           calls={aiApi}
@@ -1732,216 +1822,250 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
 
   return (
     <Shell {...shell}>
-      <TicketList
-        page={itemPage}
-        groups={groups}
-        total={total}
-        scope={scope}
-        onScope={setScope}
-        selected={page ? '' : (requestId ?? selected ?? '')}
-        board={
-          <BoardRow
-            host={layoutHost}
-            active={!!page}
-            state={board}
-            help={items.filter((x) => x.status === 'needs_help').length}
-          />
-        }
-        onSelect={(id) => {
-          layoutHost.open(null);
-          setDock('chat');
-          const report = reports.some((x) => x.id === id);
-          setRequestId(report ? id : null);
-          if (report) return;
-          setSelected(id);
-          // its next step waits for the caller on the release tab: open it there, and only it
-          if (items.some((x) => x.id === id && x.status === 'approved') && waitsOnRelease(id))
-            setTab('release');
-          else if (tab === 'release' && id !== selected) setTab('chat');
-        }}
-        onNew={() => setDialog('new')}
-        filter={
-          <TicketFilter
-            value={filter}
-            onChange={setFilter}
-            labels={availableLabels}
-            loadFields={calls.fieldFilters}
-          />
-        }
-      />
-      {page?.page === 'board' ? (
-        <LayoutBoard host={layoutHost} state={board} />
-      ) : requestId ? (
-        <RequestPane
-          key={requestId}
-          id={requestId}
-          world={world}
-          sourceName={(id) => sourceNames[id]?.name ?? ''}
-          onTicket={(r) => void openRequest(r)}
-          onDrop={async (r) => {
-            await requests.drop(r);
-            setRequestId(null);
-            await loadWaiting();
-          }}
+      {pageEdit.editing ? (
+        <ItemPageEditor
+          host={layoutHost}
+          edit={pageEdit}
+          plugins={slots.placed}
+          tab={tab}
+          onTab={setTab}
         />
-      ) : selected && lost === selected && detail?.id !== selected ? (
-        // never the ticket opened before it under its name
-        <main className="glass panel col grow wb-main wb-empty">
-          <div className="f15 w7">{t('wb.lost.title')}</div>
-          <div className="f13 t3" style={{ margin: '6px 0 14px' }}>
-            {t('wb.lost.sub')}
-          </div>
-          <button
-            type="button"
-            className="cc-btn cc-btn-md cc-btn-sec"
-            onClick={() => void loadDetail(selected).catch(() => {})}
-          >
-            {t('wb.lost.retry')}
-          </button>
-        </main>
-      ) : vm ? (
-        <>
-          <TicketView
-            ticket={vm}
-            aiEdits={aiEdits}
+      ) : null}
+      <SeeOnly on={pageEdit.editing}>
+        {pageEdit.editing && !inList ? null : (
+          <TicketList
             page={itemPage}
-            tab={tab}
-            onTab={(x) => {
-              leaveRound();
-              setTab(x);
+            groups={groups}
+            total={total}
+            scope={scope}
+            onScope={setScope}
+            selected={page ? '' : (requestId ?? selected ?? '')}
+            board={
+              <BoardRow
+                host={layoutHost}
+                active={!!page}
+                state={board}
+                help={items.filter((x) => x.status === 'needs_help').length}
+              />
+            }
+            onSelect={(id) => {
+              layoutHost.open(null);
+              setDock('chat');
+              const report = reports.some((x) => x.id === id);
+              setRequestId(report ? id : null);
+              if (report) return;
+              setSelected(id);
+              // its next step waits for the caller on the release tab: open it there, and only it
+              if (items.some((x) => x.id === id && x.status === 'approved') && waitsOnRelease(id))
+                setTab('release');
+              else if (tab === 'release' && id !== selected) setTab('chat');
             }}
-            busy={busy}
-            reviewError={reviewError}
-            onApprove={() => void approve()}
-            onReject={() => openReject()}
-            onSendBack={openReject}
-            onFixer={fixerIssue ? (w) => void openFixer(w) : undefined}
-            onOpenRound={reviewTabs.openRound}
-            onRedo={(text) => void redo(text)}
-            onLater={doLater}
-            onAnswer={answerHalted}
-            onAddAccount={detail ? () => openProject(detail.project_id) : undefined}
-            onAsk={listening ? answerHalted : topic.ask}
-            onOpenFile={setOpenFile}
-            onDecide={async (id, decision) => {
-              try {
-                return await topic.model.decide(id, decision);
-              } finally {
-                if (selected) void loadDetail(selected);
-                void loadList();
-              }
+            onNew={() => setDialog('new')}
+            mayPick={(id) => items.some((x) => x.id === id)}
+            onAsk={(ids) => {
+              const names = items
+                .filter((x) => ids.includes(x.id))
+                .map((x) => x.source?.external_key ?? x.no);
+              setAiText(undefined);
+              setAiRefs([
+                { kind: 'page', items: names, title: t('ai.ref.picked', { n: names.length }) },
+              ]);
+              setAiKey((k) => k + 1);
+              setAi({ id: null });
+              setDock('ai');
             }}
-            onWithdraw={topic.model.withdraw}
-            onPlatformConfirm={platformConfirm}
-            onTakeover={askTakeover}
-            takeover={takeoverCalls}
-            second={secondCalls}
-            onRecall={sourceRecall}
-            panel={slots.ticket?.panel ?? (tab === 'release' ? release.panel : reviewTabs.panel)}
-            banner={slots.ticket?.banner}
-            badges={slots.ticket?.badges}
-            pluginTabs={slots.ticket?.tabs}
-            tools={slots.ticket?.tools}
-            same={
-              detail && same ? (
-                <SameTop detail={detail} reports={said} me={me.id} note={sameNote} {...same} />
-              ) : undefined
+            filter={
+              <TicketFilter
+                value={filter}
+                onChange={setFilter}
+                labels={availableLabels}
+                loadFields={calls.fieldFilters}
+              />
             }
-            found={
-              detail && origin?.ticket?.id === detail.id ? (
-                <FoundBlock
-                  r={origin}
-                  world={world}
-                  onNext={(r) => {
-                    void readSaid().catch(() => {});
-                    if (r.ticket?.id !== detail.id) void openRequest(r);
-                    else void loadDetail(detail.id);
-                  }}
-                />
-              ) : undefined
-            }
-            triage={
-              detail && triageView ? (
-                <TicketTriageSection
-                  ticketId={detail.id}
-                  ticketNo={detail.source?.external_key ?? detail.no}
-                  ticketStatus={detail.status}
-                  sourceUrl={detail.source?.url ?? null}
-                  round1QueueReason={
-                    detail.rounds[0]?.status === 'queued'
-                      ? (detail.rounds[0].queue_reason ?? null)
-                      : null
-                  }
-                  view={triageView}
-                  calls={triageApi}
-                  projects={allProjects}
-                  members={allMembers}
-                  onUpdated={(next) => {
-                    setTriageView(next);
-                    void loadDetail(detail.id);
-                    void loadList();
-                  }}
-                  onOpenTicketRef={(ref) => {
-                    const key = ref.startsWith('ticket:') ? ref.slice('ticket:'.length) : ref;
-                    const found = items.find(
-                      (x) => x.no === key || x.source?.external_key === key || x.id === key,
-                    );
-                    if (found) openTicket(found.id, 'chat');
-                  }}
-                />
-              ) : null
-            }
-            timeline={slots.ticket?.timeline}
           />
-          {onRelease ? (
-            release.rail
-          ) : reviewTabs.panel ? null : (
-            <TicketRail
+        )}
+        {page?.page === 'board' ? (
+          <LayoutBoard host={layoutHost} state={board} />
+        ) : requestId ? (
+          <RequestPane
+            key={requestId}
+            id={requestId}
+            world={world}
+            sourceName={(id) => sourceNames[id]?.name ?? ''}
+            onTicket={(r) => void openRequest(r)}
+            onDrop={async (r) => {
+              await requests.drop(r);
+              setRequestId(null);
+              await loadWaiting();
+            }}
+          />
+        ) : selected && lost === selected && detail?.id !== selected ? (
+          // never the ticket opened before it under its name
+          <main className="glass panel col grow wb-main wb-empty">
+            <div className="f15 w7">{t('wb.lost.title')}</div>
+            <div className="f13 t3" style={{ margin: '6px 0 14px' }}>
+              {t('wb.lost.sub')}
+            </div>
+            <button
+              type="button"
+              className="cc-btn cc-btn-md cc-btn-sec"
+              onClick={() => void loadDetail(selected).catch(() => {})}
+            >
+              {t('wb.lost.retry')}
+            </button>
+          </main>
+        ) : vm ? (
+          <>
+            <TicketView
+              ticket={vm}
+              aiEdits={aiEdits}
               page={itemPage}
-              rail={vm.rail}
-              cards={slots.ticket?.rail}
-              team={
-                detail && (
-                  <LayoutSlot
-                    key={detail.id}
-                    slot="ticket_side"
-                    ticket={detail.no}
-                    host={layoutHost}
-                  />
-                )
+              tab={tab}
+              onTab={(x) => {
+                leaveRound();
+                setTab(x);
+              }}
+              busy={busy}
+              reviewError={reviewError}
+              onApprove={() => void approve()}
+              onReject={() => openReject()}
+              onSendBack={openReject}
+              onFixer={fixerIssue ? (w) => void openFixer(w) : undefined}
+              onOpenRound={reviewTabs.openRound}
+              onRedo={(text) => void redo(text)}
+              onLater={doLater}
+              onAnswer={answerHalted}
+              onAddAccount={detail ? () => openProject(detail.project_id) : undefined}
+              onAsk={listening ? answerHalted : topic.ask}
+              onOpenFile={setOpenFile}
+              onDecide={async (id, decision) => {
+                try {
+                  return await topic.model.decide(id, decision);
+                } finally {
+                  if (selected) void loadDetail(selected);
+                  void loadList();
+                }
+              }}
+              onWithdraw={topic.model.withdraw}
+              onPlatformConfirm={platformConfirm}
+              onTakeover={askTakeover}
+              takeover={takeoverCalls}
+              second={secondCalls}
+              onRecall={sourceRecall}
+              onEditPage={
+                pageEdit.canEdit && !pageEdit.editing
+                  ? () => layoutHost.open({ slot: 'item_page', page: 'edit' })
+                  : undefined
               }
+              panel={
+                ownTab ||
+                (slots.ticket?.panel ?? (tab === 'release' ? release.panel : reviewTabs.panel))
+              }
+              banner={pageEdit.editing ? <SeeNote /> : slots.ticket?.banner}
+              badges={slots.ticket?.badges}
+              pluginTabs={slots.ticket?.tabs}
+              tools={slots.ticket?.tools}
               same={
                 detail && same ? (
-                  <SameCards
-                    detail={detail}
-                    reports={said}
+                  <SameTop detail={detail} reports={said} me={me.id} note={sameNote} {...same} />
+                ) : undefined
+              }
+              found={
+                detail && origin?.ticket?.id === detail.id ? (
+                  <FoundBlock
+                    r={origin}
                     world={world}
-                    sourceName={(id) => connectors.find((c) => c.id === id)?.name ?? ''}
-                    onOpen={setOpenFile}
-                    busy={same.busy}
-                    onSplit={same.onSplit}
+                    onNext={(r) => {
+                      void readSaid().catch(() => {});
+                      if (r.ticket?.id !== detail.id) void openRequest(r);
+                      else void loadDetail(detail.id);
+                    }}
                   />
                 ) : undefined
               }
-              waiting={waitingNext}
-              onRelease={() => setTab('release')}
-              onComplete={complete}
-              onPlatformConfirm={platformConfirm}
-              onTakeover={askTakeover}
-              onStop={stopRound}
-              onRestart={restartRound}
-              onReopen={() => setDialog('reopen')}
+              triage={
+                detail && triageView ? (
+                  <TicketTriageSection
+                    ticketId={detail.id}
+                    ticketNo={detail.source?.external_key ?? detail.no}
+                    ticketStatus={detail.status}
+                    sourceUrl={detail.source?.url ?? null}
+                    round1QueueReason={
+                      detail.rounds[0]?.status === 'queued'
+                        ? (detail.rounds[0].queue_reason ?? null)
+                        : null
+                    }
+                    view={triageView}
+                    calls={triageApi}
+                    projects={allProjects}
+                    members={allMembers}
+                    onUpdated={(next) => {
+                      setTriageView(next);
+                      void loadDetail(detail.id);
+                      void loadList();
+                    }}
+                    onOpenTicketRef={(ref) => {
+                      const key = ref.startsWith('ticket:') ? ref.slice('ticket:'.length) : ref;
+                      const found = items.find(
+                        (x) => x.no === key || x.source?.external_key === key || x.id === key,
+                      );
+                      if (found) openTicket(found.id, 'chat');
+                    }}
+                  />
+                ) : null
+              }
+              timeline={slots.ticket?.timeline}
             />
-          )}
-        </>
-      ) : (
-        <main className="glass panel col grow wb-main wb-empty">
-          <div className="f15 w7">{t(items.length ? 'wb.empty.pick' : 'wb.empty.none')}</div>
-          <div className="f13 t3" style={{ marginTop: 6 }}>
-            {t('wb.empty.hint')}
-          </div>
-        </main>
-      )}
+            {inList ? null : onRelease ? (
+              release.rail
+            ) : reviewTabs.panel || ownTab ? null : (
+              <TicketRail
+                page={itemPage}
+                rail={vm.rail}
+                cards={slots.ticket?.rail}
+                team={
+                  detail && (
+                    <LayoutSlot
+                      key={detail.id}
+                      slot="ticket_side"
+                      ticket={detail.no}
+                      host={layoutHost}
+                    />
+                  )
+                }
+                same={
+                  detail && same ? (
+                    <SameCards
+                      detail={detail}
+                      reports={said}
+                      world={world}
+                      sourceName={(id) => connectors.find((c) => c.id === id)?.name ?? ''}
+                      onOpen={setOpenFile}
+                      busy={same.busy}
+                      onSplit={same.onSplit}
+                    />
+                  ) : undefined
+                }
+                waiting={waitingNext}
+                onRelease={() => setTab('release')}
+                onComplete={complete}
+                onPlatformConfirm={platformConfirm}
+                onTakeover={askTakeover}
+                onStop={stopRound}
+                onRestart={restartRound}
+                onReopen={() => setDialog('reopen')}
+              />
+            )}
+          </>
+        ) : (
+          <main className="glass panel col grow wb-main wb-empty">
+            <div className="f15 w7">{t(items.length ? 'wb.empty.pick' : 'wb.empty.none')}</div>
+            <div className="f13 t3" style={{ marginTop: 6 }}>
+              {t('wb.empty.hint')}
+            </div>
+          </main>
+        )}
+      </SeeOnly>
       {taking ? (
         <SmallDialog
           title={t('wb.takeover.btn')}

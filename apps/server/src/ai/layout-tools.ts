@@ -1,8 +1,16 @@
-import { LAYOUT_QUERIES, LAYOUT_BUTTON_TOOLS, UI_SLOTS } from '@cloudcraft/core-protocol';
+import {
+  KEPT_TABS,
+  LAYOUT_QUERIES,
+  LAYOUT_BUTTON_TOOLS,
+  PAGE_PARTS,
+  UI_SLOTS,
+} from '@cloudcraft/core-protocol';
 import { obj, str, oneOf, unknown } from '@cloudcraft/durable-session';
 import { describeLayout } from '@cloudcraft/ui-spec';
 import { ApiFailure } from '../service/errors.ts';
 import { tr } from '../service/i18n.ts';
+import { PAGE_DOS } from '../service/item-page-service.ts';
+import { itemFieldList } from '../service/layout-item.ts';
 import { createDraft } from '../service/layout-service.ts';
 import { ctxOf, refusing, type WorkToolDeps } from './as-owner.ts';
 import { defineAiTool, type AiTool } from './tools.ts';
@@ -13,7 +21,8 @@ export function layoutTools(d: WorkToolDeps, timeoutMs: number, viewTimeoutMs?: 
       name: 'draft_layout',
       notInTasks: true,
       version: '1',
-      description: describeLayout({ queries: LAYOUT_QUERIES, tools: LAYOUT_BUTTON_TOOLS }),
+      description: `${describeLayout({ queries: LAYOUT_QUERIES, tools: LAYOUT_BUTTON_TOOLS, item_fields: itemFieldList() })}
+slot item_page is the page a ticket opens on (its tabs, buttons, side column and list). There spec is not a page but a list of changes: [{where: ${PAGE_PARTS.join('|')}, do: ${PAGE_DOS.join('|')}, what: the name shown on the page, name?: new name (rename), to?: first|last|before|after, next_to?: a name, content?}]. do build (where tabs) makes a tab of their own: what is its name, content is the page JSON above. Kept: ${KEPT_TABS.join(', ')} tab. When the person said exactly what to move, rename or remove, do not draft: do the action layout.arrange.`,
       parameters: obj({ slot: oneOf(UI_SLOTS), spec: unknown(), note: str({ maxLength: 80 }) }),
       effect: 'read',
       needsCalls: true,
@@ -41,6 +50,10 @@ export function layoutTools(d: WorkToolDeps, timeoutMs: number, viewTimeoutMs?: 
           } catch (e) {
             if (e instanceof ApiFailure && e.code === 'layout.check_failed')
               return { text: 'Fix the draft: ' + JSON.stringify(e.data) };
+            if (e instanceof ApiFailure && e.code.startsWith('item_page.'))
+              return {
+                text: `Fix the draft: ${tr(`error.${e.code}`, (e.data ?? {}) as Record<string, string>)}`,
+              };
             throw e;
           }
         }),

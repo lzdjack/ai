@@ -25,9 +25,9 @@ export function namedIn<T extends { id: string; name: string }>(
   );
 }
 
-/** 看得见这个项目的在职成员里，叫这个名字的 */
-export async function memberNamed(tx: Tx, projectId: string, said: string, code: string) {
-  const all = await tx
+/** 看得见这个项目的在职成员 */
+export const membersSeeing = (tx: Tx, projectId: string) =>
+  tx
     .select({ id: users.id, name: users.displayName })
     .from(workspaceMembers)
     .innerJoin(users, eq(users.id, workspaceMembers.userId))
@@ -40,8 +40,10 @@ export async function memberNamed(tx: Tx, projectId: string, said: string, code:
       ),
     )
     .orderBy(asc(users.displayName));
-  return namedIn(all, said, code).id;
-}
+
+/** 看得见这个项目的在职成员里，叫这个名字的 */
+export const memberNamed = async (tx: Tx, projectId: string, said: string, code: string) =>
+  namedIn(await membersSeeing(tx, projectId), said, code).id;
 
 /** 同上；「我」是说话的人 */
 export const personNamed = async (

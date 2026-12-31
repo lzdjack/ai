@@ -1,8 +1,16 @@
 // Ticket list (01 §3.3): grouped by what waits on you, reporter avatar with a status dot, selected row
 // in the blue gradient.
 import { placedEntries, type ItemPage } from '@cloudcraft/core-protocol';
-import { Avatar, PlusIcon, ScrollArea, Seg, useT } from '@cloudcraft/ui-kit';
-import { Fragment, type ReactNode } from 'react';
+import {
+  Avatar,
+  CheckIcon,
+  PlusIcon,
+  ScrollArea,
+  Seg,
+  SparkleOutlineIcon,
+  useT,
+} from '@cloudcraft/ui-kit';
+import { Fragment, useState, type ReactNode } from 'react';
 import type { TicketGroupVM, TicketRowVM } from './types.ts';
 
 const DOT: Record<string, string> = {
@@ -25,6 +33,9 @@ const FIELDS: Record<string, (r: TicketRowVM) => ReactNode> = {
   ),
 };
 
+/** 一次最多指几张 */
+const PICK_MAX = 20;
+
 export function TicketList(p: {
   /** 事项的页面配置：每行放哪两样 */
   page: ItemPage;
@@ -38,11 +49,19 @@ export function TicketList(p: {
   onNew: () => void;
   /** the filter under the head (TicketFilter) */
   filter?: React.ReactNode;
+  /** 指着选中的几张问 AI（docs/10 §4.2） */
+  onAsk?: (ids: string[]) => void;
+  /** 能选的；还没变成工单的不能 */
+  mayPick?: (id: string) => boolean;
 }) {
   const t = useT();
+  const [marked, setMarked] = useState<string[]>([]);
+  // 换了筛选、不在列表里的就不算
+  const rows = p.groups.flatMap((g) => g.items.map((x) => x.id));
+  const picked = marked.filter((id) => rows.includes(id));
   const fields = placedEntries(p.page.list.fields);
   return (
-    <section className="glass panel col wb-list">
+    <section className={`glass panel col wb-list${picked.length ? ' is-picking' : ''}`}>
       <div className="row g8" style={{ padding: '0 8px 2px' }}>
         <span className="f18 w7">{t('wb.list.title')}</span>
         <span className="f13 t3">{p.total}</span>
@@ -85,7 +104,9 @@ export function TicketList(p: {
                   tabIndex={0}
                   aria-current={p.selected === r.id ? 'true' : undefined}
                   onClick={() => p.onSelect(r.id)}
-                  onKeyDown={(e) => e.key === 'Enter' && p.onSelect(r.id)}
+                  onKeyDown={(e) =>
+                    e.key === 'Enter' && e.target === e.currentTarget && p.onSelect(r.id)
+                  }
                 >
                   <span className="wb-row-av">
                     <Avatar
@@ -95,6 +116,30 @@ export function TicketList(p: {
                       size={34}
                     />
                     <span className="wb-row-dot" style={{ background: DOT[r.status] }} />
+                    {p.onAsk && (p.mayPick?.(r.id) ?? true) ? (
+                      <button
+                        type="button"
+                        role="checkbox"
+                        className="wb-row-pick"
+                        aria-checked={picked.includes(r.id)}
+                        aria-label={t('ip.pick', { name: r.title })}
+                        disabled={picked.length >= PICK_MAX && !picked.includes(r.id)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setMarked(
+                            picked.includes(r.id)
+                              ? picked.filter((x) => x !== r.id)
+                              : [...picked, r.id],
+                          );
+                        }}
+                      >
+                        <span
+                          className={`cc-checkbox${picked.includes(r.id) ? ' is-checked' : ''}`}
+                        >
+                          {picked.includes(r.id) ? <CheckIcon width={12} height={12} /> : null}
+                        </span>
+                      </button>
+                    ) : null}
                   </span>
                   <div className="grow" style={{ minWidth: 0 }}>
                     <div className="row g6">
@@ -120,6 +165,29 @@ export function TicketList(p: {
             </div>
           ))}
       </ScrollArea>
+      {picked.length ? (
+        <div className="row g8 wb-pick-foot">
+          <span className="f12 t3 grow">{t('ip.picked', { n: picked.length })}</span>
+          <button
+            type="button"
+            className="cc-btn cc-btn-xs cc-btn-sec"
+            onClick={() => setMarked([])}
+          >
+            {t('ob.cancel')}
+          </button>
+          <button
+            type="button"
+            className="cc-btn cc-btn-xs cc-btn-pri"
+            onClick={() => {
+              p.onAsk?.(picked);
+              setMarked([]);
+            }}
+          >
+            <SparkleOutlineIcon width={12} height={12} />
+            {t('ip.point')}
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }

@@ -5,9 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/item_page.dart';
+import '../core/plugins.dart';
 import '../l10n/app_localizations.dart';
 import 'code/cards.dart';
 import 'common/cards.dart';
+import 'common/team_tabs.dart';
 
 /// 标签的内容能用到的
 typedef TabPlace = ({String id, VoidCallback onUnbuilt, void Function([String? file]) onChange});
@@ -21,7 +23,9 @@ class TabCard {
     this.view,
     this.open,
     this.round,
+    this.due,
     this.refresh,
+    this.fills = false,
   });
 
   /// 页面配置里写的编号
@@ -45,10 +49,16 @@ class TabCard {
   /// 下拉时重读哪一轮
   final TicketRound? Function(TicketDetail d)? round;
 
+  /// 人要在这里接着做：团队去掉了也显示
+  final bool Function(TicketDetail d)? due;
+
   /// 下拉时另外重读什么
   final void Function(WidgetRef ref, String id)? refresh;
 
-  String text(L l, PageEntry e, DeliveryCard? card) {
+  /// 占满标签条下面的地方，自己滚动（插件的网页）
+  final bool fills;
+
+  String text(L l, PlacedEntry e, DeliveryCard? card) {
     final n = count?.call(card) ?? 0;
     return switch (e.name) {
       null => label(l, n),
@@ -61,13 +71,25 @@ final _own = {
   for (final x in [...commonTabs, ...codeTabs]) x.id: x,
 };
 
-/// 「对话」去不掉：没有它就找不到 AI（docs/10 §8.3）
-const keptTabs = ['chat'];
+bool isOwnTab(String id) => _own.containsKey(id);
 
-TabCard? tabCard(String id) => _own[id];
-
-/// 这一页显示哪些标签，按配置的先后。
-List<(PageEntry, TabCard)> tabBar(ItemPage page) => [
-  for (final e in placedEntries(page.tabs, keptTabs))
-    if (_own[e.id] case final card?) (e, card),
-];
+/// 这一页显示哪些标签，按配置的先后。[open] 是正开着的：自带的标签团队去掉了，从对话里的「看日志」这类地方照样点得进去，
+/// 开着的时候排在最后；人要在里面接着做的（due）也一样（docs/10 §8.3）。
+List<(PlacedEntry, TabCard)> tabBar(
+  ItemPage page, [
+  List<PluginPage> plugins = const [],
+  String? open,
+  TicketDetail? d,
+]) {
+  final theirs = {for (final p in plugins) p.placeId: pluginTab(p)};
+  final placed = placedEntries(page.tabs, kept: keptTabs, plugins: [...theirs.keys]);
+  return [
+    for (final e in [
+      ...placed,
+      for (final x in _own.values)
+        if ((x.id == open || (d != null && (x.due?.call(d) ?? false))) && !placed.any((e) => e.id == x.id))
+          (id: x.id, name: page.tabs.where((e) => e.id == x.id).firstOrNull?.name, loose: false),
+    ])
+      if (isMyTab(e.id) ? builtTab(e) : _own[e.id] ?? theirs[e.id] case final card?) (e, card),
+  ];
+}

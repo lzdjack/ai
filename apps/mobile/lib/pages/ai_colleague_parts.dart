@@ -309,7 +309,7 @@ String refLabel(AiRef r, L l) {
       return x.endLine != null ? l.aiRefCodeLines(file, x.line!, x.endLine!) : l.aiRefCodeLine(file, x.line!);
     }
     if (r.kind == AiRefKind.log) return l.aiRefLog(r.attemptNo ?? 1, r.stepTitle ?? r.stepKey ?? '');
-    if (r.kind == AiRefKind.skill || r.kind == AiRefKind.cardAction) return r.title ?? '';
+    if (const [AiRefKind.skill, AiRefKind.cardAction, AiRefKind.page].contains(r.kind)) return r.title ?? '';
     return switch (r.setupStep) {
       AiRefSetupStep.repos => l.aiRefSetup(2, l.obS2Name),
       AiRefSetupStep.envs => l.aiRefSetup(3, l.obS3Name),
@@ -323,6 +323,7 @@ String refLabel(AiRef r, L l) {
     AiRefKind.log => l.aiRefKindLog,
     AiRefKind.skill => l.aiRefKindSkill,
     AiRefKind.cardAction => l.aiRefKindCardAction,
+    AiRefKind.page => l.aiRefKindPage,
     _ => l.aiRefKindSetup,
   };
   return [kind, place(), if (r.roundNo != null) l.aiRefRound(r.roundNo!)].where((x) => x.isNotEmpty).join(' · ');
@@ -1503,7 +1504,8 @@ class _AicFeedState extends ConsumerState<AicFeed> {
         body.add(
           CcGlass(
             padding: const EdgeInsets.all(14),
-            child: draft.view.spec == null
+            // 改的是事项页：没有一整张能画的卡，写清改了哪几样
+            child: draft.view.spec == null && draft.changes == null
                 ? Text(l.errorLayoutDraftNotFound)
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1514,31 +1516,37 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                         draft.note,
                         style: TextStyle(color: c.text, fontWeight: FontWeight.w600),
                       ),
-                      UiLayout(view: draft.view),
-                      Text(l.lyDraftSource, style: small),
+                      if (draft.changes case final changes?) ...[
+                        for (final x in changes) Text(x, style: TextStyle(fontSize: 14, color: c.text2, height: 1.5)),
+                        Text(l.ipDraftNote, style: small),
+                      ] else ...[
+                        UiLayout(view: draft.view),
+                        Text(l.lyDraftSource, style: small),
+                      ],
                       if (!draft.canSave) Text(l.errorLayoutForbidden, style: small),
                       if (draft.savedNo case final no?) Text(l.lyDraftSavedAs(no), style: small),
                       Row(
                         children: [
-                          Expanded(
-                            child: CupertinoButton(
-                              onPressed: !draft.canSave
-                                  ? null
-                                  : () => showCupertinoDialog<void>(
-                                      context: context,
-                                      builder: (context) => CupertinoAlertDialog(
-                                        content: Text(l.lyDraftHint),
-                                        actions: [
-                                          CupertinoDialogAction(
-                                            onPressed: () => Navigator.pop(context),
-                                            child: Text(l.lyBack),
-                                          ),
-                                        ],
+                          if (draft.changes == null)
+                            Expanded(
+                              child: CupertinoButton(
+                                onPressed: !draft.canSave
+                                    ? null
+                                    : () => showCupertinoDialog<void>(
+                                        context: context,
+                                        builder: (context) => CupertinoAlertDialog(
+                                          content: Text(l.lyDraftHint),
+                                          actions: [
+                                            CupertinoDialogAction(
+                                              onPressed: () => Navigator.pop(context),
+                                              child: Text(l.lyBack),
+                                            ),
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                              child: Text(l.lyDraftPc),
+                                child: Text(l.lyDraftPc),
+                              ),
                             ),
-                          ),
                           Expanded(
                             child: CupertinoButton.filled(
                               onPressed: !draft.canSave || draft.savedNo != null
@@ -1555,7 +1563,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                                         await _n.refresh(x.id);
                                       }),
                                     ),
-                              child: Text(l.lySave),
+                              child: Text(draft.changes == null ? l.lySave : l.ipDraftUse),
                             ),
                           ),
                         ],

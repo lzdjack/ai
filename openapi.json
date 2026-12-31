@@ -7081,6 +7081,47 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/item-page": {
+      "get": {
+        "operationId": "getWorkspacesItemPage",
+        "tags": [
+          "item-page"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemPageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/layouts/catalog": {
       "get": {
         "operationId": "getWorkspacesLayoutsCatalog",
@@ -7618,6 +7659,15 @@
             "schema": {
               "type": "string",
               "maxLength": 120
+            }
+          },
+          {
+            "name": "tab",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 40
             }
           }
         ],
@@ -22628,7 +22678,8 @@
               "setup",
               "card_action",
               "file",
-              "ticket"
+              "ticket",
+              "page"
             ],
             "type": "string"
           },
@@ -22664,6 +22715,21 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 80
+          },
+          "tab": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            }
           },
           "file_id": {
             "type": "string",
@@ -28855,6 +28921,127 @@
           }
         }
       },
+      "ItemPage": {
+        "type": "object",
+        "required": [
+          "tabs",
+          "actions",
+          "list",
+          "side",
+          "built"
+        ],
+        "properties": {
+          "tabs": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "$ref": "#/components/schemas/PageEntry"
+            }
+          },
+          "actions": {
+            "type": "array",
+            "maxItems": 30,
+            "items": {
+              "$ref": "#/components/schemas/PageEntry"
+            }
+          },
+          "list": {
+            "type": "object",
+            "required": [
+              "fields",
+              "group_by",
+              "groups",
+              "filter"
+            ],
+            "properties": {
+              "fields": {
+                "type": "array",
+                "maxItems": 2,
+                "items": {
+                  "$ref": "#/components/schemas/PageEntry"
+                }
+              },
+              "group_by": {
+                "enum": [
+                  "waiting_on"
+                ],
+                "type": "string"
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "need_action",
+                    "waiting_you",
+                    "bot_asking",
+                    "bot_fixing",
+                    "queued",
+                    "waiting_others",
+                    "releasing",
+                    "platform_confirm",
+                    "done"
+                  ],
+                  "type": "string"
+                }
+              },
+              "filter": {
+                "$ref": "#/components/schemas/ItemFilterAt"
+              }
+            }
+          },
+          "side": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/PageEntry"
+            }
+          },
+          "built": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/UiSpec"
+            }
+          }
+        }
+      },
+      "ItemPageView": {
+        "type": "object",
+        "required": [
+          "layout",
+          "can_edit",
+          "page"
+        ],
+        "properties": {
+          "layout": {
+            "type": "object",
+            "required": [
+              "version_no",
+              "saved_by",
+              "saved_at"
+            ],
+            "properties": {
+              "version_no": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "saved_by": {
+                "type": "string"
+              },
+              "saved_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "nullable": true
+          },
+          "can_edit": {
+            "type": "boolean"
+          },
+          "page": {
+            "$ref": "#/components/schemas/ItemPage"
+          }
+        }
+      },
       "LaterAction": {
         "type": "object",
         "required": [
@@ -28918,6 +29105,10 @@
           "ticket": {
             "type": "string",
             "maxLength": 120
+          },
+          "tab": {
+            "type": "string",
+            "maxLength": 40
           }
         }
       },
@@ -28927,7 +29118,9 @@
           "parts",
           "queries",
           "tools",
-          "projects"
+          "projects",
+          "item_fields",
+          "source_fields"
         ],
         "properties": {
           "parts": {
@@ -28944,6 +29137,9 @@
                 "list",
                 "table",
                 "text",
+                "fields",
+                "image",
+                "longtext",
                 "link",
                 "button"
               ],
@@ -29004,8 +29200,48 @@
             "items": {
               "type": "string"
             }
+          },
+          "item_fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "name"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "source_fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
+      },
+      "LayoutContent": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/LayoutContentRoot"
+          },
+          {
+            "$ref": "#/components/schemas/LayoutContentTabs"
+          }
+        ]
+      },
+      "LayoutContentRoot": {
+        "$ref": "#/components/schemas/UiSpec"
+      },
+      "LayoutContentTabs": {
+        "$ref": "#/components/schemas/ItemPage"
       },
       "LayoutDraft": {
         "type": "object",
@@ -29021,7 +29257,7 @@
             "minLength": 1
           },
           "spec": {
-            "$ref": "#/components/schemas/UiSpec"
+            "$ref": "#/components/schemas/LayoutContent"
           },
           "note": {
             "type": "string",
@@ -29060,6 +29296,12 @@
           },
           "can_save": {
             "type": "boolean"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "saved_no": {
             "type": "integer",
@@ -29154,7 +29396,7 @@
                 "minimum": 1
               },
               "spec": {
-                "$ref": "#/components/schemas/UiSpec"
+                "$ref": "#/components/schemas/LayoutContent"
               }
             },
             "nullable": true
@@ -31873,6 +32115,27 @@
               "register",
               "password_reset"
             ]
+          }
+        }
+      },
+      "PageEntry": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "off": {
+            "type": "boolean"
           }
         }
       },
