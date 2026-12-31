@@ -133,7 +133,7 @@ type Judgement = Pick<Sat, 'verdict' | 'why' | 'answer' | 'did'>;
 // ---------- 假模型怎么答 ----------
 
 const actionOf = (does: string) => ACTIONS.find((a) => a.id === does);
-const WORDS = ['comment', 'instruction', 'text'];
+const WORDS = ['comment', 'instruction', 'text', 'body', 'add'];
 /** 题目里不写、工具却必须填的 */
 const MUST_FILL: Record<string, object> = {
   tell_bot: { round: 1 },
