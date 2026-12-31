@@ -712,6 +712,27 @@ em.mk-sync {
   padding: 9px 0;
   border-top: 1px solid var(--hair);
 }
+.mk-lk {
+  padding: 11px 0;
+  border-top: 1px solid var(--hair);
+}
+.mk-lk-txt {
+  min-width: 0;
+  gap: 3px;
+}
+.mk-lk > :not(.mk-lk-txt) {
+  flex: none;
+}
+.mk-lk-by {
+  padding-top: 10px;
+  border-top: 1px solid var(--hair);
+}
+.mk-map {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 8px 14px;
+  align-items: center;
+}
 .mk-tool-txt {
   min-width: 0;
   gap: 2px;

@@ -449,13 +449,14 @@ String? _known(String e, L l) {
   if (e == 'executor_lost') return l.wbReasonExecutorLost;
   // the plugin's own reason is a code the phone has no words for: the log has the rest
   if (RegExp(r'^plugin_refused:[a-z_.]+$').hasMatch(e)) return l.wbReasonOther;
-  final plugin = RegExp(r'^plugin_(off|busy|silent|unsure):(.+)$').firstMatch(e);
+  final plugin = RegExp(r'^plugin_(off|busy|silent|unsure|args):(.+)$').firstMatch(e);
   if (plugin != null) {
     final name = plugin[2]!;
     return switch (plugin[1]) {
       'off' => l.wbReasonPluginOff(name),
       'busy' => l.wbReasonPluginBusy(name),
       'silent' => l.wbReasonPluginSilent(name),
+      'args' => l.wbReasonPluginArgs(name),
       _ => l.wbReasonPluginUnsure(name),
     };
   }

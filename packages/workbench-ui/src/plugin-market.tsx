@@ -62,13 +62,14 @@ import {
   useAudience,
   type Audience,
 } from './plugin-install.tsx';
+import { Breaks, LinksCard, NewLinks, useBreaks, type LinkCalls } from './plugin-links.tsx';
 import { PublishDrawer, type PublishCalls } from './plugin-publish.tsx';
 import { PluginSettingsDrawer, type PluginSettingsCalls } from './plugin-settings.tsx';
 import { PluginMark } from './plugin-slots.tsx';
 import { Dialog } from './review-dialogs.tsx';
 import { SmallDialog } from './settings-parts.tsx';
 
-export interface MarketCalls extends PluginSettingsCalls {
+export interface MarketCalls extends PluginSettingsCalls, LinkCalls {
   own: OwnPluginCalls;
   /** 发布: who sees one of the workspace's own (06 §12.6 第 2 条) */
   publish: PublishCalls;
@@ -213,6 +214,8 @@ export function PluginMarket(p: {
   const [picked, setPicked] = useState<string | null>(null);
   const [act, setAct] = useState<{ kind: Act; id: string } | null>(null);
   /** a plugin of the workspace's own that is made or changed */
+  /** just installed: whom it works with is agreed to once */
+  const [fresh, setFresh] = useState<ModuleRow | null>(null);
   const [making, setMaking] = useState<{ kind: CustomKind; id: string | null } | null>(null);
   /** the plugin whose 发布 drawer is open */
   const [publishing, setPublishing] = useState<string | null>(null);
@@ -384,6 +387,7 @@ export function PluginMarket(p: {
             onPublish={() => setPublishing(open.id)}
             onConnectors={p.onConnectors}
             calls={calls}
+            follow={follow}
             audience={audience}
             onRow={done}
             onFailed={load}
@@ -405,7 +409,10 @@ export function PluginMarket(p: {
           m={acting}
           calls={calls}
           audience={audience}
-          onDone={done}
+          onDone={(m) => {
+            done(m);
+            if (act.kind === 'install') setFresh(m);
+          }}
           onFailed={load}
           onGone={() => {
             setList((l) => l && { ...l, items: l.items.filter((x) => x.id !== acting.id) });
@@ -417,6 +424,7 @@ export function PluginMarket(p: {
           onClose={() => setAct(null)}
         />
       ) : null}
+      {fresh ? <NewLinks m={fresh} calls={calls} onClose={() => setFresh(null)} /> : null}
       {market && !market.id ? (
         <AddMarketDialog
           calls={calls}
@@ -652,6 +660,7 @@ function Detail(p: {
   onPublish: () => void;
   onConnectors: () => void;
   calls: MarketCalls;
+  follow: (read: () => Promise<unknown>) => () => void;
   audience: Audience | null;
   onRow: (m: ModuleRow) => void;
   onFailed: () => Promise<unknown>;
@@ -854,6 +863,7 @@ function Detail(p: {
             m={m}
             {...(can ? { onEnv: () => p.onAct('runtime'), onMove: () => p.onAct('move') } : {})}
           />
+          <LinksCard m={m} calls={p.calls} follow={p.follow} />
           <AiTools m={m} calls={p.calls} onRow={p.onRow} onFailed={p.onFailed} />
           <NoConfirm m={m} calls={p.calls} onRow={p.onRow} onFailed={p.onFailed} />
           <ForMeCard
@@ -1524,18 +1534,35 @@ function ActDialog(p: {
           <ReviewDrawer
             m={m}
             items={m.review ?? []}
+            calls={calls}
             busy={busy}
             error={error}
             onClose={p.onClose}
-            onSubmit={(env) =>
+            onSubmit={(env, breaks) =>
               run(
                 () =>
                   calls.upgrade(m.id, {
                     // nothing listed to agree to: keys still waiting from before go on waiting
-                    ...(m.review?.length ? { approve: true } : {}),
+                    ...(m.review?.length || breaks ? { approve: true } : {}),
                     ...env,
                     ...rev,
                   }),
+                p.onDone,
+              )
+            }
+          />
+        );
+      if (p.kind === 'upgrade')
+        return (
+          <UpgradeDialog
+            m={m}
+            calls={calls}
+            busy={busy}
+            error={error}
+            onClose={p.onClose}
+            onSubmit={(breaks) =>
+              run(
+                () => calls.upgrade(m.id, { ...(breaks ? { approve: true } : {}), ...rev }),
                 p.onDone,
               )
             }
@@ -1545,20 +1572,12 @@ function ActDialog(p: {
         <SmallDialog
           title={t(`mk.ask.${p.kind}`, { name: m.name, v: m.version })}
           body={<div className="f13 t2 mk-dlg-body">{t(`mk.ask.${p.kind}_sub`)}</div>}
-          action={t(p.kind === 'enable' ? 'mk.enable' : 'mk.upgrade', { v: m.version })}
+          action={t('mk.enable')}
           cancel={t('mk.cancel')}
           busy={busy}
           error={error}
           onClose={p.onClose}
-          onSubmit={() =>
-            run(
-              () =>
-                p.kind === 'enable'
-                  ? calls.setState(m.id, { state: 'enabled', ...rev })
-                  : calls.upgrade(m.id, rev),
-              p.onDone,
-            )
-          }
+          onSubmit={() => run(() => calls.setState(m.id, { state: 'enabled', ...rev }), p.onDone)}
         />
       );
     case 'off':
@@ -1641,22 +1660,42 @@ function Waits(p: { load: () => Promise<ModuleWaits> }) {
   }, []);
   if (w === null) return <div className="f12 t3">{t('mk.ask.waits_reading')}</div>;
   if (w === 'failed') return <div className="f12 t3">{t('mk.ask.waits_failed')}</div>;
-  if (!w.total) return <div className="f12 t3">{t('mk.ask.waits_none')}</div>;
-  const more = w.total - Math.min(w.items.length, WAITS_SHOWN);
-  return (
+  const used = w.used_by.length ? (
     <div className="cc-banner cc-banner-warn col g6 mk-waits">
-      <span className="f12 w6">{t('mk.ask.waits', { n: w.total })}</span>
-      {w.items.slice(0, WAITS_SHOWN).map((x) => (
-        <div key={x.ticket_id} className="row g8 f12">
-          <span className="mono t2">{x.no}</span>
-          <span className="grow ell">{x.title}</span>
-          <span className="t2 ell">
-            {t(x.here ? 'mk.ask.waits_here' : 'mk.ask.waits_at', { step: x.step })}
-          </span>
+      <span className="f12 w6">{t('mk.ask.used', { n: w.used_by.length })}</span>
+      {w.used_by.map((u) => (
+        <div key={`${u.module_id}/${u.need}`} className="row g8 f12">
+          <span className="grow ell">{u.module_name}</span>
+          <span className="t2 ell">{u.what}</span>
         </div>
       ))}
-      {more > 0 ? <span className="f12 t3">{t('mk.ask.waits_more', { n: more })}</span> : null}
     </div>
+  ) : null;
+  if (!w.total)
+    return (
+      <>
+        <div className="f12 t3">{t('mk.ask.waits_none')}</div>
+        {used}
+      </>
+    );
+  const more = w.total - Math.min(w.items.length, WAITS_SHOWN);
+  return (
+    <>
+      <div className="cc-banner cc-banner-warn col g6 mk-waits">
+        <span className="f12 w6">{t('mk.ask.waits', { n: w.total })}</span>
+        {w.items.slice(0, WAITS_SHOWN).map((x) => (
+          <div key={x.ticket_id} className="row g8 f12">
+            <span className="mono t2">{x.no}</span>
+            <span className="grow ell">{x.title}</span>
+            <span className="t2 ell">
+              {t(x.here ? 'mk.ask.waits_here' : 'mk.ask.waits_at', { step: x.step })}
+            </span>
+          </div>
+        ))}
+        {more > 0 ? <span className="f12 t3">{t('mk.ask.waits_more', { n: more })}</span> : null}
+      </div>
+      {used}
+    </>
   );
 }
 const WAITS_SHOWN = 5;
@@ -1702,18 +1741,52 @@ function ToldChanges({ changes }: { changes: NonNullable<ReviewItem['changes']> 
 /** An upgrade that waits for somebody: to agree to what it brings, or to fill in what it starts with. */
 const toReview = (m: ModuleRow) => !!m.review?.length || addedEnv(m).length > 0;
 
+/** An upgrade with nothing new to agree to, unless it disconnects something. */
+function UpgradeDialog(p: {
+  m: ModuleRow;
+  calls: MarketCalls;
+  busy: boolean;
+  error: string | null;
+  onClose: () => void;
+  onSubmit: (breaks: boolean) => void;
+}) {
+  const t = useT();
+  const { m } = p;
+  const { breaks, error } = useBreaks(p.calls, m.id);
+  return (
+    <SmallDialog
+      title={t('mk.ask.upgrade', { name: m.name, v: m.version })}
+      body={
+        <div className="col g8 mk-dlg-body">
+          <span className="f13 t2">{t('mk.ask.upgrade_sub')}</span>
+          {error ? null : <Breaks breaks={breaks} old={m.installed_version ?? ''} />}
+        </div>
+      }
+      action={breaks?.length ? t('mk.rv.agree') : t('mk.upgrade', { v: m.version })}
+      cancel={t(breaks?.length ? 'mk.rv.later' : 'mk.cancel')}
+      busy={p.busy}
+      disabled={!breaks}
+      error={p.error ?? error}
+      onClose={p.onClose}
+      onSubmit={() => p.onSubmit(!!breaks?.length)}
+    />
+  );
+}
+
 function ReviewDrawer(p: {
   m: ModuleRow;
+  calls: MarketCalls;
   items: ReviewItem[];
   busy: boolean;
   error: string | null;
   onClose: () => void;
-  onSubmit: (env: Pick<UpgradeModuleRequest, 'deploy_env'>) => void;
+  onSubmit: (env: Pick<UpgradeModuleRequest, 'deploy_env'>, breaks: boolean) => void;
 }) {
   const t = useT();
   const { m } = p;
   const old = m.installed_version ?? '';
   const env = useUpgradeEnv(m);
+  const { breaks, error: unread } = useBreaks(p.calls, m.id);
   const missing = env.blank.length
     ? t('mk.svc.env_missing', { names: env.blank.map((e) => e.name).join(t('ob.list_sep')) })
     : undefined;
@@ -1764,16 +1837,17 @@ function ReviewDrawer(p: {
           <button
             type="button"
             className="cc-btn cc-btn-lg cc-btn-pri"
-            disabled={p.busy || !!missing}
+            disabled={p.busy || !!missing || !breaks}
             title={missing}
-            onClick={() => p.onSubmit(env.body)}
+            onClick={() => p.onSubmit(env.body, !!breaks?.length)}
           >
             <CheckBoldIcon width={13} height={13} />
-            {t(p.items.length ? 'mk.rv.agree' : 'mk.rv.go')}
+            {t(p.items.length || breaks?.length ? 'mk.rv.agree' : 'mk.rv.go')}
           </button>
         </>
       }
     >
+      {unread ? null : <Breaks breaks={breaks} old={old} />}
       {p.items.length ? (
         <div className="col">
           <div className="row" style={{ marginBottom: 4 }}>
@@ -1814,7 +1888,7 @@ function ReviewDrawer(p: {
           {t(m.service?.run_by === 'executor' ? 'mk.rv.hold_exec' : 'mk.rv.hold', { old })}
         </span>
       </div>
-      {p.error ? <div className="ob-err">{p.error}</div> : null}
+      {(p.error ?? unread) ? <div className="ob-err">{p.error ?? unread}</div> : null}
     </Drawer>
   );
 }

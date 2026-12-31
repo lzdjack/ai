@@ -91,6 +91,7 @@ Map<String, Object?> _detail(Map<String, Object?> s, {Map<String, Object?>? fiel
   'round_task': null,
   'plugin_cards': <Object>[],
   'plugin_badges': <Object>[],
+  'plugin_data': <Object>[],
   'owner_likely': false,
   'stages': null,
   'rounds': <Object>[],
