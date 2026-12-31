@@ -538,6 +538,8 @@ export interface EnvAsk {
   id: string;
   /** who runs it after this; left out: as now */
   run_by?: RunBy;
+  /** the executor it is to run on */
+  runner_id?: string;
   /** upgrading: the variables of the version on offer, on top of the values kept */
   upgrade?: boolean;
   deploy_env?: Record<string, string>;
@@ -554,7 +556,7 @@ export function envToKeep(
   db: Db,
   s: SourceSettings,
   { userId, ws }: { userId: string; ws: string },
-  { id, run_by, upgrade, deploy_env: values, sealed_deploy_env: sealedEnv }: EnvAsk,
+  { id, run_by, runner_id, upgrade, deploy_env: values, sealed_deploy_env: sealedEnv }: EnvAsk,
 ): Promise<SealedEnv | undefined> {
   return inWorkspace(db, userId, ws, async (tx) => {
     await actorPerms(tx, userId, MANAGE);
@@ -567,6 +569,8 @@ export function envToKeep(
       }
       if (!given && !upgradeEnvOf(m)) return undefined;
     } else if (!given || (run_by ?? m.row?.runBy) !== 'executor') return undefined;
+    // the executor first: which values it needs is asked only once it can run there
+    else await serviceChoice(tx, m, ws, 'executor', null, runner_id ?? m.row?.runnerId);
     if (sealedEnv && values !== undefined) throw new ApiFailure(400, 'module.deploy_env_twice');
     const names = upgrade ? (mcpOf(m.pkg!).deploy?.env ?? []).map((e) => e.name) : envNames(m);
     // 数据加密 on: `{ env }` sealed on the client; its names are checked there

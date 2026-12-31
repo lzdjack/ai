@@ -73,10 +73,11 @@ const Source = {
 const FILE = [
   'name: 部署到预发',
   'version: 1.0.0',
+  'commands:',
+  '  deploy: pnpm deploy:pre',
   'steps:',
-  '  - kind: run',
+  '  - run: deploy',
   '    title: 部署',
-  '    script: pnpm deploy:pre',
 ].join('\n');
 
 export const checkFile = defineAction({

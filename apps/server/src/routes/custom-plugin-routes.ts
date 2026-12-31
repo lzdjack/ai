@@ -2,6 +2,7 @@
 import {
   AddMarketRequest,
   CheckYamlRequest,
+  type CheckYamlResult,
   ModuleRevQuery,
   ProbeMcpRequest,
   SaveMcpRequest,
@@ -62,9 +63,10 @@ export function customPluginRoutes(
     `${base}/yaml/check`,
     { schema: { params: Workspace, body: CheckYamlRequest } },
     async (req) =>
-      inWorkspace(db, user(req), p(req).ws, (tx) =>
-        own.checkYaml(tx, user(req), req.body as CheckYamlRequest),
-      ),
+      inWorkspace(db, user(req), p(req).ws, async (tx): Promise<CheckYamlResult> => {
+        const { issues, steps } = await own.checkYaml(tx, user(req), req.body as CheckYamlRequest);
+        return { issues, steps };
+      }),
   );
   app.post(
     `${base}/yaml`,

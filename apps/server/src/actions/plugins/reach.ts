@@ -178,6 +178,7 @@ export const runtime = defineAction({
       ? host.vault.setting(who, 'plugin_env', {
           id: p.moduleId,
           run_by: a.run_by,
+          runner_id: a.runner,
           deploy_env: a.deploy_env,
           sealed_deploy_env: a.sealed_deploy_env,
         })
@@ -318,16 +319,16 @@ export const aiTools = defineAction({
   not_for: '流程里跑到这一步要不要确认；停用整个插件；改 AI 自己做事要不要问。',
   examples: [
     {
-      say: '客户回访的「回访记录」让 AI 直接用，不用问我',
-      args: { plugin: '客户回访', tools: { 回访记录: 'direct' } },
+      say: '客户回访的「查回访」让 AI 直接用，不用问我',
+      args: { plugin: '客户回访', tools: { 查回访: 'direct' } },
     },
     {
-      say: '别让 AI 用客户回访的「安排回访」',
-      args: { plugin: '客户回访', tools: { 安排回访: 'off' } },
+      say: '别让 AI 用客户回访的「约回访」',
+      args: { plugin: '客户回访', tools: { 约回访: 'off' } },
     },
     {
-      say: 'AI 用客户回访安排回访之前先问我',
-      args: { plugin: '客户回访', tools: { 安排回访: 'ask' } },
+      say: 'AI 用客户回访改回访时间之前先问我',
+      args: { plugin: '客户回访', tools: { 改回访时间: 'ask' } },
     },
   ],
   input: Type.Object(
@@ -381,16 +382,16 @@ export const noConfirm = defineAction({
   not_for: 'AI 同事用插件功能前要不要问；改流程的步骤；放行 AI 被拦下的一件事。',
   examples: [
     {
-      say: '流程里跑客户回访的「安排回访」不用再确认了',
-      args: { plugin: '客户回访', tools: { 安排回访: true } },
+      say: '流程里跑客户回访的「约回访」不用再确认了',
+      args: { plugin: '客户回访', tools: { 约回访: true } },
     },
     {
-      say: '客户回访的「安排回访」，流程走到那里还是要问一下',
-      args: { plugin: '客户回访', tools: { 安排回访: false } },
+      say: '客户回访的「改回访时间」，流程走到那里还是要问一下',
+      args: { plugin: '客户回访', tools: { 改回访时间: false } },
     },
     {
-      say: '工作流里「安排回访」这步别停下来等人点了',
-      args: { plugin: '客户回访', tools: { 安排回访: true } },
+      say: '工作流里「约回访」这步别停下来等人点了',
+      args: { plugin: '客户回访', tools: { 约回访: true } },
     },
   ],
   input: Type.Object(
@@ -447,7 +448,7 @@ export const useMyself = defineAction({
   not_for: '把插件装进整个空间、从空间卸载；改别人能不能用。',
   examples: [
     { say: '客户回访给我自己装上', args: { plugin: '客户回访', on: true } },
-    { say: '我不用客户回访了，从我这里去掉', args: { plugin: '客户回访', on: false } },
+    { say: '我不用发布公告了，从我这里去掉', args: { plugin: '发布公告', on: false } },
     { say: '我也想用客户回访', args: { plugin: '客户回访', on: true } },
   ],
   input: Type.Object(
@@ -552,8 +553,8 @@ export const slot = defineAction({
   use_when: '人说回滚按钮用哪个插件、换一个，或者不用插件了。',
   not_for: '现在就回滚一次；安装插件；改流程里的步骤。',
   examples: [
-    { say: '回滚按钮用客户回访来做', args: { plugin: '客户回访' } },
-    { say: '商城的回滚改用客户回访', args: { plugin: '客户回访', project: '商城' } },
+    { say: '回滚按钮用一键回滚来做', args: { plugin: '一键回滚' } },
+    { say: '商城的回滚改用一键回滚', args: { plugin: '一键回滚', project: '商城' } },
     { say: '回滚别用插件了', args: { plugin: null } },
   ],
   input: SlotInput,
@@ -600,7 +601,7 @@ export const keepRecord = defineAction({
       say: '在客户回访里给 M-8 记一条：客户说已经好了',
       args: {
         plugin: '客户回访',
-        action: 'edit',
+        action: 'visits:edit',
         entity_type: 'note',
         item: 'M-8',
         data: { text: '客户说已经好了' },
@@ -610,7 +611,7 @@ export const keepRecord = defineAction({
       say: '客户回访里存一条备注：下周再打一次',
       args: {
         plugin: '客户回访',
-        action: 'edit',
+        action: 'visits:edit',
         entity_type: 'note',
         data: { text: '下周再打一次' },
       },
@@ -619,7 +620,7 @@ export const keepRecord = defineAction({
       say: '把「M-12 的客户没接电话」存进客户回访',
       args: {
         plugin: '客户回访',
-        action: 'edit',
+        action: 'visits:edit',
         entity_type: 'note',
         item: 'M-12',
         data: { text: '客户没接电话' },
@@ -631,7 +632,7 @@ export const keepRecord = defineAction({
       plugin: PluginRef,
       action: {
         ...AddModuleRecordRequest.properties.action,
-        description: '用它的哪项写权限：权限冒号后面那个词',
+        description: '用它的哪项写权限，写它的英文名，像 visits:edit',
       },
       entity_type: {
         ...AddModuleRecordRequest.properties.entity_type,
@@ -648,7 +649,8 @@ export const keepRecord = defineAction({
   level: 'confirm',
   on: INSTALLED,
   ref: 'plugin',
-  check: async (_tx, _userId, p) => notRunning(p),
+  // 没装、停用着、没有这项权限，都由保存的代码说：和看记录是同一处判断
+  check: async () => null,
   async run(tx, ctx, userId, p, a, { host }) {
     const { item, action, entity_type, data } = a;
     const req = { action, entity_type, data };

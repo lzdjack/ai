@@ -20,6 +20,8 @@ export interface TestPlugin {
       connectors?: (Obj & { id: string })[];
     };
   };
+  /** how somebody else runs it themselves, as its market file says */
+  deploy?: { run: string; port?: number; env: { name: string; description: string }[] };
   /** the slots each of its connector types fills (`code.verify@1`, …), answered by onSlot */
   slots?: string[];
   onSlot?: (slot: string, args: Obj, connection: Obj) => unknown;
@@ -193,6 +195,7 @@ export async function startPluginService(
           manifest: p.manifest,
           tools: tools.get(p.manifest.id)!.map((t) => t.tool),
           kid: KID,
+          ...(p.deploy ? { deploy: p.deploy } : {}),
               },
         ),
       });

@@ -27,6 +27,8 @@ export interface GitHttpServer {
   createRepo(repo: string, branches?: Record<string, string>): void;
   /** 在分支上加一个提交（改一个文件），返回新提交 */
   commit(repo: string, branch: string, file: string, content: string): string;
+  /** 从一个分支再开一个 */
+  branch(repo: string, name: string, from: string): void;
   head(repo: string, branch: string): string | null;
   parents(repo: string, sha: string): string[];
   tokens: Set<string>;
@@ -121,6 +123,7 @@ export async function startGitHttp(): Promise<GitHttpServer> {
       git(dir, 'push', '--quiet', 'origin', branch);
       return git(dir, 'rev-parse', 'HEAD');
     },
+    branch: (repo, name, from) => void git(bare(repo), 'branch', name, from),
     head(repo, branch) {
       const r = spawnSync('git', ['rev-parse', '--verify', `refs/heads/${branch}`], { cwd: bare(repo), encoding: 'utf8' });
       return r.status === 0 ? r.stdout.trim() : null;

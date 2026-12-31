@@ -138,6 +138,7 @@ export const install = defineAction({
             env: await host.vault.setting(who, 'plugin_env', {
               id: p.moduleId,
               run_by: a.run_by,
+              runner_id: a.runner,
               deploy_env: a.deploy_env,
               sealed_deploy_env: a.sealed_deploy_env,
             }),
@@ -334,7 +335,7 @@ export const state = defineAction({
   not_for: '卸载插件；改谁能用上；只关掉给 AI 用的功能。',
   examples: [
     { say: '先把客户回访停掉', args: { plugin: '客户回访', state: 'disabled' } },
-    { say: '客户回访重新启用', args: { plugin: '客户回访', state: 'enabled' } },
+    { say: '发布公告重新启用', args: { plugin: '发布公告', state: 'enabled' } },
     { say: '客户回访插件关一下，等他们修好再开', args: { plugin: '客户回访', state: 'disabled' } },
   ],
   input: Type.Object(
