@@ -24,10 +24,11 @@ import {
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
 import { getRequest } from '../../src/service/request-service.ts';
-import { createSkill, skillDetail } from '../../src/service/skill-service.ts';
+import { skillDetail } from '../../src/service/skill-service.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testSources, type Space } from '../fixtures.ts';
+import { createSkill } from '../skills.ts';
 import { AHEAD_RULE } from '../../src/ai/role-rules.ts';
 import { asked, scriptedModel, type Script } from './model.ts';
 

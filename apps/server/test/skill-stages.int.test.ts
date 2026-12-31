@@ -16,10 +16,7 @@ import { cardSkill } from '../src/service/ai-routine-service.ts';
 import {
   addSkillVersion,
   configureSkills,
-  createSkill,
   roundSkills,
-  rolloutSkill,
-  saveSkillDraft,
   setProjectSkill,
   skillDetail,
   workspaceSkillList,
@@ -27,13 +24,18 @@ import {
 import {
   listSkillStages,
   resolveStageSkill,
-  saveStageBody,
-  setSkillStage,
   type SkillStageKey,
 } from '../src/service/skill-stages.ts';
 import { localVault } from '../src/service/vault.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testSources, type Space } from './fixtures.ts';
+import {
+  createSkill,
+  rolloutSkill,
+  saveSkillDraft,
+  saveStageBody,
+  setSkillStage,
+} from './skills.ts';
 
 let t: TestDb;
 let db: Db;

@@ -498,7 +498,7 @@ const skillView = (s: Skill, latest: Version, manage: boolean, usedIn: SkillUsed
   used_in: usedIn,
 });
 
-const draftOf = (s: Skill) => (s.draft as SkillDraftView | null) ?? null;
+export const draftOf = (s: Skill) => (s.draft as SkillDraftView | null) ?? null;
 const originOf = (s: Skill) => (s.origin as SkillOriginView | null) ?? null;
 
 async function project(tx: Tx, projectId: string) {
@@ -726,7 +726,12 @@ async function roundsUsing(tx: Tx, skillId: string): Promise<SkillRoundUse[]> {
   }));
 }
 
-async function detail(tx: Tx, ctx: ActorCtx, userId: string, s: Skill): Promise<SkillDetail> {
+export async function skillDetailTx(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  s: Skill,
+): Promise<SkillDetail> {
   const manage = await canManage(tx, userId);
   const versions = await tx
     .select()
@@ -769,7 +774,7 @@ async function detail(tx: Tx, ctx: ActorCtx, userId: string, s: Skill): Promise<
 
 export function skillDetail(db: Db, userId: string, ws: string, skillId: string) {
   return inWorkspace(db, userId, ws, async (tx, ctx) =>
-    detail(tx, ctx, userId, await skillOf(tx, skillId)),
+    skillDetailTx(tx, ctx, userId, await skillOf(tx, skillId)),
   );
 }
 
@@ -799,18 +804,6 @@ export async function freeKey(tx: Tx, base: string, projectId: string | null) {
 }
 
 /**
- * A Skill written by a person (T1), drafted by AI and taken by a person (T1), or imported from a file,
- * a file link or pasted text (T2). `draft`: it applies
- * nowhere and cannot be mounted until it is enabled to a project (01 §13.2). Lines that look like
- * credentials never reach it.
- */
-export function createSkill(db: Db, userId: string, ws: string, req: CreateSkillRequest) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) =>
-    detail(tx, ctx, userId, await createSkillTx(tx, ctx, userId, req)),
-  );
-}
-
-/**
  * 把一个项目记住的整理成 Skill（06 §16.20.1 第 27 条）：先建一份空的草稿，是这个项目自己的，看不到项目的人也看不到它；
  * 正文由 AI 在它的话题里写，人点「用这一版」才进来
  */
@@ -833,6 +826,12 @@ export async function createSkillFromLessons(
   });
 }
 
+/**
+ * A Skill written by a person (T1), drafted by AI and taken by a person (T1), or imported from a file,
+ * a file link or pasted text (T2). `draft`: it applies
+ * nowhere and cannot be mounted until it is enabled to a project (01 §13.2). Lines that look like
+ * credentials never reach it.
+ */
 export async function createSkillTx(
   tx: Tx,
   ctx: ActorCtx,
@@ -887,46 +886,49 @@ export async function createSkillTx(
 }
 
 /** 复制一份来改: a draft copy of a Skill (an official one included) starting from its latest text. */
-export function copySkill(db: Db, userId: string, ws: string, skillId: string) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await mustManage(tx, userId);
-    const src = await skillOf(tx, skillId);
-    const [v] = await tx
-      .select()
-      .from(skillVersions)
-      .where(eq(skillVersions.skillId, src.id))
-      .orderBy(desc(skillVersions.versionNo))
-      .limit(1);
-    const s = await insertRow(tx, ctx, skills, {
-      projectId: src.projectId,
-      skillKey: await freeKey(tx, `${src.skillKey}-copy`, src.projectId),
-      name: tr('skill.copy_name', { name: src.name }).slice(0, 40),
-      description: src.description,
-      loadMode: src.loadMode,
-      provenance: 'manual',
-      trustTier: 'T1',
-      status: 'draft',
-      defaultOn: false,
-      origin: {
-        via: 'copy',
-        from_skill_id: src.id,
-        from_name: src.name,
-        from_version_no: v!.versionNo,
-      } satisfies SkillOriginView,
-      createdBy: userId,
-    });
-    await insertRow(tx, ctx, skillVersions, {
-      projectId: s.projectId,
-      skillId: s.id,
-      versionNo: 1,
-      body: v!.body,
-      summary: v!.summary,
-      tokenEstimate: v!.tokenEstimate,
-      note: null,
-      createdBy: userId,
-    });
-    return detail(tx, ctx, userId, s);
+export async function copySkillTx(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  skillId: string,
+): Promise<Skill> {
+  await mustManage(tx, userId);
+  const src = await skillOf(tx, skillId);
+  const [v] = await tx
+    .select()
+    .from(skillVersions)
+    .where(eq(skillVersions.skillId, src.id))
+    .orderBy(desc(skillVersions.versionNo))
+    .limit(1);
+  const s = await insertRow(tx, ctx, skills, {
+    projectId: src.projectId,
+    skillKey: await freeKey(tx, `${src.skillKey}-copy`, src.projectId),
+    name: tr('skill.copy_name', { name: src.name }).slice(0, 40),
+    description: src.description,
+    loadMode: src.loadMode,
+    provenance: 'manual',
+    trustTier: 'T1',
+    status: 'draft',
+    defaultOn: false,
+    origin: {
+      via: 'copy',
+      from_skill_id: src.id,
+      from_name: src.name,
+      from_version_no: v!.versionNo,
+    } satisfies SkillOriginView,
+    createdBy: userId,
   });
+  await insertRow(tx, ctx, skillVersions, {
+    projectId: s.projectId,
+    skillId: s.id,
+    versionNo: 1,
+    body: v!.body,
+    summary: v!.summary,
+    tokenEstimate: v!.tokenEstimate,
+    note: null,
+    createdBy: userId,
+  });
+  return s;
 }
 
 async function editable(tx: Tx, skillId: string) {
@@ -937,27 +939,24 @@ async function editable(tx: Tx, skillId: string) {
 }
 
 /** 保存草稿: the editor's fields, kept on the Skill until enabled to a project. No round sees them. */
-export function saveSkillDraft(
-  db: Db,
+export async function saveSkillDraftTx(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
   skillId: string,
   req: SaveSkillDraftRequest,
-) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await mustManage(tx, userId);
-    const s = await editable(tx, skillId);
-    const draft: SkillDraftView = {
-      name: req.name.trim(),
-      description: req.description.trim(),
-      body: maskSecrets(req.body).text,
-      saved_at: new Date().toISOString(),
-      saved_by: userId,
-      lesson_ids: req.lesson_ids ?? draftOf(s)?.lesson_ids ?? [],
-    };
-    const next = await updateRow(tx, ctx, skills, s.id, { draft }, { expectedRev: req.rev });
-    return detail(tx, ctx, userId, next);
-  });
+): Promise<Skill> {
+  await mustManage(tx, userId);
+  const s = await editable(tx, skillId);
+  const draft: SkillDraftView = {
+    name: req.name.trim(),
+    description: req.description.trim(),
+    body: maskSecrets(req.body).text,
+    saved_at: new Date().toISOString(),
+    saved_by: userId,
+    lesson_ids: req.lesson_ids ?? draftOf(s)?.lesson_ids ?? [],
+  };
+  return updateRow(tx, ctx, skills, s.id, { draft }, { expectedRev: req.rev });
 }
 
 /**
@@ -1015,7 +1014,7 @@ export function addSkillVersion(
 ) {
   return inWorkspace(db, userId, ws, async (tx, ctx) => {
     await mustManage(tx, userId);
-    return detail(tx, ctx, userId, (await addVersionTx(tx, ctx, skillId, req)).skill);
+    return skillDetailTx(tx, ctx, userId, (await addVersionTx(tx, ctx, skillId, req)).skill);
   });
 }
 
@@ -1063,110 +1062,111 @@ async function upsertProjectSkill(
  * published or turned on anywhere becomes active; with no project listed it is only published. Rounds
  * running now keep the versions they froze.
  */
-export function rolloutSkill(
-  db: Db,
+export async function rolloutSkillTx(
+  tx: Tx,
+  ctx: ActorCtx,
   userId: string,
-  ws: string,
   skillId: string,
   req: SkillRolloutRequest,
-) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    const [locked] = await tx.select().from(skills).where(eq(skills.id, skillId)).for('update');
-    if (!locked || locked.deletedAt) throw new ApiFailure(404, 'skill.not_found');
-    let s = locked;
-    if (s.rev !== req.rev) throw new RevConflictError(s.rev);
-    let versionId = req.version_id ?? null;
-    let picked: Version | null = null;
-    let written: string[] = [];
-    if (req.publish_draft) {
-      await mustManage(tx, userId);
-      const d = draftOf(await editable(tx, s.id));
-      if (!d) throw new ApiFailure(409, 'skill.no_draft');
-      const v = await newVersion(tx, ctx, s, {
-        body: d.body,
-        summary: d.description,
+): Promise<Skill> {
+  const [locked] = await tx.select().from(skills).where(eq(skills.id, skillId)).for('update');
+  if (!locked || locked.deletedAt) throw new ApiFailure(404, 'skill.not_found');
+  let s = locked;
+  if (s.rev !== req.rev) throw new RevConflictError(s.rev);
+  let versionId = req.version_id ?? null;
+  let picked: Version | null = null;
+  let written: string[] = [];
+  if (req.publish_draft) {
+    await mustManage(tx, userId);
+    const d = draftOf(await editable(tx, s.id));
+    if (!d) throw new ApiFailure(409, 'skill.no_draft');
+    const v = await newVersion(tx, ctx, s, {
+      body: d.body,
+      summary: d.description,
+      note: req.note ?? null,
+    });
+    versionId = v.id;
+    written = d.lesson_ids;
+    s = await updateRow(
+      tx,
+      ctx,
+      skills,
+      s.id,
+      { name: d.name, description: d.description, draft: null },
+      // 发出去的一版收不回来，只把草稿放回去没有用
+      { revertMode: 'non_revertible' },
+    );
+  } else if (versionId) {
+    const [v] = await tx
+      .select()
+      .from(skillVersions)
+      .where(and(eq(skillVersions.id, versionId), eq(skillVersions.skillId, s.id)));
+    if (!v) throw new ApiFailure(404, 'skill.version_not_found');
+    picked = v;
+  } else {
+    const [v] = await tx
+      .select({ id: skillVersions.id })
+      .from(skillVersions)
+      .where(eq(skillVersions.skillId, s.id))
+      .orderBy(desc(skillVersions.versionNo))
+      .limit(1);
+    versionId = v!.id;
+  }
+  const origin = originOf(s);
+  const source =
+    origin?.via === 'copy' && origin.from_skill_id
+      ? ((await tx.select().from(skills).where(eq(skills.id, origin.from_skill_id)))[0] ?? null)
+      : null;
+  if (s.loadMode === 'always_on' && s.provenance !== 'official')
+    await needRecentScore(
+      tx,
+      req.projects.filter((p) => p.enabled).map((p) => p.project_id),
+    );
+  // 不挑项目就是只发布：给固定环节、定时、流程节点用。选了旧版就把旧版正文发成新的一版（和可搭界面「退回」一样）
+  const publishOnly = !req.projects.length;
+  let published = !!req.publish_draft;
+  if (publishOnly) {
+    await mustManage(tx, userId);
+    const [last] = await tx
+      .select({ no: max(skillVersions.versionNo) })
+      .from(skillVersions)
+      .where(eq(skillVersions.skillId, s.id));
+    if (picked && picked.versionNo !== last!.no) {
+      await newVersion(tx, ctx, await editable(tx, s.id), {
+        body: picked.body,
+        summary: picked.summary,
         note: req.note ?? null,
       });
-      versionId = v.id;
-      written = d.lesson_ids;
-      s = await updateRow(tx, ctx, skills, s.id, {
-        name: d.name,
-        description: d.description,
-        draft: null,
-      });
-    } else if (versionId) {
-      const [v] = await tx
-        .select()
-        .from(skillVersions)
-        .where(and(eq(skillVersions.id, versionId), eq(skillVersions.skillId, s.id)));
-      if (!v) throw new ApiFailure(404, 'skill.version_not_found');
-      picked = v;
-    } else {
-      const [v] = await tx
-        .select({ id: skillVersions.id })
-        .from(skillVersions)
-        .where(eq(skillVersions.skillId, s.id))
-        .orderBy(desc(skillVersions.versionNo))
-        .limit(1);
-      versionId = v!.id;
+      published = true;
     }
-    const origin = originOf(s);
-    const source =
-      origin?.via === 'copy' && origin.from_skill_id
-        ? ((await tx.select().from(skills).where(eq(skills.id, origin.from_skill_id)))[0] ?? null)
-        : null;
-    if (s.loadMode === 'always_on' && s.provenance !== 'official')
-      await needRecentScore(
-        tx,
-        req.projects.filter((p) => p.enabled).map((p) => p.project_id),
-      );
-    // 不挑项目就是只发布：给固定环节、定时、流程节点用。选了旧版就把旧版正文发成新的一版（和可搭界面「退回」一样）
-    const publishOnly = !req.projects.length;
-    let published = !!req.publish_draft;
-    if (publishOnly) {
-      await mustManage(tx, userId);
-      const [last] = await tx
-        .select({ no: max(skillVersions.versionNo) })
-        .from(skillVersions)
-        .where(eq(skillVersions.skillId, s.id));
-      if (picked && picked.versionNo !== last!.no) {
-        await newVersion(tx, ctx, await editable(tx, s.id), {
-          body: picked.body,
-          summary: picked.summary,
-          note: req.note ?? null,
-        });
-        published = true;
-      }
-    }
-    let any = publishOnly;
-    for (const p of req.projects) {
-      await project(tx, p.project_id);
-      await mustManage(tx, userId, p.project_id);
-      if (s.projectId && (s.projectId !== p.project_id || !p.enabled))
-        throw new ApiFailure(409, 'skill.project_owned');
-      await upsertProjectSkill(tx, ctx, p.project_id, s.id, {
-        enabled: p.enabled,
-        versionId: p.enabled ? versionId : null,
+  }
+  let any = publishOnly;
+  for (const p of req.projects) {
+    await project(tx, p.project_id);
+    await mustManage(tx, userId, p.project_id);
+    if (s.projectId && (s.projectId !== p.project_id || !p.enabled))
+      throw new ApiFailure(409, 'skill.project_owned');
+    await upsertProjectSkill(tx, ctx, p.project_id, s.id, {
+      enabled: p.enabled,
+      versionId: p.enabled ? versionId : null,
+    });
+    if (p.enabled && source && !source.deletedAt && !source.projectId)
+      await upsertProjectSkill(tx, ctx, p.project_id, source.id, {
+        enabled: false,
+        versionId: null,
       });
-      if (p.enabled && source && !source.deletedAt && !source.projectId)
-        await upsertProjectSkill(tx, ctx, p.project_id, source.id, {
-          enabled: false,
-          versionId: null,
-        });
-      any ||= p.enabled;
-    }
-    // 写进去的那几条从这时起由这份 Skill 管（06 §16.20.1 第 27 条）；只停用这次启用了它的项目里的，别处还没有这份 Skill
-    const on = new Set(req.projects.filter((p) => p.enabled).map((p) => p.project_id));
-    for (const l of await placeRules(tx, written))
-      if (on.has(l.projectId))
-        await updateRow(tx, ctx, sharedLessons, l.id, { status: 'disabled' });
-    if (published || (any && s.status === 'draft'))
-      s = await updateRow(tx, ctx, skills, s.id, {
-        ...(s.status === 'draft' ? { status: 'active' } : {}),
-        publishedAt: sql`now()`,
-      });
-    return detail(tx, ctx, userId, s);
-  });
+    any ||= p.enabled;
+  }
+  // 写进去的那几条从这时起由这份 Skill 管（06 §16.20.1 第 27 条）；只停用这次启用了它的项目里的，别处还没有这份 Skill
+  const on = new Set(req.projects.filter((p) => p.enabled).map((p) => p.project_id));
+  for (const l of await placeRules(tx, written))
+    if (on.has(l.projectId)) await updateRow(tx, ctx, sharedLessons, l.id, { status: 'disabled' });
+  if (published || (any && s.status === 'draft'))
+    s = await updateRow(tx, ctx, skills, s.id, {
+      ...(s.status === 'draft' ? { status: 'active' } : {}),
+      publishedAt: sql`now()`,
+    });
+  return s;
 }
 
 /** 启用到项目: a workspace Skill on or off for one project, optionally pinned to a version. */

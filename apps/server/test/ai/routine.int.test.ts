@@ -39,10 +39,10 @@ import {
   seenRoutine,
   updateRoutine,
 } from '../../src/service/ai-routine-service.ts';
-import { setSkillStage } from '../../src/service/skill-stages.ts';
 import { localVault } from '../../src/service/vault.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testSources } from '../fixtures.ts';
+import { setSkillStage } from '../skills.ts';
 import type { Script } from './model.ts';
 import { asked, scriptedModel } from './model.ts';
 import { DEFAULT_ATTENTION_SETTINGS } from '../../src/service/attention-settings.ts';

@@ -35,6 +35,8 @@ import {
   whoCan,
 } from './plugins/reach.ts';
 import { fillSecret, settings as pluginSettings } from './plugins/settings.ts';
+import { copy, create, editDraft, publish, readLink } from './skill/skills.ts';
+import { setStage, stageBody } from './skill/stages.ts';
 import { checkActions } from './define.ts';
 import { answer, resendQuestion, sendQuestion, skipQuestion } from './item/ask.ts';
 import { addAttachment } from './item/attachment.ts';
@@ -282,6 +284,14 @@ const DOES = [
   addMarket,
   syncMarket,
   removeMarket,
+  // Skills
+  readLink,
+  create,
+  copy,
+  editDraft,
+  publish,
+  setStage,
+  stageBody,
   // 通知
   readNotice,
   testNotice,

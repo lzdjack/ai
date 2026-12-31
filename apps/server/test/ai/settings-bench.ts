@@ -43,7 +43,6 @@ import type { ModelProxy } from '../../src/service/model-proxy.ts';
 import { createEnvAccount } from '../../src/service/env-account-service.ts';
 import { inWorkspace } from '../../src/service/iam-service.ts';
 import { secretColumns } from '../../src/service/secrets.ts';
-import { createSkill } from '../../src/service/skill-service.ts';
 import type { SourceSettings } from '../../src/service/source-service.ts';
 import {
   editedGraph,
@@ -53,6 +52,7 @@ import {
   type StepEdit,
 } from '../../src/service/workflow-service.ts';
 import type { Space } from '../fixtures.ts';
+import { createSkill } from '../skills.ts';
 import { logAt } from './demo-logs.ts';
 import { DEMO_FIELDS } from './demo-platforms.ts';
 import type { Args, PageAt, Press, Stage } from './action-stages.ts';

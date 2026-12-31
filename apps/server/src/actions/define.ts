@@ -5,6 +5,7 @@ import type {
   ActionLevel,
   ActionRepeat,
   AiCardField,
+  AiTaintSource,
   CorePermission,
 } from '@cloudcraft/core-protocol';
 import type { Static, TObject } from 'typebox';
@@ -128,6 +129,8 @@ export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown>
   unsaid?: Unsaid | ((args: Static<I>) => Unsaid | undefined);
   /** 会动到云匠外面时必填 */
   repeat?: ActionRepeat;
+  /** 结果里有外面来的文字时写是哪一种：AI 读过以后，这一回合再做别的要先问人 */
+  taints?: AiTaintSource;
   /** 要哪项权限；不看权限项的写 null，在 check 里判断 */
   permission: CorePermission | null;
   /** 要的是整个空间的权限，只在这个项目里有的不算 */

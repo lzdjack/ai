@@ -3,6 +3,7 @@
 import type {
   AddMarketRequest,
   CheckLogSourceRequest,
+  ImportSkillLinkRequest,
   PreviewTriggerRequest,
   SetCodeSourceRequest,
   UpdateConnectorRequest,
@@ -15,6 +16,7 @@ import { readMarket, readNewMarket } from './plugin-market-service.ts';
 import { inWorkspace } from './iam-service.ts';
 import type { Locale } from './i18n.ts';
 import { checkLogSource, logPlace } from './log-source-service.ts';
+import { readSkillLink } from './skill-assist-service.ts';
 import { secretColumns, type SecretColumns } from './secrets.ts';
 import { previewTrigger } from './intake-service.ts';
 import { checkPersonalAccount, tryPersonalAccount } from './personal-accounts.ts';
@@ -108,6 +110,9 @@ export const SETTING_JOBS = {
   /** 读一次还没加进来的外部市场；填了令牌的，封好再存 */
   market_new: ({ db, sources }: At, who: SettingWho, req: AddMarketRequest) =>
     readNewMarket(db, sources, who, req),
+  /** 读一个链接里的技能文件：用空间接好的代码平台 */
+  skill_link: ({ db, sources }: At, who: SettingWho, req: ImportSkillLinkRequest) =>
+    readSkillLink(db, sources, who, req),
   /** 用存着的令牌读一次外部市场 */
   market: ({ db, sources }: At, who: SettingWho, id: string) => readMarket(db, sources, who, id),
 };

@@ -161,6 +161,7 @@ const toolOf = (d: WorkToolDeps, a: Action, name: string) =>
     notInTasks: true,
     ...NEEDS,
     effect: effectOf(a),
+    ...(a.taints ? { taints: a.taints } : {}),
     classify: (args) => classOf(a, args),
     refuse: async (args, who) =>
       (await inTask(d, who)) ? Refused('task.not_here').text : cannot(d, who, a, args),
@@ -262,7 +263,7 @@ const doFound = (d: WorkToolDeps) =>
     effectOf(a, approved) {
       const own = ownOf(a);
       return own
-        ? { effect: effectOf(own) }
+        ? { effect: effectOf(own), ...(own.taints ? { taints: own.taints } : {}) }
         : { effect: approved ? 'irreversible' : 'read', taints: 'plugin' };
     },
     async refuse(a, who) {

@@ -29,9 +29,11 @@ import { ApiFailure } from '../service/errors.ts';
 import * as assist from '../service/skill-assist-service.ts';
 import * as sk from '../service/skill-service.ts';
 import { localeOf } from '../service/i18n.ts';
+import { copy, create, editDraft, publish, readLink } from '../actions/skill/skills.ts';
+import { setStage, stageBody } from '../actions/skill/stages.ts';
 import { pressed } from './action-routes.ts';
 import { listAiRoles } from '../service/ai-roles-service.ts';
-import { listSkillStages, saveStageBody, setSkillStage } from '../service/skill-stages.ts';
+import { listSkillStages, skillStage } from '../service/skill-stages.ts';
 import type { SourceSettings } from '../service/source-service.ts';
 
 const uuid = Type.String({ format: 'uuid' });
@@ -57,6 +59,9 @@ export function skillRoutes(
     return id;
   };
   const p = (req: FastifyRequest) => req.params as P;
+  /** 刚建好的那一份 */
+  const made = (req: FastifyRequest, result: Record<string, unknown>) =>
+    sk.skillDetail(db, user(req), p(req).ws, result.skill_id as string);
 
   app.get(
     '/v1/workspaces/:ws/projects/:id/skills',
@@ -89,18 +94,40 @@ export function skillRoutes(
   );
   app.put(
     '/v1/workspaces/:ws/skill-stages/:stage',
-    { schema: { params: Stage, body: SetSkillStageRequest, response: { 200: SkillStageView } } },
+    {
+      schema: {
+        params: Stage,
+        headers: ActionHeaders,
+        body: SetSkillStageRequest,
+        response: { 200: SkillStageView },
+      },
+    },
     async (req) => {
       const { ws, stage } = req.params as Static<typeof Stage>;
-      return setSkillStage(db, user(req), ws, stage, req.body as never);
+      const { skill_id, version_no } = req.body as SetSkillStageRequest;
+      const args = {
+        stage,
+        ...(skill_id ? { skill: skill_id, ...(version_no ? { version_no } : {}) } : {}),
+      };
+      await runAction(host, { userId: user(req), ws }, setStage, args, pressed(req));
+      return skillStage(db, user(req), ws, stage);
     },
   );
   app.put(
     '/v1/workspaces/:ws/skill-stages/:stage/body',
-    { schema: { params: Stage, body: SaveStageBodyRequest, response: { 200: SkillStageView } } },
+    {
+      schema: {
+        params: Stage,
+        headers: ActionHeaders,
+        body: SaveStageBodyRequest,
+        response: { 200: SkillStageView },
+      },
+    },
     async (req) => {
       const { ws, stage } = req.params as Static<typeof Stage>;
-      return saveStageBody(db, user(req), ws, stage, req.body as never);
+      const args = { stage, ...(req.body as SaveStageBodyRequest) };
+      await runAction(host, { userId: user(req), ws }, stageBody, args, pressed(req));
+      return skillStage(db, user(req), ws, stage);
     },
   );
   app.get(
@@ -114,36 +141,77 @@ export function skillRoutes(
     {
       schema: {
         params: Workspace,
+        headers: ActionHeaders,
         body: ImportSkillLinkRequest,
         response: { 200: SkillLinkFile },
       },
     },
-    async (req) => assist.readSkillLink(db, s, user(req), p(req).ws, req.body as never),
+    async (req) => {
+      const at = { userId: user(req), ws: p(req).ws };
+      const args = req.body as ImportSkillLinkRequest;
+      return (await runAction(host, at, readLink, args, pressed(req))).prepared;
+    },
   );
   app.put(
     '/v1/workspaces/:ws/skills/:sid/draft',
-    { schema: { params: Skill, body: SaveSkillDraftRequest, response: { 200: SkillDetail } } },
-    async (req) => sk.saveSkillDraft(db, user(req), p(req).ws, p(req).sid!, req.body as never),
+    {
+      schema: {
+        params: Skill,
+        headers: ActionHeaders,
+        body: SaveSkillDraftRequest,
+        response: { 200: SkillDetail },
+      },
+    },
+    async (req) => {
+      const { ws, sid } = p(req);
+      const args = { skill: sid!, ...(req.body as SaveSkillDraftRequest) };
+      await runAction(host, { userId: user(req), ws }, editDraft, args, pressed(req));
+      return sk.skillDetail(db, user(req), ws, sid!);
+    },
   );
   app.post(
     '/v1/workspaces/:ws/skills/:sid/copy',
-    { schema: { params: Skill, response: { 201: SkillDetail } } },
+    { schema: { params: Skill, headers: ActionHeaders, response: { 201: SkillDetail } } },
     async (req, reply) => {
-      const s = await sk.copySkill(db, user(req), p(req).ws, p(req).sid!);
-      return reply.code(201).send(s);
+      const { ws, sid } = p(req);
+      const at = { userId: user(req), ws };
+      const { result } = await runAction(host, at, copy, { skill: sid! }, pressed(req));
+      return reply.code(201).send(await made(req, result));
     },
   );
   app.post(
     '/v1/workspaces/:ws/skills/:sid/rollout',
-    { schema: { params: Skill, body: SkillRolloutRequest, response: { 200: SkillDetail } } },
-    async (req) => sk.rolloutSkill(db, user(req), p(req).ws, p(req).sid!, req.body as never),
+    {
+      schema: {
+        params: Skill,
+        headers: ActionHeaders,
+        body: SkillRolloutRequest,
+        response: { 200: SkillDetail },
+      },
+    },
+    async (req) => {
+      const { ws, sid } = p(req);
+      const { projects: uses, ...body } = req.body as SkillRolloutRequest;
+      const args = { skill: sid!, ...body, uses };
+      await runAction(host, { userId: user(req), ws }, publish, args, pressed(req));
+      return sk.skillDetail(db, user(req), ws, sid!);
+    },
   );
   app.post(
     '/v1/workspaces/:ws/skills',
-    { schema: { params: Workspace, body: CreateSkillRequest, response: { 201: SkillDetail } } },
+    {
+      schema: {
+        params: Workspace,
+        headers: ActionHeaders,
+        body: CreateSkillRequest,
+        response: { 201: SkillDetail },
+      },
+    },
     async (req, reply) => {
-      const s = await sk.createSkill(db, user(req), p(req).ws, req.body as never);
-      return reply.code(201).send(s);
+      const at = { userId: user(req), ws: p(req).ws };
+      const args = req.body as CreateSkillRequest;
+      const { result } = await runAction(host, at, create, args, pressed(req));
+      return reply.code(201).send(await made(req, result));
     },
   );
   app.get(
