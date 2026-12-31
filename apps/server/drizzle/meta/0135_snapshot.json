@@ -1,5 +1,5 @@
 {
-  "id": "2f69ae82-6219-4fb0-8356-95f03d574ffb",
+  "id": "8611a0d2-abaa-4f25-8d8c-eb0e3b8b3d72",
   "prevId": "2cbdacbc-ef03-49ab-b46f-d8ae2353d231",
   "version": "7",
   "dialect": "postgresql",
@@ -15612,7 +15612,7 @@
       "checkConstraints": {
         "ai_usage_source_check": {
           "name": "ai_usage_source_check",
-          "value": "source in ('talk', 'task', 'routine', 'triage', 'find', 'review', 'learn', 'plugin')"
+          "value": "source in ('talk', 'task', 'routine', 'triage', 'find', 'review', 'learn')"
         }
       },
       "isRLSEnabled": false
@@ -23383,171 +23383,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.plugin_links": {
-      "name": "plugin_links",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "module_id": {
-          "name": "module_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "need": {
-          "name": "need",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "project_id": {
-          "name": "project_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "to_module_id": {
-          "name": "to_module_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "target": {
-          "name": "target",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "args": {
-          "name": "args",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
-        },
-        "agreed_by": {
-          "name": "agreed_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "rev": {
-          "name": "rev",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "plugin_links_level_key": {
-          "name": "plugin_links_level_key",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "module_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "need",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "coalesce(\"project_id\", '00000000-0000-0000-0000-000000000000'::uuid)",
-              "asc": true,
-              "isExpression": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"plugin_links\".\"deleted_at\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "plugin_links_workspace_id_workspaces_id_fk": {
-          "name": "plugin_links_workspace_id_workspaces_id_fk",
-          "tableFrom": "plugin_links",
-          "tableTo": "workspaces",
-          "columnsFrom": ["workspace_id"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "plugin_links_agreed_by_users_id_fk": {
-          "name": "plugin_links_agreed_by_users_id_fk",
-          "tableFrom": "plugin_links",
-          "tableTo": "users",
-          "columnsFrom": ["agreed_by"],
-          "columnsTo": ["id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "plugin_links_project_fk": {
-          "name": "plugin_links_project_fk",
-          "tableFrom": "plugin_links",
-          "tableTo": "projects",
-          "columnsFrom": ["workspace_id", "project_id"],
-          "columnsTo": ["workspace_id", "id"],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "plugin_links_ws_id_key": {
-          "name": "plugin_links_ws_id_key",
-          "nullsNotDistinct": false,
-          "columns": ["workspace_id", "id"]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.plugin_markets": {
       "name": "plugin_markets",
       "schema": "",
@@ -24691,7 +24526,7 @@
       "checkConstraints": {
         "ui_layouts_slot_check": {
           "name": "ui_layouts_slot_check",
-          "value": "slot in ('board','ticket_side','ai_side') or slot ~ '^ext:[a-z][a-z0-9-]{1,62}:[a-z][a-z0-9_-]{0,62}$'"
+          "value": "slot in ('board','ticket_side','ai_side','item_page') or slot ~ '^ext:[a-z][a-z0-9-]{1,62}:[a-z][a-z0-9_-]{0,62}$'"
         }
       },
       "isRLSEnabled": false

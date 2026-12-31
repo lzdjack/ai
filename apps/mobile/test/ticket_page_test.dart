@@ -18,11 +18,14 @@ import 'package:cloudcraft/app.dart';
 import 'package:cloudcraft/core/ai_colleague.dart' show aiSessionProvider;
 import 'package:cloudcraft/core/attachments.dart';
 import 'package:cloudcraft/core/logs.dart' show ticketLookupsProvider;
+import 'package:cloudcraft/core/item_page.dart';
 import 'package:cloudcraft/core/plugins.dart';
+import 'package:cloudcraft/gen/item_page.dart';
 import 'package:cloudcraft/api/export.dart' show TicketSummary;
 import 'package:cloudcraft/core/session.dart';
 import 'package:cloudcraft/core/tickets.dart' show lastNight;
 import 'package:cloudcraft/l10n/app_localizations.dart';
+import 'package:cloudcraft/pages/ticket_page.dart';
 import 'package:cloudcraft/tabs/code/change_page.dart' show ChangePage;
 import 'package:cloudcraft/tabs/common/evidence_parts.dart' show EvidenceImage;
 import 'package:cloudcraft/pages/review_dock.dart' show TintButton;
@@ -604,6 +607,16 @@ class TicketServer implements HttpClientAdapter {
   /// a plugin that rolls back production is on (its page in the tab bar's extension slot)
   var rollbackPlugin = false;
 
+  /// a plugin's tab on a ticket, made for computers
+  var tabPlugin = false;
+
+  /// one without a page of its own: the workbench draws what it says
+  var linesPlugin = false;
+
+  /// what the team made of the page of a work item, and which version that is
+  Map<String, Object?> page = defaultItemPage;
+  int? pageNo;
+
   /// pictures uploaded so far
   var uploads = 0;
 
@@ -769,9 +782,95 @@ class TicketServer implements HttpClientAdapter {
         'people': {'u1': '小刘'},
       });
     }
+    if (route == 'GET /v1/workspaces/ws1/item-page') {
+      return _json(200, {
+        'layout': pageNo == null ? null : {'version_no': pageNo, 'saved_by': '小刘', 'saved_at': _now},
+        'can_edit': true,
+        'page': page,
+      });
+    }
+    if (route == 'GET /v1/workspaces/ws1/layouts/item_page/view') {
+      return _json(200, {
+        'layout': {'version_no': 3, 'saved_by': '小刘', 'saved_at': _now},
+        'can_edit': true,
+        'resolved_at': _now,
+        'spec': {
+          'root': 'p',
+          'elements': {
+            'p': {
+              'type': 'page',
+              'props': <String, Object?>{},
+              'children': ['c'],
+            },
+            'c': {
+              'type': 'card',
+              'props': {'title': '这位客户'},
+              'children': ['t'],
+            },
+            't': {
+              'type': 'longtext',
+              'props': {'text': '一行\n' * 12},
+            },
+          },
+        },
+      });
+    }
+    if (route == 'POST /v1/workspaces/ws1/modules/lines/views/tab/render') {
+      return _json(200, {
+        'content': {
+          'text': '${body['ticket_id']} 一切正常',
+          'fields': [
+            {'label': '环境', 'value': '测试'},
+          ],
+          'actions': [
+            {'label': '查看状态', 'tool': 'status', 'primary': true},
+          ],
+        },
+      });
+    }
+    if (route == 'POST /v1/workspaces/ws1/modules/lines/tools/status/call') {
+      posts.add(('/call', body));
+      return _json(200, {
+        'content': [
+          {'type': 'text', 'text': '状态正常'},
+        ],
+      });
+    }
     if (route == 'GET /v1/workspaces/ws1/views') {
       return _json(200, {
         'items': [
+          if (linesPlugin)
+            {
+              'module_id': 'lines',
+              'module_name': '测试插件',
+              'module_version': '1.0.0',
+              'icon': null,
+              'view_id': 'tab',
+              'slot': 'ticket.tabs',
+              'title': '测试状态',
+              'has_settings': false,
+              'glyph': null,
+              'ui': null,
+              'app_url': null,
+              'mobile': true,
+              'host_scopes': const <String>[],
+            },
+          if (tabPlugin)
+            {
+              'module_id': 'fee',
+              'module_name': '费用',
+              'module_version': '1.0.0',
+              'icon': null,
+              'view_id': 'tab',
+              'slot': 'ticket.tabs',
+              'title': '费用',
+              'has_settings': false,
+              'glyph': null,
+              'ui': 'ui://fee/tab',
+              'app_url': null,
+              'mobile': false,
+              'host_scopes': const <String>[],
+            },
           if (rollbackPlugin)
             {
               'module_id': 'rollback',
@@ -1984,7 +2083,7 @@ void main() {
 
     // a plugin that rolls back is on: 「看回滚详情」 opens its page in the extension slot on this rollback
     server.rollbackPlugin = true;
-    app.invalidate(pluginPagesProvider);
+    app.invalidate(pluginViewsProvider);
     await _settle(tester);
     await _open(tester, '改了登录鉴权');
     await _pickMenu(tester, l.mTkMenuRelease);
@@ -1995,5 +2094,124 @@ void main() {
     expect(app.read(pluginTabProvider), (key: 'rollback/main', focus: 'rb1'));
     expect(app.read(pluginFocusProvider), 'rb1');
     expect(find.text(l.mPluginDesktopBody('回滚')), findsOneWidget);
+  });
+
+  testWidgets('the page as the team arranged it: names, a tab they built, a plugin’s; one taken off while open', (
+    tester,
+  ) async {
+    final server = TicketServer()
+      ..tabPlugin = true
+      ..pageNo = 3
+      ..page = {
+        ...defaultItemPage,
+        'tabs': [
+          {'id': 'chat'},
+          {'id': 'my.a', 'name': '客户信息'},
+          {'id': 'log', 'name': '过程'},
+          {'id': 'fee.tab'},
+        ],
+      };
+    final l = await _start(tester, server);
+    final app = ProviderScope.containerOf(tester.element(find.byType(CcApp)));
+    await _open(tester, '分组切换后列表卡住');
+    await _pickMenu(tester, '费用');
+    expect(find.text(l.wbTabRelease), findsNothing);
+    expect(find.text(l.mPluginDesktopBody('费用')), findsOneWidget);
+
+    await tester.tap(find.text('客户信息'));
+    await _settle(tester);
+    expect(find.text('这位客户'), findsOneWidget);
+    await tester.tap(find.text(l.uisAll));
+    await _settle(tester);
+    expect(find.text(l.uisLess), findsOneWidget);
+
+    // 菜单：用团队改过的名字；说一句话改、指着问
+    server
+      ..pageNo = 4
+      ..page = {
+        ...server.page,
+        'tabs': [
+          {'id': 'chat'},
+          {'id': 'log', 'name': '过程'},
+        ],
+      };
+    app.invalidate(itemPageViewProvider);
+    await _settle(tester);
+    expect(find.text('客户信息'), findsNothing);
+    expect(find.text(l.ipTabGone('客户信息', 4)), findsOneWidget);
+    await _pickMenu(tester, '过程');
+    expect(find.text(l.ipTabGone('客户信息', 4)), findsNothing);
+  });
+
+  testWidgets('a tab the team took off: not in the bar, still there when something leads to it', (tester) async {
+    final server = TicketServer()
+      ..page = {
+        ...defaultItemPage,
+        'tabs': [
+          {'id': 'chat'},
+          {'id': 'evidence'},
+          {'id': 'log', 'name': '过程', 'off': true},
+        ],
+      };
+    await _start(tester, server);
+    final app = ProviderScope.containerOf(tester.element(find.byType(CcApp)));
+    await _open(tester, '分组切换后列表卡住');
+    expect(find.text('过程'), findsNothing);
+    unawaited(
+      Navigator.of(tester.element(find.byType(TicketPage))).push(
+        CupertinoPageRoute<void>(
+          builder: (_) => TicketPage(id: '1', tab: 'log', onUnbuilt: () {}),
+        ),
+      ),
+    );
+    await _settle(tester);
+    expect(find.text('过程'), findsOneWidget);
+    // 页面配置又读了一次，也不赶走
+    app.invalidate(itemPageViewProvider);
+    await _settle(tester);
+    expect(find.text('过程'), findsOneWidget);
+
+    // Bot 停下来等人，要在里面接着做：不用点也在
+    unawaited(
+      Navigator.of(tester.element(find.byType(TicketPage).last)).push(
+        CupertinoPageRoute<void>(
+          builder: (_) => TicketPage(id: '6', onUnbuilt: () {}),
+        ),
+      ),
+    );
+    await _settle(tester);
+    expect(find.text('过程'), findsOneWidget);
+  });
+
+  testWidgets('a plugin tab without a page of its own: its lines and buttons, on this ticket', (tester) async {
+    final server = TicketServer()..linesPlugin = true;
+    await _start(tester, server);
+    await _open(tester, '分组切换后列表卡住');
+    await _pickMenu(tester, '测试状态');
+    expect(find.text('1 一切正常'), findsOneWidget);
+    expect(find.text('环境'), findsOneWidget);
+    await tester.tap(find.text('查看状态'));
+    await _settle(tester);
+    expect(find.text('状态正常'), findsOneWidget);
+    expect(server.posts.last.$1, '/call');
+    expect(server.posts.last.$2, {'ticket_id': '1'});
+  });
+
+  testWidgets('指着这一页问 AI: the page goes with the question, only by its number', (tester) async {
+    final server = TicketServer();
+    final l = await _start(tester, server);
+    await _open(tester, '分组切换后列表卡住');
+    await _pickMenu(tester, l.mTkMenuLog);
+    await _pickMenu(tester, l.ipPointHint);
+    expect(find.textContaining(l.mTkTabLog), findsWidgets);
+    await tester.enterText(find.byType(CupertinoTextField).last, '这里为什么失败');
+    await tester.pump();
+    await tester.tap(find.byIcon(CupertinoIcons.arrow_up).last);
+    await _settle(tester);
+    final asked = server.posts.last;
+    expect(asked.$1, '/ai/commands');
+    final refs = jsonEncode(asked.$2);
+    expect(refs, contains('"kind":"page"'));
+    expect(refs, contains('"tab":"log"'));
   });
 }

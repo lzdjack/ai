@@ -54,13 +54,15 @@ class TicketInfoPage extends ConsumerWidget {
     final at = began == null ? null : seenAt(DateTime.parse(began), l);
     final sf = d.sourceFields;
     final url = Uri.tryParse(src?.url ?? '');
-    final opens = placedEntries(itemPage.actions).any((x) => x.id == 'open_source');
-    final link = opens && url != null && (url.isScheme('https') || url.isScheme('http')) ? url : null;
+    final page = ref.watch(itemPageProvider);
+    final opens = placedEntries(page.actions).where((x) => x.id == 'open_source').firstOrNull;
+    final link = opens != null && url != null && (url.isScheme('https') || url.isScheme('http')) ? url : null;
     // 自带的几组：放哪些、先后看页面配置（docs/10 §8.1）；没有内容的是空的
-    final blocks = <String, List<Widget>>{
-      'who': [
+    // 团队改了名字的用改过的
+    final blocks = <String, List<Widget> Function(String? name)>{
+      'who': (name) => [
         _Group(
-          title: l.wbRailWho,
+          title: name ?? l.wbRailWho,
           rows: [
             _Row(
               l.wbRailFixer,
@@ -75,10 +77,10 @@ class TicketInfoPage extends ConsumerWidget {
           ],
         ),
       ],
-      'source_fields': [
+      'source_fields': (name) => [
         if (sf != null) ...[
           _Group(
-            title: l.wbRailSourceFields,
+            title: name ?? l.wbRailSourceFields,
             note: conn == null ? null : l.wbRailSourceFrom(conn.name),
             rows: [
               for (final f in sf.items)
@@ -101,9 +103,9 @@ class TicketInfoPage extends ConsumerWidget {
           ),
         ],
       ],
-      'log_words': [
+      'logs': (name) => [
         _Group(
-          title: l.logsRailWords,
+          title: name ?? l.logsRailWords,
           rows: [
             for (final x in ref.watch(ticketLookupsProvider(id)).value ?? const <LogLookup>[])
               _Row(
@@ -117,9 +119,9 @@ class TicketInfoPage extends ConsumerWidget {
           ],
         ),
       ],
-      'came_from': [
+      'came_from': (name) => [
         _Group(
-          title: l.mTiFrom,
+          title: name ?? l.mTiFrom,
           rows: src == null
               ? [
                   if (d.createdByName case final name?) _Row(l.mTiReporter, name),
@@ -129,7 +131,7 @@ class TicketInfoPage extends ConsumerWidget {
                   if (link != null)
                     _Row(
                       l.wbRailUsedMaterialSource,
-                      l.mTiOpen(platform),
+                      opens!.name ?? l.mTiOpen(platform),
                       onTap: () => unawaited(launchUrl(link, mode: LaunchMode.externalApplication)),
                     )
                   else if (src.externalKey case final key?)
@@ -156,7 +158,7 @@ class TicketInfoPage extends ConsumerWidget {
                   [src?.externalKey ?? d.no, d.priority, ?project].join(' · '),
                   style: TextStyle(fontSize: 13, color: c.text3),
                 ),
-                for (final e in placedEntries(itemPage.side)) ...?blocks[e.id],
+                for (final e in placedEntries(page.side)) ...?blocks[e.id]?.call(e.name),
               ],
             ),
           ),

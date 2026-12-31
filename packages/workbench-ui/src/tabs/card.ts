@@ -8,7 +8,7 @@ export interface TabCard {
   /** 默认名字：自带的是词条，插件的是它自己起的 */
   name: { key: string } | { text: string };
   /** 内容从哪来 */
-  from: 'own' | 'plugin';
+  from: 'own' | 'plugin' | 'team';
   /** code：只有要改代码的事项能用 */
   group: 'common' | 'code';
   /** 流程的哪一步要用它 */
@@ -17,6 +17,8 @@ export interface TabCard {
   count?: (k: TicketDetailVM) => number;
   /** 这张事项现在用不上它 */
   hidden?: (k: TicketDetailVM) => boolean;
+  /** 人要在这里接着做：团队去掉了也显示 */
+  due?: (k: TicketDetailVM) => boolean;
   /** 先把它的代码准备好；没写的本来就在 */
   prepare?: () => void;
 }

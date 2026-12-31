@@ -279,6 +279,20 @@ export const LAYOUT_PARTS = {
     limit,
   }),
   text: CARD_PARTS.text,
+  /** 这件事的字段，能直接改；`key` 是字段的编号，哪些能放由目录说了算 */
+  fields: props({
+    fields: Type.Array(props({ key: Label(100), name: Type.Optional(Label(20)) }), {
+      minItems: 1,
+      maxItems: 8,
+    }),
+  }),
+  /** 这件事带的图片：原单里的，或者 AI 截的 */
+  image: props({ from: Type.Enum(['report', 'evidence']) }),
+  /** 自己写的，或者这件事的原文 */
+  longtext: props({
+    text: Type.Optional(Type.String({ minLength: 1, maxLength: 4000 })),
+    from: Type.Optional(Type.Enum(['report'])),
+  }),
   link: CARD_PARTS.link,
   button: Action,
 };

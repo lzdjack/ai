@@ -54,7 +54,7 @@ class PluginPageView extends ConsumerWidget {
                 }
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [_DesktopOnly(page: page)],
+                  children: [PluginDesktopOnly(page: page)],
                 ),
         ),
       ],
@@ -257,8 +257,8 @@ class _PageList extends ConsumerWidget {
 }
 
 /// `mobile: false`: the plugin made this page for computers only.
-class _DesktopOnly extends StatelessWidget {
-  const _DesktopOnly({required this.page});
+class PluginDesktopOnly extends StatelessWidget {
+  const PluginDesktopOnly({super.key, required this.page});
   final PluginPage page;
 
   @override

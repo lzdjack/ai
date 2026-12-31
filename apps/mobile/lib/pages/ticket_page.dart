@@ -3,6 +3,7 @@
 // and the review dock (日志 of a stopped round has 补充后让 Bot 重试 instead; 发布 has what the caller may do with the
 // release, when there is something).
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +17,7 @@ import '../core/evidence.dart';
 import '../core/item_page.dart';
 import '../core/logs.dart';
 import '../core/outbox.dart';
+import '../core/plugins.dart';
 import '../core/release.dart';
 import '../core/request.dart';
 import '../core/session.dart';
@@ -27,6 +29,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../tabs/tab_card.dart';
 import '../ui/page_parts.dart';
+import '../ui/tab_bar.dart' show CcTab;
 import '../ui/widgets.dart';
 import 'acceptance_card.dart';
 import 'ai_colleague_parts.dart';
@@ -38,6 +41,7 @@ import '../tabs/common/evidence_parts.dart';
 import 'layout_page.dart';
 import 'log_parts.dart';
 import 'release_page.dart';
+import 'shell_page.dart' show shellTabProvider;
 import 'request_page.dart';
 import 'request_parts.dart';
 import 'review_dock.dart';
@@ -70,6 +74,9 @@ class TicketPage extends ConsumerStatefulWidget {
 
 class _TicketPageState extends ConsumerState<TicketPage> {
   late var _tab = widget.tab;
+
+  /// 正在看的标签刚被团队去掉：叫什么、第几版去掉的
+  ({String name, int? no})? _gone;
   final _scroll = ScrollController();
 
   /// the result has no input under it until one is asked for (定稿图 `移动端-工单-一次看完结果` screen 2)
@@ -111,15 +118,77 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     more: [
       if (plain) ...[
         if (result && !_talk) (L.of(context).mTkMenuAsk, () => setState(() => _talk = true)),
-        for (final (_, x) in tabBar(itemPage))
-          if (x.menu case final said?) (said(L.of(context)), () => setState(() => _tab = x.id)),
+        for (final (e, x) in _bar())
+          if (x.menu case final said?)
+            // 团队改过名字的用改过的
+            (e.name ?? said(L.of(context)), () => _show(x.id)),
         (
           L.of(context).mTkMenuInfo,
           () => Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => TicketInfoPage(id: widget.id))),
         ),
       ],
+      (L.of(context).ipPointHint, _point),
+      if (ref.read(canEditItemPageProvider)) (L.of(context).ipSayPage, () => unawaited(_say())),
     ],
+    note: ref.read(canEditItemPageProvider) ? L.of(context).ipPhoneNote : null,
   );
+
+  void _show(String tab) => setState(() {
+    _tab = tab;
+    _gone = null;
+  });
+
+  List<(PlacedEntry, TabCard)> _bar() =>
+      tabBar(ref.read(itemPageProvider), ref.read(pluginTabsProvider), _tab, ref.read(ticketProvider(widget.id)).value);
+
+  /// 指着这一页问 AI：只带编号，AI 按这个人的权限自己去看（docs/10 §4.2）
+  void _point() {
+    final d = ref.read(ticketProvider(widget.id)).value;
+    if (d == null) return;
+    final l = L.of(context);
+    final card = d.rounds.where((x) => x.delivery != null).lastOrNull?.delivery;
+    final on = _bar().where((x) => x.$2.id == _tab).firstOrNull;
+    setState(() => _talk = true);
+    ref
+        .read(composerRefProvider(widget.id).notifier)
+        .put(
+          AiRef(
+            kind: AiRefKind.page,
+            workItemId: d.id,
+            tab: _tab,
+            title: [d.no, if (on != null) on.$2.text(l, on.$1, card)].join(' · '),
+          ),
+        );
+  }
+
+  /// 说一句话改这页的样子：到「AI 同事」里说，开头先写好
+  Future<void> _say() async {
+    final text = L.of(context).ipAskText;
+    try {
+      final sessions = await ref.read(aiSessionsProvider.future);
+      if (!mounted) return;
+      final main = sessions.firstWhere((x) => x.kind == AiSessionSummaryKind.main);
+      ref.read(aiDraftProvider(main.id).notifier).put(text);
+      ref.read(shellTabProvider.notifier).select(CcTab.ai);
+      Navigator.of(context).popUntil((x) => x.isFirst);
+    } on Object catch (e) {
+      if (mounted) await showFailure(context, ApiFailure.from(e));
+    }
+  }
+
+  /// 正在看的标签没了：回到第一个，说一声
+  void _follow(List<(PlacedEntry, TabCard)> was, List<(PlacedEntry, TabCard)> now) {
+    if (now.any((x) => x.$2.id == _tab)) return;
+    final old = was.where((x) => x.$2.id == _tab).firstOrNull;
+    // 早就去掉的自带标签，是从「看日志」这类地方点进来的
+    if (old == null && isOwnTab(_tab)) return;
+    setState(() {
+      _tab = now.firstWhere((x) => x.$2.open == null).$2.id;
+      _gone = old == null
+          ? null
+          : (name: old.$1.name ?? old.$2.label(L.of(context), 0), no: ref.read(itemPageNoProvider));
+    });
+  }
 
   /// 不是这里: the same ticket goes on elsewhere, or it is looked for again without one
   void _moved(RequestView r) {
@@ -238,6 +307,16 @@ class _TicketPageState extends ConsumerState<TicketPage> {
         ),
       );
     }
+    final bar = tabBar(ref.watch(itemPageProvider), ref.watch(pluginTabsProvider), _tab, d);
+    ref.listen(itemPageProvider, (was, now) {
+      final plugins = ref.read(pluginTabsProvider);
+      _follow(tabBar(was ?? now, plugins), tabBar(now, plugins));
+    });
+    ref.listen(pluginTabsProvider, (was, now) {
+      final page = ref.read(itemPageProvider);
+      _follow(tabBar(page, was ?? now), tabBar(page, now));
+    });
+    final on = bar.where((x) => x.$2.id == _tab).firstOrNull?.$2;
     final r = reviewable(d);
     final l2 = r?.delivery?.riskLevel == RiskLevel.l2;
     final card = d.rounds.isEmpty
@@ -312,163 +391,190 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                 if (!plain)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                    child: CcSegmented<String>(
-                      items: [for (final (e, x) in tabBar(itemPage)) (x.id, Text(x.text(l, e, card)))],
+                    child: _TabStrip(
+                      items: [for (final (e, x) in bar) (x.id, x.text(l, e, card))],
                       value: _tab,
-                      onChanged: (v) => switch (tabCard(v)?.open) {
-                        null => setState(() => _tab = v),
+                      onChanged: (v) => switch (bar.firstWhere((x) => x.$2.id == v).$2.open) {
+                        null => _show(v),
                         final open => open(context, at, card),
                       },
                     ),
                   ),
-                Expanded(
-                  child: CustomScrollView(
-                    controller: _scroll,
-                    physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-                    slivers: [
-                      CupertinoSliverRefreshControl(onRefresh: _refresh),
-                      SliverPadding(
-                        padding: EdgeInsets.fromLTRB(
-                          16,
-                          4,
-                          16,
-                          retrying
-                              ? ccDockRoom
-                              : releasing
-                              ? release.room
-                              : fresh && !talk
-                              ? 40
-                              : reviewDockRoom(d, talk: talk),
-                        ),
-                        sliver: SliverList.list(
-                          children: [
-                            if (!online)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 10, bottom: 4),
-                                child: CcPill(
-                                  icon: CupertinoIcons.wifi_slash,
-                                  iconColor: c.inkOrange,
-                                  text: r != null
-                                      ? l.mOfflineReview
-                                      : l.mOfflineList(
-                                          shortTimeOf((_n.readAt ?? DateTime.now()).toUtc().toIso8601String(), l),
-                                        ),
-                                ),
-                              )
-                            else if (unsent > 0)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 10, bottom: 4),
-                                child: CcToast(
-                                  icon: CupertinoIcons.exclamationmark_triangle,
-                                  iconColor: c.inkOrange,
-                                  text: l.mOfflineUnsent(unsent),
-                                ),
-                              ),
-                            ?tabCard(_tab)?.view?.call(at),
-                            if (_tab == 'chat') ...[
-                              if (plain) const SizedBox(height: 14),
-                              if (!fresh || opening < 0) same,
-                              if (result != null) ...[
-                                LateReports(
-                                  d: d,
-                                  reports: reports,
-                                  onRedo: r == null || !d.isAssignee
-                                      ? null
-                                      : (words) => showRejectSheet(context, widget.id, r, words: words),
-                                ),
-                                if (noCode) _DeliveryCard(card: result.delivery!),
-                                ResultCard(
-                                  d: d,
-                                  round: result,
-                                  onCode: _openChange,
-                                  onLog: () => setState(() => _tab = 'log'),
-                                ),
-                              ],
-                              if (stopped != null) HaltedCard(d: d, h: stopped, onAddAccount: () => _addAccount(d)),
-                              if (l2) l2Notice(),
-                              TeamLayout(ticket: d.no, onUnbuilt: widget.onUnbuilt),
-                              // where it was found and the triage follow what came in
-                              if (opening < 0) ...[
-                                if (report != null) _found(report),
-                                TicketTriageSection(ticket: d, onOpenTicketRef: _openTicketRef),
-                              ],
-                              for (final (i, x) in flow.indexed) ...[
-                                if (x is FlowBot)
-                                  for (final r in d.rounds.where((r) => r.roundNo == x.round)) RoundLessons(r.lessons),
-                                switch (x) {
-                                  FlowDivider() when fresh => const SizedBox.shrink(),
-                                  FlowUser() when fresh && x.opening => SaidBlock(
-                                    text: joined?.text ?? x.text,
-                                    files: joined == null ? x.files : [for (final f in joined.files) f.attached],
-                                  ),
-                                  FlowBot() when fresh => _Fixing(since: d.rounds.last.startedAt),
-                                  FlowDivider() => _Divider(x.text),
-                                  FlowUser() => _UserBubble(x),
-                                  FlowBot() => _BotRound(
-                                    x,
-                                    // its delivery is the result above
-                                    told: x.round == result?.roundNo,
-                                    // 日志 shows the latest round only
-                                    onLog: x.round == d.rounds.lastOrNull?.roundNo
-                                        ? () => setState(() => _tab = 'log')
-                                        : null,
-                                  ),
-                                  FlowLookup() => _Looked(x.x, hidden: x.hidden, goesOn: true),
-                                  FlowQueued() => _QueuedCard(x),
-                                },
-                                if (i == opening) ...[
-                                  if (report != null && !(fresh && joined != null)) _found(report),
-                                  if (fresh) same,
-                                  TicketTriageSection(ticket: d, onOpenTicketRef: _openTicketRef, gap: 10),
-                                ],
-                              ],
-                              if (acc != null) AcceptanceCheckCard(check: acc),
-                              // the caller's own topic about this ticket: after the conversation, only they see it
-                              for (final x in asked)
-                                switch (x) {
-                                  TopicAsked() => _UserBubble(
-                                    FlowUser(x.text, x.note),
-                                    dim: x.dim,
-                                    footer: x.withdraw == null
-                                        ? null
-                                        : _Withdraw(
-                                            note: x.note,
-                                            onTap: () async {
-                                              await ref.read(aiSessionProvider(topic!).notifier).withdraw(x.withdraw!);
-                                              // back in the input, so nothing typed is lost
-                                              ref.read(composerDraftProvider(widget.id).notifier).put(x.text);
-                                            },
-                                          ),
-                                  ),
-                                  TopicAnswer() => TopicAnswerBubble(x),
-                                  TopicLookup() => _Looked(x.x, hidden: x.hidden),
-                                  TopicCard(:final card) => Padding(
-                                    padding: const EdgeInsets.only(left: 30, bottom: 10),
-                                    child: AicCard(key: ValueKey(card.id), card: card, sessionId: topic!),
-                                  ),
-                                },
-                              for (final x in queued)
-                                _UserBubble(
-                                  FlowUser(x.text, ''),
-                                  dim: true,
-                                  footer: _QueuedNote(
-                                    x,
-                                    onWithdraw: () {
-                                      ref.read(outboxProvider.notifier).remove(x.id);
-                                      // back in the input, so nothing typed is lost
-                                      ref.read(composerDraftProvider(widget.id).notifier).put(x.text);
-                                    },
-                                    onRetry: () => ref.read(outboxProvider.notifier).retry(x.id),
-                                    onDelete: () => ref.read(outboxProvider.notifier).remove(x.id),
-                                  ),
-                                ),
-                            ],
-                          ],
+                if (_gone case (:final name, :final no?))
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                    child: GestureDetector(
+                      onTap: () => setState(() => _gone = null),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: CcToast(
+                          icon: CupertinoIcons.square_stack_3d_up,
+                          iconColor: c.inkBlue,
+                          text: l.ipTabGone(name, no),
                         ),
                       ),
-                    ],
+                    ),
                   ),
-                ),
+                if (on != null && on.fills)
+                  Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(16, 12, 16, reviewDockRoom(d, talk: talk)),
+                      child: on.view!(at),
+                    ),
+                  )
+                else
+                  Expanded(
+                    child: CustomScrollView(
+                      controller: _scroll,
+                      physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+                      slivers: [
+                        CupertinoSliverRefreshControl(onRefresh: _refresh),
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(
+                            16,
+                            4,
+                            16,
+                            retrying
+                                ? ccDockRoom
+                                : releasing
+                                ? release.room
+                                : fresh && !talk
+                                ? 40
+                                : reviewDockRoom(d, talk: talk),
+                          ),
+                          sliver: SliverList.list(
+                            children: [
+                              if (!online)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 10, bottom: 4),
+                                  child: CcPill(
+                                    icon: CupertinoIcons.wifi_slash,
+                                    iconColor: c.inkOrange,
+                                    text: r != null
+                                        ? l.mOfflineReview
+                                        : l.mOfflineList(
+                                            shortTimeOf((_n.readAt ?? DateTime.now()).toUtc().toIso8601String(), l),
+                                          ),
+                                  ),
+                                )
+                              else if (unsent > 0)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 10, bottom: 4),
+                                  child: CcToast(
+                                    icon: CupertinoIcons.exclamationmark_triangle,
+                                    iconColor: c.inkOrange,
+                                    text: l.mOfflineUnsent(unsent),
+                                  ),
+                                ),
+                              ?on?.view?.call(at),
+                              if (_tab == 'chat') ...[
+                                if (plain) const SizedBox(height: 14),
+                                if (!fresh || opening < 0) same,
+                                if (result != null) ...[
+                                  LateReports(
+                                    d: d,
+                                    reports: reports,
+                                    onRedo: r == null || !d.isAssignee
+                                        ? null
+                                        : (words) => showRejectSheet(context, widget.id, r, words: words),
+                                  ),
+                                  if (noCode) _DeliveryCard(card: result.delivery!),
+                                  ResultCard(
+                                    d: d,
+                                    round: result,
+                                    onCode: _openChange,
+                                    onLog: () => setState(() => _tab = 'log'),
+                                  ),
+                                ],
+                                if (stopped != null) HaltedCard(d: d, h: stopped, onAddAccount: () => _addAccount(d)),
+                                if (l2) l2Notice(),
+                                if (placedEntries(ref.watch(itemPageProvider).side).any((x) => x.id == 'team'))
+                                  TeamLayout(ticket: d.no, onUnbuilt: widget.onUnbuilt),
+                                // where it was found and the triage follow what came in
+                                if (opening < 0) ...[
+                                  if (report != null) _found(report),
+                                  TicketTriageSection(ticket: d, onOpenTicketRef: _openTicketRef),
+                                ],
+                                for (final (i, x) in flow.indexed) ...[
+                                  if (x is FlowBot)
+                                    for (final r in d.rounds.where((r) => r.roundNo == x.round))
+                                      RoundLessons(r.lessons),
+                                  switch (x) {
+                                    FlowDivider() when fresh => const SizedBox.shrink(),
+                                    FlowUser() when fresh && x.opening => SaidBlock(
+                                      text: joined?.text ?? x.text,
+                                      files: joined == null ? x.files : [for (final f in joined.files) f.attached],
+                                    ),
+                                    FlowBot() when fresh => _Fixing(since: d.rounds.last.startedAt),
+                                    FlowDivider() => _Divider(x.text),
+                                    FlowUser() => _UserBubble(x),
+                                    FlowBot() => _BotRound(
+                                      x,
+                                      // its delivery is the result above
+                                      told: x.round == result?.roundNo,
+                                      // 日志 shows the latest round only
+                                      onLog: x.round == d.rounds.lastOrNull?.roundNo
+                                          ? () => setState(() => _tab = 'log')
+                                          : null,
+                                    ),
+                                    FlowLookup() => _Looked(x.x, hidden: x.hidden, goesOn: true),
+                                    FlowQueued() => _QueuedCard(x),
+                                  },
+                                  if (i == opening) ...[
+                                    if (report != null && !(fresh && joined != null)) _found(report),
+                                    if (fresh) same,
+                                    TicketTriageSection(ticket: d, onOpenTicketRef: _openTicketRef, gap: 10),
+                                  ],
+                                ],
+                                if (acc != null) AcceptanceCheckCard(check: acc),
+                                // the caller's own topic about this ticket: after the conversation, only they see it
+                                for (final x in asked)
+                                  switch (x) {
+                                    TopicAsked() => _UserBubble(
+                                      FlowUser(x.text, x.note),
+                                      dim: x.dim,
+                                      footer: x.withdraw == null
+                                          ? null
+                                          : _Withdraw(
+                                              note: x.note,
+                                              onTap: () async {
+                                                await ref
+                                                    .read(aiSessionProvider(topic!).notifier)
+                                                    .withdraw(x.withdraw!);
+                                                // back in the input, so nothing typed is lost
+                                                ref.read(composerDraftProvider(widget.id).notifier).put(x.text);
+                                              },
+                                            ),
+                                    ),
+                                    TopicAnswer() => TopicAnswerBubble(x),
+                                    TopicLookup() => _Looked(x.x, hidden: x.hidden),
+                                    TopicCard(:final card) => Padding(
+                                      padding: const EdgeInsets.only(left: 30, bottom: 10),
+                                      child: AicCard(key: ValueKey(card.id), card: card, sessionId: topic!),
+                                    ),
+                                  },
+                                for (final x in queued)
+                                  _UserBubble(
+                                    FlowUser(x.text, ''),
+                                    dim: true,
+                                    footer: _QueuedNote(
+                                      x,
+                                      onWithdraw: () {
+                                        ref.read(outboxProvider.notifier).remove(x.id);
+                                        // back in the input, so nothing typed is lost
+                                        ref.read(composerDraftProvider(widget.id).notifier).put(x.text);
+                                      },
+                                      onRetry: () => ref.read(outboxProvider.notifier).retry(x.id),
+                                      onDelete: () => ref.read(outboxProvider.notifier).remove(x.id),
+                                    ),
+                                  ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
               ],
             ),
             Positioned(
@@ -500,7 +606,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
   /// Pull to refresh: the ticket, and the round 证据 or 日志 shows.
   Future<void> _refresh() async {
     final d = ref.read(ticketProvider(widget.id)).value;
-    final card = tabCard(_tab);
+    final card = _bar().where((x) => x.$2.id == _tab).firstOrNull?.$2;
     final r = d == null ? null : card?.round?.call(d);
     if (r != null) ref.invalidate(roundProvider((id: widget.id, no: r.roundNo)));
     card?.refresh?.call(ref, widget.id);
@@ -509,6 +615,39 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     ref.invalidate(ticketLookupsProvider(widget.id), asReload: true);
     await _n.reload();
   }
+}
+
+/// 标签条：放得下就平分，放不下就横着滑，字不挤在一起
+class _TabStrip extends StatelessWidget {
+  const _TabStrip({required this.items, required this.value, required this.onChanged});
+  final List<(String, String)> items;
+  final String value;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final style = DefaultTextStyle.of(context).style
+          .merge(const TextStyle(fontSize: 14, fontWeight: FontWeight.w600));
+      double wide(String x) => (TextPainter(
+        text: TextSpan(text: x, style: style),
+        textScaler: MediaQuery.textScalerOf(context),
+        textDirection: TextDirection.ltr,
+      )..layout()).width;
+      // 每个左右至少留 4，外框 8
+      final one = [for (final (_, x) in items) wide(x)].fold(0.0, math.max) + 8;
+      final strip = CcSegmented<String>(
+        items: [for (final (id, x) in items) (id, Text(x, maxLines: 1, overflow: TextOverflow.ellipsis))],
+        value: value,
+        onChanged: onChanged,
+      );
+      if (one * items.length + 8 <= box.maxWidth) return strip;
+      return SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: SizedBox(width: (one + 12) * items.length + 8, child: strip),
+      );
+    },
+  );
 }
 
 /// Its first round, the AI's, is on its way or about to be.
@@ -922,7 +1061,7 @@ class _DeliveryCard extends StatelessWidget {
                   card.diagnosis != null
                       ? l.mTkDeliveryNoCode(card.roundNo)
                       : failed.isNotEmpty
-                      ? l.mTkDeliveryUnchecked(card.roundNo, failed.length)
+                      ? l.mTkDeliveryUnchecked(failed.length, card.roundNo)
                       : l.mTkDeliveryTitle(card.roundNo),
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.text),
                 ),

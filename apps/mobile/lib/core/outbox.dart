@@ -11,6 +11,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:sqflite/sqflite.dart' show DatabaseException;
 
+import '../api/export.dart' show AiRef;
 import 'ai_colleague.dart';
 import 'attachments.dart';
 import 'local_store.dart';
@@ -103,6 +104,7 @@ class Queued {
     this.state = QueuedState.waiting,
     this.error,
     this.fileGone = false,
+    this.refs = const [],
   });
 
   /// the number it goes under: a question's client_msg_id, the id a new ticket is handed over under
@@ -123,6 +125,9 @@ class Queued {
   /// it was not sent because a file of it is no longer on the phone
   final bool fileGone;
 
+  /// what a question points at
+  final List<AiRef> refs;
+
   Queued _as(QueuedState state, {String? id, String? error, bool fileGone = false, QueuedTicket? draft}) => Queued(
     id: id ?? this.id,
     ticket: ticket,
@@ -132,6 +137,7 @@ class Queued {
     state: state,
     error: error,
     fileGone: fileGone,
+    refs: refs,
   );
 
   Map<String, Object?> toJson() => {
@@ -144,6 +150,7 @@ class Queued {
     'state': state == QueuedState.failed ? 'failed' : 'waiting',
     'error': error,
     'file_gone': fileGone,
+    if (refs.isNotEmpty) 'refs': refs,
   };
 
   static Queued fromJson(Map<String, Object?> j) => Queued(
@@ -155,6 +162,7 @@ class Queued {
     state: j['state'] == 'failed' ? QueuedState.failed : QueuedState.waiting,
     error: j['error'] as String?,
     fileGone: j['file_gone'] == true,
+    refs: [for (final x in (j['refs'] as List? ?? const [])) AiRef.fromJson((x as Map).cast())],
   );
 }
 
@@ -253,8 +261,8 @@ class OutboxNotifier extends Notifier<List<Queued>> {
 
   /// Keeps the question [text] to send once there is network; [id] when it may already have been sent under it.
   /// Null when it is kept.
-  Future<KeepRefusal?> put(String ticket, String text, {String? id}) =>
-      _keep((_) async => Queued(id: id ?? newUuid(), ticket: ticket, text: text, at: DateTime.now()));
+  Future<KeepRefusal?> put(String ticket, String text, {String? id, List<AiRef> refs = const []}) =>
+      _keep((_) async => Queued(id: id ?? newUuid(), ticket: ticket, text: text, at: DateTime.now(), refs: refs));
 
   /// Keeps a new ticket with its files, copied into the app's own space, to make once there is network. [request]
   /// is what was said ([requestBody]), [title] what the list shows. One written before under the same id is
@@ -503,7 +511,7 @@ class OutboxNotifier extends Notifier<List<Queued>> {
   /// A question to the AI goes to the caller's work-item topic (06 §16.9); the AI refusing it is no network error.
   Future<void> _ask(Queued x) async {
     try {
-      await askAboutTopic(ref, AiAbout.workItem(x.ticket!), x.text, as: x.id);
+      await askAboutTopic(ref, AiAbout.workItem(x.ticket!), x.text, refs: x.refs, as: x.id);
     } on AiRefused {
       throw ApiFailure(_aiRefused, '');
     }

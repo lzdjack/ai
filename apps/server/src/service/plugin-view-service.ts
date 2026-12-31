@@ -111,6 +111,18 @@ export function listViews(
   });
 }
 
+/** 事项页上能放的插件内容：编号照页面配置里的写法（「插件.页面」） */
+export async function viewsOnItem(tx: Tx, userId: string) {
+  return (await modulesFor(tx, userId)).flatMap((m) => {
+    const man = manifestOf(m);
+    return (man.contributes?.views ?? []).map((v) => ({
+      id: `${m.moduleId}.${v.id}`,
+      slot: v.slot as string,
+      name: v.title ?? man.name,
+    }));
+  });
+}
+
 /** The sandbox page of one plugin: `{id}` is a hash of the workspace and the plugin, a DNS label. */
 export const appUrlOf = (template: string, workspaceId: string, moduleId: string) =>
   template.replace(

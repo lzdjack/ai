@@ -22,6 +22,8 @@ export const COMMON_TABS: TabCard[] = [
     name: { key: 'wb.tab.log' },
     from: 'own',
     group: 'common',
+    // Bot 停下来等人：在这里补充信息、再试、说「已经做成了」
+    due: (k) => k.rail.next?.now === 'stuck',
     prepare: log.prepare,
   },
 ];

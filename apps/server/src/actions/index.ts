@@ -15,7 +15,7 @@ import { checkNow, proactive } from './colleague/proactive.ts';
 import { dropRoutine, editRoutine, newRoutine } from './colleague/routines.ts';
 import { addRule, deleteRule, editRule } from './colleague/rules.ts';
 import { undoDone } from './colleague/undo.ts';
-import { defaultLayout, revertLayout, saveLayout } from './layout/layouts.ts';
+import { arrangePage, defaultLayout, revertLayout, saveLayout } from './layout/layouts.ts';
 import { aiReach, changeMyPassword, changePreferences } from './me/account.ts';
 import { notifySettings, readNotice, testNotice } from './me/notify.ts';
 import { checkAccount, removeAccount, saveAccount } from './me/platform-accounts.ts';
@@ -347,6 +347,7 @@ const DOES = [
   filterItems,
   // 页面布局
   saveLayout,
+  arrangePage,
   defaultLayout,
   revertLayout,
 ];

@@ -1,4 +1,4 @@
-import { type UiSpec } from '@cloudcraft/core-protocol';
+import { type LayoutContent } from '@cloudcraft/core-protocol';
 import { sql } from 'drizzle-orm';
 import {
   check,
@@ -26,12 +26,12 @@ export const uiLayouts = workspaceTable(
       .where(sql`deleted_at is null`),
     check(
       'ui_layouts_slot_check',
-      sql`slot in ('board','ticket_side','ai_side') or slot ~ '^ext:[a-z][a-z0-9-]{1,62}:[a-z][a-z0-9_-]{0,62}$'`,
+      sql`slot in ('board','ticket_side','ai_side','item_page') or slot ~ '^ext:[a-z][a-z0-9-]{1,62}:[a-z][a-z0-9_-]{0,62}$'`,
     ),
   ],
 );
 const content = () => ({
-  spec: jsonb().$type<UiSpec>().notNull(),
+  spec: jsonb().$type<LayoutContent>().notNull(),
   note: varchar({ length: 80 }).notNull().default(''),
   skillId: uuid(),
   skillVersionNo: integer(),

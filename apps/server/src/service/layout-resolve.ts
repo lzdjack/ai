@@ -1,6 +1,8 @@
 // 每份 view 一个只读快照。保存点隔离 SQL 错误，失败也参与去重。
 import { LAYOUT_QUERIES, type UiSpec } from '@cloudcraft/core-protocol';
 import { type LayoutBinding, type LayoutProps } from '@cloudcraft/ui-spec';
+import { fieldValuesOf } from './source-field-service.ts';
+import { itemFields, itemImages, itemReport, type ItemRow } from './layout-item.ts';
 import { Value } from 'typebox/value';
 import type { Tx } from '../db/client.ts';
 import { timed } from '../repo/layout-repo.ts';
@@ -16,7 +18,9 @@ export interface LayoutContext extends LookupCtx {
   maxTickets?: number;
 }
 type Row = Record<string, unknown>;
-type Context = { seq: number | null; project: string };
+type Context = { t: ItemRow; seq: number | null; project: string };
+/** 这张单没填那个字段：没有可比的，卡上说清楚 */
+class NoValue extends Error {}
 function display(row: Row, field: string) {
   const v = row[field];
   if (v == null) return '';
@@ -59,8 +63,13 @@ export async function resolveLayout(
     const remaining = Math.floor(deadline - performance.now());
     if (remaining <= 0) throw new Error('timeout');
     const ms = Math.min(c.timeoutMs ?? 3000, remaining);
+    const { value, ...given } = b.args;
+    const same = value === '$ticket.value';
+    const values =
+      same && ticket ? await fieldValuesOf(tx, ticket.t, String(b.args.field)) : undefined;
+    if (same && !values?.length) throw new NoValue(String(b.args.field));
     const args = Object.fromEntries(
-      Object.entries(b.args)
+      Object.entries(same ? given : b.args)
         .sort(([a], [z]) => a.localeCompare(z))
         .map(([k, v]) => [
           k,
@@ -71,7 +80,7 @@ export async function resolveLayout(
               : v,
         ]),
     );
-    const key = JSON.stringify([b.query, args]);
+    const key = JSON.stringify([b.query, args, values]);
     if (!cache.has(key)) {
       try {
         const q = LAYOUT_QUERIES.find((x) => x.name === b.query);
@@ -86,7 +95,9 @@ export async function resolveLayout(
         if (!lookup?.data || !Value.Check(q.parameters, args))
           throw new ApiFailure(422, 'layout.check_failed');
         const data = lookup.data;
-        const result = await timed(tx, ms, (sub) => data(c, args as never, { tx: sub, within }));
+        const result = await timed(tx, ms, (sub) =>
+          data(c, args as never, { tx: sub, within, values }),
+        );
         cache.set(key, result);
       } catch (e) {
         console.warn('layout', {
@@ -108,10 +119,25 @@ export async function resolveLayout(
       const el = spec.elements[id];
       if (!el) continue;
       const p = el.props;
-      if (!['stats', 'list', 'table'].includes(el.type)) continue;
+      if (!['stats', 'list', 'table', 'fields', 'image', 'longtext'].includes(el.type)) continue;
+      if (el.type === 'longtext' && p.text) continue;
       el.props = {};
       try {
-        if (el.type === 'stats') {
+        if (el.type === 'fields' || el.type === 'image' || el.type === 'longtext') {
+          if (!ticket) {
+            empty = true;
+          } else if (el.type === 'fields') {
+            el.props = await itemFields(tx, c, ticket.t, p as LayoutProps<'fields'>);
+          } else if (el.type === 'image') {
+            const items = await itemImages(tx, ticket.t, (p as LayoutProps<'image'>).from);
+            empty ||= !items.length;
+            el.props = { items };
+          } else {
+            const text = itemReport(ticket.t);
+            empty ||= !text;
+            el.props = { text };
+          }
+        } else if (el.type === 'stats') {
           const items = [];
           for (const { label, tone, bind } of (p as LayoutProps<'stats'>).items) {
             const value = (await read(bind)).total;
@@ -147,8 +173,11 @@ export async function resolveLayout(
             rows: rows.map((r) => t.columns.map((x) => display(r, x.field))),
           };
         }
-      } catch {
-        failed = true;
+      } catch (e) {
+        if (e instanceof NoValue) {
+          empty = true;
+          card.props.empty = tr('ly.item_no_value', { field: e.message });
+        } else failed = true;
       }
     }
     card.props.state = failed ? 'failed' : empty ? 'empty' : 'ok';

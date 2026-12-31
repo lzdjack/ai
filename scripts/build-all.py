@@ -91,6 +91,8 @@ GENERATORS = [
     ("gen-ai-undo.py",),            # 依赖 shell_pc、se_parts、se_parts_m（AL3b 撤回和一起撤回）
     ("gen-mobile-unattended.py",),  # 依赖 se_parts_m（SE1）
     ("gen-mobile-learning.py",),    # 依赖 se_parts_m（教它一次、AI 记住的）
+    ("gen-item-page.py",),          # 依赖 shell_pc、pages_pc、se_parts（AL5b 编辑页面）
+    ("gen-mobile-item-page.py",),   # 依赖 se_parts_m（AL5b 编辑页面）
     ("gen-mobile-one-line.py",),    # 依赖 se_parts_m（说一句就行、没联网时新建）
     ("gen-mobile-skill-import.py",),  # 依赖 shell_m（手机上导入 Skill）
     ("gen-missing-gaps.py",),       # 依赖 onboard-pc-4 / onboard-pc-prod / pc-code / pc-evidence
@@ -196,6 +198,12 @@ RENDERS = [
     ("v5/pc-fixerpick.html", "", "pages/PC-补上修复人"),
     ("v5/join-existing-pc.html", "", "pages/PC-已注册成员确认加入"),
     ("v5/runner-pro-pc.html", "", "pages/PC-开通云端托管Pro"),
+    ("v5/pc-ip-edit.html", "", "pages/PC-编辑页面"),
+    ("v5/pc-ip-tab.html", "", "pages/PC-编辑页面-自己搭的标签"),
+    ("v5/pc-ip-build.html", "", "pages/PC-编辑页面-搭一个标签"),
+    ("v5/pc-ip-states.html", "", "pages/PC-编辑页面-各种状态", 1440, 1150),
+    ("v5/m-ip-page.html", "", "pages/移动端-编辑页面-照配置显示", 2756, 1000),
+    ("v5/m-ip-states.html", "", "pages/移动端-编辑页面-各种状态", 2756, 1000),
     ("v5/pc-search.html", "", "pages/PC-顶栏搜索"),
     ("v5/pc-search-states.html", "", "pages/PC-顶栏搜索-各种状态"),
     ("v5/pc-one-line.html", "", "pages/PC-新建工单-说一句"),

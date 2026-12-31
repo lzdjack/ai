@@ -47,7 +47,9 @@ function nameClashing(api: { components: { schemas: Record<string, Json> } }) {
     if (s.items) walk(s.items as Json, owner, field);
   };
   for (const [name, s] of Object.entries(schemas)) walk(s, name, null);
-  const hit = objects.filter((o) => choices.has(o.name) && !schemas[o.type]);
+  // 和 Dart 自带的类型重名（事项页的 `list`）也一样：到处的 List<…> 都会读成它
+  const core = new Set(['List', 'Map', 'Set', 'String', 'Object', 'Function', 'Record', 'Type']);
+  const hit = objects.filter((o) => (choices.has(o.name) || core.has(o.name)) && !schemas[o.type]);
   for (const o of hit) {
     const { nullable, ...rest } = o.holder[o.key] as Json;
     schemas[o.type] = rest;
@@ -55,6 +57,20 @@ function nameClashing(api: { components: { schemas: Record<string, Json> } }) {
     o.holder[o.key] = nullable ? { allOf: [ref], nullable } : ref;
   }
   return hit.map((o) => o.type);
+}
+
+/** 联合类型里只是「另一个类型的别名」的那几项，直接写成那个类型：swagger_parser 给别名生成的类没有字段，编译不过 */
+function unionAliases(api: { components: { schemas: Record<string, unknown> } }) {
+  const schemas = api.components.schemas as Record<string, Json>;
+  const at = (x: Json) => String(x.$ref ?? '').replace('#/components/schemas/', '');
+  for (const s of Object.values(schemas))
+    for (const x of (s.anyOf ?? []) as Json[]) {
+      const alias = at(x);
+      const to = schemas[alias];
+      if (!to?.$ref || Object.keys(to).length > 1) continue;
+      x.$ref = to.$ref;
+      delete schemas[alias];
+    }
 }
 
 /** swagger_parser names an untagged union's class `<Name>Sealed` but leaves the references as `<Name>`
@@ -190,6 +206,7 @@ const api = JSON.parse(fs.readFileSync(path.join(ROOT, 'openapi.json'), 'utf8'))
   typeof nameClashing
 >[0];
 const renamed = nameClashing(api);
+unionAliases(api);
 fs.mkdirSync(path.join(APP, '.dart_tool'), { recursive: true });
 fs.writeFileSync(path.join(APP, '.dart_tool/openapi.json'), JSON.stringify(api));
 sh('dart', ['run', 'swagger_parser']);

@@ -8,11 +8,12 @@ import type {
   LayoutPreview,
   LayoutVersions,
   LayoutSource,
+  ItemPageView,
   UiSlot,
   TicketSummary,
 } from '@cloudcraft/core-protocol';
 import { LayersIcon, RefreshIcon, HistoryIcon, PencilIcon, useT } from '@cloudcraft/ui-kit';
-import { UiLayout } from '@cloudcraft/ui-spec-react';
+import { UiLayout, type UiItemWorld } from '@cloudcraft/ui-spec-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AiCalls } from './ai-data.ts';
 import { CardDone } from './ai-routine.tsx';
@@ -20,12 +21,19 @@ import { pressCard, type Fill } from './card-press.ts';
 import type { OpLogCalls } from './oplog.tsx';
 import { errText } from './onboarding-parts.tsx';
 
+/** 看哪张单的；事项页里自己搭的标签还要说是哪一个 */
+export interface LayoutAt {
+  ticket?: string;
+  tab?: string;
+}
 export interface LayoutCalls extends OpLogCalls {
   members(): Promise<Member[]>;
   catalog(slot: string): Promise<LayoutCatalog>;
   draft(id: string): Promise<LayoutDraft>;
   save(slot: string, body: LayoutSave): Promise<{ version_no: number }>;
-  view(slot: string, ticket?: string): Promise<LayoutView>;
+  view(slot: string, at: LayoutAt): Promise<LayoutView>;
+  /** 现在用的事项页，大家都能读 */
+  itemPage(): Promise<ItemPageView>;
   source(slot: string, n?: number): Promise<LayoutSource>;
   preview(slot: string, p: LayoutPreview): Promise<LayoutView>;
   versions(slot: string, cursor?: string): Promise<LayoutVersions>;
@@ -39,6 +47,8 @@ export interface LayoutCalls extends OpLogCalls {
 export type LayoutPage = {
   slot: UiSlot;
   ticket?: string;
+  /** 正在搭事项页里的哪个标签 */
+  tab?: string;
   page: 'board' | 'history' | 'edit';
   draft?: string;
 };
@@ -46,6 +56,8 @@ export interface LayoutHost {
   calls: LayoutCalls;
   /** the signed-in user, left out of 「按谁看」 since 「自己」 already means them */
   me: string;
+  /** 填字段、图片用到的 */
+  item?: UiItemWorld;
   open(page: LayoutPage | null): void;
   ask(name: string): void;
   /** 做完了给一句话，到别处接着办的给 null */
@@ -60,6 +72,7 @@ export interface LayoutHost {
 export function useLayouts(p: {
   me: string;
   calls: LayoutCalls;
+  item?: UiItemWorld;
   ai: AiCalls;
   tickets: TicketSummary[];
   goAi: (id: string, text?: string) => void;
@@ -67,9 +80,12 @@ export function useLayouts(p: {
   goLink: (href: string) => void;
   /** 到这张单上写打回的意见 */
   goFill: Fill;
+  /** 打开着哪一页，由用的地方存着：事项页的编辑要先知道 */
+  page: LayoutPage | null;
+  open: (page: LayoutPage | null) => void;
 }) {
   const t = useT();
-  const [page, open] = useState<LayoutPage | null>(null);
+  const { page, open } = p;
   const [error, setError] = useState('');
   const asking = useRef<((go: () => void) => void) | null>(null);
   const main = async () => {
@@ -80,6 +96,7 @@ export function useLayouts(p: {
   const host: LayoutHost = {
     calls: p.calls,
     me: p.me,
+    item: p.item,
     open,
     leave: (go) => (asking.current ? asking.current(go) : go()),
     guard: (ask) => {
@@ -89,7 +106,7 @@ export function useLayouts(p: {
       void main()
         .then((id) => {
           open(null);
-          p.goAi(id, t('ly.ask_text', { name }));
+          p.goAi(id, name === t('ly.item_page') ? t('ip.ask_text') : t('ly.ask_text', { name }));
         })
         .catch((e) => setError(errText(e))),
     press: (text, ref) =>
@@ -129,18 +146,23 @@ export function useLayouts(p: {
   };
   return { page, host, error };
 }
-export function useLayoutView(calls: LayoutCalls, slot: UiSlot, ticket?: string, active = true) {
+export function useLayoutView(
+  calls: LayoutCalls,
+  slot: UiSlot,
+  { ticket, tab }: LayoutAt = {},
+  active = true,
+) {
   const [n, inc] = useState(0);
   const [result, set] = useState<{ key: string; view?: LayoutView; error?: string }>();
   const t = useT();
-  const key = [slot, ticket, n, active].join(':');
+  const key = [slot, ticket, tab, active].join(':');
   useEffect(() => {
     if (!active) {
       set(undefined);
       return;
     }
     let live = true;
-    calls.view(slot, ticket).then(
+    calls.view(slot, { ticket, tab }).then(
       (view) => live && set({ key, view }),
       (e) =>
         live &&
@@ -149,15 +171,13 @@ export function useLayoutView(calls: LayoutCalls, slot: UiSlot, ticket?: string,
     return () => {
       live = false;
     };
-  }, [calls, key, slot, ticket, t, active]);
-  return {
-    view: result?.key === key ? result.view : undefined,
-    error: result?.key === key ? result.error : undefined,
-    reload: () => inc((x) => x + 1),
-  };
+  }, [calls, key, slot, ticket, tab, t, active, n]);
+  // 重新读同一处的时候，先留着原来的：正在填的不会没了
+  const here = result?.key === key ? result : undefined;
+  return { view: here?.view, error: here?.error, reload: () => inc((x) => x + 1) };
 }
 export type ViewState = ReturnType<typeof useLayoutView>;
-export type SlotProps = { host: LayoutHost; slot: UiSlot; ticket?: string };
+export type SlotProps = { host: LayoutHost; slot: UiSlot; ticket?: string; tab?: string };
 export function LayoutTools({ host, slot, ticket, state }: { state: ViewState } & SlotProps) {
   const t = useT();
 
@@ -206,6 +226,7 @@ export function LayoutContent({
   slot,
   state,
   ticket,
+  tab,
   toolbar,
 }: SlotProps & { state: ViewState; toolbar?: ReactNode }) {
   const t = useT();
@@ -260,6 +281,8 @@ export function LayoutContent({
         onRetry={reload}
         onRef={host.onRef}
         onLink={host.onLink}
+        item={host.item}
+        onSaved={reload}
         onAction={({ block, item, label }) => {
           const entries = view.spec?.elements[block]?.props.items as { ref?: string }[] | undefined;
           const item_ref = item === undefined ? undefined : entries?.[item]?.ref;
@@ -269,7 +292,14 @@ export function LayoutContent({
           void host
             .press(label, {
               kind: 'card_action',
-              layout: { slot, ticket, version_no: layout.version_no, element: block, item_ref },
+              layout: {
+                slot,
+                ticket,
+                tab,
+                version_no: layout.version_no,
+                element: block,
+                item_ref,
+              },
             })
             .then((text) => {
               setDone(text);
@@ -290,7 +320,7 @@ export function LayoutContent({
 }
 export function LayoutSlot(p: SlotProps) {
   const t = useT();
-  const state = useLayoutView(p.host.calls, p.slot, p.ticket);
+  const state = useLayoutView(p.host.calls, p.slot, { ticket: p.ticket });
   if (!state.view?.layout && !state.view?.can_edit && !state.error) return null;
   return (
     <section className="cc-uis-page">

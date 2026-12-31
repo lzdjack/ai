@@ -1,6 +1,8 @@
 import {
   checkLayout,
+  isItemPage,
   LAYOUT_CHILDREN,
+  onItem,
   type LayoutCatalog,
   type UiSpec,
   type LayoutView,
@@ -22,6 +24,9 @@ import {
   PlusIcon,
   HistoryIcon,
   WarnIcon,
+  PencilIcon,
+  ImageIcon,
+  BookIcon,
 } from '@cloudcraft/ui-kit';
 import { UiLayout, UiCardBlocks } from '@cloudcraft/ui-spec-react';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -40,7 +45,19 @@ const partIcons: Record<string, typeof LayersIcon> = {
   text: MessageIcon,
   link: LinkIcon,
   button: PlayIcon,
+  fields: PencilIcon,
+  image: ImageIcon,
+  longtext: BookIcon,
 };
+/** 搭的是事项页里的一个标签：先放回编辑页面的草稿里，不在这里存 */
+export interface OwnTabEdit {
+  spec: UiSpec;
+  name: string;
+  /** 编辑页面里还有没保存的 */
+  dirty: boolean;
+  onDone: (spec: UiSpec) => void;
+  onBack: () => void;
+}
 function PartIcon({ type }: { type: string }) {
   const Icon = partIcons[type];
   if (Icon) return <Icon width={16} height={16} />;
@@ -66,17 +83,26 @@ function PartIcon({ type }: { type: string }) {
     </svg>
   );
 }
-export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?: string }) {
+export function LayoutEditor({
+  host,
+  slot,
+  ticket,
+  draft,
+  own,
+}: SlotProps & { draft?: string; own?: OwnTabEdit }) {
   const c = host.calls,
     t = useT();
   const [catalog, setCatalog] = useState<LayoutCatalog>();
   const [members, setMembers] = useState<Member[]>([]);
   const [as, who] = useState('');
   const [device, deviceTo] = useState('desktop');
-  const [spec, set] = useState<UiSpec>({
-    root: 'p',
-    elements: { p: { type: 'page', props: {}, children: [] } },
-  });
+  const [spec, set] = useState<UiSpec>(
+    own?.spec ?? {
+      root: 'p',
+      elements: { p: { type: 'page', props: {}, children: [] } },
+    },
+  );
+  const inTab = !!own;
   const [base, version] = useState<number | null>(null);
   const [conflict, stale] = useState<LayoutView['layout']>();
   const [comparison, compare] = useState<LayoutView>();
@@ -85,6 +111,7 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
   const [view, show] = useState<LayoutView>();
   const [tab, switchTo] = useState('');
   const [dirty, mark] = useState(false);
+  const unsaved = dirty || !!own?.dirty;
   const [busy, saving] = useState(false);
   const [error, fail] = useState('');
   const [editing, fix] = useState(true);
@@ -97,18 +124,17 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
         (m) => live && setMembers(m.filter((x) => x.status === 'active' && x.user_id !== host.me)),
       )
       .catch((e) => live && fail(errText(e)));
-    void Promise.all([c.catalog(slot), draft ? c.draft(draft) : c.source(slot)])
+    void Promise.all([c.catalog(slot), inTab ? null : draft ? c.draft(draft) : c.source(slot)])
       .then(([cat, r]) => {
         if (!live) return;
-        const loaded = 'layout' in r ? r.layout : r;
-        if (loaded) {
+        const loaded = r && ('layout' in r ? r.layout : r);
+        if (loaded && !isItemPage(loaded.spec)) {
+          const was = loaded.spec;
           if ('slot' in loaded && loaded.slot !== slot)
             throw new Error(t('error.layout.draft_not_found'));
-          set(loaded.spec);
+          set(was);
           pick(
-            Object.keys(loaded.spec.elements).find(
-              (k) => loaded.spec.elements[k]?.type === 'stats',
-            ) ?? loaded.spec.root,
+            Object.keys(was.elements).find((k) => was.elements[k]?.type === 'stats') ?? was.root,
           );
           version('version_no' in loaded ? loaded.version_no : loaded.base_version_no);
         }
@@ -118,16 +144,16 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
     return () => {
       live = false;
     };
-  }, [slot, draft, c, t, host.me]);
+  }, [slot, draft, c, t, host.me, inTab]);
   useEffect(() => {
-    if (!dirty) return;
+    if (!unsaved) return;
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = true;
     };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  }, [unsaved]);
   useEffect(() => {
     if (!catalog) return;
     let live = true;
@@ -169,10 +195,11 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
   }
   const leave = (go: () => void) => (dirty ? askLeave(() => go) : go());
   useEffect(() => {
-    host.guard(dirty ? (go) => askLeave(() => go) : null);
+    host.guard(unsaved ? (go) => askLeave(() => go) : null);
     return () => host.guard(null);
-  }, [dirty, host]);
-  const back = () => host.open(slot === 'board' ? { slot, page: 'board' } : null);
+  }, [unsaved, host]);
+  const back = () =>
+    own ? own.onBack() : host.open(slot === 'board' ? { slot, page: 'board' } : null);
   async function save(base_version_no: number | null) {
     saving(true);
     fail('');
@@ -201,7 +228,9 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
   const problems = check.ok ? [] : check.problems;
   function add(type: string, target = selected) {
     if (!catalog?.parts.includes(type)) return;
-    edit((s) => insertPart(s, type, target === spec.root ? here : target, t));
+    edit((s) =>
+      insertPart(s, type, target === spec.root ? here : target, t, catalog.item_fields[0]?.key),
+    );
   }
   const box = (id: string, children: ReactNode) => {
     const bad = problems.some((x) => x.element === id || ancestor(spec, x.element, 'card') === id);
@@ -298,7 +327,14 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
               {state === 'failed' && <WarnIcon width={14} height={14} />}
               {state === 'failed'
                 ? t(pluginBlocked ? 'ly.plugin_preview' : 'ly.failed')
-                : String(x.props.empty || t('ly.empty'))}
+                : String(
+                    x.props.empty ||
+                      t(
+                        children.length && children.every((k) => e[k]?.type === 'image')
+                          ? 'uis.no_images'
+                          : 'ly.empty',
+                      ),
+                  )}
             </span>
             <span className="row g8 ly-wrap">
               {children.map((k) => (
@@ -329,6 +365,7 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
                 }}
                 onLink={() => select(k)}
                 onAction={() => select(k)}
+                item={host.item && { save: () => Promise.resolve(), image: host.item.image }}
               />,
             );
           })
@@ -390,32 +427,40 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
       </aside>
       <main className="glass panel col grow wb-main">
         <div className="ly-head row g8">
-          <button className="cc-uis-link" onClick={() => leave(back)}>
-            ‹ {t('ly.' + slot)}
+          <button
+            className="cc-uis-link"
+            style={{ alignSelf: 'center' }}
+            onClick={() => leave(back)}
+          >
+            ‹ {t(own ? 'ip.edit' : 'ly.' + slot)}
           </button>
-          <b className="f18">{t('ly.edit')}</b>
+          <b className="f18">{own ? t('ip.build_title', { name: own.name }) : t('ly.edit')}</b>
           <span className="grow">
             <span className="cc-tag cc-tag-o">{t('ly.draft')}</span>
           </span>
-          <button
-            className="cc-btn cc-btn-sm cc-btn-sec"
-            onClick={() => leave(() => host.open({ page: 'history', slot, ticket }))}
-          >
-            <HistoryIcon width={14} height={14} />
-            {t('ly.history')}
-          </button>
-          <button
-            className="cc-btn cc-btn-sm cc-btn-sec"
-            onClick={() => leave(() => host.ask(t('ly.' + slot)))}
-          >
-            {t('ly.change')}
-          </button>
+          {own ? null : (
+            <>
+              <button
+                className="cc-btn cc-btn-sm cc-btn-sec"
+                onClick={() => leave(() => host.open({ page: 'history', slot, ticket }))}
+              >
+                <HistoryIcon width={14} height={14} />
+                {t('ly.history')}
+              </button>
+              <button
+                className="cc-btn cc-btn-sm cc-btn-sec"
+                onClick={() => leave(() => host.ask(t('ly.' + slot)))}
+              >
+                {t('ly.change')}
+              </button>
+            </>
+          )}
           <button
             className="cc-btn cc-btn-sm cc-btn-pri"
             disabled={busy || !check.ok}
-            onClick={() => void save(base)}
+            onClick={() => (own ? own.onDone(spec) : void save(base))}
           >
-            {t('ly.save')}
+            {t(own ? 'ip.build_done' : 'ly.save')}
           </button>
         </div>
         {conflict && (
@@ -585,7 +630,7 @@ export function LayoutEditor({ host, slot, ticket, draft }: SlotProps & { draft?
                     el={target}
                     index={index}
                     set={chooseCell}
-                    side={slot === 'ticket_side'}
+                    side={onItem(slot)}
                     catalog={catalog}
                     change={(props) =>
                       edit((s) => {

@@ -1448,6 +1448,7 @@ export function triageCalls(ws: string): TriageCalls {
 import type { LayoutCalls } from '@cloudcraft/workbench-ui';
 import type {
   LayoutView,
+  ItemPageView,
   LayoutVersions,
   LayoutSource,
   LayoutCatalog,
@@ -1464,11 +1465,13 @@ export function layoutCalls(ws: string): LayoutCalls {
     catalog: (s) => call<LayoutCatalog>('GET', base + 'catalog?slot=' + s),
     draft: (id) => call<LayoutDraft>('GET', base + 'drafts/' + encodeURIComponent(id)),
     save: (s, body) => call<{ version_no: number }>('PUT', base + s, body),
-    view: (s, ticket) =>
-      call<LayoutView>(
-        'GET',
-        base + s + '/view' + (ticket ? '?ticket=' + encodeURIComponent(ticket) : ''),
-      ),
+    itemPage: () => call<ItemPageView>('GET', `/v1/workspaces/${ws}/item-page`),
+    view: (s, at) => {
+      const q = new URLSearchParams(
+        Object.entries(at).filter((x): x is [string, string] => !!x[1]),
+      ).toString();
+      return call<LayoutView>('GET', base + s + '/view' + (q ? '?' + q : ''));
+    },
     source: (s, n) => call<LayoutSource>('GET', base + s + (n ? '/versions/' + n : '/source')),
     versions: (s, cursor) =>
       call<LayoutVersions>('GET', base + s + '/versions' + (cursor ? '?cursor=' + cursor : '')),

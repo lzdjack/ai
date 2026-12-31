@@ -1,5 +1,7 @@
 // The ticket list's filter (06 §4.8 item 11, 01 §10.19): kind and label, one each, and the fields brought from the
 // platforms, any of the values chosen. The same rules as the computer's (packages/workbench-ui/src/ticket-filter.tsx).
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart' show immutable, listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -113,7 +115,9 @@ class TicketFilterNotifier extends Notifier<TicketFilter> {
   @override
   TicketFilter build() {
     ref.watch(authProvider.select((a) => a.workspaceId));
-    return TicketFilter.at(itemPage.filter);
+    // 页面重读了、怎么筛没变的，不动这个人正在用的
+    ref.watch(itemPageProvider.select((p) => jsonEncode(p.list.filter)));
+    return TicketFilter.at(ref.read(itemPageProvider).list.filter);
   }
 
   void set(TicketFilter f) => state = f;

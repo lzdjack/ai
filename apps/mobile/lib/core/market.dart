@@ -243,7 +243,7 @@ String seenAt(DateTime at, L l) {
   final days = DateTime(now.year, now.month, now.day).difference(DateTime(t.year, t.month, t.day)).inDays;
   if (days == 0) return l.mMkSeenToday(time);
   if (days == 1) return l.mMkSeenYesterday(time);
-  return l.mMkSeenDate('${t.month}', '${t.day}', time);
+  return l.mMkSeenDate('${t.day}', '${t.month}', time);
 }
 
 /// What the market shows: 全部, 已安装 or 我发布的, and the search.
@@ -360,7 +360,7 @@ class MarketRowNotifier extends AsyncNotifier<ModuleRow> {
       if (ref.mounted) {
         state = AsyncData(m);
         ref.invalidate(marketProvider);
-        ref.invalidate(pluginPagesProvider);
+        ref.invalidate(pluginViewsProvider);
       }
       return m;
     } on Object catch (e) {
