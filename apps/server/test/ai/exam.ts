@@ -31,6 +31,7 @@ import {
   KINDS,
   paperProblems,
   QUESTIONS,
+  touches,
   type Call,
   type Question,
   type SameQuestion,
@@ -622,7 +623,17 @@ async function run(mode: Mode, list: readonly Question[], tries = 1): Promise<Sa
   // 找代码的那一步是整个库一起推进的：说话时新提的问题不能让它接着做，所以先考完「同一个问题」再说话
   const same = list.filter((q) => q.kind === 'same');
   const talks = list.filter((q) => q.kind !== 'same');
-  return [...(await sit(mode, same, tries)), ...(await sit(mode, talks, tries))];
+  const noMail = (q: Question) => touches(q).some((id) => STAGES[id]?.no_mail);
+  // 接没接邮件是整个测试台一起换的，没接的另外考
+  return [
+    ...(await sit(mode, same, tries)),
+    ...(await sit(
+      mode,
+      talks.filter((q) => !noMail(q)),
+      tries,
+    )),
+    ...(await sit(mode, talks.filter(noMail), tries)),
+  ];
 }
 /** 一道题一遍最多等这么久 */
 const MOST_MS = 5 * 60_000;

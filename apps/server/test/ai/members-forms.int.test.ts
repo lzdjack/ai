@@ -8,7 +8,7 @@ checkActions([invite, resetPassword]);
 
 it('链接和口令只在按钮的回答里：做过的记录、操作记录、给 AI 的表单里都没有', async () => {
   const b = bench();
-  const s = await b.demoSpace(invite);
+  const s = await b.demoSpace(resetPassword);
   const made = await b.call(s, s.userId, 'POST', '/invitations', { body: { role_key: 'member' } });
   const { token, short_code, link } = made.body as Record<string, string>;
   const reset = await b.call(s, s.userId, 'POST', `/members/${s.picked.get('周宁')}/reset-link`);

@@ -99,6 +99,8 @@ export interface Stage {
   log_service?: true;
   /** 要有一个能接进来的 MCP 服务、一个放插件清单的仓库 */
   plugin_services?: true;
+  /** 没接邮件的部署才做得了；整个测试台一起换，和要邮件的不能同时做 */
+  no_mail?: true;
   /** 只问一下，除了记一笔什么都不改 */
   asks?: true;
   /** 做成的回答只给一次的：同一个编号再来，说的是哪个原因 */
