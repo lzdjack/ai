@@ -83,6 +83,7 @@ GENERATORS = [
     ("gen-unattended.py",),         # 依赖 shell_pc、pages_pc、se_parts（SE1 不停下来问）
     ("gen-ai-limits.py",),          # 依赖 shell_pc、pages_pc、se_parts、se_parts_m（AL1b 发测试确认、只能看、停下来）
     ("gen-ai-forms.py",),           # 依赖 shell_pc、se_parts、se_parts_m（AL3c 差一步，你来填）
+    ("gen-ai-several.py",),         # 依赖 shell_pc、se_parts、se_parts_m（AL3e 一张确认卡、打开页面）
     ("gen-ai-undo.py",),            # 依赖 shell_pc、se_parts、se_parts_m（AL3b 撤回和一起撤回）
     ("gen-mobile-unattended.py",),  # 依赖 se_parts_m（SE1）
     ("gen-mobile-learning.py",),    # 依赖 se_parts_m（教它一次、AI 记住的）
@@ -108,6 +109,8 @@ RENDERS = [
     ("v5/pc-ai-cards.html", "", "pages/PC-AI同事-确认卡"),
     ("v5/pc-ai-limits.html", "", "pages/PC-AI同事-发测试确认和停下来"),
     ("v5/pc-ai-forms.html", "", "pages/PC-AI同事-差一步你来填"),
+    ("v5/pc-ai-several.html", "", "pages/PC-AI同事-一张确认卡和打开页面", 1440, 1060),
+    ("v5/m-ai-several.html", "", "pages/移动端-AI同事-一张确认卡和打开页面", 1440, 1000),
     ("v5/pc-ai-undo.html", "", "pages/PC-AI同事-撤回和一起撤回", 1440, 1100),
     ("v5/pc-ai-routine.html", "", "pages/PC-AI同事-定时"),
     ("v5/pc-ai-routine-new.html", "", "pages/PC-AI同事-建定时"),
