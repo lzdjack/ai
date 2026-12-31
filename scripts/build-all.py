@@ -60,6 +60,7 @@ GENERATORS = [
     ("gen-dp13c2.py",),             # 依赖 shell_pc（DP13c2 让修单的 Bot 看到图，PC）
     ("gen-dp16.py",),               # 依赖 shell_pc、shell_m、pages_pc（DP16 审核通过后重新开一轮，PC 和移动端）
     ("gen-custom-fields.py",),      # 依赖 shell_pc、shell_m、pc-connectors.html（CF1 工单自定义字段）
+    ("gen-item-kinds.py",),         # 依赖 shell_pc、shell_m（AL7a 事项的种类）
     ("gen-repo-remove-states.py",),  # 依赖 gen-onboard 的 onboard-pc-2
     ("gen-plugin-dist.py",),        # 依赖 gen-market、gen-onboard、gen-onboard-m
     ("gen-plugin-manifest.py",),    # 依赖 gen-plugin-dist
@@ -254,7 +255,11 @@ RENDERS = [
     ("v5/pc-cf-add.html", "", "pages/PC-连接器-添加字段"),
     ("v5/pc-cf-ticket.html", "", "pages/PC-工单-原单字段和筛选"),
     ("v5/pc-cf-states.html", "", "pages/PC-自定义字段-各种状态", 1440, 1340),
+    ("v5/pc-kinds-filter.html", "", "pages/PC-工单-筛选里选种类"),
+    ("v5/pc-kinds-edit.html", "", "pages/PC-工单-改一种事项"),
+    ("v5/pc-kinds-states.html", "", "pages/PC-事项的种类-各种状态", 1440, 1420),
     ("v5/m-cf.html", "", "pages/移动端-工单自定义字段", 1880, 1000),
+    ("v5/m-kinds.html", "", "pages/移动端-事项的种类", 1880, 1000),
     ("v5/pc-recalled.html", "", "pages/PC-工单-原单已撤回"),
     ("v5/pc-myacct-pwd.html", "", "pages/PC-设置-我的账号-改密码"),
     ("v5/pc-oplog-people.html", "", "pages/PC-设置-操作记录-只看人做的"),
