@@ -64,6 +64,7 @@ import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts'
 import { runnerKeys, viaGitProxy } from './runner-rpc.ts';
 import { newTicket } from './new-ticket.ts';
 import { createAiTopic } from '../src/service/ai-colleague-service.ts';
+import { addSkillVersion } from './skills.ts';
 
 const TOKEN = 'glpat-ticket-test-0001';
 /** branch heads the platform reports: remote id + branch → sha */
@@ -1999,7 +2000,12 @@ describe('节点 Skills（P8d）：挂在哪一步只在哪一步加载，改 Sk
       ['second-review', 'official', false, false],
     ]);
     const page = builtins.find((s) => s.skill_key === 'page-regression')!;
-    const official = await call('POST', `${ws()}/skills/${page.id}/versions`, { body: 'x' });
+    const official = await call('PUT', `${ws()}/skills/${page.id}/draft`, {
+      name: 'x',
+      description: '',
+      body: 'x',
+      rev: 1,
+    });
     expect(official.body.code).toBe('skill.official_read_only');
 
     // a project rule (P2, always on) and a workspace Skill turned on for the project (on demand)
@@ -2057,12 +2063,11 @@ describe('节点 Skills（P8d）：挂在哪一步只在哪一步加载，改 Sk
     });
     const id = t.id as string;
     const branch = `fix/main/${t.no as string}`;
-    const v2 = await call('POST', `${ws()}/skills/${rule.body.id as string}/versions`, {
+    const v2 = await addSkillVersion(db, A.userId, A.workspaceId, rule.body.id as string, {
       body: '返回值保留旧字段（第 2 版）',
       note: '补充分页字段',
     });
-    expect(v2.status).toBe(201);
-    expect((v2.body.versions as { version_no: number }[]).map((v) => v.version_no)).toEqual([2, 1]);
+    expect(v2.versions.map((v) => v.version_no)).toEqual([2, 1]);
 
     const seen1 = await playRound(t.flow_id as string, deliver(branch));
     const s1 = (await nodeMaterial(t.flow_id as string)).skills as NodeSkills;
@@ -2495,7 +2500,7 @@ describe('Dock「Skills」（P11d）：草稿、启用到项目、每个项目�
       })
     ).body as unknown as Detail;
     expect(inProject(d, B).version_no).toBe(1);
-    d = (await call('POST', `${sk(d.id)}/versions`, { body: '第 3 版' })).body as unknown as Detail;
+    d = await addSkillVersion(db, A.userId, A.workspaceId, d.id, { body: '第 3 版' });
     expect(d.latest.version_no).toBe(3);
     expect([inProject(d, A.projectId).version_no, inProject(d, B).version_no]).toEqual([2, 1]);
     const usage = (

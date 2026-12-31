@@ -9,6 +9,7 @@ import type {
 } from '@cloudcraft/core-protocol';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Orm, Tx } from '../db/client.ts';
+import { isWaiting } from './same-step.ts';
 import { aiApprovals, aiDurableSessions, aiInbox, aiSessions } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
 import { sessionChanged } from '../repo/ai-repo.ts';
@@ -90,7 +91,7 @@ export async function postAiInbox(tx: AnyTx, m: InboxInput) {
       kind: voided.length && m.kind === 'message' ? 'steer' : m.kind,
       payload: {
         ...m.payload,
-        ...(voided.length ? { voided: voided.map((x) => x.callKey) } : {}),
+        ...(voided.length ? { voided: voided.map((x) => x.callKey).filter(isWaiting) } : {}),
       },
       expectedTurnId: m.expectedTurnId,
       ...(m.onBehalfOf ? { onBehalfOf: m.onBehalfOf } : {}),

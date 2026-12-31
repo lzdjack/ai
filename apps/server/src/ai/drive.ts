@@ -195,7 +195,7 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
       db: d.db,
       ws: lease.workspaceId,
       layout: d.tools.some((t) => t.name === 'draft_layout'),
-      ahead: d.tools.find((t) => t.ahead),
+      ahead: d.tools.filter((t) => t.ahead),
     });
     const toolDeps = {
       layoutSkill,

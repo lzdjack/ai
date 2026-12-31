@@ -21,22 +21,25 @@ import {
   type ToolArgs,
   type ToolRegistration,
 } from '@cloudcraft/durable-session';
+import { Value } from 'typebox/value';
 import { and, desc, eq, gte, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 import type { Db, Orm } from '../db/client.ts';
 import type { ActionVia } from '../actions/run.ts';
 import type { SpokenVia } from '../db/events.ts';
 import { aiApprovals, aiInbox, aiRecordEntries, aiRecordSubmissions } from '../db/schema/index.ts';
-import { redact } from '../db/write.ts';
 import {
   ApprovalSettled,
   APPROVAL_KEY,
   insertCard,
+  insertCards,
   passGate,
+  voidCard,
   type CardDraft,
   type Gate,
 } from './approvals.ts';
 import {
   blockText,
+  closedNow,
   guardOf,
   LATER,
   laterOf,
@@ -49,8 +52,10 @@ import {
   type AiReviewer,
   type BlockDraft,
   type GuardInput,
+  type Plan,
 } from './guard.ts';
 import { routineScope } from '../service/ai-routine-service.ts';
+import type { ModelGateway } from '../service/model-proxy.ts';
 import { gatewayOf } from '../service/ai-settings-service.ts';
 import { tellLater } from './card-notice.ts';
 import { KEY_BLOCK, opens, underKey, type SessionKey } from './key-rules.ts';
@@ -59,9 +64,20 @@ import type { ToolCards } from './read.ts';
 import { ASKED_KINDS } from './refs.ts';
 import { withAiSessionTx, type AiSessionLease } from './sessions.ts';
 import type { AiWorkerSettings } from './settings.ts';
+import type { FixedRule } from './role-rules.ts';
 import type { Trip } from './breaker.ts';
 import type { StepDoor } from './step-door.ts';
-import { entriesSince, TOO_MANY, type Unfinished } from './turn-end.ts';
+import {
+  aheadKey,
+  brokeBefore,
+  claimAhead,
+  stepOf,
+  turnSaid,
+  type Said,
+  type Step,
+  type StepCall,
+} from './same-step.ts';
+import { TOO_MANY, type Unfinished } from './turn-end.ts';
 
 export interface AiToolWho {
   sessionId: string;
@@ -145,13 +161,16 @@ export interface AiTool {
   /** 地方已经知道、只看有没有人提过的回合里（§16.22 第 11 条）：也能用，或者只在那里用 */
   comparing?: true | 'only';
   /**
-   * 人一说话就先查好，和话一起给模型（docs/10 §4.2）：`words` 是那句话，`topicOf` 是话题挂着的单子；没有要查的是空。
-   * 看不看得到和调它自己一样；只给系统记的情况，不给别人写的字，所以不算读过外部内容
+   * 人一说话就先查好，和话一起给模型（docs/10 §4.2、§12.3）：`words` 是那句话，`topicOf` 是话题挂着的单子；没有要查的
+   * 是空。看不看得到和调它自己一样；不给别人写的字，所以不算读过外部内容。`rule` 说明这是什么，写在前面
    */
-  ahead?(
-    who: AiToolWho,
-    asked: { words: string; topicOf: string | null; tickets: number },
-  ): Promise<string[]>;
+  ahead?: {
+    rule: FixedRule;
+    look(
+      who: AiToolWho,
+      asked: { words: string; topicOf: string | null; tickets: number; actions: number },
+    ): Promise<string[]>;
+  };
   /** 只看不改，但先后有意义（换话题、停下来问）：不和别的一起做 */
   inOrder?: true;
   /** 用哪台电脑；出口认领记下它，网关只给认领在那台电脑上的调用下发命令（§16.8） */
@@ -259,6 +278,8 @@ const NOT_RUN = {
   stopped: 'Not executed: the user stopped this turn.',
   denied: 'Not executed: the user declined this action. Do not try it again unless asked to.',
   expired: 'Not executed: nobody confirmed this action in time.',
+  earlier_failed:
+    'Not executed: an earlier change in this same step was not made, and this one may depend on it. Look at what went wrong. If this one does not need the earlier one, call it again; otherwise say what was done and what was not.',
 };
 const MAYBE_RUN =
   'Interrupted: this action may have been carried out. Check the current state before you decide whether to do it again.';
@@ -494,7 +515,7 @@ export const toolGate = (tools: readonly AiTool[], d: ToolDeps) =>
       if (!tool) return undefined;
       const leave = await d.door.enter(context.abortSignal);
       try {
-        return await decide(tool, call, d, api, context);
+        return await decide(tools, tool, call, d, api, context);
       } finally {
         leave();
       }
@@ -502,6 +523,7 @@ export const toolGate = (tools: readonly AiTool[], d: ToolDeps) =>
   });
 
 async function decide(
+  tools: readonly AiTool[],
   tool: AiTool,
   call: { id: string; arguments: object },
   d: ToolDeps,
@@ -515,8 +537,38 @@ async function decide(
   const live = await api.snapshot(LiveDoc, api.conversationId, context);
   const session = await d.session(api.conversationId);
   const at = { sessionId: session.id, callKey: String(api.taskId) };
-  const answer = await api.readSignal(ApprovalSettled, APPROVAL_KEY, context);
   const inTx = <T>(fn: (tx: Orm) => Promise<T>) => withAiSessionTx(d.db, d.lease, fn, d.settings);
+  // 同一步里还有别的调用：前面没做成的后面停下，先一起出好的卡认过来，后面的能和这件合成一张
+  const slots = live?.tools ?? [];
+  const nth = slots.findIndex((s) => s.callId === call.id);
+  const step =
+    slots.length > 1 && inStep(tool) ? await stepOf(api, live?.run?.first, call.id, context) : null;
+  if (step && nth > 0) {
+    await inTx((tx) =>
+      claimAhead(tx, d.lease.durableSessionId, aheadKey(step, call.id), at.callKey),
+    );
+    const tierOf = async (t: AiTool | undefined, a: object | undefined) =>
+      t && a && inStep(t) ? (await classOf(t, a, whoOf(session, d))).tier : 'read';
+    const broke =
+      (await tierOf(tool, args)) !== 'read' &&
+      (await brokeBefore(slots.slice(0, nth), {
+        api,
+        context,
+        inTx,
+        durableSessionId: d.lease.durableSessionId,
+        sessionId: session.id,
+        tierOf: (s) =>
+          tierOf(
+            tools.find((t) => t.name === s.name),
+            step.calls.find((c) => c.id === s.callId)?.arguments,
+          ),
+      }));
+    if (broke) {
+      await inTx((tx) => voidCard(tx, d.lease, session.id, at.callKey, 'earlier_failed'));
+      return { block: NOT_RUN.earlier_failed };
+    }
+  }
+  const answer = await api.readSignal(ApprovalSettled, APPROVAL_KEY, context);
   const gateNow = () =>
     inTx((tx) =>
       passGate(tx, d.lease, {
@@ -538,6 +590,7 @@ async function decide(
       { conversationId: api.conversationId, ...live?.run },
       (did) => api.memo(DID, did, context),
       () => (said ??= turnSaid(api, live?.run?.first, call.id, context)),
+      step && { step, rest: restOf(step, call.id, slots, tools) },
     );
     if (ruled) return ruled;
     gate = await gateNow();
@@ -550,7 +603,14 @@ async function decide(
         sleep: { signals: [ApprovalSettled.key(APPROVAL_KEY)], until: gate.expiresAt },
       };
     case 'approved':
-      if (await lookOnly(tool, args, session, d, inTx)) return { block: blockText(READ_ONLY) };
+      {
+        const { tier } = await classOf(tool, args, whoOf(session, d));
+        const closed = await inTx((tx) => closedNow(tx, tool.does?.(args), tier));
+        if (closed) return { block: blockText(closed) };
+      }
+      // 先一起出好的那件没有走 rule，改了什么在这里记
+      if (gate.tier !== 'read' && inStep(tool) && session.kind !== 'task')
+        await api.memo(DID, gate.description, context);
       await api.memo(CARD, gate.id, context);
       return undefined;
     case 'voided':
@@ -561,9 +621,71 @@ async function decide(
   }
 }
 
+/** 和同一步里别的事一起算的：在电脑上跑的命令各归各，只看不改的可以一起做、没有先后 */
+const inStep = (t: AiTool) => !t.env && !atOnce(t);
+
+const whoOf = (session: AiToolSession, d: ToolDeps): AiToolWho => ({
+  sessionId: session.id,
+  userId: session.ownerUserId,
+  workspaceId: d.lease.workspaceId,
+  key: session.key,
+});
+
+const classOf = async (tool: AiTool, args: object, who: AiToolWho): Promise<ActionClass> =>
+  (await tool.classify?.(args, who)) ?? { tier: TIER_OF[tool.effect] };
+
+/** 同一步里排在它后面、参数也对得上的 */
+function restOf(
+  step: Step,
+  callId: string,
+  slots: readonly { callId: string; unoffered?: true }[],
+  tools: readonly AiTool[],
+): { tool: AiTool; call: StepCall }[] {
+  return step.calls.slice(step.calls.findIndex((c) => c.id === callId) + 1).flatMap((call) => {
+    const tool = tools.find((t) => t.name === call.name);
+    const offered = slots.some((s) => s.callId === call.id && !s.unoffered);
+    return tool && offered && inStep(tool) && Value.Check(tool.parameters, call.arguments)
+      ? [{ tool, call }]
+      : [];
+  });
+}
+
+/** 一次调用要做什么、落在哪一档；做不成的、钥匙不让的是一句给模型的说明 */
+async function weigh(
+  tool: AiTool,
+  args: object,
+  d: ToolDeps,
+  session: AiToolSession,
+  callKey: string,
+  turn: number | undefined,
+): Promise<{ block: string } | GuardInput> {
+  const who = whoOf(session, d);
+  const { key } = session;
+  if (key && !opens(key, tool, args)) return { block: KEY_BLOCK };
+  const refused = await tool.refuse?.(args, who);
+  if (refused) return { block: refused };
+  const own = await classOf(tool, args, who);
+  const cls = key ? underKey(key, tool, args, own) : own;
+  if (!cls) return { block: KEY_BLOCK };
+  return {
+    sessionId: session.id,
+    callKey,
+    ownerUserId: session.ownerUserId,
+    turn,
+    tool: tool.name,
+    args,
+    does: tool.does?.(args),
+    action: await tool.describe(args, who),
+    cls,
+    fields: (await tool.fields?.(args, who)) ?? [],
+    task: session.kind === 'task',
+    outside: key?.use === 'others',
+  };
+}
+
 /**
  * 能力开关、档位、规则、污染、自动审查（guard.ts）。拦下时返回给模型的说明；放行或出了卡返回 null，
- * 由调用方再读卡。
+ * 由调用方再读卡。`with` 是同一步里排在后面的：这一件要人点时，后面也要点的一起出卡（docs/10 §4.7）。
  */
 async function rule(
   tool: AiTool,
@@ -574,13 +696,8 @@ async function rule(
   run: { conversationId: ConversationId; inputs?: readonly number[]; first?: number },
   keep: (did: string) => Promise<unknown>,
   said: () => Promise<Said>,
+  after: { step: Step; rest: { tool: AiTool; call: StepCall }[] } | null,
 ): Promise<{ block: string } | null> {
-  const who = {
-    sessionId: session.id,
-    userId: session.ownerUserId,
-    workspaceId: d.lease.workspaceId,
-    key: session.key,
-  };
   const inTx = <T>(fn: (tx: Orm) => Promise<T>) => withAiSessionTx(d.db, d.lease, fn, d.settings);
   // 团队同事的回合只用给它的那几个工具，都只读或只交结果，不走确认卡（06 §16.18.5、§16.18.13、§16.20.1 第 33 条）
   if (session.kind === 'triage') {
@@ -594,38 +711,43 @@ async function rule(
     if (!tool.routineOnly && !scope.includes(tool.name)) return { block: OUT_OF_ROUTINE };
   } else if (tool.routineOnly) return { block: ROUTINE_ONLY };
   const { key } = session;
-  if (key && !opens(key, tool, args)) return { block: KEY_BLOCK };
-  const refused = await tool.refuse?.(args, who);
-  if (refused) return { block: refused };
-  const own = (await tool.classify?.(args, who)) ?? { tier: TIER_OF[tool.effect] };
-  const cls = key ? underKey(key, tool, args, own) : own;
-  if (!cls) return { block: KEY_BLOCK };
-  const action = await tool.describe(args, who);
-  // 一次回答里改满了就停下来问人（docs/10 §6.4）；修单的任务在自己的电脑和分支上改，有它自己的上限
-  if (cls.tier !== 'read' && !tool.env && session.kind !== 'task') {
-    const full = await inTx(
-      async (tx) =>
-        (await changedIn(tx, d.lease.durableSessionId, run)) >= (await guardOf(tx)).max_changes,
-    );
-    if (full) {
+  const g = await weigh(tool, args, d, session, at.callKey, run.inputs?.[0]);
+  if ('block' in g) return g;
+  const { cls } = g;
+  let rest: GuardInput[] | undefined;
+  /** 同一步里排在后面、做得成又会改东西的 */
+  const others = async () => {
+    if (rest) return rest;
+    const all: GuardInput[] = [];
+    for (const { tool, call } of after?.rest ?? []) {
+      const x = await weigh(
+        tool,
+        call.arguments,
+        d,
+        session,
+        aheadKey(after!.step, call.id),
+        run.inputs?.[0],
+      );
+      if (!('block' in x) && x.cls.tier !== 'read') all.push(x);
+    }
+    return (rest = all);
+  };
+  // 一次回答里改满了就停下来问人（docs/10 §6.4），要改很多处时先问；修单的任务在自己的电脑和分支上改，有它自己的上限
+  if (cls.tier !== 'read' && inStep(tool) && session.kind !== 'task') {
+    const { done, guard, asked } = await inTx(async (tx) => ({
+      ...(await changedIn(tx, d.lease.durableSessionId, run)),
+      guard: await guardOf(tx),
+    }));
+    if (done >= guard.max_changes) {
       d.trip(run.conversationId, 'too_many_changes');
       return { block: TOO_MANY };
     }
-    await keep(action);
+    if (!asked && done + 1 + (after?.rest.length ?? 0) >= guard.ask_from) {
+      const total = done + 1 + (await others()).length;
+      if (total >= guard.ask_from) for (const x of [g, ...rest!]) x.total = total;
+    }
+    await keep(g.action);
   }
-  const fields = (await tool.fields?.(args, who)) ?? [];
-  const g: GuardInput = {
-    ...at,
-    ownerUserId: session.ownerUserId,
-    turn: run.inputs?.[0],
-    tool: tool.name,
-    args,
-    action,
-    cls,
-    fields,
-    task: session.kind === 'task',
-    outside: key?.use === 'others',
-  };
   /** 记下被拦的；外面的人要做的、得主人点头的，告诉主人 */
   const block = async (tx: Orm, tier: AiActionTier, b: BlockDraft) => {
     const fresh = await recordBlock(tx, d.lease.workspaceId, g, tier, b);
@@ -638,31 +760,88 @@ async function rule(
       });
   };
   const origin = BACKGROUND.includes(session.kind) ? 'background' : 'foreground';
-  const card = (more: Partial<CardDraft>): CardDraft => ({
-    ...at,
-    toolName: tool.name,
-    args,
-    description: action,
-    fields,
+  const card = (g: GuardInput, more: Partial<CardDraft>): CardDraft => ({
+    sessionId: g.sessionId,
+    callKey: g.callKey,
+    toolName: g.tool,
+    args: g.args,
+    description: g.action,
+    fields: g.fields,
     rationale: null,
-    tier: cls.tier,
-    riskLevel: HIGH_RISK.includes(cls.tier) ? 'high' : 'normal',
+    tier: g.cls.tier,
+    riskLevel: HIGH_RISK.includes(g.cls.tier) ? 'high' : 'normal',
     policyVersion: POLICY_VERSION,
     origin,
-    mobileAllowed: JSON.stringify(args).length <= MOBILE_ARGS_MAX,
+    mobileAllowed: JSON.stringify(g.args).length <= MOBILE_ARGS_MAX,
     strongAuth: false,
     taintSources: [],
     canRemember: false,
     reviewFailed: false,
     eligible: session.ownerUserId ? [session.ownerUserId] : [],
     ttlMs: d.settings.approvalMs[origin],
+    total: g.total ?? null,
     ...more,
   });
+  const asking = (g: GuardInput, p: Extract<Plan, { kind: 'ask' }>, rationale: string | null) =>
+    card(g, {
+      strongAuth: p.strongAuth,
+      taintSources: p.taint,
+      canRemember: p.canRemember,
+      rationale,
+    });
+  /** 自动审查没认定、要人点的 */
+  const unsure = (
+    g: GuardInput,
+    p: Extract<Plan, { kind: 'review' }>,
+    failed: boolean,
+    rationale: string | null,
+  ) =>
+    card(g, {
+      reviewFailed: failed,
+      taintSources: p.taint,
+      canRemember: !p.taint.length && !g.cls.asked,
+      rationale,
+    });
+  // 自动审查只看用户原话和要做的动作（D10 第 4 层），不给工具输出和 AI 的说明；在事务外调模型
+  const review = async (g: GuardInput, model: string, gateway: ModelGateway | null) =>
+    d.reviewer
+      ? d
+          .reviewer({
+            words: (await said()).words,
+            action: `${g.action}\n${g.tool} ${JSON.stringify(g.args)}`,
+            model,
+            gateway,
+            signal: AbortSignal.timeout(d.settings.reviewMs),
+          })
+          .catch(() => null)
+      : null;
+  // 人说过就直接做的那几样，审查说没提过时改成问人，不拦死（§16.20.1 U4）
+  const asks = (g: GuardInput, v: Awaited<ReturnType<typeof review>>) =>
+    !v || (!v.allow && !!g.cls.asked);
+  /** 出这一件的卡，后面也要人点的合在一起；审查认定了的后面几件记成已批，轮到时不用再审 */
+  const ask = async (first: CardDraft) => {
+    const plans: { g: GuardInput; p: Plan }[] = [];
+    const more = await others();
+    const gateway = await inTx(async (tx) => {
+      for (const g of more) plans.push({ g, p: await plan(tx, g, true) });
+      return plans.some((x) => x.p.kind === 'review') ? gatewayOf(tx) : null;
+    });
+    const drafts = await Promise.all(
+      plans.map(async ({ g, p }) => {
+        if (p.kind === 'ask') return asking(g, p, null);
+        if (p.kind !== 'review') return null;
+        const v = await review(g, p.model, gateway);
+        if (!asks(g, v)) return v!.allow ? card(g, { decided: { via: 'auto_review' } }) : null;
+        return g.cls.asked === 'submit' || setAside(g) ? null : unsure(g, p, !v, null);
+      }),
+    );
+    await inTx((tx) => insertCards(tx, d.lease, [first, ...drafts.filter((x) => x !== null)]));
+  };
   const p = await inTx(async (tx) => {
     const p = await plan(tx, g);
     const gateway = p.kind === 'review' ? await gatewayOf(tx) : null;
     if (p.kind === 'block') await block(tx, p.tier, p.block);
-    if (p.kind === 'pass') await insertCard(tx, d.lease, card({ decided: p.decided }));
+    if (p.kind === 'pass') await insertCard(tx, d.lease, card(g, { decided: p.decided }));
     return { ...p, gateway };
   });
   if (p.kind === 'block') {
@@ -670,95 +849,33 @@ async function rule(
     return { block: blockText(p.block, g.outside) };
   }
   // 要人看的卡带上 AI 自己说的话；直接做的不读会话记录
-  if (p.kind === 'ask') {
-    const { rationale } = await said();
-    await inTx((tx) =>
-      insertCard(
-        tx,
-        d.lease,
-        card({
-          strongAuth: p.strongAuth,
-          taintSources: p.taint,
-          canRemember: p.canRemember,
-          rationale,
-        }),
-      ),
-    );
-  }
+  if (p.kind === 'ask') await ask(asking(g, p, (await said()).rationale));
   if (p.kind !== 'review') return null;
-  const { words, rationale } = await said();
-  // 自动审查只看用户原话和要做的动作（D10 第 4 层），不给工具输出和 AI 的说明；在事务外调模型
-  const verdict = d.reviewer
-    ? await d
-        .reviewer({
-          words,
-          action: `${action}\n${tool.name} ${JSON.stringify(args)}`,
-          model: p.model,
-          gateway: p.gateway,
-          signal: AbortSignal.timeout(d.settings.reviewMs),
-        })
-        .catch(() => null)
-    : null;
-  // 人说过就直接做的那几样，审查说没提过时改成问人，不拦死（§16.20.1 U4）
-  const asks = !verdict || (!verdict.allow && !!cls.asked);
-  // 教一次：认不定是人说的也不出卡，由工具只算提交
-  if (asks && cls.asked === 'submit') return null;
-  const no =
-    asks && setAside(g)
-      ? laterOf(g)
-      : verdict && !verdict.allow && !asks
-        ? { kind: 'auto_review' as const, reason: verdict.reason }
-        : null;
+  const verdict = await review(g, p.model, p.gateway);
+  if (asks(g, verdict)) {
+    // 教一次：认不定是人说的也不出卡，由工具只算提交
+    if (cls.asked === 'submit') return null;
+    if (!setAside(g)) {
+      await ask(unsure(g, p, !verdict, (await said()).rationale));
+      return null;
+    }
+  }
+  const no = asks(g, verdict)
+    ? laterOf(g)
+    : verdict!.allow
+      ? null
+      : { kind: 'auto_review' as const, reason: verdict!.reason };
   await inTx(async (tx) => {
     if (no) await block(tx, p.tier, no);
-    else
-      await insertCard(
-        tx,
-        d.lease,
-        asks
-          ? card({
-              reviewFailed: !verdict,
-              taintSources: p.taint,
-              canRemember: !p.taint.length && !cls.asked,
-              rationale,
-            })
-          : card({ decided: { via: 'auto_review' } }),
-      );
+    else await insertCard(tx, d.lease, card(g, { decided: { via: 'auto_review' } }));
   });
   return no ? { block: blockText(no, g.outside) } : null;
-}
-
-interface Said {
-  /** 这一回合用户说的话（原话和插话），给自动审查 */
-  words: string;
-  /** AI 发出这个调用时自己说的话，只上卡 */
-  rationale: string | null;
 }
 
 const textOf = (c: string | readonly { type: string; text?: string }[]) =>
   typeof c === 'string'
     ? c
     : c.flatMap((x) => (x.type === 'text' && x.text ? [x.text] : [])).join('\n');
-
-async function turnSaid(
-  api: HookApi,
-  first: number | undefined,
-  callId: string,
-  context: Context,
-): Promise<Said> {
-  const entries = await entriesSince((...a) => api.entries(...a), first as never, context);
-  const said: string[] = [];
-  let rationale: string | null = null;
-  for (const e of entries) {
-    const m = e.model?.[0];
-    if (m?.role === 'user') said.unshift(textOf(m.content));
-    if (m?.role === 'assistant' && m.content.some((c) => c.type === 'toolCall' && c.id === callId))
-      rationale = (redact(textOf(m.content)) as string).trim().slice(0, RATIONALE_CHARS) || null;
-  }
-  return { words: said.join('\n\n').slice(-WORDS_CHARS), rationale };
-}
-const WORDS_CHARS = 8_000;
-const RATIONALE_CHARS = 500;
 
 /** 这一回合（从 `first` 起）人说的话、工具调用和结果，按会话记录读 */
 async function turnSoFar(
@@ -790,40 +907,42 @@ async function turnSoFar(
   return { calls, said: said.join('\n\n') };
 }
 
-/** 这一回合已经改了几处：结果里写着改了什么、又真做成了的 */
+/** 这一回合已经改了几处：结果里写着改了什么、又真做成了的；要改很多处的那一问人点过没有 */
 async function changedIn(
   tx: Orm,
   durableSessionId: string,
   run: { conversationId: ConversationId; first?: number },
-): Promise<number> {
-  if (run.first === undefined) return 0;
+): Promise<{ done: number; asked: boolean }> {
+  if (run.first === undefined) return { done: 0, asked: false };
   const details = sql`${aiRecordEntries.record} -> 'model' -> 0 -> 'details'`;
-  return tx.$count(
-    aiRecordEntries,
-    and(
-      eq(aiRecordEntries.durableSessionId, durableSessionId),
-      eq(aiRecordEntries.conversationId, Number(run.conversationId)),
-      gte(aiRecordEntries.id, run.first),
-      sql`${details} ->> 'did' is not null and ${details} ->> 'refused' is null`,
-    ),
+  const here = and(
+    eq(aiRecordEntries.durableSessionId, durableSessionId),
+    eq(aiRecordEntries.conversationId, Number(run.conversationId)),
+    gte(aiRecordEntries.id, run.first),
   );
-}
-
-/** 等人点确认的时候管理员打开了「AI 只能看、不能改」：点了也不做 */
-async function lookOnly(
-  tool: AiTool,
-  args: object,
-  session: AiToolSession,
-  d: ToolDeps,
-  inTx: <T>(fn: (tx: Orm) => Promise<T>) => Promise<T>,
-): Promise<boolean> {
-  if (!(await inTx(guardOf)).read_only) return false;
-  const who = {
-    sessionId: session.id,
-    userId: session.ownerUserId,
-    workspaceId: d.lease.workspaceId,
+  const [agreed] = await tx
+    .select({ id: aiApprovals.id })
+    .from(aiApprovals)
+    .innerJoin(
+      aiRecordEntries,
+      sql`${aiRecordEntries.record} ->> 'byTaskId' = ${aiApprovals.callKey}`,
+    )
+    .where(
+      and(
+        eq(aiApprovals.durableSessionId, durableSessionId),
+        eq(aiApprovals.status, 'approved'),
+        isNotNull(aiApprovals.total),
+        here,
+      ),
+    )
+    .limit(1);
+  return {
+    done: await tx.$count(
+      aiRecordEntries,
+      and(here, sql`${details} ->> 'did' is not null and ${details} ->> 'refused' is null`),
+    ),
+    asked: !!agreed,
   };
-  return ((await tool.classify?.(args, who))?.tier ?? TIER_OF[tool.effect]) !== 'read';
 }
 
 /** 这次调用照的是这一回合里人说的最后一句；那句话从哪种客户端来，收件时按登录身份记着 */

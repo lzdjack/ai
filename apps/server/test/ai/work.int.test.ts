@@ -7,6 +7,7 @@ import type { AiCommand, AiRef } from '@cloudcraft/core-protocol';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { sendCard } from '../../src/actions/colleague/inbox.ts';
+import { ACTIONS } from '../../src/actions/index.ts';
 import { runAction } from '../../src/actions/run.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
@@ -29,7 +30,7 @@ import { localVault } from '../../src/service/vault.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testSources, type Space } from '../fixtures.ts';
 import { createSkill } from '../skills.ts';
-import { AHEAD_RULE } from '../../src/ai/role-rules.ts';
+import { AHEAD_RULE, FOUND_RULE } from '../../src/ai/role-rules.ts';
 import { asked, scriptedModel, type Script } from './model.ts';
 
 let t: TestDb;
@@ -289,6 +290,24 @@ describe('AI 同事替人办事', () => {
     await say(O, other.id, { calls: [], note: 'M-7 怎么样了' });
     await ended(O, other.id, 1);
     expect(ahead()).toBeUndefined();
+  });
+
+  it('先替它找好 5 个操作：和话一起给模型，手边的工具不占地方；别人的钥匙只有勾上的；不能算照外面的话做', async () => {
+    const found = () => {
+      const m = asked.at(-1)!.messages.find((x) => x.includes(FOUND_RULE.text));
+      return [...(m ?? '').matchAll(/"action": ?"([^"]+)"/g)].map((x) => x[1]!);
+    };
+    const main = (await listAiSessions(db, A)).items.find((x) => x.kind === 'main')!;
+    const had = (await readAiSession(db, A, main.id, {})).head_seq;
+    await say(A, main.id, { calls: [], note: '以后任务失败了别发邮件给我' });
+    await until('answered', async () => {
+      const d = await readAiSession(db, A, main.id, {});
+      return !d.turn && d.head_seq > had;
+    });
+    expect(found()).toHaveLength(5);
+    expect(found()).toContain('me.notify_settings');
+    const hand = ACTIONS.filter((a) => a.at_hand).map((a) => a.id);
+    expect(found().filter((id) => hand.includes(id))).toEqual([]);
   });
 
   it('让 Bot 接着做：先出卡，批准后按这一轮补给 Bot', async () => {

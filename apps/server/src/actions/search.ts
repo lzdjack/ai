@@ -10,8 +10,6 @@ import { titleOf } from './run.ts';
 
 export type Found = { id: string } & ({ own: Action } | { plugin: AssistantTool });
 
-/** 一次最多给这么多个 */
-const FOUND = 6;
 /** 单号每句话都不一样，留着只会和别的例子里的单号碰上 */
 const REF = /[a-z][a-z0-9]*-\d+/gi;
 
@@ -31,11 +29,18 @@ const linesOf = (x: Found): string[] =>
         ...(x.plugin.c.description ?? '').split('\n'),
       ];
 
-/** own：自带的操作要不要一起找（任务会话里用不到） */
-export async function searchActions(c: LookupCtx, text: string, own: boolean): Promise<Found[]> {
+/** `may`：哪几个可以找到；`most`：最多给几个 */
+export async function searchActions(
+  c: LookupCtx,
+  text: string,
+  most: number,
+  may: (x: Found) => boolean,
+): Promise<Found[]> {
   const all: (Found & { lines: string[] })[] = [
-    ...(own ? ACTIONS.map((a): Found => ({ id: a.id, own: a })) : []),
+    ...ACTIONS.map((a): Found => ({ id: a.id, own: a })),
     ...(await pluginTools(c)).map((p): Found => ({ id: p.id, plugin: p })),
-  ].map((x) => ({ ...x, lines: linesOf(x).map((l) => l.replace(REF, ' ')) }));
-  return inRead(c, (tx) => bestTold(tx, all, text.replace(REF, ' '), FOUND));
+  ]
+    .filter(may)
+    .map((x) => ({ ...x, lines: linesOf(x).map((l) => l.replace(REF, ' ')) }));
+  return inRead(c, (tx) => bestTold(tx, all, text.replace(REF, ' '), most));
 }

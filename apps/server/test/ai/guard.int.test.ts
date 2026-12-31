@@ -58,6 +58,8 @@ const errors: unknown[] = [];
 
 /** 「外部世界」：发出去的邮件、整理过的、清掉的 */
 const sent: string[] = [];
+/** 发不出去的地址 */
+let bounce: string | null = null;
 const tidied: string[] = [];
 let wiped = 0;
 /** 假的审查模型：按 verdict 答，记下它收到了什么 */
@@ -93,6 +95,7 @@ const tools = [
     classify: () => ({ tier: 'external_write', capability: 'external_messages' }),
     describe: (a) => `mail ${a.to}`,
     run: async (a) => {
+      if (a.to === bounce) throw new Error('no such address');
       sent.push(a.to);
       return { text: 'sent' };
     },
@@ -217,6 +220,10 @@ const card = () =>
     return d.turn?.state === 'waiting' && d.approvals[0];
   });
 const decide = (id: string, d: AiApprovalDecision) => decideAiCard(db, A, id, d, 'pc', waker);
+const notices = async (who: Who) =>
+  (await listNotifications(db, who.userId, who.workspaceId)).items.filter(
+    (x) => x.event_type === 'ai_card',
+  );
 const lastAsked = () => asked.at(-1)!.messages.join('\n');
 
 const mail = (to: string) => ({ name: 'send_mail', args: { to } });
@@ -441,10 +448,6 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
         expiresAt: new Date(Date.now() + 3_600_000),
       });
     }
-    const notices = async (who: Who) =>
-      (await listNotifications(db, who.userId, who.workspaceId)).items.filter(
-        (x) => x.event_type === 'ai_card',
-      );
     const old = (await notices(A)).length;
 
     // 系统放行的（自动审查）不出要人看的卡，也就不推
@@ -533,6 +536,101 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
 
     await turn({ calls: [[tidy('m3')], [tidy('m4')]] });
     expect(tidied.slice(old)).toEqual(['m1', 'm2', 'm3', 'm4']);
+  });
+
+  it('好几件事一张卡：一起出、能去掉一件、点一次就都定下；前一件没做成后面的停下', async () => {
+    const wipe = (what: string) => ({ name: 'wipe', args: { what } });
+    const [mails, wipes, tidies, told] = [
+      sent.length,
+      wiped,
+      tidied.length,
+      (await notices(A)).length,
+    ];
+    // 自动审查放行的不进卡，和后面的一起先审好
+    let before = await say({
+      calls: [[mail('one@x'), tidy('between'), mail('two@x'), wipe('three')]],
+      why: '先发两封，再清掉',
+    });
+    let c = await card();
+    expect(c).toMatchObject({
+      description: 'mail one@x等 3 件',
+      tier: 'irreversible',
+      strong_auth: true,
+      can_remember: false,
+      rationale: '先发两封，再清掉',
+      total: null,
+      fields: [],
+    });
+    expect(c.items.map((x) => x.description)).toEqual(['mail one@x', 'mail two@x', 'wipe three']);
+    expect((await read()).approvals).toHaveLength(1);
+    expect(await notices(A)).toHaveLength(told + 1);
+    expect(sent).toHaveLength(mails);
+    // 里面有一件要验证本人：没验过整张都批不了；去掉它就不用验
+    expect((await decide(c.id, { decision: 'approved' })).status).toBe('not_allowed');
+    expect((await decide(c.id, { decision: 'approved', skip: [c.items[2]!.id] })).status).toBe(
+      'done',
+    );
+    await ended(before);
+    expect(sent.slice(mails)).toEqual(['one@x', 'two@x']);
+    expect(tidied.slice(tidies)).toEqual(['between']);
+    expect(wiped).toBe(wipes);
+    expect(lastAsked()).toContain('the user declined this action');
+    expect((await notices(A)).filter((x) => !x.read_at)).toEqual([]);
+
+    // 去掉第一件，后面的照做
+    before = await say({ calls: [[mail('three@x'), mail('four@x')]] });
+    c = await card();
+    await decide(c.id, { decision: 'approved', skip: [c.items[0]!.id] });
+    await ended(before);
+    expect(sent.slice(mails)).toEqual(['one@x', 'two@x', 'four@x']);
+
+    // 前一件没做成：批了的后面那件也不做，记成没做
+    bounce = 'bad@x';
+    before = await say({ calls: [[mail('bad@x'), mail('five@x')]] });
+    c = await card();
+    await decide(c.id, { decision: 'approved' });
+    await ended(before);
+    bounce = null;
+    expect(sent.slice(mails)).toHaveLength(3);
+    expect(lastAsked()).toContain('an earlier change in this same step was not made');
+    const { settled } = await aiSessionGuard(db, A.userId, A.workspaceId, main, new Date(0));
+    expect(settled.find((x) => x.description === 'mail five@x')).toMatchObject({
+      status: 'voided',
+      void_reason: 'earlier_failed',
+    });
+
+    // 等着点的时候插话：整张作废，一件都不做
+    before = await say({ calls: [[mail('six@x'), mail('seven@x')]] });
+    await card();
+    await say({ calls: [] });
+    await ended(before);
+    expect((await read()).approvals).toEqual([]);
+    expect(sent.slice(mails)).toHaveLength(3);
+  });
+
+  it('一次要改很多处：不管哪一档都先问，写明一共几处；点过一次这一回合不再问', async () => {
+    const g = await getAiGuard(db, A.userId, A.workspaceId);
+    expect(g.guard.ask_from).toBe(10);
+    await saveGuard(db, A.userId, A.workspaceId, {
+      rev: g.rev,
+      guard: { ...g.guard, ask_from: 4, max_changes: 20 },
+    });
+    const old = tidied.length;
+    // 三处不到数，照常直接做
+    await turn({ calls: [[tidy('a1'), tidy('a2'), tidy('a3')]] });
+    expect(tidied.length - old).toBe(3);
+    const before = await say({
+      calls: [[tidy('b1')], [tidy('b2'), tidy('b3'), tidy('b4')], [tidy('b5')]],
+    });
+    const c = await card();
+    expect(c).toMatchObject({ total: 4, can_remember: false });
+    expect(c.items.map((x) => x.description)).toEqual(['tidy b2', 'tidy b3', 'tidy b4']);
+    expect(tidied.slice(old + 3)).toEqual(['b1']);
+    await decide(c.id, { decision: 'approved' });
+    await ended(before);
+    expect(tidied.slice(old + 3)).toEqual(['b1', 'b2', 'b3', 'b4', 'b5']);
+    const now = await getAiGuard(db, A.userId, A.workspaceId);
+    await saveGuard(db, A.userId, A.workspaceId, { rev: now.rev, guard: g.guard });
   });
 
   it('「AI 只能看、不能改」：能看，什么都改不了，放行规则和「只放这一次」都不算；只有管理员能开关', async () => {

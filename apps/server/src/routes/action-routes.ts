@@ -8,12 +8,13 @@ import {
   CardPressResult,
   DidList,
   DidQuery,
+  SwitchActionRequest,
   UndoRunsRequest,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
 import type { ActionHost } from '../actions/define.ts';
-import { didOf, undoAll } from '../actions/index.ts';
+import { didOf, switchAiAction, undoAll } from '../actions/index.ts';
 import { runAction } from '../actions/run.ts';
 import { listActions } from '../actions/view.ts';
 import { pressCard } from '../ai/card-press.ts';
@@ -57,6 +58,24 @@ export function actionRoutes(
     { schema: { params: Ws, response: { 200: ActionList } } },
     async (req) => {
       const { userId, ws } = who(req);
+      return inWorkspace(deps.db, userId, ws, (tx) => listActions(tx, userId, locale(req)));
+    },
+  );
+  app.put(
+    '/v1/workspaces/:ws/actions/:id/ai',
+    {
+      schema: {
+        params: Type.Object({ ...Ws.properties, id: Type.String({ maxLength: 160 }) }),
+        headers: ActionHeaders,
+        body: SwitchActionRequest,
+        response: { 200: ActionList },
+      },
+    },
+    async (req) => {
+      const { userId, ws } = who(req);
+      const { id: action } = req.params as { id: string };
+      const { on } = req.body as SwitchActionRequest;
+      await runAction(deps, { userId, ws }, switchAiAction, { action, on }, pressed(req));
       return inWorkspace(deps.db, userId, ws, (tx) => listActions(tx, userId, locale(req)));
     },
   );

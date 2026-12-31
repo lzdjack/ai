@@ -344,27 +344,30 @@ export function ticketFieldFilters(
   userId: string,
   ws: string,
 ): Promise<TicketFieldFilters> {
-  return inWorkspace(db, userId, ws, async (tx) => {
-    const cs = await tx
-      .select()
-      .from(connectors)
-      .where(
-        and(
-          eq(connectors.category, 'ticket_source'),
-          eq(connectors.scope, 'workspace'),
-          isNull(connectors.deletedAt),
-          sql`jsonb_array_length(${connectors.ticketFields}) > 0`,
-        ),
-      )
-      .orderBy(asc(connectors.createdAt));
-    if (!cs.length) return { items: [], next_cursor: null, has_more: false };
-    const { rows } = await tx.execute<{
-      connector_id: string;
-      key: string;
-      id: string;
-      text: string;
-      count: number;
-    }>(sql`
+  return inWorkspace(db, userId, ws, fieldsToFilterBy);
+}
+
+export async function fieldsToFilterBy(tx: Tx): Promise<TicketFieldFilters> {
+  const cs = await tx
+    .select()
+    .from(connectors)
+    .where(
+      and(
+        eq(connectors.category, 'ticket_source'),
+        eq(connectors.scope, 'workspace'),
+        isNull(connectors.deletedAt),
+        sql`jsonb_array_length(${connectors.ticketFields}) > 0`,
+      ),
+    )
+    .orderBy(asc(connectors.createdAt));
+  if (!cs.length) return { items: [], next_cursor: null, has_more: false };
+  const { rows } = await tx.execute<{
+    connector_id: string;
+    key: string;
+    id: string;
+    text: string;
+    count: number;
+  }>(sql`
       select t.connector_id, f->>'key' as key, coalesce(v->>'id', '') as id,
              coalesce(max(v->>'text'), '') as text, count(distinct t.id)::int as count
       from ${tickets} t
@@ -372,33 +375,32 @@ export function ticketFieldFilters(
       left join lateral jsonb_array_elements(f->'values') v on true
       where t.deleted_at is null and t.connector_id is not null
       group by 1, 2, 3`);
-    return {
-      items: cs.flatMap((c) =>
-        c.ticketFields.flatMap((f) => {
-          if (!f.options) return [];
-          const counted = rows.filter((r) => r.connector_id === c.id && r.key === f.key);
-          const count = (id: string) => counted.find((r) => r.id === id)?.count ?? 0;
-          const known = new Set(f.options.map((o) => o.id));
-          return [
-            {
-              connector_id: c.id,
-              connector_name: c.name,
-              key: f.key,
-              name: f.name,
-              options: [
-                ...f.options.map((o) => ({ ...o, count: count(o.id) })),
-                // an option added on the platform since its list was last read
-                ...counted
-                  .filter((r) => r.id && !known.has(r.id))
-                  .map((r) => ({ id: r.id, text: r.text, count: r.count })),
-                ...(count('') ? [{ id: '', text: '', count: count('') }] : []),
-              ],
-            },
-          ];
-        }),
-      ),
-      next_cursor: null,
-      has_more: false,
-    };
-  });
+  return {
+    items: cs.flatMap((c) =>
+      c.ticketFields.flatMap((f) => {
+        if (!f.options) return [];
+        const counted = rows.filter((r) => r.connector_id === c.id && r.key === f.key);
+        const count = (id: string) => counted.find((r) => r.id === id)?.count ?? 0;
+        const known = new Set(f.options.map((o) => o.id));
+        return [
+          {
+            connector_id: c.id,
+            connector_name: c.name,
+            key: f.key,
+            name: f.name,
+            options: [
+              ...f.options.map((o) => ({ ...o, count: count(o.id) })),
+              // an option added on the platform since its list was last read
+              ...counted
+                .filter((r) => r.id && !known.has(r.id))
+                .map((r) => ({ id: r.id, text: r.text, count: r.count })),
+              ...(count('') ? [{ id: '', text: '', count: count('') }] : []),
+            ],
+          },
+        ];
+      }),
+    ),
+    next_cursor: null,
+    has_more: false,
+  };
 }

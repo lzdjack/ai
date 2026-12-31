@@ -57,6 +57,7 @@ import { createTestDb } from '../db.ts';
 import { demoPlatforms } from './demo-platforms.ts';
 import { SKINS } from './me-bench.ts';
 import { STAGES, type Press } from './action-stages.ts';
+import { actionsOf, endpointOf } from './endpoint-actions.ts';
 import { seedSpace, serveTestPlugins, testAccounts, testSources, type Space } from '../fixtures.ts';
 import { newTicket } from '../new-ticket.ts';
 import { asked, scriptedModel, type Script } from './model.ts';
@@ -772,6 +773,10 @@ export async function actionBench(o: BenchOptions = {}) {
   ) {
     const b = await buttonOn(s, a, args);
     if (!b) throw new Error(`${a.id}: no button for ${JSON.stringify(args)}`);
+    // 接口和操作的对照表（endpoint-actions.ts）写得对不对，每按一次核对一次
+    const endpoint = endpointOf(b.method ?? 'POST', b.url);
+    if (!endpoint || !actionsOf(endpoint)?.includes(a.id))
+      throw new Error(`${a.id}: endpoint-actions.ts says otherwise for ${endpoint ?? b.url}`);
     if (b.file) {
       const res = await app.inject({
         method: 'POST',
@@ -854,7 +859,7 @@ export async function actionBench(o: BenchOptions = {}) {
         ? { card: d.approvals[0]! }
         : answered(d) && { card: null };
     });
-    const asks = a.level === 'confirm' || (!!o.unasked && !a.unsaid);
+    const asks = a.level === 'confirm' || (!!o.unasked && !a.unsaid && !a.looks);
     if (first.card && !asks) throw new Error('asked though the person said it');
     if (first.card) {
       const c = first.card;
@@ -878,6 +883,7 @@ export async function actionBench(o: BenchOptions = {}) {
     // 出卡前就拒绝的，外面多一层「没执行」
     const no = /^toolResult: (?:<harness>\n.*blocked: )?Not done: ([a-z0-9_.]+)\./.exec(told)?.[1];
     if (told.includes('set the AI to look only')) return 'ai.read_only';
+    if (told.includes('turned this one action off')) return 'ai.action_off';
     const did = `${a.level === 'person' ? 'Form ready' : 'Done'}: ${a.id} `;
     if (!no && !told.includes(did)) throw new Error(`${a.id}: ${told}`);
     if (!no && asks && !carded) throw new Error('did not ask first');

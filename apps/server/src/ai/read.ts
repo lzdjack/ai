@@ -18,6 +18,7 @@ import {
   type AiTaskStep,
   type AiExplanation,
   type AiItem,
+  type AiOpen,
   type AiSuggestion,
   type AiTurnEnd,
 } from '@cloudcraft/core-protocol';
@@ -262,6 +263,8 @@ export interface ToolCards {
   run?: string;
   /** 撤回了前面哪几件 */
   undid?: string[];
+  /** 打开了工作台的哪里（docs/10 §3.6） */
+  open?: AiOpen;
   /** 查了一次服务器日志：只有是哪一次和找到几条，日志里写的不在这里（§16.23.1 第 23 条） */
   log_lookup?: { id: string; found: number };
 }
@@ -497,6 +500,7 @@ export async function transcript(
           'task_session_id',
           'request_id',
           'undid',
+          'open',
         ]),
       });
     } else if (e.kind === AI_TURN_END_ENTRY) {

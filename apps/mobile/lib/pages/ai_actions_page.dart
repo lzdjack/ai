@@ -20,20 +20,22 @@ final aiActionsProvider = FutureProvider.autoDispose<List<ActionView>>((ref) asy
   }
 });
 
-/// 直接做 / 做完能撤回 / 先确认
+/// 直接做 / 做完能撤回 / 先确认；关掉的只写「不让 AI 做」
 class _LevelTag extends StatelessWidget {
   const _LevelTag(this.a);
   final ActionView a;
 
   @override
-  Widget build(BuildContext context) => CcTag(
-    a.levelName,
-    tone: switch (a.level) {
-      ActionViewLevel.direct => CcTagTone.green,
-      ActionViewLevel.undoable => CcTagTone.blue,
-      _ => CcTagTone.orange,
-    },
-  );
+  Widget build(BuildContext context) => a.off
+      ? CcTag(L.of(context).airActIsOff)
+      : CcTag(
+          a.levelName,
+          tone: switch (a.level) {
+            ActionViewLevel.direct => CcTagTone.green,
+            ActionViewLevel.undoable => CcTagTone.blue,
+            _ => CcTagTone.orange,
+          },
+        );
 }
 
 class AiActionsPage extends ConsumerStatefulWidget {
@@ -155,7 +157,13 @@ class _AiActionPage extends StatelessWidget {
         if (a.notFor case final x?) ...part(l.airActNotFor, [x]),
         if (a.says.isNotEmpty) ...part(l.airActSays, a.says.map(l.airActSay)),
         CcSection(l.mAirActRights),
-        CcCard(children: [CcKv(l.airActWho, a.who), CcKv(l.airActLevel, a.levelName)]),
+        CcCard(
+          children: [
+            CcKv(l.airActWho, a.who),
+            CcKv(l.airActLevel, a.levelName),
+            if (a.plugin == null) CcKv(l.airActOn, a.off ? l.mAirActOff : l.mAirActOn),
+          ],
+        ),
       ],
     );
   }

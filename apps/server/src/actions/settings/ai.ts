@@ -164,6 +164,7 @@ function guardChanges(now: AiGuard, after: AiGuard): Change[] {
   const all: Change[] = [
     [tr('ai.look_only'), onOff(now.read_only), onOff(after.read_only)],
     [tr('ai.card.ai.max_changes'), String(now.max_changes), String(after.max_changes)],
+    [tr('ai.card.ai.ask_from'), String(now.ask_from), String(after.ask_from)],
     ...AI_CAPABILITIES.map((k): Change => [
       tr(`aig.cap.${k}`),
       onOff(now.capabilities[k]),
@@ -191,7 +192,7 @@ export const changeAiGuard = defineAction({
   id: 'settings.ai_guard',
   fix: 'change_back',
   description:
-    '改 AI 同事能做什么：哪些事能做、每一类动作是直接做还是先问人、一次最多改几处、自动审查怎么停。整个空间的人都受影响。写死的底线（正式发布只能人来、读过外部内容后对外写一律问人）改不了。只改人说到的那几项。',
+    '改 AI 同事能做什么：哪些事能做、每一类动作是直接做还是先问人、一次最多改几处、改到几处要先问、自动审查怎么停。整个空间的人都受影响。写死的底线（正式发布只能人来、读过外部内容后对外写一律问人）改不了。只改人说到的那几项。',
   use_when: '人明确说要放宽或收紧 AI 能做的事，或者要改成先问人、不用问人。',
   not_for:
     '收回某一条「以后都允许」；只放行一次；改 AI 能访问哪些网址；改自己一个人的限制。「AI 只能看、不能改」打开以后，只有人能在页面上关掉。不要为了把手上的事做完自己提出放宽。',
@@ -215,6 +216,12 @@ export const changeAiGuard = defineAction({
         Type.Integer({
           ...AiGuard.properties.max_changes,
           description: '一次回答里改满几处就停下来问',
+        }),
+      ),
+      ask_from: Type.Optional(
+        Type.Integer({
+          ...AiGuard.properties.ask_from,
+          description: '一次要改到几处就先出确认卡，不管是哪一类动作',
         }),
       ),
       capabilities: Type.Optional(

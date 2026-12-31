@@ -1661,6 +1661,74 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/actions/{id}/ai": {
+      "put": {
+        "operationId": "putWorkspacesActionsByIdAi",
+        "tags": [
+          "actions"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 160
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchActionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/admin-handoff": {
       "post": {
         "operationId": "postWorkspacesAdminHandoff",
@@ -16204,59 +16272,6 @@
         }
       }
     },
-    "/v1/workspaces/{ws}/skills/{sid}/versions": {
-      "post": {
-        "operationId": "postWorkspacesSkillsBySidVersions",
-        "tags": [
-          "skills"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "sid",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SkillVersionRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK"
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/workspaces/{ws}/team-agent": {
       "get": {
         "operationId": "getWorkspacesTeamAgent",
@@ -19693,7 +19708,9 @@
           "who",
           "level",
           "level_name",
-          "level_note"
+          "level_note",
+          "off",
+          "can_switch"
         ],
         "properties": {
           "id": {
@@ -19759,6 +19776,12 @@
           },
           "level_note": {
             "type": "string"
+          },
+          "off": {
+            "type": "boolean"
+          },
+          "can_switch": {
+            "type": "boolean"
           }
         }
       },
@@ -20017,7 +20040,9 @@
           "strong_auth",
           "taint_sources",
           "can_remember",
-          "review_failed"
+          "review_failed",
+          "items",
+          "total"
         ],
         "properties": {
           "id": {
@@ -20086,6 +20111,16 @@
           },
           "review_failed": {
             "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiCardItem"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "nullable": true
           }
         }
       },
@@ -20107,6 +20142,15 @@
           },
           "strong_auth": {
             "type": "boolean"
+          },
+          "skip": {
+            "type": "array",
+            "maxItems": 200,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
           }
         }
       },
@@ -20263,6 +20307,44 @@
           },
           "value": {
             "type": "string"
+          }
+        }
+      },
+      "AiCardItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "description",
+          "tier",
+          "fields",
+          "strong_auth"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "description": {
+            "type": "string"
+          },
+          "tier": {
+            "enum": [
+              "read",
+              "workspace",
+              "beyond",
+              "external_write",
+              "irreversible"
+            ],
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiCardField"
+            }
+          },
+          "strong_auth": {
+            "type": "boolean"
           }
         }
       },
@@ -21368,6 +21450,7 @@
         "required": [
           "read_only",
           "max_changes",
+          "ask_from",
           "capabilities",
           "tiers",
           "auto_review"
@@ -21379,6 +21462,11 @@
           "max_changes": {
             "type": "integer",
             "minimum": 1,
+            "maximum": 200
+          },
+          "ask_from": {
+            "type": "integer",
+            "minimum": 2,
             "maximum": 200
           },
           "capabilities": {
@@ -21701,6 +21789,9 @@
               "format": "uuid"
             }
           },
+          "open": {
+            "$ref": "#/components/schemas/AiOpen"
+          },
           "question": {
             "$ref": "#/components/schemas/AiQuestion"
           },
@@ -21989,6 +22080,57 @@
           "tickets": {
             "type": "integer",
             "minimum": 1
+          }
+        }
+      },
+      "AiOpen": {
+        "type": "object",
+        "required": [
+          "page",
+          "name"
+        ],
+        "properties": {
+          "page": {
+            "enum": [
+              "tickets",
+              "releases",
+              "skills",
+              "plugins",
+              "colleague",
+              "projects",
+              "ai",
+              "runners",
+              "connectors",
+              "sources",
+              "members",
+              "account",
+              "notify"
+            ],
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tab": {
+            "enum": [
+              "chat",
+              "code",
+              "evidence",
+              "log",
+              "release"
+            ],
+            "type": "string"
+          },
+          "filter": {
+            "$ref": "#/components/schemas/ItemFilterAt"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -28234,6 +28376,67 @@
           },
           "rev": {
             "type": "integer"
+          }
+        }
+      },
+      "ItemFilterAt": {
+        "type": "object",
+        "required": [
+          "scope",
+          "kind",
+          "label",
+          "fields"
+        ],
+        "properties": {
+          "scope": {
+            "enum": [
+              "mine",
+              "all"
+            ],
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "bug",
+              "requirement"
+            ],
+            "type": "string",
+            "nullable": true
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 40,
+            "nullable": true
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "connector_id",
+                "key",
+                "name",
+                "values"
+              ],
+              "properties": {
+                "connector_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SourceFieldOption"
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -38747,28 +38950,6 @@
           }
         }
       },
-      "SkillVersionRequest": {
-        "type": "object",
-        "required": [
-          "body"
-        ],
-        "properties": {
-          "body": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 20000
-          },
-          "summary": {
-            "type": "string",
-            "maxLength": 120
-          },
-          "note": {
-            "type": "string",
-            "maxLength": 200
-          }
-        },
-        "additionalProperties": false
-      },
       "SkillVersionView": {
         "type": "object",
         "required": [
@@ -39148,6 +39329,18 @@
             "type": "integer"
           }
         }
+      },
+      "SwitchActionRequest": {
+        "type": "object",
+        "required": [
+          "on"
+        ],
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "TaughtLesson": {
         "type": "object",

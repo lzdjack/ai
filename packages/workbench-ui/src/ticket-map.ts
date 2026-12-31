@@ -11,7 +11,13 @@ import type {
   TicketSummary,
   TicketTriageView,
 } from '@cloudcraft/core-protocol';
-import { helpReasonText, isRecording, missingOf, ROUND_STOPPED } from '@cloudcraft/core-protocol';
+import {
+  helpReasonText,
+  isMine,
+  isRecording,
+  missingOf,
+  ROUND_STOPPED,
+} from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
 import type { AiSessionModel } from './ai-data.ts';
 import { failedText } from './ai-refs.tsx';
@@ -110,19 +116,7 @@ export function groupTickets(
   sources: SourceNames = {},
   waiting: WaitingReports = { items: [], me: '', nameOf: () => '' },
 ): { groups: TicketGroupVM[]; total: number } {
-  // "我的": assigned to me, or a delivery step waits on me as tester or MR reviewer; a collected ticket
-  // with no fixer yet has nobody else to wait on, so it shows to whoever can see it
-  const shown = items.filter(
-    (x) =>
-      (scope === 'all' ||
-        x.is_assignee ||
-        !!x.waiting_on_me ||
-        x.missing_fixer ||
-        !!x.waiting_reporter_me ||
-        // said by them too, whoever's ticket it is
-        !!x.said_by_me) &&
-      (scope === 'all' || x.status !== 'done'),
-  );
+  const shown = scope === 'all' ? items : items.filter(isMine);
   const by = new Map<TicketGroupKey, TicketRowVM[]>();
   for (const x of shown) {
     const nofixer = x.missing_fixer && x.status !== 'done';

@@ -3,6 +3,7 @@
 import type { AiRoleGroup, AiRoleList, AiRoleView } from '@cloudcraft/core-protocol';
 import {
   AHEAD_RULE,
+  FOUND_RULE,
   COLLEAGUE_RULES,
   FIND_CODE_RULES,
   KEY_RULES,
@@ -61,7 +62,7 @@ const ROLES: {
     groups: (all) => [
       group(
         'colleague',
-        [...COLLEAGUE_RULES, AHEAD_RULE, PERSONAL_RULE, TEAM_RULE],
+        [...COLLEAGUE_RULES, AHEAD_RULE, FOUND_RULE, PERSONAL_RULE, TEAM_RULE],
         all.filter((t) => !t.triageOnly && !t.routineOnly),
       ),
       group('key', Object.values(KEY_RULES)),

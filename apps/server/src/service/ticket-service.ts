@@ -1659,218 +1659,214 @@ export function listEnvironments(db: Db, userId: string, ws: string, projectId: 
   });
 }
 
-export function listTickets(db: Db, userId: string, ws: string, query?: TicketListQuery) {
-  return inWorkspace(
-    db,
-    userId,
-    ws,
-    async (tx) => {
-      const filters = [isNull(tickets.deletedAt)];
-      if (query?.kind) filters.push(eq(tickets.kind, query.kind));
-      if (query?.label) filters.push(sql`${query.label} = any(${tickets.labels})`);
-      filters.push(...(await fieldFilters(tx, query?.field)));
-      const rows = await tx
-        .select({
-          t: tickets,
-          reporter: users.displayName,
-          reason: rounds.helpReason,
-          startedAt: rounds.createdAt,
-          executorType: rounds.executorType,
-          flowId: rounds.flowInstanceId,
-          card: sql<DeliveryCard | null>`case when ${tickets.status} = 'in_review' then ${rounds.deliveryPayload} end`,
-          platformPending: sql<boolean>`exists (
+export const listTickets = (db: Db, userId: string, ws: string, query?: TicketListQuery) =>
+  inWorkspace(db, userId, ws, (tx) => ticketRows(tx, userId, query), SNAPSHOT_READ);
+
+/** 工单列表这一刻的样子：最近变动的在前，最多 200 张 */
+export async function ticketRows(tx: Tx, userId: string, query?: TicketListQuery) {
+  const filters = [isNull(tickets.deletedAt)];
+  if (query?.kind) filters.push(eq(tickets.kind, query.kind));
+  if (query?.label) filters.push(sql`${query.label} = any(${tickets.labels})`);
+  filters.push(...(await fieldFilters(tx, query?.field)));
+  const rows = await tx
+    .select({
+      t: tickets,
+      reporter: users.displayName,
+      reason: rounds.helpReason,
+      startedAt: rounds.createdAt,
+      executorType: rounds.executorType,
+      flowId: rounds.flowInstanceId,
+      card: sql<DeliveryCard | null>`case when ${tickets.status} = 'in_review' then ${rounds.deliveryPayload} end`,
+      platformPending: sql<boolean>`exists (
             select 1 from platform_confirms pc
              where pc.ticket_id = ${tickets.id} and pc.status = 'pending'
                and pc.deleted_at is null)`,
+    })
+    .from(tickets)
+    .leftJoin(users, eq(users.id, tickets.createdBy))
+    .leftJoin(
+      rounds,
+      and(eq(rounds.ticketId, tickets.id), eq(rounds.roundNo, tickets.currentRound)),
+    )
+    .where(and(...filters))
+    .orderBy(desc(tickets.updatedAt))
+    .limit(200);
+  const mine = new Set(
+    (
+      await tx
+        .select({ id: ticketAssignees.ticketId })
+        .from(ticketAssignees)
+        .where(and(eq(ticketAssignees.userId, userId), isNull(ticketAssignees.deletedAt)))
+    ).map((x) => x.id),
+  );
+  // said by them too and put with this ticket (06 §16.22 第 16 条)
+  const said = new Set(await ticketsJoinedBy(tx, userId));
+  const reports = await reportsOfTickets(
+    tx,
+    rows.map((r) => r.t.id),
+  );
+  const waiting = await releaseAsksOf(tx, userId);
+  const missing = await missingFixers(tx);
+  const rolledBack = await ticketsRolledBack(
+    tx,
+    rows.filter((r) => r.t.status === 'approved' || r.t.status === 'done').map((r) => r.t.id),
+  );
+  // the task doing the round's AI step asks its owner (06 §16.2 D6)
+  const fixing = rows.flatMap((r) => (r.t.status === 'fixing' && r.flowId ? [r.flowId] : []));
+  const tasks = await roundTasks(tx, fixing);
+  const unpaid = await flowsOutOfCredit(tx, fixing);
+  // AC9d：列表副标题用（等提单人补充 / 建议交给某人）
+  const ids = rows.map((r) => r.t.id);
+  const guessed = await guessedPlaces(
+    tx,
+    rows.flatMap((r) => (r.t.status === 'pending' || r.t.status === 'fixing' ? r.t.id : [])),
+  );
+  const waitingReporter = new Set<string>();
+  const waitingReporterMe = new Set<string>();
+  const suggestedAssignee = new Map<string, string>();
+  if (ids.length) {
+    const sentReqs = await tx
+      .select({
+        ticketId: infoRequests.ticketId,
+        channel: infoRequests.channel,
+        createdBy: tickets.createdBy,
+      })
+      .from(infoRequests)
+      .innerJoin(tickets, eq(tickets.id, infoRequests.ticketId))
+      .where(
+        and(
+          inArray(infoRequests.ticketId, ids),
+          eq(infoRequests.status, 'sent'),
+          isNull(infoRequests.deletedAt),
+        ),
+      );
+    for (const req of sentReqs) {
+      waitingReporter.add(req.ticketId);
+      if (
+        req.channel === 'in_app' &&
+        answerers(req.createdBy, reports.get(req.ticketId) ?? []).includes(userId)
+      ) {
+        waitingReporterMe.add(req.ticketId);
+      }
+    }
+
+    const assignedSet = new Set(
+      (
+        await tx
+          .selectDistinct({ ticketId: ticketAssignees.ticketId })
+          .from(ticketAssignees)
+          .where(and(inArray(ticketAssignees.ticketId, ids), isNull(ticketAssignees.deletedAt)))
+      ).map((a) => a.ticketId),
+    );
+    const unassignedIds = ids.filter((id) => !assignedSet.has(id));
+    if (unassignedIds.length) {
+      const runs = await tx
+        .select({
+          id: triageResults.id,
+          ticketId: triageResults.ticketId,
+          runNo: triageResults.runNo,
+          suggestions: triageResults.suggestions,
         })
-        .from(tickets)
-        .leftJoin(users, eq(users.id, tickets.createdBy))
-        .leftJoin(
-          rounds,
-          and(eq(rounds.ticketId, tickets.id), eq(rounds.roundNo, tickets.currentRound)),
+        .from(triageResults)
+        .where(
+          and(
+            inArray(triageResults.ticketId, unassignedIds),
+            eq(triageResults.status, 'done'),
+            isNull(triageResults.deletedAt),
+          ),
         )
-        .where(and(...filters))
-        .orderBy(desc(tickets.updatedAt))
-        .limit(200);
-      const mine = new Set(
-        (
-          await tx
-            .select({ id: ticketAssignees.ticketId })
-            .from(ticketAssignees)
-            .where(and(eq(ticketAssignees.userId, userId), isNull(ticketAssignees.deletedAt)))
-        ).map((x) => x.id),
-      );
-      // said by them too and put with this ticket (06 §16.22 第 16 条)
-      const said = new Set(await ticketsJoinedBy(tx, userId));
-      const reports = await reportsOfTickets(
-        tx,
-        rows.map((r) => r.t.id),
-      );
-      const waiting = await releaseAsksOf(tx, userId);
-      const missing = await missingFixers(tx);
-      const rolledBack = await ticketsRolledBack(
-        tx,
-        rows.filter((r) => r.t.status === 'approved' || r.t.status === 'done').map((r) => r.t.id),
-      );
-      // the task doing the round's AI step asks its owner (06 §16.2 D6)
-      const fixing = rows.flatMap((r) => (r.t.status === 'fixing' && r.flowId ? [r.flowId] : []));
-      const tasks = await roundTasks(tx, fixing);
-      const unpaid = await flowsOutOfCredit(tx, fixing);
-      // AC9d：列表副标题用（等提单人补充 / 建议交给某人）
-      const ids = rows.map((r) => r.t.id);
-      const guessed = await guessedPlaces(
-        tx,
-        rows.flatMap((r) => (r.t.status === 'pending' || r.t.status === 'fixing' ? r.t.id : [])),
-      );
-      const waitingReporter = new Set<string>();
-      const waitingReporterMe = new Set<string>();
-      const suggestedAssignee = new Map<string, string>();
-      if (ids.length) {
-        const sentReqs = await tx
+        .orderBy(desc(triageResults.runNo));
+      const latestByTicket = new Map<string, (typeof runs)[number]>();
+      for (const run of runs) {
+        if (!latestByTicket.has(run.ticketId)) latestByTicket.set(run.ticketId, run);
+      }
+      const latestRunIds = [...latestByTicket.values()].map((r) => r.id);
+      const decidedAssigneeRuns = new Set<string>();
+      if (latestRunIds.length) {
+        const decRows = await tx
           .select({
-            ticketId: infoRequests.ticketId,
-            channel: infoRequests.channel,
-            createdBy: tickets.createdBy,
+            resultId: triageDecisions.triageResultId,
+            action: triageDecisions.action,
           })
-          .from(infoRequests)
-          .innerJoin(tickets, eq(tickets.id, infoRequests.ticketId))
+          .from(triageDecisions)
           .where(
             and(
-              inArray(infoRequests.ticketId, ids),
-              eq(infoRequests.status, 'sent'),
-              isNull(infoRequests.deletedAt),
+              inArray(triageDecisions.triageResultId, latestRunIds),
+              eq(triageDecisions.key, 'assignee'),
+              isNull(triageDecisions.deletedAt),
             ),
-          );
-        for (const req of sentReqs) {
-          waitingReporter.add(req.ticketId);
-          if (
-            req.channel === 'in_app' &&
-            answerers(req.createdBy, reports.get(req.ticketId) ?? []).includes(userId)
-          ) {
-            waitingReporterMe.add(req.ticketId);
-          }
-        }
-
-        const assignedSet = new Set(
-          (
-            await tx
-              .selectDistinct({ ticketId: ticketAssignees.ticketId })
-              .from(ticketAssignees)
-              .where(and(inArray(ticketAssignees.ticketId, ids), isNull(ticketAssignees.deletedAt)))
-          ).map((a) => a.ticketId),
-        );
-        const unassignedIds = ids.filter((id) => !assignedSet.has(id));
-        if (unassignedIds.length) {
-          const runs = await tx
-            .select({
-              id: triageResults.id,
-              ticketId: triageResults.ticketId,
-              runNo: triageResults.runNo,
-              suggestions: triageResults.suggestions,
-            })
-            .from(triageResults)
-            .where(
-              and(
-                inArray(triageResults.ticketId, unassignedIds),
-                eq(triageResults.status, 'done'),
-                isNull(triageResults.deletedAt),
-              ),
-            )
-            .orderBy(desc(triageResults.runNo));
-          const latestByTicket = new Map<string, (typeof runs)[number]>();
-          for (const run of runs) {
-            if (!latestByTicket.has(run.ticketId)) latestByTicket.set(run.ticketId, run);
-          }
-          const latestRunIds = [...latestByTicket.values()].map((r) => r.id);
-          const decidedAssigneeRuns = new Set<string>();
-          if (latestRunIds.length) {
-            const decRows = await tx
-              .select({
-                resultId: triageDecisions.triageResultId,
-                action: triageDecisions.action,
-              })
-              .from(triageDecisions)
-              .where(
-                and(
-                  inArray(triageDecisions.triageResultId, latestRunIds),
-                  eq(triageDecisions.key, 'assignee'),
-                  isNull(triageDecisions.deletedAt),
-                ),
-              )
-              .orderBy(desc(triageDecisions.createdAt));
-            const seenRun = new Set<string>();
-            for (const d of decRows) {
-              if (seenRun.has(d.resultId)) continue;
-              seenRun.add(d.resultId);
-              if (d.action !== 'undone') decidedAssigneeRuns.add(d.resultId);
-            }
-          }
-          const candidateUserIds = new Set<string>();
-          const ticketToUserId = new Map<string, string>();
-          for (const [tid, run] of latestByTicket) {
-            if (decidedAssigneeRuns.has(run.id)) continue;
-            const suggs = (run.suggestions ?? []) as StoredTriageSuggestion[];
-            const a = suggs.find((s) => s.key === 'assignee' && typeof s.value === 'string');
-            if (a && typeof a.value === 'string') {
-              ticketToUserId.set(tid, a.value);
-              candidateUserIds.add(a.value);
-            }
-          }
-          if (candidateUserIds.size) {
-            const uRows = await tx
-              .select({ id: users.id, name: users.displayName })
-              .from(users)
-              .where(inArray(users.id, [...candidateUserIds]));
-            const uMap = new Map(uRows.map((u) => [u.id, u.name]));
-            for (const [tid, uid] of ticketToUserId) {
-              const name = uMap.get(uid);
-              if (name) suggestedAssignee.set(tid, name);
-            }
-          }
+          )
+          .orderBy(desc(triageDecisions.createdAt));
+        const seenRun = new Set<string>();
+        for (const d of decRows) {
+          if (seenRun.has(d.resultId)) continue;
+          seenRun.add(d.resultId);
+          if (d.action !== 'undone') decidedAssigneeRuns.add(d.resultId);
         }
       }
-      return {
-        items: rows.map((r) => ({
-          ...ticketSummary(r.t),
-          // collected: who reported it on the platform (created_by is the fixer found, 06 §4.4)
-          reporter_name: r.t.connectorId
-            ? ((r.t.sourceSnapshot as IntakeSnapshot | null)?.reporter ?? null)
-            : (r.reporter ?? null),
-          executor: executorOf({ executorType: r.executorType ?? 'bot' }),
-          help_reason: r.t.status === 'needs_help' ? (r.reason ?? null) : null,
-          question_open: !!r.flowId && tasks.get(r.flowId)?.state === 'asking',
-          no_credit: !!r.flowId && unpaid.has(r.flowId),
-          missing:
-            r.t.status === 'needs_help'
-              ? missingOf(r.reason ?? '')
-              : ((r.flowId ? tasks.get(r.flowId)?.asked?.text : null) ?? null),
-          finished: r.card && {
-            at: r.card.delivered_at,
-            started_at: (r.startedAt ?? r.t.createdAt).toISOString(),
-            project_id: r.t.projectId,
-            files: r.card.repos.reduce((n, x) => n + x.files.length, 0),
-            decided: r.card.decisions.length,
-          },
-          is_assignee: mine.has(r.t.id),
-          said_by_me: said.has(r.t.id),
-          people: peopleIn(reports.get(r.t.id) ?? []),
-          waiting_on_me: waiting.get(r.t.id) ?? null,
-          source: sourceOf(r.t),
-          missing_fixer: missing.has(r.t.id),
-          platform_pending: r.platformPending,
-          prod_rolled_back: rolledBack.has(r.t.id),
-          triage_suggested_assignee: suggestedAssignee.get(r.t.id) ?? null,
-          waiting_reporter: waitingReporter.has(r.t.id),
-          waiting_reporter_me: waitingReporterMe.has(r.t.id),
-          guessed_place: guessed.get(r.t.id) ?? null,
-          updated_at: r.t.updatedAt.toISOString(),
-        })),
-        next_cursor: null,
-        has_more: false,
-      };
-    },
-    SNAPSHOT_READ,
-  );
+      const candidateUserIds = new Set<string>();
+      const ticketToUserId = new Map<string, string>();
+      for (const [tid, run] of latestByTicket) {
+        if (decidedAssigneeRuns.has(run.id)) continue;
+        const suggs = (run.suggestions ?? []) as StoredTriageSuggestion[];
+        const a = suggs.find((s) => s.key === 'assignee' && typeof s.value === 'string');
+        if (a && typeof a.value === 'string') {
+          ticketToUserId.set(tid, a.value);
+          candidateUserIds.add(a.value);
+        }
+      }
+      if (candidateUserIds.size) {
+        const uRows = await tx
+          .select({ id: users.id, name: users.displayName })
+          .from(users)
+          .where(inArray(users.id, [...candidateUserIds]));
+        const uMap = new Map(uRows.map((u) => [u.id, u.name]));
+        for (const [tid, uid] of ticketToUserId) {
+          const name = uMap.get(uid);
+          if (name) suggestedAssignee.set(tid, name);
+        }
+      }
+    }
+  }
+  return {
+    items: rows.map((r) => ({
+      ...ticketSummary(r.t),
+      // collected: who reported it on the platform (created_by is the fixer found, 06 §4.4)
+      reporter_name: r.t.connectorId
+        ? ((r.t.sourceSnapshot as IntakeSnapshot | null)?.reporter ?? null)
+        : (r.reporter ?? null),
+      executor: executorOf({ executorType: r.executorType ?? 'bot' }),
+      help_reason: r.t.status === 'needs_help' ? (r.reason ?? null) : null,
+      question_open: !!r.flowId && tasks.get(r.flowId)?.state === 'asking',
+      no_credit: !!r.flowId && unpaid.has(r.flowId),
+      missing:
+        r.t.status === 'needs_help'
+          ? missingOf(r.reason ?? '')
+          : ((r.flowId ? tasks.get(r.flowId)?.asked?.text : null) ?? null),
+      finished: r.card && {
+        at: r.card.delivered_at,
+        started_at: (r.startedAt ?? r.t.createdAt).toISOString(),
+        project_id: r.t.projectId,
+        files: r.card.repos.reduce((n, x) => n + x.files.length, 0),
+        decided: r.card.decisions.length,
+      },
+      is_assignee: mine.has(r.t.id),
+      said_by_me: said.has(r.t.id),
+      people: peopleIn(reports.get(r.t.id) ?? []),
+      waiting_on_me: waiting.get(r.t.id) ?? null,
+      source: sourceOf(r.t),
+      missing_fixer: missing.has(r.t.id),
+      platform_pending: r.platformPending,
+      prod_rolled_back: rolledBack.has(r.t.id),
+      triage_suggested_assignee: suggestedAssignee.get(r.t.id) ?? null,
+      waiting_reporter: waitingReporter.has(r.t.id),
+      waiting_reporter_me: waitingReporterMe.has(r.t.id),
+      guessed_place: guessed.get(r.t.id) ?? null,
+      updated_at: r.t.updatedAt.toISOString(),
+    })),
+    next_cursor: null,
+    has_more: false,
+  };
 }
 
 /** 404; or, put with another ticket the reader sees, where it is now (§16.22 第 19 条). */

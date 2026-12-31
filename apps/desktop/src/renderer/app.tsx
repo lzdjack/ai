@@ -17,10 +17,13 @@ import type {
   PluginTheme,
   ProjectRow,
   RequestView,
+  AiOpen,
+  OpenAt,
   ReleaseList,
   TicketDetail,
   TicketSummary,
   TicketTriageView,
+  WorkbenchPage,
   WorkspaceKey,
 } from '@cloudcraft/core-protocol';
 import {
@@ -48,6 +51,7 @@ import {
   FEED,
   REMEMBERED,
   useAlways,
+  useOpened,
   useAboutTopic,
   type CodeLocation,
   FixerDialog,
@@ -221,6 +225,8 @@ function Shell(p: {
   logRaw?: ComponentProps<typeof LogRawContext.Provider>['value'];
   /** 操作记录「去看这句话」（演示里没有） */
   openSaid?: ComponentProps<typeof OpenSaid.Provider>['value'];
+  /** AI 刚打开了一个页面（演示里没有） */
+  opened?: ReactNode;
   children: ReactNode;
 }) {
   const t = useT();
@@ -259,6 +265,7 @@ function Shell(p: {
         <LogRawContext.Provider value={p.logRaw ?? null}>
           <OpenSaid.Provider value={p.openSaid ?? null}>{p.children}</OpenSaid.Provider>
         </LogRawContext.Provider>
+        {p.opened}
       </AppShell>
     </SealedContext.Provider>
   );
@@ -360,6 +367,23 @@ export function App(p: AppProps) {
   if (new URLSearchParams(location.search).get('demo') === '1') return <DemoApp me={p.me} />;
   return <LiveApp {...p} />;
 }
+
+/** 每个页面在主菜单的哪一项、设置里的哪一页 */
+const PLACE: Record<WorkbenchPage, [DockKind, SettingsSection?]> = {
+  tickets: ['chat'],
+  releases: ['release'],
+  skills: ['skills'],
+  plugins: ['market'],
+  colleague: ['ai'],
+  projects: ['settings', 'projects'],
+  ai: ['settings', 'ai'],
+  runners: ['settings', 'executors'],
+  connectors: ['settings', 'connectors'],
+  sources: ['settings', 'sources'],
+  members: ['settings', 'members'],
+  account: ['settings', 'accounts'],
+  notify: ['settings', 'notify'],
+};
 
 function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, password }: AppProps) {
   const t = useT();
@@ -482,7 +506,15 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
 
   const live = useLive(ws);
   // this ticket's AI: the caller's work-item topic about it (06 §16.9)
-  const topic = useAboutTopic(aiApi, live, selected ? { work_item_id: selected } : null);
+  const topic = useAboutTopic(
+    aiApi,
+    live,
+    selected ? { work_item_id: selected } : null,
+    // 已经去别处了就不再拉回来
+    (at) => {
+      if (dock === 'chat' && selected) openForMe(at, () => openTicket(selected, 'chat'));
+    },
+  );
   // 「Skills」里「在 AI 同事里看」打开的话题；at：停在这一句上（操作记录「去看这句话」）
   const [aiOpen, setAi] = useState<{ id: string | null; at?: number }>({ id: null });
   const setAiOpen = (id: string | null) => setAi({ id });
@@ -538,6 +570,15 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
         setDock('chat');
         setWanted(to.ticket_id);
         setTab(to.tab ?? 'chat');
+      }),
+    [ws],
+  );
+  // 别的程序里给出的地址：打开对应的页面
+  const openRef = useRef<(at: OpenAt) => void>(() => {});
+  useEffect(
+    () =>
+      onLink('page', (to) => {
+        if (to.workspace_id === ws) openRef.current(to.at);
       }),
     [ws],
   );
@@ -1325,6 +1366,31 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       if (section) setSettingsSection(section);
       setDock(d);
     });
+  const openAt = (at: OpenAt) => {
+    if (at.ticket_id) {
+      const id = at.ticket_id;
+      return layoutHost.leave(() => {
+        layoutHost.open(null);
+        setWorkflowOf(null);
+        slots.closePage();
+        setRequestId(null);
+        openTicket(id, at.tab ?? 'chat');
+      });
+    }
+    const { filter: only, project_id: project } = at;
+    if (project) return layoutHost.leave(() => openProject(project));
+    if (only) {
+      setScope(only.scope);
+      setFilter({ kind: only.kind ?? '', label: only.label ?? '', fields: only.fields });
+    }
+    openDock(...PLACE[at.page]);
+  };
+  openRef.current = openAt;
+  const opened = useOpened();
+  const openForMe = (at: AiOpen, back: () => void) => {
+    openAt(at);
+    opened.show(at.name, back);
+  };
   const search = useMemo(() => searchCall(ws), [ws]);
   const openFound = (to: SearchTarget) =>
     layoutHost.leave(() => {
@@ -1344,6 +1410,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     sealed,
     logRaw,
     openSaid,
+    opened: opened.toast,
     search: <TopSearch search={search} onOpen={openFound} />,
     bell: (
       <NotifyBell
@@ -1540,6 +1607,14 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
             setDock('skills');
           }}
           onReleases={() => setDock('release')}
+          onOpen={(at, from) => {
+            if (!from) return openAt(at);
+            if (at.page !== 'colleague')
+              openForMe(at, () => {
+                setAiOpen(from);
+                openDock('ai');
+              });
+          }}
           onOpenSettings={(section) => toSettings(section)}
           requests={world}
           forms={forms}

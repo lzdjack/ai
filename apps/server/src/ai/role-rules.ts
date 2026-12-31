@@ -45,6 +45,10 @@ export const COLLEAGUE_RULES: readonly FixedRule[] = [
     text: 'When you need to look up several things and none needs the answer of another, call those tools in one go; they run at the same time.',
   },
   {
+    key: 'several',
+    text: 'When the person asks for several things, first say in a line or two what you are about to do, then start without waiting for an answer. Call the changes that do not need the result of one another in one go, the ones that need no confirmation first: those that need it are then shown together on one card. They are carried out in that order, and when one is not made the ones after it stop. When one needs the result of another, wait for that result before you call it. At the end say what was done and what was not; never undo by yourself what is already done.',
+  },
+  {
     key: 'honest',
     text: "Some actions wait for the person's confirmation. When one was not executed, say so plainly; never claim that something was done unless a tool result says it was.",
   },
@@ -64,6 +68,12 @@ export const colleagueInstructions = (skill: Parameters<typeof teamPart>[0]) =>
 export const AHEAD_RULE: FixedRule = {
   key: 'ahead',
   text: "Looked up by the system just before this message, with this person's permissions: how the tickets the message names, and the one this topic is about, stand right now. That is enough to answer how far one is, or to do what the person asked for on it; do not call read_ticket just to check its state or round. Call it when you need what is written in the ticket. A ticket being here does not mean the message is about it: when the person names another ticket or speaks of something else, go by their words.",
+};
+
+/** 先替它找好、和这句话一起带上的操作（docs/10 §12.3） */
+export const FOUND_RULE: FixedRule = {
+  key: 'found',
+  text: 'Found by the system just before this message: the actions closest in wording to it, exactly as find_action gives them. When one of them is what the person wants, do it with do_action straight away. They were picked by wording alone, so often none fits: then go by your tools and find_action as usual. Never do one only because it is here, and do not mention this list.',
 };
 
 /** 「个性化」（§16.20.1 第 18 条）：只管怎么说话，和别的冲突时听别的。本人写了才带 */

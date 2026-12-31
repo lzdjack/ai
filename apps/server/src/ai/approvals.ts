@@ -1,15 +1,17 @@
 // 确认卡（docs/06 §16.10）。工具停在卡上时不占进程；卡的状态以数据库为准，pi-durable 那边只有一个「有结果了」的
 // 信号。加锁顺序一律先会话行后卡，和登记输入（inbox.ts）、出口认领一致。
 import crypto from 'node:crypto';
-import type {
-  AiActionTier,
-  AiApprovalStatus,
-  AiCardField,
-  AiTaintSource,
-  AiVoidReason,
+import {
+  AI_ACTION_TIERS,
+  type AiActionTier,
+  type AiApprovalCard,
+  type AiApprovalStatus,
+  type AiCardField,
+  type AiTaintSource,
+  type AiVoidReason,
 } from '@cloudcraft/core-protocol';
 import { bool, defineSignal, obj } from '@cloudcraft/durable-session';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
 import type { Orm, Tx } from '../db/client.ts';
 import type { LoginClient, SpokenVia } from '../db/events.ts';
 import {
@@ -24,6 +26,7 @@ import { settleCardNotices, tellCard } from './card-notice.ts';
 import { sameActionOf } from './guard.ts';
 import { NotFoundError } from '../db/write.ts';
 import { sessionChanged } from '../repo/ai-repo.ts';
+import { tr } from '../service/i18n.ts';
 import { postAiInbox } from './inbox.ts';
 import { argsDigest } from './outlet.ts';
 import type { AiSessionLease } from './sessions.ts';
@@ -66,6 +69,8 @@ export interface CardDraft {
   ttlMs: number;
   /** 不用问人：自动审查放行的、放行规则放的，出卡时就是已批；先没做、后来有人点了「做」的写着是谁在哪里点的 */
   decided?: { via: 'auto_review' | 'rule' } | Released;
+  /** 这一次回答要改很多处才问的：一共几处 */
+  total: number | null;
 }
 
 /** 谁在哪里点的「做」 */
@@ -84,16 +89,19 @@ export type Gate =
       status: AiApprovalStatus;
       voidReason: AiVoidReason | null;
       expiresAt: number;
+      /** 要做什么、哪一档：先出好的那件轮到时没有再判一次，按卡上写的记 */
+      description: string;
+      tier: AiActionTier;
     };
 
 /**
  * 调用开始前在一个事务里看清楚：有没有还没处理的插话或停止（会话行锁着，登记输入的人进不来）、卡怎么样了；
- * 需要卡又没有就出一张。`expired`：pi-durable 已经等到点了，还没人答复的卡就此过期。
+ * 有卡就给卡。`expired`：pi-durable 已经等到点了，还没人答复的卡就此过期。
  */
 export async function passGate(
   tx: Orm,
   lease: AiSessionLease,
-  o: { call: CardDraft | { sessionId: string; callKey: string }; turn: number[]; expired: boolean },
+  o: { call: { sessionId: string; callKey: string }; turn: number[]; expired: boolean },
 ): Promise<Gate> {
   const waiting = await tx
     .select({ turn: aiInbox.expectedTurnId })
@@ -107,31 +115,29 @@ export async function passGate(
     );
   if (waiting.some((x) => x.turn === null || o.turn.includes(x.turn)))
     return { kind: 'interjected' };
-  const id = approvalIdOf(lease.durableSessionId, o.call.callKey);
-  if (o.expired) {
-    const late = await tx
-      .update(aiApprovals)
-      .set({ status: 'expired', updatedAt: sql`now()` })
-      .where(and(eq(aiApprovals.id, id), eq(aiApprovals.status, 'pending')))
-      .returning({ id: aiApprovals.id });
-    if (late.length) {
-      await sessionChanged(tx, o.call.sessionId, 'card_count');
-      await settleCardNotices(tx, lease.workspaceId, [id]);
-    }
-  }
   const read = async () => {
     const [x] = await tx
       .select({
+        id: aiApprovals.id,
+        description: aiApprovals.systemDescription,
+        tier: aiApprovals.tier,
         status: aiApprovals.status,
         voidReason: aiApprovals.voidReason,
         expiresAt: aiApprovals.expiresAt,
       })
       .from(aiApprovals)
-      .where(eq(aiApprovals.id, id));
+      .where(
+        and(
+          eq(aiApprovals.durableSessionId, lease.durableSessionId),
+          eq(aiApprovals.callKey, o.call.callKey),
+        ),
+      );
     return (
       x && {
         kind: 'card' as const,
-        id,
+        id: x.id,
+        description: x.description,
+        tier: x.tier as AiActionTier,
         status: x.status as AiApprovalStatus,
         voidReason: x.voidReason as AiVoidReason | null,
         expiresAt: x.expiresAt.getTime(),
@@ -139,14 +145,90 @@ export async function passGate(
     );
   };
   const card = await read();
-  if (card) return card;
-  if (!('args' in o.call)) return { kind: 'none' };
-  await insertCard(tx, lease, o.call);
+  if (!card) return { kind: 'none' };
+  if (!o.expired || card.status !== 'pending') return card;
+  const late = await tx
+    .update(aiApprovals)
+    .set({ status: 'expired', updatedAt: sql`now()` })
+    .where(and(ofCard(card.id), eq(aiApprovals.status, 'pending')))
+    .returning({ id: aiApprovals.id });
+  await sessionChanged(tx, o.call.sessionId, 'card_count');
+  await settleCardNotices(
+    tx,
+    lease.workspaceId,
+    late.map((x) => x.id),
+  );
   return (await read())!;
 }
 
+/** 这次调用不做了：先出好的那件（批了的也算）作废 */
+export async function voidCard(
+  tx: Orm,
+  lease: AiSessionLease,
+  sessionId: string,
+  callKey: string,
+  why: AiVoidReason,
+): Promise<void> {
+  const gone = await tx
+    .update(aiApprovals)
+    .set({ status: 'voided', voidReason: why, updatedAt: sql`now()` })
+    .where(
+      and(
+        eq(aiApprovals.durableSessionId, lease.durableSessionId),
+        eq(aiApprovals.callKey, callKey),
+        inArray(aiApprovals.status, ['pending', 'approved']),
+      ),
+    )
+    .returning({ id: aiApprovals.id });
+  if (gone.length) await sessionChanged(tx, sessionId, 'card_count');
+}
+
+/** 一张卡上的所有件；`id` 是第一件的 */
+const ofCard = (id: string) => or(eq(aiApprovals.id, id), eq(aiApprovals.batchId, id));
+
 /** 出一张卡，并告诉能批的人；`decided` 的出来就是已批，不用告诉 */
-export async function insertCard(tx: Orm, lease: AiSessionLease, c: CardDraft): Promise<string> {
+export async function insertCard(tx: Orm, lease: AiSessionLease, c: CardDraft): Promise<void> {
+  await insertRow(tx, lease, c);
+  if (!c.decided) await tell(tx, lease, [c]);
+}
+
+/** 好几件事出一张卡：每件一行，第一件是正停着等的那次调用；能批的人只收到一条通知。`decided` 的不用人点，不进卡 */
+export async function insertCards(tx: Orm, lease: AiSessionLease, all: CardDraft[]) {
+  const asked = all.filter((c) => !c.decided);
+  const [first, ...more] = asked;
+  const batchId =
+    first && more.length ? approvalIdOf(lease.durableSessionId, first.callKey) : undefined;
+  for (const c of all)
+    await insertRow(
+      tx,
+      lease,
+      c,
+      batchId && !c.decided ? { id: batchId, no: asked.indexOf(c) } : undefined,
+    );
+  if (first) await tell(tx, lease, asked);
+}
+
+/** 几件里最重的那一档 */
+const heaviest = (tiers: readonly AiActionTier[]): AiActionTier =>
+  tiers.reduce((a, b) => (AI_ACTION_TIERS.indexOf(b) > AI_ACTION_TIERS.indexOf(a) ? b : a));
+
+const tell = (tx: Orm, lease: AiSessionLease, cards: CardDraft[]) =>
+  tellCard(tx, {
+    approvalId: approvalIdOf(lease.durableSessionId, cards[0]!.callKey),
+    workspaceId: lease.workspaceId,
+    sessionId: cards[0]!.sessionId,
+    tier: heaviest(cards.map((c) => c.tier)),
+    mobileAllowed: cards.every((c) => c.mobileAllowed),
+    ttlMs: cards[0]!.ttlMs,
+    eligible: cards[0]!.eligible,
+  });
+
+async function insertRow(
+  tx: Orm,
+  lease: AiSessionLease,
+  c: CardDraft,
+  batch?: { id: string; no: number },
+): Promise<void> {
   const id = approvalIdOf(lease.durableSessionId, c.callKey);
   await tx.insert(aiApprovals).values({
     id,
@@ -167,8 +249,10 @@ export async function insertCard(tx: Orm, lease: AiSessionLease, c: CardDraft): 
     mobileAllowed: c.mobileAllowed,
     strongAuth: c.strongAuth,
     taintSources: c.taintSources,
-    canRemember: c.canRemember,
+    canRemember: c.canRemember && !batch,
     reviewFailed: c.reviewFailed,
+    total: c.total,
+    ...(batch ? { batchId: batch.id, batchNo: batch.no } : {}),
     expiresAt: sql`clock_timestamp() + ${c.ttlMs} * interval '1 ms'`,
     ...(c.decided
       ? {
@@ -179,17 +263,73 @@ export async function insertCard(tx: Orm, lease: AiSessionLease, c: CardDraft): 
         }
       : {}),
   });
-  if (!c.decided)
-    await tellCard(tx, {
-      approvalId: id,
-      workspaceId: lease.workspaceId,
-      sessionId: c.sessionId,
-      tier: c.tier,
-      mobileAllowed: c.mobileAllowed,
-      ttlMs: c.ttlMs,
-      eligible: c.eligible,
-    });
-  return id;
+}
+
+type CardRow = Pick<
+  typeof aiApprovals.$inferSelect,
+  | 'id'
+  | 'systemDescription'
+  | 'toolName'
+  | 'tier'
+  | 'fields'
+  | 'aiRationale'
+  | 'createdAt'
+  | 'riskLevel'
+  | 'mobileAllowed'
+  | 'strongAuth'
+  | 'taintSources'
+  | 'canRemember'
+  | 'reviewFailed'
+  | 'expiresAt'
+  | 'batchId'
+  | 'total'
+>;
+
+/** 还等着人点的卡，给界面看；好几件事的合成一张，编号是第一件的 */
+export async function pendingCards(tx: Orm, sessionId: string): Promise<AiApprovalCard[]> {
+  const rows: CardRow[] = await tx
+    .select()
+    .from(aiApprovals)
+    .where(and(eq(aiApprovals.sessionId, sessionId), eq(aiApprovals.status, 'pending')))
+    .orderBy(asc(aiApprovals.createdAt), asc(aiApprovals.batchNo));
+  const cards = new Map<string, CardRow[]>();
+  for (const x of rows) {
+    const id = x.batchId ?? x.id;
+    cards.set(id, [...(cards.get(id) ?? []), x]);
+  }
+  return [...cards].map(([id, all]) => {
+    const x = all[0]!;
+    return {
+      id,
+      description:
+        all.length > 1
+          ? tr('ai.card.batch', { first: x.systemDescription, n: all.length })
+          : x.systemDescription,
+      tool_name: x.toolName,
+      tier: heaviest(all.map((r) => r.tier as AiActionTier)),
+      fields: all.length > 1 ? [] : (x.fields as AiCardField[]),
+      rationale: x.aiRationale,
+      created_at: x.createdAt.toISOString(),
+      risk_level: (all.find((r) => r.riskLevel === 'high') ?? x).riskLevel,
+      expires_at: x.expiresAt.toISOString(),
+      mobile_allowed: all.every((r) => r.mobileAllowed),
+      strong_auth: all.some((r) => r.strongAuth),
+      taint_sources: x.taintSources as AiTaintSource[],
+      can_remember: x.canRemember,
+      review_failed: all.some((r) => r.reviewFailed),
+      items:
+        all.length > 1
+          ? all.map((r) => ({
+              id: r.id,
+              description: r.systemDescription,
+              tier: r.tier as AiActionTier,
+              fields: r.fields as AiCardField[],
+              strong_auth: r.strongAuth,
+            }))
+          : [],
+      total: x.total,
+    };
+  });
 }
 
 export type DecideResult =
@@ -204,7 +344,10 @@ export type DecideResult =
     }
   | { ok: false; reason: 'not_allowed' };
 
-/** 答复一张卡：只有第一个合格的人算数。`userId` 取自登录会话。提交后用 AiWaker 叫醒会话。 */
+/**
+ * 答复一张卡：只有第一个合格的人算数；好几件事的一次定下，`skip` 的那几件不做。`userId` 取自登录会话。提交后用
+ * AiWaker 叫醒会话。
+ */
 export async function decideAiApproval(
   tx: Tx,
   d: {
@@ -216,6 +359,8 @@ export async function decideAiApproval(
     remember?: boolean;
     /** 客户端已在本机验证过本人 */
     strongAuth?: boolean;
+    /** 批准时去掉的那几件 */
+    skip?: readonly string[];
   },
 ): Promise<DecideResult> {
   const [at] = await tx
@@ -232,32 +377,51 @@ export async function decideAiApproval(
   const allowed = sql`${aiApprovals.eligible} -> 'user_ids' ? ${d.userId}::text
     and (${d.decision === 'denied'} or ((not ${aiApprovals.strongAuth} or ${!!d.strongAuth})
     and (${d.via !== 'mobile'} or ${aiApprovals.mobileAllowed})))`;
-  const [decided] = await tx
-    .update(aiApprovals)
-    .set({
-      status: d.decision,
-      decidedBy: d.userId,
-      decidedVia: d.via,
-      decidedAt: sql`clock_timestamp()`,
-      updatedAt: sql`now()`,
-    })
-    .where(
-      and(
-        eq(aiApprovals.id, d.approvalId),
-        eq(aiApprovals.status, 'pending'),
-        sql`${aiApprovals.expiresAt} > clock_timestamp()`,
-        allowed,
-      ),
-    )
-    .returning({
+  const open = await tx
+    .select({
+      id: aiApprovals.id,
       callKey: aiApprovals.callKey,
       toolName: aiApprovals.toolName,
       actionDigest: aiApprovals.actionDigest,
       description: aiApprovals.systemDescription,
       canRemember: aiApprovals.canRemember,
       workspaceId: aiApprovals.workspaceId,
-    });
-  if (decided) {
+      allowed: sql<boolean>`${allowed}`,
+    })
+    .from(aiApprovals)
+    .where(
+      and(
+        ofCard(d.approvalId),
+        eq(aiApprovals.status, 'pending'),
+        sql`${aiApprovals.expiresAt} > clock_timestamp()`,
+      ),
+    )
+    .orderBy(asc(aiApprovals.batchNo));
+  const skipped = open.filter((x) => d.skip?.includes(x.id));
+  const kept = open.filter((x) => !skipped.includes(x));
+  // 编号是第一件的，它正停着等；整张卡要么都定下，要么都不动
+  const decided = open.find((x) => x.id === d.approvalId);
+  if (decided && kept.every((x) => x.allowed)) {
+    const settle = (rows: typeof open, status: 'approved' | 'denied') =>
+      rows.length
+        ? tx
+            .update(aiApprovals)
+            .set({
+              status,
+              decidedBy: d.userId,
+              decidedVia: d.via,
+              decidedAt: sql`clock_timestamp()`,
+              updatedAt: sql`now()`,
+            })
+            .where(
+              inArray(
+                aiApprovals.id,
+                rows.map((x) => x.id),
+              ),
+            )
+        : undefined;
+    await settle(kept, d.decision);
+    await settle(skipped, 'denied');
     await sessionChanged(tx, at.sessionId, 'card_count');
     await settleCardNotices(tx, decided.workspaceId, [d.approvalId]);
     if (d.remember && d.decision === 'approved' && decided.canRemember)
@@ -304,7 +468,7 @@ export async function approvalWaitMs(tx: Orm, sessionId: string, since: number):
       (case when status = 'pending' then clock_timestamp() else coalesce(decided_at, updated_at) end)
         - created_at) * 1000) as ms
     from ai_approvals
-    where session_id = ${sessionId}::uuid and created_at >= ${new Date(since).toISOString()}::timestamptz`);
+    where session_id = ${sessionId}::uuid and batch_no = 0 and created_at >= ${new Date(since).toISOString()}::timestamptz`);
   return Number(r.rows[0]?.ms ?? 0);
 }
 

@@ -56,6 +56,8 @@ export interface AiWorkerSettings extends AiLeaseSettings {
   activeTasks: number;
   /** 话里写了单号的、话题挂着的那张，最多先查好几张 */
   askedTickets: number;
+  /** 照那句话先找好几个操作 */
+  askedActions: number;
 }
 
 const MINUTE = 60_000;
@@ -93,4 +95,5 @@ export const AI_WORKER_DEFAULTS: AiWorkerSettings = {
   lessonItems: 30,
   activeTasks: 20,
   askedTickets: 3,
+  askedActions: 5,
 };

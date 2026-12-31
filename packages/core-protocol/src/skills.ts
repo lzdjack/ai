@@ -409,16 +409,6 @@ export const SkillLinkFile = Type.Object({
 });
 export type SkillLinkFile = Static<typeof SkillLinkFile>;
 
-export const SkillVersionRequest = Type.Object(
-  {
-    body: Body,
-    summary: Type.Optional(Summary),
-    note: Type.Optional(Type.String({ maxLength: 200 })),
-  },
-  { additionalProperties: false },
-);
-export type SkillVersionRequest = Static<typeof SkillVersionRequest>;
-
 /** Turn a workspace Skill on or off for one project, or pin a version (null: the latest). */
 export const SetProjectSkillRequest = Type.Object(
   {

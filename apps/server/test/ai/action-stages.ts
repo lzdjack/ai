@@ -119,6 +119,8 @@ export const onTicket =
   async (x) =>
     press(await x.get<TicketDetail>(`/tickets/${x.id(x.args.item)}`), x);
 
+const onlyLook = { asks: true, no_button: true, press: async () => null } satisfies Stage;
+
 const inSpace = (x: Pick<Ready, 'db' | 's'>, act: (tx: Tx, ctx: ActorCtx) => Promise<void>) =>
   withWorkspaceTx(x.db, x.s, act);
 const roundIds = async (x: Ready) =>
@@ -901,4 +903,8 @@ export const STAGES: Record<string, Stage> = {
     press: onRelease('retry', () => ({ node_key: 'test_build' })),
   },
   'item.send_to_pc': { press: onTicket(page('send-to-pc')), anyone: true },
+  // 打开、筛选是在自己屏幕上做的，页面上没有发给服务端的按钮
+  'page.open': { ...onlyLook, own: true },
+  'page.open_item': { ...onlyLook, anyone: true },
+  'page.filter': { ...onlyLook, own: true },
 };

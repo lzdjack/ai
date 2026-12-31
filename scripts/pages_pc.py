@@ -1966,7 +1966,8 @@ def _guard_main(only_look=False):
   <div class="card" style="padding:12px 16px 4px{";border-color:color-mix(in srgb,var(--orange) 45%,var(--stroke))" if only_look else ""}">
     <div class="row g12" style="padding:0 0 9px"><div class="col grow" style="min-width:0;gap:2px"><span class="sec">AI 只能看、不能改</span><span class="f12 t3">打开以后，AI 照常能查、能答，什么都不改 · 人点按钮不受影响</span></div>{T(only_look)}</div>
     {f'<div class="row g6 f12" style="padding:8px 0;border-top:1px solid var(--hair);color:var(--ink-orange)">{I("alert",12)}现在打开着：修单的任务停在原地等，关掉以后自己接着做</div>' if only_look else ""}
-    <div class="row g12" style="padding:8px 0;border-top:1px solid var(--hair)"><div class="col grow" style="gap:2px"><span class="f13 w6">一次最多改几处</span><span class="f12 t3">一次回答里改满这个数就停下来，等人说要不要接着做</span></div><span class="row g6 f13" style="flex:none"><span class="cc-input cc-input-sm" style="flex:none;width:48px;justify-content:center">20</span>处</span></div></div>
+    <div class="row g12" style="padding:8px 0;border-top:1px solid var(--hair)"><div class="col grow" style="gap:2px"><span class="f13 w6">一次最多改几处</span><span class="f12 t3">一次回答里改满这个数就停下来，等人说要不要接着做</span></div><span class="row g6 f13" style="flex:none"><span class="cc-input cc-input-sm" style="flex:none;width:48px;justify-content:center">20</span>处</span></div>
+    <div class="row g12" style="padding:8px 0;border-top:1px solid var(--hair)"><div class="col grow" style="gap:2px"><span class="f13 w6">一次改到几处先问你</span><span class="f12 t3">不管是哪一类动作，都先出一张确认卡，写明一共几处</span></div><span class="row g6 f13" style="flex:none"><span class="cc-input cc-input-sm" style="flex:none;width:48px;justify-content:center">10</span>处</span></div></div>
   <div class="card" style="padding:12px 16px 4px"><div class="row g8" style="margin-bottom:2px"><span class="sec grow">AI 同事能做的事</span><span class="f12 t3">关掉的整个空间都不能用 · 每个人还能在「我的账号」里给自己再关掉</span></div>
     <div style="display:grid;grid-template-columns:1fr 1fr;column-gap:28px">
     {cap("用执行器上的电脑", "开浏览器复现、跑测试、看页面", True)}
@@ -2215,10 +2216,10 @@ def p_aiset_role_fixed():
     return p_aiset_roles() + '<!--OVERLAY-->' + _air_drawer(*_AIR_ROLES[7][:2], _AIR_TAG["fixed"], _air_fixed(rules, "这一关替人把关。能改就等于能绕过确认，所以全部固定。", "收起原文"))
 
 
-_ACT_LV = {"direct": '<span class="tag tg-g">直接做</span>', "undo": '<span class="tag tg-b">做完能撤回</span>', "confirm": '<span class="tag tg-o">先确认</span>'}
+_ACT_LV = {"direct": '<span class="tag tg-g">直接做</span>', "undo": '<span class="tag tg-b">做完能撤回</span>', "confirm": '<span class="tag tg-o">先确认</span>', "off": '<span class="tag tg-n">不让 AI 做</span>'}
 _ACTIONS = [
     ("工单", [("打回", "把已经交付的修复退回去，AI 按意见再修一轮。", "direct")]),
-    ("设置 · 项目", [("加仓库", "把已经连上的代码仓库加到项目里。", "undo")]),
+    ("设置 · 项目", [("加仓库", "把已经连上的代码仓库加到项目里。", "undo"), ("删除项目", "把一个项目收进回收，30 天内能恢复。", "off")]),
     ("客户回访", [("查回访", "看一个客户的回访安排和结果。", "direct"), ("改回访时间", "把约好的回访挪到另一天。", "confirm")]),
 ]
 _ACT_PLUGINS = {"客户回访"}
@@ -2230,14 +2231,15 @@ def p_aiset_actions():
         return f'<div class="row g10 f13" style="align-items:flex-start;padding:5px 0;line-height:1.6"><span class="t3" style="width:76px;flex:none">{k}</span><span class="grow" style="min-width:0">{v}</span></div>'
     def box(*rows):
         return f'<div style="{_AIR_BOX};padding:8px 14px;margin:0 0 10px">{"".join(rows)}</div>'
-    more = {"打回": box(kv("什么时候用", "人看了结果不满意，说了哪里不对。"), kv("不管什么", "从头重修、暂停或取消工单；修复还没交付时补充说明。"), kv("这样说", "「M-8 不行，按钮还是点不了，重新改」"), kv("要什么权限", "是这张单的修复人"), kv("要不要确认", "你说了就直接做；你没提、AI 自己想做时，先问你")),
+    more = {"打回": box(kv("什么时候用", "人看了结果不满意，说了哪里不对。"), kv("不管什么", "从头重修、暂停或取消工单；修复还没交付时补充说明。"), kv("这样说", "「M-8 不行，按钮还是点不了，重新改」"), kv("要什么权限", "是这张单的修复人"), kv("要不要确认", "你说了就直接做；你没提、AI 自己想做时，先问你"),
+                      '<div class="row g10" style="margin-top:5px;padding:9px 0 4px;border-top:1px solid var(--hair)"><div class="col grow" style="gap:2px;min-width:0"><span class="f13 w6">让 AI 做</span><span class="f12 t3">关掉以后 AI 不再做这一个，整个空间都一样；人自己点按钮不受影响</span></div><span class="cc-switch on" style="flex:none"></span></div>'),
             "改回访时间": box(kv("要什么权限", "客户回访 · 改回访"), kv("要不要确认", "每次都先给你一张确认卡，你点了才做"))}
     groups = ""
     for g, xs in _ACTIONS:
         rows = "".join(f'''<div style="border-top:1px solid var(--hair)"><div class="row g10" style="padding:9px 0"><div class="col grow" style="min-width:0;gap:2px"><span class="f13 w6 ell">{n}</span><span class="f12 t3 ell">{d}</span></div>{_ACT_LV[l]}<span class="t3" style="display:inline-flex">{I("chevd" if n in more else "chevr", 14, 2.2)}</span></div>{more.get(n, "")}</div>''' for n, d, l in xs)
         groups += f'<section class="col"><div class="row g8" style="padding-bottom:7px"><span class="f12 w7 t2">{g}</span>{'<span class="tag tg-n">插件</span>' if g in _ACT_PLUGINS else ""}</div>{rows}</section>'
     body = f'''<div class="row g8" style="height:36px;flex:none;padding:0 12px;border-radius:12px;background:var(--well);border:1px solid var(--hair)">{I("search",14,2.2,"color:var(--text-3)")}<span class="f13 t3 grow">搜一下，例如「重新改」「发到测试」</span></div>
-    <div class="f12 t3" style="line-height:1.6;margin-top:-8px">这些话就是发给 AI 的说明，跟着功能一起更新，只能看。想让它换个用法，写进「AI 同事」的「怎么做」。</div>{groups}<div class="f12 t3" style="line-height:1.6;margin-top:-8px">没看到的插件功能，是还没给 AI 用，到「插件市场」里打开。</div>'''
+    <div class="f12 t3" style="line-height:1.6;margin-top:-8px">这些话就是发给 AI 的说明，跟着功能一起更新，不能改；不想让 AI 做哪一个，点开关掉。想让它换个用法，写进「AI 同事」的「怎么做」。</div>{groups}<div class="f12 t3" style="line-height:1.6;margin-top:-8px">没看到的插件功能，是还没给 AI 用，到「插件市场」里打开。</div>'''
     return p_aiset_roles() + '<!--OVERLAY-->' + _air_drawer("能做的操作", "说一句话，AI 就能替你做的事", "", body)
 
 

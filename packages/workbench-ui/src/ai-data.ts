@@ -16,6 +16,7 @@ import type {
   AiFeedQuery,
   AiItem,
   AiOfferList,
+  AiOpen,
   AiProactiveConfig,
   AnsweredAiOffer,
   AnswerAiOfferRequest,
@@ -58,6 +59,7 @@ import { maskSecrets } from '@cloudcraft/core-protocol';
 import type { Live } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DidCalls } from './did-list.tsx';
+import { openWatch } from './opened.tsx';
 
 export interface AiCalls extends DidCalls {
   sessions(cursor?: string): Promise<AiSessionList>;
@@ -260,6 +262,8 @@ export interface AiSessionModel {
   failed: boolean;
   streaming: AiStreaming | null;
   sent: AiSent[];
+  /** 不经 `send` 发进会话 `to` 的话，也是这台电脑上说的 */
+  mine(to: string, text: string): void;
   /** 重读这一条：卡上点过什么以后 */
   refresh(entryId: number): Promise<void>;
   /** 往前再读一页 */
@@ -285,6 +289,8 @@ export function useAiSession(
   live: AiLive,
   id: string | null,
   onUser?: () => void,
+  /** AI 打开了一个页面，是这台电脑上要的：答完那一刻叫一次（opened.tsx） */
+  onOpen?: (at: AiOpen) => void,
 ): AiSessionModel {
   const [detail, setDetail] = useState<AiSessionDetail | null>(null);
   const [failed, setFailed] = useState(false);
@@ -294,6 +300,9 @@ export function useAiSession(
   now.current = { id, detail, streaming, failed };
   const user = useRef(onUser);
   user.current = onUser;
+  const opened = useRef(onOpen);
+  opened.current = onOpen;
+  const [watch] = useState(openWatch);
 
   const load = useCallback(async () => {
     const want = now.current.id;
@@ -304,12 +313,14 @@ export function useAiSession(
       setDetail(d);
       setFailed(false);
       if (!d.turn) setStreaming(null);
+      const at = watch.heard(want, d.items, !!d.turn);
+      if (at) opened.current?.(at);
       return d;
     } catch {
       if (now.current.id === want) setFailed(true);
       return null;
     }
-  }, [calls]);
+  }, [calls, watch]);
 
   useEffect(() => {
     setDetail(null);
@@ -330,7 +341,7 @@ export function useAiSession(
       },
     };
     all.watchers.add(me);
-    const watch = (d: AiSessionDetail | null) => {
+    const follow = (d: AiSessionDetail | null) => {
       if (d) seen = d;
       all.push();
     };
@@ -340,11 +351,11 @@ export function useAiSession(
         if (recent !== null) {
           // 下面那次读的还作数，之后的由服务端补；读完时会再说一遍收到哪了
           all.recent = recent;
-          if (now.current.failed) void load().then((d) => d && watch(d));
+          if (now.current.failed) void load().then((d) => d && follow(d));
           return all.push();
         }
         user.current?.();
-        void load().then((d) => watch(d));
+        void load().then((d) => follow(d));
       },
       message(m) {
         const e = m as AiWsEvent;
@@ -354,6 +365,8 @@ export function useAiSession(
         if (e.op === 'ai.ev') {
           const d = e.data;
           setDetail((x) => (x ? withEvent(x, d) : x));
+          const at = watch.heard(id, d.items, !!d.turn);
+          if (at) opened.current?.(at);
           // 答完的那段已经在条目里了
           if (!d.turn || d.items.some((x) => x.kind === 'assistant')) setStreaming(null);
         } else if (e.op === 'ai.delta') {
@@ -370,18 +383,18 @@ export function useAiSession(
           });
         } else if (e.op === 'ai.resync') {
           setStreaming(null);
-          void load().then((d) => d && watch(d));
+          void load().then((d) => d && follow(d));
         }
       },
     });
-    if (id) void load().then((d) => d && watch(d));
+    if (id) void load().then((d) => d && follow(d));
     return () => {
       // 不再看这个会话：其余在看的照旧
       all.watchers.delete(me);
       all.push();
       ch.detach();
     };
-  }, [live, id, load]);
+  }, [live, id, load, watch]);
 
   // 发出去的话出现在排队里或会话里，就不再单独显示
   useEffect(() => {
@@ -394,6 +407,7 @@ export function useAiSession(
   }, [detail]);
 
   return useMemo(() => {
+    const mine = (to: string, text: string) => watch.said(to, maskSecrets(text).text);
     const command = async (c: AiCommand) => {
       const r = await calls.command(c);
       if (r.status === 'rejected') throw new AiRefused(r.reason ?? 'rejected');
@@ -409,12 +423,14 @@ export function useAiSession(
       how: (cid: string) => AiCommand,
     ) => {
       const cid = newId();
+      // 存下来的是遮过的，发的时候就先这样显示
+      const kept = maskSecrets(text).text;
+      watch.said(sid(), kept);
       setSent((xs) => [
         ...xs,
         {
           client_msg_id: cid,
-          // 存下来的是遮过的，发的时候就先这样显示
-          text: maskSecrets(text).text,
+          text: kept,
           refs,
           users: users(now.current.detail),
         },
@@ -423,6 +439,7 @@ export function useAiSession(
         await command(how(cid));
       } catch (e) {
         setSent((xs) => xs.filter((x) => x.client_msg_id !== cid));
+        watch.unsaid(sid(), kept);
         throw e;
       }
     };
@@ -440,6 +457,7 @@ export function useAiSession(
       failed,
       streaming,
       sent,
+      mine,
       async refresh(entryId) {
         const d = await calls.read(sid(), { before: entryId + 1, limit: 1 });
         setDetail((x) =>
@@ -498,6 +516,7 @@ export function useAiSession(
         });
       },
       async regenerate(entryId) {
+        watch.again(sid());
         await command({
           type: 'regenerate',
           client_msg_id: newId(),
@@ -535,7 +554,7 @@ export function useAiSession(
         return out;
       },
     };
-  }, [calls, id, detail, failed, streaming, sent]);
+  }, [calls, id, detail, failed, streaming, sent, watch]);
 }
 
 /**
@@ -634,7 +653,12 @@ const isAbout = (s: AiSessionSummary, a: AiAbout) =>
  * 关于一样东西的话题（06 §16.1、§16.9）：一人一样东西一个话题。打开时找已有的，没问过就不建；第一次提问时才建
  * （服务端遇到已有的会回到原来那个），建好直接把这句发进去。
  */
-export function useAboutTopic(calls: AiCalls, live: AiLive, about: AiAbout | null) {
+export function useAboutTopic(
+  calls: AiCalls,
+  live: AiLive,
+  about: AiAbout | null,
+  onOpen?: (at: AiOpen) => void,
+) {
   const key = aboutKey(about);
   const [id, setId] = useState<string | null>(null);
   const want = useRef(key);
@@ -653,7 +677,7 @@ export function useAboutTopic(calls: AiCalls, live: AiLive, about: AiAbout | nul
       () => {},
     );
   }, [calls, key]);
-  const model = useAiSession(calls, live, id);
+  const model = useAiSession(calls, live, id, undefined, onOpen);
   const ask = useCallback(
     // to: what a topic is about when it was only just made (a new Skill kept as a draft to ask about)
     async (text: string, refs?: AiRef[], to?: AiAbout) => {
@@ -661,6 +685,7 @@ export function useAboutTopic(calls: AiCalls, live: AiLive, about: AiAbout | nul
       const a = to ?? of.current;
       if (!a) return;
       const s = await calls.create(a);
+      model.mine(s.id, text);
       const r = await calls.command({
         type: 'send',
         client_msg_id: newId(),

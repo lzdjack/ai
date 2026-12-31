@@ -44,6 +44,8 @@ Map<String, Object?> _card(
   'taint_sources': taint,
   'can_remember': remember,
   'review_failed': false,
+  'items': <Object>[],
+  'total': null,
 };
 
 class CardServer implements HttpClientAdapter {
@@ -121,6 +123,8 @@ class CardServer implements HttpClientAdapter {
           'outcome': 'succeeded',
         });
         return _json(200, _out('done'));
+      case 'POST $b/approvals/c9/decision':
+        return _json(200, _out('done'));
       case 'POST $b/approvals/c3/decision':
         return _json(200, _out('voided', why: 'interjected'));
     }
@@ -182,39 +186,45 @@ Future<void> _settle(WidgetTester tester) async {
 
 Finder _text(String s) => find.text(s, skipOffstage: false);
 
+/// Signed in, on the main conversation.
+Future<L> _open(WidgetTester tester, CardServer server, FacePresence face) async {
+  const keychain = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(keychain, (_) async => null);
+  addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(keychain, null));
+  tester.view.physicalSize = const Size(402 * 3, 1800 * 3);
+  tester.view.devicePixelRatio = 3;
+  tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
+  addTearDown(tester.view.reset);
+  addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+  await tester.pumpWidget(
+    ProviderScope(
+      retry: noRetry,
+      overrides: [
+        sessionConfigProvider.overrideWithValue(
+          SessionConfig(baseUrl: 'http://cc.test', keychain: MemoryTokenStore(), adapter: server),
+        ),
+        userPresenceProvider.overrideWithValue(face),
+      ],
+      child: const CcApp(),
+    ),
+  );
+  await tester.pump();
+  await tester.pump();
+  final l = lookupL(const Locale('zh'));
+  final fields = find.byType(EditableText);
+  await tester.enterText(fields.at(0), 'me@demo.test');
+  await tester.enterText(fields.at(1), 'right');
+  await tester.pump();
+  await tester.tap(find.widgetWithText(CcPrimaryButton, l.authLogin));
+  await _settle(tester);
+  return l;
+}
+
 void main() {
   testWidgets('确认卡: 在电脑上提醒我, the face check, 以后都允许 and a card voided by then', (tester) async {
     final server = CardServer();
     final face = FacePresence();
-    const keychain = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(keychain, (_) async => null);
-    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(keychain, null));
-    tester.view.physicalSize = const Size(402 * 3, 1800 * 3);
-    tester.view.devicePixelRatio = 3;
-    tester.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
-    addTearDown(tester.view.reset);
-    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
-    await tester.pumpWidget(
-      ProviderScope(
-        retry: noRetry,
-        overrides: [
-          sessionConfigProvider.overrideWithValue(
-            SessionConfig(baseUrl: 'http://cc.test', keychain: MemoryTokenStore(), adapter: server),
-          ),
-          userPresenceProvider.overrideWithValue(face),
-        ],
-        child: const CcApp(),
-      ),
-    );
-    await tester.pump();
-    await tester.pump();
-    final l = lookupL(const Locale('zh'));
-    final fields = find.byType(EditableText);
-    await tester.enterText(fields.at(0), 'me@demo.test');
-    await tester.enterText(fields.at(1), 'right');
-    await tester.pump();
-    await tester.tap(find.widgetWithText(CcPrimaryButton, l.authLogin));
-    await _settle(tester);
+    final l = await _open(tester, server, face);
 
     // the main conversation, its three cards under one line
     expect(_text(l.aicCardLines(3)), findsOneWidget);
@@ -251,5 +261,48 @@ void main() {
     await _settle(tester);
     expect(find.text(l.mAicVoidTitle), findsNothing);
     expect(_text('在 Jira 给 TK-20790 发评论'), findsNothing);
+  });
+
+  testWidgets('好几件事一张卡：去掉要验证本人的那一件，不用验证，只做剩下的', (tester) async {
+    final server = CardServer();
+    final face = FacePresence();
+    Map<String, Object?> item(String id, String what, {bool strong = false}) => {
+      'id': id,
+      'description': what,
+      'tier': strong ? 'irreversible' : 'workspace',
+      'fields': <Object>[],
+      'strong_auth': strong,
+    };
+    server.cards
+      ..clear()
+      ..add({
+        ..._card('c9', '发一条评论等 7 件', tier: 'irreversible', strong: true),
+        'fields': <Object>[],
+        'total': 12,
+        'items': [
+          item('c9', '在 Jira 给 TK-207 发一条评论'),
+          item('i2', '删除 M-9', strong: true),
+          for (var n = 3; n <= 7; n++) item('i$n', 'M-1$n 的负责人换成小林'),
+        ],
+      });
+    final l = await _open(tester, server, face);
+    expect(_text(l.aicCardTitleN(7)), findsOneWidget);
+    expect(_text(l.aicCardTotal(12)), findsOneWidget);
+    expect(_text(l.mAicCardFace), findsOneWidget);
+    expect(_text('M-17 的负责人换成小林'), findsNothing);
+    await tester.tap(_text(l.aicCardMoreItems(2)));
+    await _settle(tester);
+    expect(_text('M-17 的负责人换成小林'), findsOneWidget);
+    await tester.tap(_text('删除 M-9'));
+    await _settle(tester);
+    expect(_text(l.mAicCardFace), findsNothing);
+    await tester.tap(_text(l.aicCardApproveN(6)));
+    await _settle(tester);
+    expect(face.asked, 0);
+    final (_, sent) = server.calls.lastWhere((c) => c.$1.endsWith('/c9/decision'));
+    expect(sent, {
+      'decision': 'approved',
+      'skip': ['i2'],
+    });
   });
 }

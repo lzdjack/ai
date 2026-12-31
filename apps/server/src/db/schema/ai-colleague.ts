@@ -478,12 +478,12 @@ export const aiOutletClaims = workspaceTable(
   { audit: false, definerAccess: true, readOnly: true, within: ofDurable },
 );
 
-/** 确认卡（§16.10）：过期时间必填；同一调用同时最多一张待答卡 */
+/** 确认卡（§16.10）：过期时间必填；一次调用最多一张。好几件事合成一张的，每件一行（docs/10 §4.7） */
 export const aiApprovals = workspaceTable(
   'ai_approvals',
   {
     durableSessionId: uuid().notNull(),
-    /** 停在这张卡上的工具调用（pi-durable 的任务编号） */
+    /** 停在这张卡上的工具调用（pi-durable 的任务编号）；合在一起出、还没轮到的先占位（ai/same-step.ts） */
     callKey: text().notNull(),
     sessionId: uuid().notNull(),
     toolName: text().notNull(),
@@ -517,6 +517,11 @@ export const aiApprovals = workspaceTable(
     decidedAt: ts(),
     expiresAt: ts().notNull(),
     voidReason: text(),
+    /** 好几件事合成一张卡：第一件的编号（第一件自己也写着），和它是第几件；单独一件的为空 */
+    batchId: uuid(),
+    batchNo: integer().notNull().default(0),
+    /** 一次要改很多处才问的：这一次回答一共要改几处 */
+    total: integer(),
   },
   (t) => [
     enumCheck('ai_approvals_origin_check', 'origin', AI_APPROVAL_ORIGINS),
@@ -525,9 +530,8 @@ export const aiApprovals = workspaceTable(
     enumCheck('ai_approvals_tier_check', 'tier', AI_ACTION_TIERS),
     sameWs('ai_approvals_durable_fk', t.workspaceId, t.durableSessionId, aiDurableSessions),
     sameWs('ai_approvals_session_fk', t.workspaceId, t.sessionId, aiSessions),
-    uniqueIndex('ai_approvals_pending_key')
-      .on(t.durableSessionId, t.callKey)
-      .where(sql`status = 'pending'`),
+    unique('ai_approvals_call_key').on(t.durableSessionId, t.callKey),
+    index('ai_approvals_batch_idx').on(t.batchId),
   ],
   { audit: false, definerAccess: true, within: ofSession },
 );

@@ -122,6 +122,8 @@ export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown>
   /** 要人自己填的几项（密码）：不给 AI 看有这几项，操作记录里只写「填了」 */
   by_person?: readonly (keyof Static<I> & string)[];
   level: ActionLevel;
+  /** 只是打开、切换、筛选给人看，什么都不改：不用先说过，「只能看」时也能做（docs/10 §3.6） */
+  looks?: true;
   /**
    * 认不定是人这一回合说的时候怎么办；不写就先出卡问他。`do`：AI 自己可以做，不问（记一件事）；`submit`：不出卡，
    * 照样来做，由 run 看 `spoken.sure` 只算提交。看给了哪几项才知道的写成函数
@@ -253,6 +255,8 @@ export function checkActions(list: readonly Action[]): readonly Action[] {
     if (a.chat && !a.page_only?.includes(a.chat)) throw bad('chat is for page_only');
     if (a.unsaid && (a.level === 'confirm' || a.level === 'person'))
       throw bad('unsaid is for what is done without a card');
+    if (a.looks && (a.level !== 'direct' || a.fix !== 'none' || a.unsaid || a.repeat))
+      throw bad('looks changes nothing');
     if ((a.level === 'person') !== !!a.form) throw bad('person and form go together');
     for (const k of [...(a.ref ? [a.ref] : []), ...(a.page_only ?? []), ...(a.by_person ?? [])])
       if (!(k in a.input.properties)) throw bad(`${k} is not in input`);

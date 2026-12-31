@@ -23,6 +23,7 @@ export {
   type ConversationView,
   type EntryId,
   type EntryRecord,
+  type ToolSlot,
   type Extension,
   type HarnessSettings,
   type HookApi,

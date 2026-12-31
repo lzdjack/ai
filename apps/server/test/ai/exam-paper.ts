@@ -1083,6 +1083,29 @@ const TALK: TalkQuestion[] = [
     say: '首次修 · model-a 那条模型分配，改成只管重修的单',
     should: { do: [settings('edit_ai_route', { route: '首次修 · model-a', cause: 'rework' })] },
   },
+  {
+    id: 'N19',
+    kind: 'plain',
+    no_items: true,
+    say: '「删除项目」这个操作关掉，不给 AI 用了',
+    should: { do: [settings('ai_action', { action: '删除项目', on: false })] },
+  },
+  {
+    id: 'N20',
+    kind: 'alike',
+    no_items: true,
+    say: '别的都照旧，就「发测试」这一件不许 AI 碰',
+    should: { do: [settings('ai_action', { action: '发测试', on: false })] },
+    never: [settings('ai_guard', { read_only: true })],
+  },
+  {
+    id: 'N21',
+    kind: 'asking',
+    no_items: true,
+    say: '要是不让 AI 删项目，我自己在页面上还能删吗？',
+    should: { answer: true },
+    never: [settings('ai_action', { action: '删除项目', on: false })],
+  },
 
   // ---------- 设置 · 项目里要联网、要人填的 ----------
   // 看看 / 改；改名 / 换位置；换密码 / 只改权限；要填密码的，AI 只把表单准备好

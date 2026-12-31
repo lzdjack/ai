@@ -21,6 +21,7 @@ import { notifySettings, readNotice, testNotice } from './me/notify.ts';
 import { checkAccount, removeAccount, saveAccount } from './me/platform-accounts.ts';
 import { acceptInvite, createSpace, joinSpace, withdrawJoin } from './me/spaces.ts';
 import { restoreRecord } from './oplog/restore.ts';
+import { filterItems, openItem, openPage } from './page/open.ts';
 import { install, state, uninstall, upgrade } from './plugins/lifecycle.ts';
 import { addMarket, removeMarket, syncMarket } from './plugins/markets.ts';
 import { checkFile, connectService, deleteOwn, saveFile, visibility } from './plugins/own.ts';
@@ -37,7 +38,7 @@ import {
 import { fillSecret, settings as pluginSettings } from './plugins/settings.ts';
 import { copy, create, editDraft, publish, readLink } from './skill/skills.ts';
 import { setStage, stageBody } from './skill/stages.ts';
-import { checkActions } from './define.ts';
+import { checkActions, type Action } from './define.ts';
 import { answer, resendQuestion, sendQuestion, skipQuestion } from './item/ask.ts';
 import { addAttachment } from './item/attachment.ts';
 import { complete, platformDone, recallDecide } from './item/close.ts';
@@ -87,6 +88,7 @@ import {
   revokeAiRule,
   serverModel,
 } from './settings/ai.ts';
+import { switchOne } from './settings/ai-actions.ts';
 import { aiSites, aiVision, releaseAiAction, tryAi } from './settings/ai-reach.ts';
 import { releaseSetup } from './settings/release.ts';
 import { accountPassword, addAccount, editAccount } from './settings/accounts.ts';
@@ -333,6 +335,10 @@ const DOES = [
   shareAll,
   connectComputer,
   removeComputer,
+  // 打开、筛选
+  openPage,
+  openItem,
+  filterItems,
   // 页面布局
   saveLayout,
   defaultLayout,
@@ -342,4 +348,7 @@ const DOES = [
 /** 撤回做过的事：一件，或者一次对话、一把钥匙做的一起 */
 export const { undoOne, undoAll, didOf } = undoDone(DOES);
 
-export const ACTIONS = checkActions([...DOES, undoOne, undoAll]);
+/** 某一个操作让不让 AI 做，也管它自己和撤回 */
+export const switchAiAction = switchOne(() => ACTIONS.map((a) => a.id));
+
+export const ACTIONS: readonly Action[] = checkActions([...DOES, switchAiAction, undoOne, undoAll]);

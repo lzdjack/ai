@@ -27,7 +27,6 @@ import {
   type SkillLoadMode,
   type SkillMountMode,
   type SkillSnapshotEntry,
-  type SkillVersionRequest,
   type SkillVersionView,
   type SkillUsedIn,
   type SkillView,
@@ -1005,24 +1004,11 @@ async function newVersion(
 }
 
 /** 改 Skill: a new version. Running rounds keep theirs; projects pinned to a version keep theirs. */
-export function addSkillVersion(
-  db: Db,
-  userId: string,
-  ws: string,
-  skillId: string,
-  req: SkillVersionRequest,
-) {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => {
-    await mustManage(tx, userId);
-    return skillDetailTx(tx, ctx, userId, (await addVersionTx(tx, ctx, skillId, req)).skill);
-  });
-}
-
 export async function addVersionTx(
   tx: Tx,
   ctx: ActorCtx,
   skillId: string,
-  req: SkillVersionRequest,
+  req: { body: string; summary?: string; note?: string },
 ) {
   const s = await editable(tx, skillId);
   const version = await newVersion(tx, ctx, s, req);

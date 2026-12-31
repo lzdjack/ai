@@ -2,6 +2,7 @@
 // 现查，不听 AI 说。答的是哪几句话也写着，断线重连以后照样对得上。
 import {
   AI_TURN_END_ENTRY,
+  openLink,
   requestLink,
   ticketLink,
   type AiDone,
@@ -285,7 +286,11 @@ async function cardsOf(
       link: ticketLink(ws, t.id),
     })),
     ...results.flatMap(({ details: d }) =>
-      d.request_id ? [{ name: tr('ai.done.request'), link: requestLink(ws, d.request_id) }] : [],
+      d.request_id
+        ? [{ name: tr('ai.done.request'), link: requestLink(ws, d.request_id) }]
+        : d.open && !d.open.ticket_id
+          ? [{ name: d.open.name, link: openLink(ws, d.open) }]
+          : [],
     ),
   ];
 }

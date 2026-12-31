@@ -76,6 +76,9 @@
   flex: none;
   color: var(--ink-green);
 }
+.wb-said .is-ai svg {
+  color: var(--ink-purple);
+}
 .wb-said .is-wait svg {
   color: var(--ink-orange);
 }

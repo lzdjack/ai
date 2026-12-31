@@ -44,6 +44,7 @@ import {
 import { LogLookup } from './api-logs.ts';
 import { AiTaught } from './api-remembered.ts';
 import { ReviewLocation } from './api-tickets.ts';
+import { AiOpen } from './open-at.ts';
 import { Nullable, Page } from './schema-kit.ts';
 
 const uuid = Type.String({ format: 'uuid' });
@@ -261,6 +262,8 @@ export const AiItem = Type.Object({
   undo: Type.Optional(Type.Object({ run: uuid, done: Type.Boolean() })),
   /** tool：撤回了前面哪几件 */
   undid: Type.Optional(Type.Array(uuid)),
+  /** tool：打开了工作台的哪里（docs/10 §3.6） */
+  open: Type.Optional(AiOpen),
   /** tool：AI 停下来问人 */
   question: Type.Optional(AiQuestion),
   /** tool：AI 报做到哪一步了 */
@@ -306,6 +309,16 @@ export const AiQueued = Type.Object({
 export const AiCardField = Type.Object({ label: Type.String(), value: Type.String() });
 export type AiCardField = Static<typeof AiCardField>;
 
+/** 一张卡上的一件事；答复时能单独去掉（`AiApprovalDecision.skip`） */
+export const AiCardItem = Type.Object({
+  id: uuid,
+  description: Type.String(),
+  tier: Type.Enum(AI_ACTION_TIERS),
+  fields: Type.Array(AiCardField),
+  strong_auth: Type.Boolean(),
+});
+export type AiCardItem = Static<typeof AiCardItem>;
+
 export const AiApprovalCard = Type.Object({
   id: uuid,
   /** 要做什么：系统按工具和参数写，不用 AI 的话 */
@@ -328,6 +341,10 @@ export const AiApprovalCard = Type.Object({
   can_remember: Type.Boolean(),
   /** 自动审查没给出结论，转给人 */
   review_failed: Type.Boolean(),
+  /** 好几件事合成的一张：里面每一件，照做的顺序；只有一件时为空 */
+  items: Type.Array(AiCardItem),
+  /** 一次要改很多处才问的：这一次回答一共要改几处；别的原因问的为空 */
+  total: Nullable(Type.Integer()),
 });
 export type AiApprovalCard = Static<typeof AiApprovalCard>;
 
@@ -678,6 +695,8 @@ export const AiApprovalDecision = Type.Object({
   remember: Type.Optional(Type.Boolean()),
   /** 客户端已在本机验证过本人；要验证本人的卡没有它批不下来 */
   strong_auth: Type.Optional(Type.Boolean()),
+  /** 好几件事的卡批准时去掉哪几件（AiCardItem.id） */
+  skip: Type.Optional(Type.Array(uuid, { maxItems: 200, uniqueItems: true })),
 });
 export type AiApprovalDecision = Static<typeof AiApprovalDecision>;
 /** done：这次答复算数；其余是没算数的原因（已有结论、过期、作废，或你不能批） */

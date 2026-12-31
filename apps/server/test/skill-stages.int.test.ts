@@ -14,7 +14,6 @@ import { createAiTopic } from '../src/service/ai-colleague-service.ts';
 import { listAiRoles } from '../src/service/ai-roles-service.ts';
 import { cardSkill } from '../src/service/ai-routine-service.ts';
 import {
-  addSkillVersion,
   configureSkills,
   roundSkills,
   setProjectSkill,
@@ -30,6 +29,7 @@ import { localVault } from '../src/service/vault.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testSources, type Space } from './fixtures.ts';
 import {
+  addSkillVersion,
   createSkill,
   rolloutSkill,
   saveSkillDraft,

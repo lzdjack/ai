@@ -68,6 +68,12 @@ export const guardOf = async (tx: Orm): Promise<AiGuard> => {
   return { ...AI_GUARD_DEFAULTS, ...r?.g };
 };
 
+/** 管理员不让 AI 做的操作（docs/10 §3.5） */
+export async function offActionsOf(tx: Orm): Promise<readonly string[]> {
+  const [r] = await tx.select({ off: aiSettings.offActions }).from(aiSettings);
+  return r?.off ?? [];
+}
+
 /** 本人在「我的账号」给自己关掉的能力，记在个人同事身份的 settings 里 */
 export async function capabilitiesOff(tx: Orm, userId: string): Promise<AiCapability[]> {
   const [p] = await tx
@@ -137,6 +143,8 @@ export interface GuardInput {
   turn: number | undefined;
   tool: string;
   args: object;
+  /** 操作清单里的哪一个；别的工具没有 */
+  does?: string;
   action: string;
   cls: ActionClass;
   /** 确认卡上分行写的；先不做的记下来，人是看着它点的「做」 */
@@ -145,6 +153,8 @@ export interface GuardInput {
   task: boolean;
   /** 拿「给别人用」的钥匙说的：要主人点头的先不做，记下来等他看 */
   outside: boolean;
+  /** 这一次回答要改很多处（`AiGuard.ask_from`）：一共几处；不管哪一档都先问人 */
+  total?: number;
 }
 
 export interface BlockDraft {
@@ -174,8 +184,29 @@ export const laterOf = (g: { outside: boolean }) => (g.outside ? LATER_KEY : LAT
 /** 管理员打开了「AI 只能看、不能改」：会改东西的都不做，没有例外，也不能放行一次 */
 export const READ_ONLY: BlockDraft = { kind: 'capability', reason: 'read_only' };
 
+/** 管理员不让 AI 做这一个操作；也不能放行一次 */
+const OFF = 'action_off.';
+const actionOff = (id: string): BlockDraft => ({ kind: 'capability', reason: `${OFF}${id}` });
+export const offAction = (reason: string): string | null =>
+  reason.startsWith(OFF) ? reason.slice(OFF.length) : null;
+
+/** 人点了确认以后再看一眼：等的时候关掉了的不做 */
+export async function closedNow(
+  tx: Orm,
+  does: string | undefined,
+  tier: AiActionTier,
+): Promise<BlockDraft | null> {
+  if (does && (await offActionsOf(tx)).includes(does)) return actionOff(does);
+  return tier !== 'read' && (await guardOf(tx)).read_only ? READ_ONLY : null;
+}
+
 /** 第 1～3 层和规则：在一个事务里定这次怎么办。自动审查要调模型，留给调用方在事务外做 */
-export async function plan(tx: Orm, g: GuardInput): Promise<Plan & { tier: AiActionTier }> {
+export async function plan(
+  tx: Orm,
+  g: GuardInput,
+  /** 替还没轮到的那件先看一眼：放行一次的不用掉 */
+  ahead = false,
+): Promise<Plan & { tier: AiActionTier }> {
   const { tier, capability } = g.cls;
   const out = <P extends Plan>(p: P) => ({ ...p, tier });
   // 钩子重跑（换进程、等完插话）时同一次调用已经被拦过：照旧拦，不再调一次自动审查
@@ -186,8 +217,9 @@ export async function plan(tx: Orm, g: GuardInput): Promise<Plan & { tier: AiAct
       and(eq(aiBlockedActions.sessionId, g.sessionId), eq(aiBlockedActions.callKey, g.callKey)),
     );
   if (before) return out({ kind: 'block', block: before as BlockDraft });
+  const closed = await closedNow(tx, g.does, tier);
+  if (closed) return out({ kind: 'block', block: closed });
   const guard = await guardOf(tx);
-  if (guard.read_only && tier !== 'read') return out({ kind: 'block', block: READ_ONLY });
   if (capability) {
     const off = !guard.capabilities[capability]
       ? 'workspace'
@@ -205,6 +237,7 @@ export async function plan(tx: Orm, g: GuardInput): Promise<Plan & { tier: AiAct
   if (taint.length && TAINT_ASKS.includes(tier)) mode = atLeast(mode, 'ask');
   if (g.cls.ask) mode = atLeast(mode, 'ask');
   if (g.cls.asked) mode = 'auto_review';
+  if (g.total) mode = atLeast(mode, 'ask');
   if (mode === 'direct') return out({ kind: 'allow' });
   const digest = actionDigestOf(g.tool, g.args);
   // 规则和被拦后的「放行一次」只在没读过外部内容的回合里用；规则不放不能撤回的。先不做的那件是人看着原文点的
@@ -212,7 +245,7 @@ export async function plan(tx: Orm, g: GuardInput): Promise<Plan & { tier: AiAct
   if (g.ownerUserId) {
     const owner = eq(aiAllowRules.ownerUserId, g.ownerUserId);
     const [rule] =
-      !taint.length && tier !== 'irreversible' && mode !== 'ask_strong' && !g.cls.ask
+      !taint.length && tier !== 'irreversible' && mode !== 'ask_strong' && !g.cls.ask && !g.total
         ? await tx
             .select({ id: aiAllowRules.id })
             .from(aiAllowRules)
@@ -245,6 +278,7 @@ export async function plan(tx: Orm, g: GuardInput): Promise<Plan & { tier: AiAct
       .limit(1)
       .for('update');
     if (once) {
+      if (ahead) return out({ kind: 'allow' });
       await tx
         .update(aiBlockedActions)
         .set({ usedAt: sql`now()`, updatedAt: sql`now()` })
@@ -268,7 +302,8 @@ export async function plan(tx: Orm, g: GuardInput): Promise<Plan & { tier: AiAct
     kind: 'ask',
     strongAuth: mode === 'ask_strong',
     taint,
-    canRemember: !taint.length && tier !== 'irreversible' && mode !== 'ask_strong' && !g.cls.ask,
+    canRemember:
+      !taint.length && tier !== 'irreversible' && mode !== 'ask_strong' && !g.cls.ask && !g.total,
   });
 }
 
@@ -361,6 +396,8 @@ export function blockText(b: BlockDraft, outside = false): string {
     return 'Not done now: a person has to agree to this action, and this task does not wait for people. It is noted and the person is asked about it when they look at the result; if they agree, you are told to do it then. Do not try it again or look for another way to do it; go on with the rest of the task.';
   if (b.reason === READ_ONLY.reason)
     return `${BLOCKED} an admin has set the AI to look only, so you may change nothing for now. Do not try another way. Tell the person that, and that they can still do it themselves with the buttons on the page.`;
+  if (offAction(b.reason))
+    return `${BLOCKED} an admin has turned this one action off for the AI. Do not try another way to get the same thing done. Tell the person that, and that they can still do it themselves on the page.`;
   if (b.kind === 'capability')
     return `${BLOCKED} this kind of action is switched off for this person or workspace. Do not try it again; tell the person what you wanted to do.`;
   if (b.kind === 'auto_review')

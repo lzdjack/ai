@@ -18,7 +18,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart' show CcSheet;
 import '../ui_spec/ui_layout.dart';
-import '../ui/widgets.dart' show CcGlass, CcPrimaryButton;
+import '../ui/widgets.dart' show CcCheckMark, CcGlass, CcPrimaryButton;
 import '../ui/tab_bar.dart' show ccAiTones;
 import 'ai_form_card.dart';
 import 'ai_offers.dart';
@@ -30,6 +30,7 @@ import 'did_list.dart';
 import 'log_parts.dart';
 import 'night_parts.dart';
 import 'onboarding_envs_page.dart' show openAccountForm;
+import 'open_at.dart';
 import 'request_parts.dart';
 import 'ticket_page.dart';
 
@@ -62,6 +63,42 @@ class AicMark extends StatelessWidget {
         gradient: LinearGradient(colors: [c.blue, c.purple], begin: Alignment.topLeft, end: Alignment.bottomRight),
       ),
       child: Icon(CupertinoIcons.sparkles, size: size * .55, color: _white),
+    );
+  }
+}
+
+/// 「看：…」：AI 找到的页面，点「打开」过去；手机上没有这一页的只写是哪里
+class AicOpenRow extends StatelessWidget {
+  const AicOpenRow({super.key, required this.name, required this.onOpen});
+  final String name;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    return Row(
+      children: [
+        Icon(CupertinoIcons.eye, size: 12, color: c.inkGreen),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(l.aicOpenLine(name), style: TextStyle(fontSize: 12, color: c.text)),
+        ),
+        if (onOpen != null)
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onOpen,
+            child: Container(
+              height: CcSize.mTouch,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              alignment: Alignment.center,
+              child: Text(
+                l.aicOpenGo,
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.inkBlue),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -349,10 +386,22 @@ class AicCard extends ConsumerStatefulWidget {
 
 enum _Btn { plain, link, pri, danger }
 
+/// Items of one card listed at first; the rest open with a tap.
+const _shown = 5;
+
 class _AicCardState extends ConsumerState<AicCard> {
   var _busy = false;
   String? _note;
   var _noteOk = false;
+  var _all = false;
+
+  /// the items the person left out (10 §4.7)
+  final _skip = <String>{};
+
+  Iterable<AiCardItem> get _chosen => widget.card.items.where((x) => !_skip.contains(x.id));
+
+  /// with every item that needs it left out, there is nothing to check the person for
+  bool get _strong => widget.card.items.isEmpty ? widget.card.strongAuth : _chosen.any((x) => x.strongAuth);
 
   AiSessionNotifier get _n => ref.read(aiSessionProvider(widget.sessionId).notifier);
 
@@ -389,13 +438,19 @@ class _AicCardState extends ConsumerState<AicCard> {
     final nav = Navigator.of(context);
     final p = widget.card;
     var strong = false;
-    if (approve && p.strongAuth) {
+    if (approve && _strong) {
       final presence = ref.read(userPresenceProvider);
       if (await presence.kind() == null) return l.mAicCardVerifyNone;
       if (!await presence.verify(l.aicCardVerifyReason(p.description))) return l.aicCardVerifyFailed;
       strong = true;
     }
-    final out = await _n.decide(p.id, approve, remember: remember, strong: strong);
+    final out = await _n.decide(
+      p.id,
+      approve,
+      remember: remember,
+      strong: strong,
+      skip: approve ? [..._skip] : const [],
+    );
     if (out.status == AiApprovalOutcomeStatus.voided || out.status == AiApprovalOutcomeStatus.expired) {
       if (nav.mounted) await showAicGone(nav.context, out);
       return null;
@@ -415,6 +470,8 @@ class _AicCardState extends ConsumerState<AicCard> {
     final c = context.cc;
     final p = widget.card;
     final tainted = p.taintSources.isNotEmpty;
+    final several = p.items.isNotEmpty;
+    final strong = _strong;
     final kind = p.strongAuth ? ref.watch(presenceKindProvider).value : null;
     final left = (DateTime.parse(p.expiresAt).difference(DateTime.now()).inSeconds / 60).round().clamp(0, 1 << 30);
     final valid = left >= 120 ? l.aicCardValidH((left / 60).round()) : l.aicCardValidM(left < 1 ? 1 : left);
@@ -425,18 +482,20 @@ class _AicCardState extends ConsumerState<AicCard> {
       AiApprovalCardTier.beyond => (c.text3, CupertinoIcons.desktopcomputer),
       _ => (c.text3, CupertinoIcons.chevron_left_slash_chevron_right),
     };
-    final approveLabel = p.strongAuth
+    final approveLabel = strong
         ? switch (kind) {
             PresenceKind.face => l.mAicCardFace,
             PresenceKind.fingerprint => l.mAicCardFinger,
             _ => l.aicCardApproveStrong,
           }
+        : several
+        ? l.aicCardApproveN(_chosen.length)
         : p.canRemember
         ? l.aicCardApproveOnce
         : p.tier == AiApprovalCardTier.externalWrite
         ? l.aicCardApproveSend
         : l.aicCardApprove;
-    Widget button(String label, VoidCallback onTap, {int flex = 10, _Btn look = _Btn.plain, IconData? lead}) {
+    Widget button(String label, VoidCallback? onTap, {int flex = 10, _Btn look = _Btn.plain, IconData? lead}) {
       final ink = switch (look) {
         _Btn.plain => c.text,
         _Btn.link => c.inkBlue,
@@ -449,6 +508,9 @@ class _AicCardState extends ConsumerState<AicCard> {
           onTap: _busy ? null : onTap,
           child: Container(
             height: 40,
+            foregroundDecoration: onTap == null
+                ? BoxDecoration(borderRadius: BorderRadius.circular(12), color: c.glass2.withValues(alpha: .55))
+                : null,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(12),
@@ -504,16 +566,79 @@ class _AicCardState extends ConsumerState<AicCard> {
       ),
     );
 
+    Widget fields(List<AiCardField> xs) => Table(
+      columnWidths: const {0: IntrinsicColumnWidth(), 1: FlexColumnWidth()},
+      children: [
+        for (final f in xs)
+          TableRow(
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(right: 12, bottom: 6),
+                child: Text(f.label, style: TextStyle(fontSize: 13, color: c.text3, height: 1.45)),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(f.value, style: TextStyle(fontSize: 13.5, color: c.text, height: 1.45)),
+              ),
+            ],
+          ),
+      ],
+    );
+
+    Widget item(AiCardItem x) {
+      final on = !_skip.contains(x.id);
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _busy || !p.mobileAllowed ? null : () => setState(() => on ? _skip.add(x.id) : _skip.remove(x.id)),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: CcSize.mTouch),
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: c.hair)),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              CcCheckMark(on: on),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Opacity(
+                  opacity: on ? 1 : .5,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        x.description,
+                        style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: c.text, height: 1.4),
+                      ),
+                      if (on && x.fields.isNotEmpty) ...[const SizedBox(height: 4), fields(x.fields)],
+                      if (on && x.strongAuth)
+                        Text(
+                          l.aicCardStrongItem,
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.inkRed),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final items = _all ? p.items : p.items.take(_shown).toList();
+
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
         color: c.glass2,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          width: tainted || p.strongAuth ? 1.5 : 1,
+          width: tainted || strong ? 1.5 : 1,
           color: tainted
               ? tint(c.orange, .55)
-              : p.strongAuth
+              : strong
               ? tint(c.red, .45)
               : c.stroke,
         ),
@@ -534,7 +659,7 @@ class _AicCardState extends ConsumerState<AicCard> {
               const SizedBox(width: 9),
               Expanded(
                 child: Text(
-                  p.description,
+                  several ? l.aicCardTitleN(p.items.length) : p.description,
                   style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700, color: c.text, height: 1.4),
                 ),
               ),
@@ -580,29 +705,33 @@ class _AicCardState extends ConsumerState<AicCard> {
                 ],
               ),
             ),
-          if (p.fields.isNotEmpty)
+          if (p.total case final n?)
+            line(CupertinoIcons.exclamationmark_triangle, l.aicCardTotal(n), c.inkOrange, bold: true),
+          if (several) ...[
             Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: Table(
-                columnWidths: const {0: IntrinsicColumnWidth(), 1: FlexColumnWidth()},
-                children: [
-                  for (final f in p.fields)
-                    TableRow(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(right: 12, bottom: 6),
-                          child: Text(f.label, style: TextStyle(fontSize: 13, color: c.text3, height: 1.45)),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: Text(f.value, style: TextStyle(fontSize: 13.5, color: c.text, height: 1.45)),
-                        ),
-                      ],
-                    ),
-                ],
-              ),
+              padding: const EdgeInsets.only(top: 8, bottom: 8),
+              child: Text(l.aicCardItems, style: TextStyle(fontSize: 12, color: c.text3, height: 1.45)),
             ),
-          if (p.strongAuth && p.mobileAllowed) line(CupertinoIcons.lock, l.mAicCardStrong, c.inkRed, bold: true),
+            for (final x in items) item(x),
+            if (items.length < p.items.length)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _all = true),
+                child: Container(
+                  height: CcSize.mTouch,
+                  alignment: Alignment.centerLeft,
+                  decoration: BoxDecoration(
+                    border: Border(top: BorderSide(color: c.hair)),
+                  ),
+                  child: Text(
+                    l.aicCardMoreItems(p.items.length - items.length),
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.inkBlue),
+                  ),
+                ),
+              ),
+          ] else if (p.fields.isNotEmpty)
+            Padding(padding: const EdgeInsets.only(top: 10), child: fields(p.fields)),
+          if (strong && p.mobileAllowed) line(CupertinoIcons.lock, l.mAicCardStrong, c.inkRed, bold: true),
           if (p.reviewFailed) line(CupertinoIcons.checkmark_shield, l.aicCardReviewFailed, c.text2),
           if (p.rationale case final why? when why.isNotEmpty)
             line(CupertinoIcons.sparkles, l.aicCardWhy(why), c.text3),
@@ -635,10 +764,10 @@ class _AicCardState extends ConsumerState<AicCard> {
                 ],
                 button(
                   approveLabel,
-                  () => unawaited(_run(() => _decide(true))),
+                  several && _chosen.isEmpty ? null : () => unawaited(_run(() => _decide(true))),
                   flex: 14,
-                  look: p.strongAuth ? _Btn.danger : _Btn.pri,
-                  lead: p.strongAuth ? CupertinoIcons.person : null,
+                  look: strong ? _Btn.danger : _Btn.pri,
+                  lead: strong ? CupertinoIcons.person : null,
                 ),
               ],
             ],
@@ -1092,6 +1221,10 @@ class _AicFeedState extends ConsumerState<AicFeed> {
         ],
       ),
       AiItemKind.tool when x.logLookup != null => LookupRow(x.logLookup!, goesOn: widget.task != null),
+      AiItemKind.tool when x.open != null && x.tool?.failed != true => AicOpenRow(
+        name: x.open!.name,
+        onOpen: openAt(context, ref, x.open!, onUnbuilt: widget.onUnbuilt ?? () {}),
+      ),
       AiItemKind.tool => AicToolRow(
         x.tool,
         undo: x.undo == null
