@@ -24,6 +24,7 @@ import type { Db } from '../db/client.ts';
 import * as host from '../service/host-service.ts';
 import type { PluginSettings } from '../service/plugin-event-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
+import { asSent } from './as-sent.ts';
 
 const Id = Type.Object({ id: Type.String({ format: 'uuid' }) });
 const Key = Type.Object({ key: Type.String({ pattern: '^[a-z][a-z0-9_]{0,39}$' }) });
@@ -90,7 +91,7 @@ export function hostRoutes(
   );
   app.put(
     '/v1/host/tickets/:id/data/:key',
-    { schema: { params: IdKey, body: HostItemDataRequest } },
+    { schema: { params: IdKey, body: HostItemDataRequest }, ...asSent },
     (req) => host.hostItemData(c(req), id(req), key(req), req.body as HostItemDataRequest),
   );
 

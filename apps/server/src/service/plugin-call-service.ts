@@ -452,7 +452,13 @@ export function answerOf(
 ): NeedAnswer & { state: 'done' | 'failed' | 'unsure' } {
   const { result, error, unsure } = scrub(out, secrets);
   if (unsure) return { state: 'unsure', reason: tr('error.capability.unsure'), result: null };
-  if (error !== null) return { state: 'failed', reason: error, result: null };
+  // the code a plugin puts in front of what it says is for its own page, not for whoever reads this
+  if (error !== null)
+    return {
+      state: 'failed',
+      reason: error.replace(/^[a-z_]+\.[a-z_]+: /, ''),
+      result: null,
+    };
   return {
     state: 'done',
     reason: null,

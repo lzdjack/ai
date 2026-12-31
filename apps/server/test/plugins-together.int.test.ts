@@ -141,7 +141,10 @@ const visit = (over: { version?: string; required?: string[]; destructive?: bool
       version: over.version ?? '1.0.0',
       about,
       permissions: [{ action: 'arrange', name: '安排回访' }],
-      item_data: [{ key: 'date', title: '回访日期', type: 'date', means: '和客户约好哪天回访' }],
+      item_data: [
+        { key: 'date', title: '回访日期', type: 'date', means: '和客户约好哪天回访' },
+        { key: 'times', title: '第几次', type: 'number', means: '第几次回访' },
+      ],
       needs: [{ key: 'mood', kind: 'data', what: '客户心情', type: 'text', on_change: true }],
       contributes: {
         capabilities: [
@@ -158,6 +161,8 @@ const visit = (over: { version?: string; required?: string[]; destructive?: bool
                 who: { type: 'string', title: '客户' },
                 day: { type: 'string', title: '日期' },
                 phone: { type: 'string', title: '电话' },
+                times: { type: 'number', title: '第几次' },
+                urgent: { type: 'boolean', title: '急不急' },
               },
               required: over.required ?? ['who'],
             },
@@ -167,12 +172,18 @@ const visit = (over: { version?: string; required?: string[]; destructive?: bool
     },
     async onCall(c: Obj, host: Host) {
       visits += 1;
-      const { who, day } = c.arguments as { who: string; day?: string };
-      if (who === '没这个人') return { content: text('没有这位客户'), isError: true };
-      const r = await api(host, 'PUT', `/tickets/${(c.ticket as { id: string }).id}/data/date`, {
+      const { who, day, times } = c.arguments as { who: string; day?: string; times?: number };
+      const { id: on } = c.ticket as { id: string };
+      if (who === '没这个人') return { content: text('visit.nobody: 没有这位客户'), isError: true };
+      const r = await api(host, 'PUT', `/tickets/${on}/data/date`, {
         value: day ?? null,
       });
-      return { content: text(`约好了 ${r.status}`), structuredContent: { actor: c.actor } };
+      if (r.status >= 300) throw new Error(JSON.stringify(r.body));
+      await api(host, 'PUT', `/tickets/${on}/data/times`, { value: times ?? null });
+      return {
+        content: text(`约好了 ${r.status}`),
+        structuredContent: { actor: c.actor, given: c.arguments },
+      };
     },
     async onEvent(e: HostEvent, host: Host) {
       if (echo)
@@ -335,6 +346,23 @@ it('没选谁来做就不能做，说原因；选的时候少了必填的不让�
   await choose('visit_date', { module_id: B, target: 'date' });
 });
 
+it('数字、是 / 否、清空都按原来的样子收，不变成文字', async () => {
+  const args = { who: { from: 'who' }, times: { value: 2.5 }, urgent: { value: true } };
+  const to = { module_id: B, target: 'create-visit' };
+  const links = await choose('arrange_visit', { ...to, args });
+  expect(links.needs[0]!.links[0]!.args).toEqual(args);
+  expect(await ask({ id: 'numbers', who: '张工' })).toMatchObject({
+    state: 'done',
+    result: { data: { given: { who: '张工', times: 2.5, urgent: true } } },
+  });
+  expect((await dataOnTicket()).map((d) => [d.key, d.value])).toEqual([['times', 2.5]]);
+  await choose('arrange_visit', { ...to, args: { who: { from: 'who' }, day: { from: 'day' } } });
+  // null takes it off again
+  expect(await ask({ id: 'cleared', who: '张工' })).toMatchObject({ state: 'done' });
+  expect(await dataOnTicket()).toEqual([]);
+  visits = 0;
+});
+
 it('点一下就做好：放到单上、告诉对方变了、操作记录写清一整条；同一个编号只做一次', async () => {
   expect(await ask({ id: 'one', who: '张工', day: '2027-01-06' })).toMatchObject({
     state: 'done',
@@ -374,7 +402,7 @@ it('没权限、内容不对、对方说没做成，都有一句原因；只读�
   expect(await press('owner', 'peek', { who: '张工' })).toMatchObject({ state: 'failed' });
   expect(visits).toBe(before);
   // surely not done: the same number may be tried again
-  const no = { state: 'failed', reason: expect.stringContaining('没有这位客户') };
+  const no = { state: 'failed', reason: '没有这位客户' };
   expect(await ask({ id: 'again', who: '没这个人' })).toMatchObject(no);
   expect(await ask({ id: 'again', who: '张工', day: '2027-01-06' })).toMatchObject({
     state: 'done',

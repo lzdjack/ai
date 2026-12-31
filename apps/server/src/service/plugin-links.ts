@@ -292,7 +292,10 @@ export async function linksOf(
 
 const INPUT_TYPES = { string: 'string', number: 'number', integer: 'number', boolean: 'boolean' };
 
-/** What could do it here: every other plugin that is on, with what it takes. */
+/**
+ * What could do it here: every other plugin that is on, with what it takes. The page picks the first
+ * one, so what takes most of what the need gives comes first.
+ */
 export async function optionsFor(tx: Tx, id: string, needKey: string): Promise<LinkOption[]> {
   const need = needOf(manifestOf(await installedModule(tx, id)), needKey);
   if (!need) throw new ApiFailure(404, 'need.not_found');
@@ -336,7 +339,11 @@ export async function optionsFor(tx: Tx, id: string, needKey: string): Promise<L
         };
       });
     })
-    .sort((a, b) => a.module_name.localeCompare(b.module_name));
+    .sort(
+      (a, b) =>
+        Object.keys(b.args).length - Object.keys(a.args).length ||
+        a.module_name.localeCompare(b.module_name),
+    );
 }
 
 // ---------- choosing ----------

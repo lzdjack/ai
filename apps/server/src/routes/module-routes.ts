@@ -71,6 +71,7 @@ import * as cfg from '../service/plugin-settings-service.ts';
 import * as view from '../service/plugin-view-service.ts';
 import type { PluginSettings } from '../service/plugin-event-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
+import { asSent } from './as-sent.ts';
 import { actionKey, pressed } from './action-routes.ts';
 import { sendPluginApp } from './plugin-app-answer.ts';
 
@@ -214,7 +215,10 @@ export function moduleRoutes(
   );
   app.put(
     '/v1/workspaces/:ws/modules/:id/links/:need',
-    { schema: { params: Need, body: SetPluginLinkRequest, response: { 200: PluginLinks } } },
+    {
+      schema: { params: Need, body: SetPluginLinkRequest, response: { 200: PluginLinks } },
+      ...asSent,
+    },
     async (req) => {
       const { project_id, to } = req.body as SetPluginLinkRequest;
       const args = {
