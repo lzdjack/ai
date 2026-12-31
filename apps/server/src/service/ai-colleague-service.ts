@@ -423,6 +423,7 @@ export async function liveState(
     .select({
       id: aiInbox.id,
       clientMsgId: aiInbox.clientMsgId,
+      kind: aiInbox.kind,
       payload: aiInbox.payload,
       status: aiInbox.status,
     })
@@ -430,19 +431,28 @@ export async function liveState(
     .where(
       and(
         eq(aiInbox.sessionId, sessionId),
-        inArray(aiInbox.kind, ['message', 'steer']),
+        inArray(aiInbox.kind, ['message', 'steer', 'withdraw']),
         or(eq(aiInbox.status, 'queued'), handed.length ? inArray(aiInbox.id, handed) : undefined),
       ),
     )
     .orderBy(asc(aiInbox.createdAt), asc(aiInbox.orderNo));
   const byId = new Map(rows.map((x) => [x.id, x]));
+  // 点了撤回的，还没轮到处理也不再显示
+  const takenBack = new Set(
+    rows.flatMap((x) =>
+      x.kind === 'withdraw' ? [(x.payload as { client_msg_id?: string }).client_msg_id] : [],
+    ),
+  );
   const queued = [
     ...handed.flatMap((id) => {
       const x = byId.get(id);
       return x ? [x] : [];
     }),
-    ...rows.filter((x) => x.status === 'queued'),
-  ].map((x) => {
+    ...rows.filter((x) => x.status === 'queued' && x.kind !== 'withdraw'),
+  ].flatMap((x) => {
+    // 任务单和系统叫它接着做的话不是人说的，不显示，也就没有「撤回」
+    const own = x.payload as { brief?: unknown; hidden?: boolean };
+    if (takenBack.has(x.clientMsgId) || own.brief || own.hidden) return [];
     const { text, refs } = x.payload as Partial<Ask>;
     return {
       client_msg_id: x.clientMsgId,

@@ -124,6 +124,7 @@ export const queuedInbox = (tx: AnyTx, durableSessionId: string) =>
     .select({
       id: aiInbox.id,
       sessionId: aiInbox.sessionId,
+      clientMsgId: aiInbox.clientMsgId,
       conversationId: aiSessions.conversationId,
       kind: aiInbox.kind,
       payload: aiInbox.payload,
@@ -161,7 +162,7 @@ export async function settleInbox(
 /** 撤回要撤的那条：同一会话里客户端编号是它的 */
 export async function inboxByClientId(tx: AnyTx, sessionId: string, clientMsgId: string) {
   const [x] = await tx
-    .select({ id: aiInbox.id })
+    .select({ id: aiInbox.id, status: aiInbox.status })
     .from(aiInbox)
     .where(and(eq(aiInbox.sessionId, sessionId), eq(aiInbox.clientMsgId, clientMsgId)));
   return x;

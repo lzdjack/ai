@@ -11,7 +11,7 @@ import { startAiWorker } from '../../src/ai/worker.ts';
 import { createDb, withWorkspaceTx, type Db } from '../../src/db/client.ts';
 import { notifications } from '../../src/realtime/notifications.ts';
 import { aiLine } from '../../src/repo/ai-usage-repo.ts';
-import { readAiLine } from '../../src/service/ai-colleague-service.ts';
+import { readAiLine, readAiSession } from '../../src/service/ai-colleague-service.ts';
 import { countUsage, readAiUsage, usedUp } from '../../src/service/ai-usage-service.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, type Space } from '../fixtures.ts';
@@ -306,6 +306,14 @@ it('每次请求都记下用了多少；到了上限说清楚找谁，加了接�
   });
   expect(end.reason).toBe('month_used_up');
   expect(end.admins).toHaveLength(1);
+  // 没问模型，就没有一条空的回答：自己说的话下面直接是这一句
+  const { items } = await readAiSession(
+    db,
+    { workspaceId: a.workspaceId, userId: a.userId },
+    s.sessionId,
+    {},
+  );
+  expect(items.slice(-2).map((x) => x.kind)).toEqual(['user', 'turn_end']);
   // 上个月用的不算这个月；这个人今天的单独算
   await su.query('truncate ai_usage');
   await su.query(

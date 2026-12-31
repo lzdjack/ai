@@ -946,7 +946,7 @@ export function AiConversation(p: AiConversationProps) {
       .filter((x) => !d?.queued.some((q) => q.client_msg_id === x.client_msg_id))
       .map((x) => ({ client_msg_id: null, text: x.text, sending: true })),
   ];
-  const first = !!d && !items.length && p.head.kind === 'main';
+  const first = !!d && !items.length && !queued.length && p.head.kind === 'main';
 
   return (
     <main className="glass panel col grow wb-main">
@@ -1682,6 +1682,7 @@ export function AiColleaguePage(p: {
     !!model.detail &&
     model.detail.session.kind === 'main' &&
     !model.detail.items.length &&
+    !model.detail.queued.length &&
     !model.detail.turn &&
     !model.sent.length;
 

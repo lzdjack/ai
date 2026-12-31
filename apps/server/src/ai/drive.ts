@@ -370,8 +370,8 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
         forget();
         await open(to);
       };
-      const handle = (m: QueuedInput) =>
-        handleInput(m, {
+      const handle = (m: QueuedInput, takenBack: boolean) =>
+        handleInput(m, takenBack, {
           harness,
           inTx,
           open,
@@ -402,7 +402,7 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
         }
         const inbox = await inTx((tx) => takeInbox(tx, id));
         for (const m of inbox) {
-          const r = await handle(m);
+          const r = await handle(m, takenBack(inbox, m));
           await inTx((tx) => settleInbox(tx, m.id, r.status, r.reason));
         }
         // 打开时的停止、插话先生效，再接着跑
@@ -500,16 +500,25 @@ interface InputDeps {
   stopTurn(x: Open, why: AiTurnEndReason): Promise<void>;
 }
 type Settled = {
-  status: 'consumed' | 'converted' | 'rejected';
+  status: 'consumed' | 'converted' | 'withdrawn' | 'rejected';
   reason?: Parameters<typeof settleInbox>[3];
 };
 const CONSUMED: Settled = { status: 'consumed' };
+
+/** 还没轮到就撤回了：两条一起取到，这句话不交给 AI */
+const takenBack = (inbox: QueuedInput[], m: QueuedInput) =>
+  inbox.some(
+    (x) =>
+      x.kind === 'withdraw' &&
+      x.sessionId === m.sessionId &&
+      (x.payload as { client_msg_id?: string }).client_msg_id === m.clientMsgId,
+  );
 
 /**
  * 一条输入落到会话里（§16.5 第 5 条）。崩溃后会再来一遍，所以每一种都得能重复做：消息和插话以这条的编号作
  * 请求编号，pi-durable 认得出来；停止再停一次没有效果；信号重复送达会被忽略。
  */
-async function handleInput(m: QueuedInput, d: InputDeps): Promise<Settled> {
+async function handleInput(m: QueuedInput, takenBack: boolean, d: InputDeps): Promise<Settled> {
   const x = await d.open(m.conversationId as ConversationId);
   const { harness } = d;
   const { conversation } = x;
@@ -562,6 +571,10 @@ async function handleInput(m: QueuedInput, d: InputDeps): Promise<Settled> {
       const wakeVoided = async () => {
         for (const callKey of payload.voided ?? []) await settle(callKey);
       };
+      if (!known && takenBack) {
+        await wakeVoided();
+        return { status: 'withdrawn' };
+      }
       if (!known && elsewhere && run) {
         await wakeVoided();
         return { status: 'rejected', reason: 'turn_changed' };
@@ -644,6 +657,7 @@ async function withdraw(
   d: InputDeps,
 ): Promise<Settled> {
   const target = await d.inTx((tx) => inboxByClientId(tx, m.sessionId, clientMsgId));
+  if (target?.status === 'withdrawn') return CONSUMED;
   const sent = target && (await submissionOf(x.conversation, target.id, ctx));
   if (!sent) return { status: 'rejected', reason: 'not_found' };
   const withdrawn =
