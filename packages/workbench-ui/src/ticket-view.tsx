@@ -790,7 +790,7 @@ export function TicketView(
 ) {
   const t = useT();
   const k = p.ticket;
-  const bar = tabBar(p.page, k, t, p.pluginTabs);
+  const bar = tabBar(p.page, k, t, p.pluginTabs, p.tab);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   // 指着正在看的标签问（docs/10 §4.2）：只带编号，跟着下一句话交出去

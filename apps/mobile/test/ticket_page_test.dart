@@ -25,6 +25,7 @@ import 'package:cloudcraft/api/export.dart' show TicketSummary;
 import 'package:cloudcraft/core/session.dart';
 import 'package:cloudcraft/core/tickets.dart' show lastNight;
 import 'package:cloudcraft/l10n/app_localizations.dart';
+import 'package:cloudcraft/pages/ticket_page.dart';
 import 'package:cloudcraft/tabs/code/change_page.dart' show ChangePage;
 import 'package:cloudcraft/tabs/common/evidence_parts.dart' show EvidenceImage;
 import 'package:cloudcraft/pages/review_dock.dart' show TintButton;
@@ -2139,6 +2140,46 @@ void main() {
     expect(find.text(l.ipTabGone('客户信息', 4)), findsOneWidget);
     await _pickMenu(tester, '过程');
     expect(find.text(l.ipTabGone('客户信息', 4)), findsNothing);
+  });
+
+  testWidgets('a tab the team took off: not in the bar, still there when something leads to it', (tester) async {
+    final server = TicketServer()
+      ..page = {
+        ...defaultItemPage,
+        'tabs': [
+          {'id': 'chat'},
+          {'id': 'evidence'},
+          {'id': 'log', 'name': '过程', 'off': true},
+        ],
+      };
+    await _start(tester, server);
+    final app = ProviderScope.containerOf(tester.element(find.byType(CcApp)));
+    await _open(tester, '分组切换后列表卡住');
+    expect(find.text('过程'), findsNothing);
+    unawaited(
+      Navigator.of(tester.element(find.byType(TicketPage))).push(
+        CupertinoPageRoute<void>(
+          builder: (_) => TicketPage(id: '1', tab: 'log', onUnbuilt: () {}),
+        ),
+      ),
+    );
+    await _settle(tester);
+    expect(find.text('过程'), findsOneWidget);
+    // 页面配置又读了一次，也不赶走
+    app.invalidate(itemPageViewProvider);
+    await _settle(tester);
+    expect(find.text('过程'), findsOneWidget);
+
+    // Bot 停下来等人，要在里面接着做：不用点也在
+    unawaited(
+      Navigator.of(tester.element(find.byType(TicketPage).last)).push(
+        CupertinoPageRoute<void>(
+          builder: (_) => TicketPage(id: '6', onUnbuilt: () {}),
+        ),
+      ),
+    );
+    await _settle(tester);
+    expect(find.text('过程'), findsOneWidget);
   });
 
   testWidgets('a plugin tab without a page of its own: its lines and buttons, on this ticket', (tester) async {

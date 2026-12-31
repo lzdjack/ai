@@ -138,7 +138,8 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     _gone = null;
   });
 
-  List<(PlacedEntry, TabCard)> _bar() => tabBar(ref.read(itemPageProvider), ref.read(pluginTabsProvider));
+  List<(PlacedEntry, TabCard)> _bar() =>
+      tabBar(ref.read(itemPageProvider), ref.read(pluginTabsProvider), _tab, ref.read(ticketProvider(widget.id)).value);
 
   /// 指着这一页问 AI：只带编号，AI 按这个人的权限自己去看（docs/10 §4.2）
   void _point() {
@@ -179,6 +180,8 @@ class _TicketPageState extends ConsumerState<TicketPage> {
   void _follow(List<(PlacedEntry, TabCard)> was, List<(PlacedEntry, TabCard)> now) {
     if (now.any((x) => x.$2.id == _tab)) return;
     final old = was.where((x) => x.$2.id == _tab).firstOrNull;
+    // 早就去掉的自带标签，是从「看日志」这类地方点进来的
+    if (old == null && isOwnTab(_tab)) return;
     setState(() {
       _tab = now.firstWhere((x) => x.$2.open == null).$2.id;
       _gone = old == null
@@ -304,7 +307,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
         ),
       );
     }
-    final bar = tabBar(ref.watch(itemPageProvider), ref.watch(pluginTabsProvider));
+    final bar = tabBar(ref.watch(itemPageProvider), ref.watch(pluginTabsProvider), _tab, d);
     ref.listen(itemPageProvider, (was, now) {
       final plugins = ref.read(pluginTabsProvider);
       _follow(tabBar(was ?? now, plugins), tabBar(now, plugins));

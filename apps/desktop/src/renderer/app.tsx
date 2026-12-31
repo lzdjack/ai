@@ -138,6 +138,7 @@ import {
   FileViewer,
   type OpenFile,
   OpenSaid,
+  isOwnTab,
 } from '@cloudcraft/workbench-ui';
 import {
   useCallback,
@@ -1443,17 +1444,19 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     {},
     (dock === 'chat' || page?.page === 'board') && (!page || page.page === 'board'),
   );
-  // 正在看的标签被团队去掉了：回到「对话」
-  const tabGone =
-    pageReady &&
-    !placedEntries(
-      itemPage.tabs,
-      KEPT_TABS,
-      slots.placed.tabs.map((x) => x.id),
-    ).some((e) => e.id === tab);
+  // 正在看的标签被团队去掉了：回到「对话」。早就去掉的自带标签，从「看日志」这类地方点进来的留着
+  const barTabs = placedEntries(
+    itemPage.tabs,
+    KEPT_TABS,
+    slots.placed.tabs.map((x) => x.id),
+  ).map((e) => e.id);
+  const hadTabs = useRef<string[]>([]);
   useEffect(() => {
-    if (tabGone) setTab('chat');
-  }, [tabGone]);
+    if (!pageReady) return;
+    const had = hadTabs.current;
+    hadTabs.current = barTabs;
+    if (!barTabs.includes(tab) && (had.includes(tab) || !isOwnTab(tab))) setTab('chat');
+  }, [pageReady, barTabs.join(' '), tab]);
   const ownTab = detail && isMyTab(tab) && (
     <OwnTab
       key={`${detail.id}:${tab}`}

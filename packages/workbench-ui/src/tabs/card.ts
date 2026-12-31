@@ -17,6 +17,8 @@ export interface TabCard {
   count?: (k: TicketDetailVM) => number;
   /** 这张事项现在用不上它 */
   hidden?: (k: TicketDetailVM) => boolean;
+  /** 人要在这里接着做：团队去掉了也显示 */
+  due?: (k: TicketDetailVM) => boolean;
   /** 先把它的代码准备好；没写的本来就在 */
   prepare?: () => void;
 }
