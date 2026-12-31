@@ -11,6 +11,7 @@ import { once } from 'node:events';
 import path from 'node:path';
 import type { Action } from '../../src/actions/define.ts';
 import { ACTIONS } from '../../src/actions/index.ts';
+import { MEMORY_ACTIONS } from '../../src/ai/action-names.ts';
 import { tr } from '../../src/service/i18n.ts';
 import type { AccessKeyList } from '@cloudcraft/core-protocol';
 import { connect } from '@cloudcraft/sdk';
@@ -198,7 +199,10 @@ async function confirmAndLook(b: ActionBench) {
         ...(looked.refused === 'ai.read_only' ? [] : [looked.refused ?? '做成了']),
         ...((await b.runs(s)).length ? ['留下了记录'] : []),
       ]);
-    const { name, press } = b.waysToPress(a)[0]!;
+    // 只能说、页面上没有按钮的，到这里就看完了
+    const [way] = b.waysToPress(a);
+    if (!way) continue;
+    const { name, press } = way;
     const no = b.refusal(await press(s, s.userId, a, args));
     // 放行 AI 被拦下的动作，等于让 AI 去改
     if (b.held(a))
@@ -222,6 +226,8 @@ async function threeKeys(b: ActionBench) {
         use,
         can_confirm: false,
         allowed: use === 'others' ? [a.id] : null,
+        // 没打开「让它用我的记忆」的碰不到记忆和要求（10.4），那种在 colleague-memory.int 里测
+        use_memory: use === 'my_ai' && MEMORY_ACTIONS.includes(a.id),
       });
       const outcomes: string[] = [];
       let asked = 0;
