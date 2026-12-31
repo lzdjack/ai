@@ -217,7 +217,12 @@ export function moduleRoutes(
   app.post(
     '/v1/workspaces/:ws/modules/:id/permissions/approve',
     { schema: { params: Module, body: ApproveModulePermissionsRequest } },
-    async (req) => doneOn(req, approve, req.body as ApproveModulePermissionsRequest),
+    // 按钮要点名；一样都没点的不当成「等着的全部」
+    async (req) => {
+      const body = req.body as ApproveModulePermissionsRequest;
+      if (!body.keys && !body.host_scopes) throw new ApiFailure(400, 'module.nothing_to_approve');
+      return doneOn(req, approve, body);
+    },
   );
   app.put(
     '/v1/workspaces/:ws/modules/:id/ai-tools',
