@@ -3,8 +3,8 @@
 import { NotFoundError, RevConflictError } from '../db/write.ts';
 import { ApiFailure, pgCode } from '../service/errors.ts';
 
-/** later 过一会儿会好；person 要人处理；input 内容不对；first 现在不能做；seen 别人刚改过 */
-export type WhyNot = 'later' | 'person' | 'input' | 'first' | 'seen';
+/** later 过一会儿会好；person 要人处理；input 内容不对；first 现在不能做；seen 别人刚改过；unsure 不知道做成没有，不能再做 */
+export type WhyNot = 'later' | 'person' | 'input' | 'first' | 'seen' | 'unsure';
 
 /** 密码、密钥、令牌不对，没有权限，用满了：再试多少次都一样，要人去处理 */
 const PERSON = new Set([
@@ -22,6 +22,8 @@ const PERSON = new Set([
 ]);
 /** 别人在这之后改过同一处，这次没有动 */
 const SEEN = new Set(['action.just_changed', 'action.card_changed', 'common.rev_conflict']);
+/** 交给对方了，没有回话：是 502，但可能已经做了 */
+const UNSURE_CODE = 'capability.unsure';
 /** 等一会儿也不会好的 429、502 */
 const FIRST = new Set(['ai.proactive.cooldown']);
 const INPUT = new Set(['code_slot.bad_result', 'skill.link_unreachable']);
@@ -34,6 +36,7 @@ export function whyNot(e: unknown): WhyNot | null {
   if (e instanceof RevConflictError) return 'seen';
   if (e instanceof NotFoundError) return 'input';
   if (!(e instanceof ApiFailure)) return CUT.test(pgCode(e) ?? '') ? 'later' : null;
+  if (e.code === UNSURE_CODE) return 'unsure';
   if (SEEN.has(e.code)) return 'seen';
   if (PERSON.has(e.code)) return 'person';
   if (FIRST.has(e.code)) return 'first';
@@ -43,8 +46,8 @@ export function whyNot(e: unknown): WhyNot | null {
   return e.status === 409 ? 'first' : 'input';
 }
 
-/** 告诉 AI 接下来怎么办；写在「Not done: 原因.」后面 */
-export const NEXT: Record<WhyNot, string> = {
+/** 告诉 AI 接下来怎么办；写在「Not done: 原因.」后面。不确定的不能这样说，另有一句（plugin-chat.ts 的 `UNSURE`） */
+export const NEXT: Record<Exclude<WhyNot, 'unsure'>, string> = {
   later:
     'It was tried several times and the other side still did not answer. Do not try again now: tell the person what did not answer and that it can be done again later.',
   person:

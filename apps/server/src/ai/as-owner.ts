@@ -17,6 +17,7 @@ import type { Vault } from '../service/vault.ts';
 import type { ChangedField } from '../db/same-spot.ts';
 import { RevConflictError } from '../db/write.ts';
 import type { AiTool, AiToolCall, AiToolWho } from './tools.ts';
+import { UNSURE } from '../service/plugin-chat.ts';
 import { NEXT, whyNot, type RetrySettings, type WhyNot } from './why-not.ts';
 
 export interface WorkToolDeps {
@@ -105,7 +106,11 @@ export async function oneTicket(d: WorkToolDeps, call: AiToolCall, name: string)
   return found[0];
 }
 
-export const Refused = (code: string, problems: string[] = [], why?: WhyNot | null) => ({
+export const Refused = (
+  code: string,
+  problems: string[] = [],
+  why?: Exclude<WhyNot, 'unsure'> | null,
+) => ({
   text: `Not done: ${code}.${problems.map((p) => `\n- ${p}`).join('')}${why ? `\n${NEXT[why]}` : ''}`,
   refused: true as const,
   ...(why === 'seen'
@@ -131,12 +136,13 @@ const problemsOf = (data: unknown): string[] | undefined => {
 };
 
 /** 业务上的拒绝告诉模型为什么、接下来怎么办，不算工具出错 */
-export const refusing = async (fn: () => ReturnType<AiTool['run']>) => {
+export const refusing = async (fn: () => ReturnType<AiTool['run']>): ReturnType<AiTool['run']> => {
   try {
     return await fn();
   } catch (e) {
     const why = whyNot(e);
     if (!why) throw e;
+    if (why === 'unsure') return { text: UNSURE, open: 'unsure' };
     const { code = 'common.unavailable', data } = e as { code?: string; data?: unknown };
     const said = e instanceof RevConflictError ? e.who : data;
     return Refused(
