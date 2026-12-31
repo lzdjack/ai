@@ -5,8 +5,11 @@ import {
   createRegistry,
   defineExtension,
   Harness,
+  GenerationTask,
+  hook,
   LiveDoc,
   PgStorage,
+  ProviderDoc,
   section,
   sessionModels,
   ToolResultEntry,
@@ -52,6 +55,7 @@ import {
   withAiSessionTx,
   type AiSessionLease,
 } from './sessions.ts';
+import type { TurnOf } from './models.ts';
 import type { AiWorkerSettings } from './settings.ts';
 import { coreTools } from './core-tools.ts';
 import {
@@ -88,7 +92,7 @@ export interface DriveDeps {
   /** 自动审查；没配模型时为空，该审查的都转给人 */
   reviewer: AiReviewer | null;
   /** 这次持有期间的模型请求怎么发；正式环境经模型代理（models.ts） */
-  streams(lease: AiSessionLease): ProviderStreams;
+  streams(lease: AiSessionLease, turnOf: TurnOf): ProviderStreams;
   onError(e: unknown, durableSessionId: string): void;
 }
 
@@ -201,6 +205,7 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
       layout: d.tools.some((t) => t.name === 'draft_layout'),
       ahead: d.tools.filter((t) => t.ahead),
     });
+    const turns = turnsUnderWay();
     const toolDeps = {
       layoutSkill,
       db: d.db,
@@ -225,12 +230,13 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
         hooks: [
           toolGate(tools, toolDeps),
           background,
+          turns.hook,
           sameCallBreaker(s.sameCallFailures, trip),
           blockBreaker(inTx, trip),
         ],
       }),
     );
-    const { models, ref } = sessionModels(d.streams(lease), {
+    const { models, ref } = sessionModels(d.streams(lease, turns.of), {
       contextWindow: s.contextWindow,
       maxTokens: s.maxOutputTokens,
       timeoutMs: s.modelCallMs,
@@ -255,7 +261,12 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
         settings: {
           // 重试只在这一层做，协议层不再自己重试，否则次数会相乘
           stream: { maxRetries: 0 },
-          retry: { maxRetries: s.modelRetries, baseDelayMs: s.modelRetryMs },
+          // 换成备用模型以后它也能试这么多次（models.ts），等的时间不因为换过就更长
+          retry: {
+            maxRetries: 2 * s.modelRetries + 1,
+            baseDelayMs: s.modelRetryMs,
+            maxAgentDelayMs: s.modelRetryMs * 2 ** Math.max(0, s.modelRetries - 1),
+          },
           restartLimit: s.restartLimit,
           // 只查看的一起做，别的照顺序：每个工具自己说（tools.ts atOnce）
           toolExecution: 'parallel',
@@ -479,6 +490,31 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
       poke();
     },
     done,
+  };
+}
+
+/**
+ * 哪条对话正在答哪一句：每次问模型之前记一下。模型那边只认得对话的 `ProviderDoc` 编号，新对话第一次问的时候还没有，
+ * 就算在刚记的那一句上。
+ */
+function turnsUnderWay() {
+  const known = new Map<string, number | undefined>();
+  let unnamed: number | undefined;
+  return {
+    of: (conversation: string | undefined) =>
+      conversation !== undefined && known.has(conversation) ? known.get(conversation) : unnamed,
+    hook: hook(GenerationTask, {
+      async beforeRequest(_request, api, context) {
+        const [live, provider] = await Promise.all([
+          api.snapshot(LiveDoc, api.conversationId, context),
+          api.snapshot(ProviderDoc, api.conversationId, context),
+        ]);
+        const turn = live?.run?.first;
+        if (provider) known.set(provider.sessionId, turn);
+        else unnamed = turn;
+        return undefined;
+      },
+    }),
   };
 }
 

@@ -27,6 +27,7 @@ import {
   type ConversationId,
   type EntryRecord,
   type SessionTransaction,
+  byBackup,
 } from '@cloudcraft/durable-session';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { PoolClient } from 'pg';
@@ -397,6 +398,10 @@ export async function transcript(
 
   const items: AiItem[] = [];
   let lastUser: AiItem | undefined;
+  /** 答到一半出错的那条；紧接着又答了一条，就是重新答的 */
+  let cut: AiItem | null = null;
+  /** 这一回合里备用模型说的最近一句 */
+  let backed: AiItem | null = null;
   for (const e of shown) {
     const at = all.indexOf(e);
     const m = e.model?.[0];
@@ -454,21 +459,34 @@ export async function transcript(
         versions,
       };
       items.push(lastUser);
+      backed = null;
     } else if (e.kind === 'pi.assistant') {
       const text = textOf(m);
       const { stopReason: stop, errorMessage } = (m ?? {}) as {
         stopReason?: string;
         errorMessage?: string;
       };
+      // 上一次答到一半出错，这一条是重新答的：那半句不留
+      if (cut && items.at(-1) === cut) items.pop();
+      cut = null;
       // 用量用完，这次没有问模型：没有回答可看，后面那句会说清楚
       if (!text && errorMessage?.includes(USED_UP)) continue;
-      if (text || stop === 'aborted' || stop === 'error')
-        items.push({
+      if (text || stop === 'aborted' || stop === 'error') {
+        const said: AiItem = {
           ...base,
           kind: 'assistant',
           text,
           aborted: stop === 'aborted' || stop === 'error',
-        });
+        };
+        // 「这句是备用模型答的」一回合只写一次，写在最后那句下面
+        if (text && byBackup(m as { provider?: string })) {
+          if (backed) delete backed.backup;
+          said.backup = true;
+          backed = said;
+        }
+        if (stop === 'error') cut = said;
+        items.push(said);
+      }
     } else if (e.kind === 'pi.tool-result') {
       const tr = m as { toolName?: string; isError?: boolean; details?: ToolCards };
       // 分段线：结果文字就是段名

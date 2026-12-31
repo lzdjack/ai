@@ -47,6 +47,11 @@ const FIELD: Record<string, string> = {
   vision_models: 'vision',
   learn_from_feedback: 'learn',
   join_same: 'join_same',
+  fast_model: 'fast',
+  backup_model: 'backup',
+  backup_api: 'backup',
+  backup_base_url: 'backup',
+  backup_secret_id: 'backup',
 };
 
 export function SettingsAi(p: {

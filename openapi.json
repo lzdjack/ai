@@ -2480,6 +2480,65 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai-settings/backup": {
+      "put": {
+        "operationId": "putWorkspacesAiSettingsBackup",
+        "tags": [
+          "ai-settings"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetAiBackupRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSettingsView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/ai-settings/gateway": {
       "put": {
         "operationId": "putWorkspacesAiSettingsGateway",
@@ -20133,7 +20192,8 @@
           "can_remember",
           "review_failed",
           "items",
-          "total"
+          "total",
+          "unexamined"
         ],
         "properties": {
           "id": {
@@ -20212,6 +20272,9 @@
           "total": {
             "type": "integer",
             "nullable": true
+          },
+          "unexamined": {
+            "type": "boolean"
           }
         }
       },
@@ -21942,6 +22005,9 @@
           "aborted": {
             "type": "boolean"
           },
+          "backup": {
+            "type": "boolean"
+          },
           "covered": {
             "type": "integer"
           }
@@ -23479,6 +23545,9 @@
           "server_default",
           "last_try",
           "vision_models",
+          "fast_model",
+          "backup",
+          "main_down_since",
           "prompt",
           "browser_repro",
           "learn_from_feedback",
@@ -23516,6 +23585,45 @@
             "items": {
               "type": "string"
             }
+          },
+          "fast_model": {
+            "type": "string",
+            "nullable": true
+          },
+          "backup": {
+            "type": "object",
+            "required": [
+              "model",
+              "api",
+              "base_url",
+              "key_hint",
+              "examined"
+            ],
+            "properties": {
+              "model": {
+                "type": "string"
+              },
+              "api": {
+                "type": "string",
+                "nullable": true
+              },
+              "base_url": {
+                "type": "string",
+                "nullable": true
+              },
+              "key_hint": {
+                "type": "string",
+                "nullable": true
+              },
+              "examined": {
+                "type": "boolean"
+              }
+            },
+            "nullable": true
+          },
+          "main_down_since": {
+            "type": "string",
+            "nullable": true
           },
           "prompt": {
             "type": "string"
@@ -37894,6 +38002,53 @@
           }
         }
       },
+      "SetAiBackupRequest": {
+        "type": "object",
+        "required": [
+          "rev",
+          "backup"
+        ],
+        "properties": {
+          "rev": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "backup": {
+            "type": "object",
+            "required": [
+              "model"
+            ],
+            "properties": {
+              "model": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "api": {
+                "enum": [
+                  "openai-completions",
+                  "openai-responses",
+                  "anthropic-messages"
+                ],
+                "type": "string"
+              },
+              "base_url": {
+                "type": "string",
+                "maxLength": 500,
+                "pattern": "^https?://"
+              },
+              "api_key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              }
+            },
+            "additionalProperties": false,
+            "nullable": true
+          }
+        },
+        "additionalProperties": false
+      },
       "SetAiGatewayRequest": {
         "type": "object",
         "required": [
@@ -42382,6 +42537,10 @@
           },
           "join_same": {
             "type": "boolean"
+          },
+          "fast_model": {
+            "type": "string",
+            "maxLength": 200
           },
           "limits": {
             "$ref": "#/components/schemas/AiLimits"

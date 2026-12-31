@@ -71,6 +71,8 @@ export interface CardDraft {
   decided?: { via: 'auto_review' | 'rule' } | Released;
   /** 这一次回答要改很多处才问的：一共几处 */
   total: number | null;
+  /** 没考过的备用模型要做的 */
+  unexamined: boolean;
 }
 
 /** 谁在哪里点的「做」 */
@@ -252,6 +254,7 @@ async function insertRow(
     canRemember: c.canRemember && !batch,
     reviewFailed: c.reviewFailed,
     total: c.total,
+    unexamined: c.unexamined,
     ...(batch ? { batchId: batch.id, batchNo: batch.no } : {}),
     expiresAt: sql`clock_timestamp() + ${c.ttlMs} * interval '1 ms'`,
     ...(c.decided
@@ -283,6 +286,7 @@ type CardRow = Pick<
   | 'expiresAt'
   | 'batchId'
   | 'total'
+  | 'unexamined'
 >;
 
 /** 还等着人点的卡，给界面看；好几件事的合成一张，编号是第一件的 */
@@ -328,6 +332,7 @@ export async function pendingCards(tx: Orm, sessionId: string): Promise<AiApprov
             }))
           : [],
       total: x.total,
+      unexamined: all.some((r) => r.unexamined),
     };
   });
 }

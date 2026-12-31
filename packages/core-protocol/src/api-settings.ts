@@ -207,6 +207,8 @@ export const UpdateAiSettingsRequest = Type.Object(
     learn_from_feedback: Type.Optional(Type.Boolean()),
     /** 同一个问题合到一起修（06 §16.22 第 34 条） */
     join_same: Type.Optional(Type.Boolean()),
+    /** 快的模型（docs/10 §12.3）：和主力模型同一个网关里的另一个；空的是不用 */
+    fast_model: Type.Optional(Type.String({ maxLength: 200 })),
     limits: Type.Optional(AiLimits),
   },
   closed,
@@ -234,6 +236,30 @@ export const SetAiGatewayRequest = Type.Object(
   closed,
 );
 export type SetAiGatewayRequest = Static<typeof SetAiGatewayRequest>;
+
+/** 备用模型（docs/10 §13.5）：主力模型一直不行时换成它 */
+export const SetAiBackupRequest = Type.Object(
+  {
+    rev: Type.Integer({ minimum: 0 }),
+    /** null：不要备用模型 */
+    backup: Type.Union([
+      Type.Null(),
+      Type.Object(
+        {
+          model: Type.String({ minLength: 1, maxLength: 200 }),
+          /** 另一家的协议和地址；不写就和主力模型同一家 */
+          api: Type.Optional(Type.Enum(MODEL_APIS)),
+          base_url: Type.Optional(Type.String({ pattern: '^https?://', maxLength: 500 })),
+          /** 不写就用存着的；换了协议或地址要重新填 */
+          api_key: Type.Optional(Type.String({ minLength: 1, maxLength: 4000 })),
+        },
+        closed,
+      ),
+    ]),
+  },
+  closed,
+);
+export type SetAiBackupRequest = Static<typeof SetAiBackupRequest>;
 
 /** 看截图：打开前先让这个模型认一张带数字的小图，认对了才打开 */
 export const SetAiVisionRequest = Type.Object(
@@ -280,6 +306,21 @@ export const AiSettingsView = Type.Object({
   last_try: Nullable(AiTryResult),
   /** models of the gateway in use that may see screenshots */
   vision_models: Type.Array(Type.String()),
+  /** 快的模型；空着就都用主力模型 */
+  fast_model: Nullable(Type.String()),
+  backup: Nullable(
+    Type.Object({
+      model: Type.String(),
+      /** 另一家的；和主力模型同一家时是空的 */
+      api: Nullable(Type.String()),
+      base_url: Nullable(Type.String()),
+      key_hint: Nullable(Type.String()),
+      /** 考过、及格了；没有的，换成它时 AI 要改东西都先问人（docs/10 §11.6） */
+      examined: Type.Boolean(),
+    }),
+  ),
+  /** 主力模型从什么时候起没有回答、现在用着备用模型；空的是好的 */
+  main_down_since: Nullable(Type.String()),
   prompt: Type.String(),
   browser_repro: Type.Boolean(),
   learn_from_feedback: Type.Boolean(),

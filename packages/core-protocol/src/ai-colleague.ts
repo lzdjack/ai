@@ -221,6 +221,7 @@ export interface AiSessionView {
       strong_auth: boolean;
     }[];
     total: number | null;
+    unexamined: boolean;
   }[];
 }
 

@@ -128,6 +128,8 @@ export const ConfigSchema = Type.Object({
   /** 自动审查一次最多等多久，超时转给人（§16.2 D10 第 4 层） */
   CC_AI_REVIEW_TIMEOUT_SECONDS: Type.Integer({ minimum: 5, default: 60 }),
   CC_AI_MODEL_RETRIES: Type.Integer({ minimum: 0, default: 3 }),
+  /** 主力模型没有回答、在用备用模型时，隔多久试它一次（docs/10 §13.5） */
+  CC_AI_MODEL_CHECK_SECONDS: Type.Integer({ minimum: 5, default: 60 }),
   /** 经 Git 代理的一次推送最大多少（MB），超过的拒收（§16.13） */
   CC_GIT_PUSH_LIMIT_MB: Type.Integer({ minimum: 1, default: 512 }),
   /** AI 用成员自己的电脑时，电脑离线（休眠、断网、执行器重启）最多等它多久（§16.8） */

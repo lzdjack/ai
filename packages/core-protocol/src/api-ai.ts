@@ -292,6 +292,8 @@ export const AiItem = Type.Object({
   ),
   /** assistant：生成到一半被打断留下的部分 */
   aborted: Type.Optional(Type.Boolean()),
+  /** assistant：主力模型没有回答，这句是备用模型答的 */
+  backup: Type.Optional(Type.Boolean()),
   /** compaction：模型从这里起只读摘要，之前这么多条整理掉了（原文都在，往前翻得到） */
   covered: Type.Optional(Type.Integer()),
 });
@@ -347,6 +349,8 @@ export const AiApprovalCard = Type.Object({
   items: Type.Array(AiCardItem),
   /** 一次要改很多处才问的：这一次回答一共要改几处；别的原因问的为空 */
   total: Nullable(Type.Integer()),
+  /** 备用模型要做的、它又没考过，所以问人（docs/10 §13.5） */
+  unexamined: Type.Boolean(),
 });
 export type AiApprovalCard = Static<typeof AiApprovalCard>;
 

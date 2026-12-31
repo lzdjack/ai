@@ -202,7 +202,7 @@ beforeAll(async () => {
       proxy,
     }),
     reviewer: null,
-    streams: (lease) => sessionStreams(db, lease, proxy, settings),
+    streams: (lease, turnOf) => sessionStreams(db, lease, proxy, settings, turnOf),
     onError: (e) => errors.push(e),
   });
 }, 30_000);

@@ -111,7 +111,8 @@ const b = await actionBench({
   ai: {
     tools: (deps) => examTools({ ...deps, proxy: model.proxy, find }, { proxy: model.proxy, find }),
     reviewer: aiReviewer(model.proxy),
-    streams: (db) => (lease) => sessionStreams(db, lease, model.proxy, AI_WORKER_DEFAULTS),
+    streams: (db) => (lease, turnOf) =>
+      sessionStreams(db, lease, model.proxy, AI_WORKER_DEFAULTS, turnOf),
   },
 });
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
