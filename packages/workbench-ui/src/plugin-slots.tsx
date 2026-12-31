@@ -55,7 +55,9 @@ const CAPSULE_RETRY_MS = 30_000;
 
 export const viewKey = (v: Pick<PluginViewItem, 'module_id' | 'view_id'>) =>
   `${v.module_id}/${v.view_id}`;
-export const PLUGIN_TAB = 'plugin:';
+/** 插件放在事项页面上的一样东西，在页面配置里的编号（docs/10 §8.2） */
+export const placeId = (v: Pick<PluginViewItem, 'module_id' | 'view_id'>) =>
+  `${v.module_id}.${v.view_id}`;
 
 const TONE: Record<BadgeTone, Tone> = {
   neutral: 'gray',
@@ -873,14 +875,14 @@ export function PluginDockItems(p: {
 
 /** Plugin tabs past the second, in a menu at the end of the tab row. */
 export function MoreTabs(p: {
-  views: PluginViewItem[];
+  items: { key: string; label: string }[];
   active: string;
   onPick: (key: string) => void;
 }): ReactNode {
   const t = useT();
   const [open, setOpen] = useState(false);
-  if (!p.views.length) return null;
-  const on = p.views.find((v) => PLUGIN_TAB + viewKey(v) === p.active);
+  if (!p.items.length) return null;
+  const on = p.items.find((v) => v.key === p.active);
   return (
     <span style={{ position: 'relative', marginLeft: 6 }}>
       <button
@@ -889,24 +891,24 @@ export function MoreTabs(p: {
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
-        {on ? on.title : t('pl.tabs.more', { count: p.views.length })}
+        {on ? on.label : t('pl.tabs.more', { count: p.items.length })}
         <ChevronDownIcon width={12} height={12} />
       </button>
       {open ? (
         <>
           <div className="ik-popscrim" onClick={() => setOpen(false)} />
           <div className="cc-menu ik-pop" style={{ left: 0, minWidth: 160 }}>
-            {p.views.map((v) => (
+            {p.items.map((v) => (
               <button
-                key={viewKey(v)}
+                key={v.key}
                 type="button"
                 className={`cc-menu-item${on === v ? ' is-selected' : ''}`}
                 onClick={() => {
                   setOpen(false);
-                  p.onPick(PLUGIN_TAB + viewKey(v));
+                  p.onPick(v.key);
                 }}
               >
-                {v.title}
+                {v.label}
               </button>
             ))}
           </div>

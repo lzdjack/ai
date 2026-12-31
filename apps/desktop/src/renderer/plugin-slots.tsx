@@ -13,9 +13,7 @@ import type {
 import { extPluginOf } from '@cloudcraft/core-protocol';
 import { Pill } from '@cloudcraft/ui-kit';
 import {
-  MoreTabs,
   PluginAppFrame,
-  PLUGIN_TAB,
   PluginActions,
   PluginBanner,
   PluginCapsules,
@@ -27,7 +25,8 @@ import {
   PluginPanel,
   PluginSettingsDrawer,
   PostedCard,
-  TICKET_TABS,
+  placeId,
+  pluginTab,
   toneOf,
   useDockOrder,
   usePluginViews,
@@ -82,15 +81,12 @@ export function usePluginSlots(o: {
   const openPlace = (to: AppPlace) => (to === 'accounts' ? o.onAccounts() : o.onRunners());
 
   const tabViews = views.of('ticket.tabs');
-  const tabOf = (key: string) => tabViews.find((v) => PLUGIN_TAB + viewKey(v) === key) ?? null;
+  const tabOf = (key: string) => tabViews.find((v) => placeId(v) === key) ?? null;
   const onTab = tabOf(tab);
 
   const ticket = detail
     ? {
-        tabs: tabViews
-          .slice(0, TICKET_TABS)
-          .map((v) => ({ key: PLUGIN_TAB + viewKey(v), label: v.title })),
-        moreTabs: <MoreTabs views={tabViews.slice(TICKET_TABS)} active={tab} onPick={setTab} />,
+        tabs: tabViews.map(pluginTab),
         panel: onTab?.ui ? (
           <PluginAppFrame
             key={`${viewKey(onTab)}:${detail.id}`}
@@ -126,17 +122,10 @@ export function usePluginSlots(o: {
               version={version}
             />
           )),
-        tools: views
-          .of('ticket.actions')
-          .map((v) => (
-            <PluginActions
-              key={viewKey(v)}
-              calls={calls}
-              v={v}
-              ticketId={detail.id}
-              version={version}
-            />
-          )),
+        tools: views.of('ticket.actions').map((v) => ({
+          id: placeId(v),
+          node: <PluginActions calls={calls} v={v} ticketId={detail.id} version={version} />,
+        })),
         badges: detail.plugin_badges.map((b) => (
           <Pill key={b.module_id} tone={toneOf(b.tone)} style={{ flex: 'none' }}>
             {b.text}
@@ -159,18 +148,18 @@ export function usePluginSlots(o: {
             ))}
           </>
         ),
-        rail: views
-          .of('ticket.sidebar.cards')
-          .map((v) => (
+        rail: views.of('ticket.sidebar.cards').map((v) => ({
+          id: placeId(v),
+          node: (
             <PluginCard
-              key={viewKey(v)}
               calls={calls}
               v={v}
               ticketId={detail.id}
               version={version}
               onSettings={openSettings}
             />
-          )),
+          ),
+        })),
       }
     : null;
 

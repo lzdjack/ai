@@ -1,7 +1,9 @@
 // Ticket list (01 §3.3): grouped by what waits on you, reporter avatar with a status dot, selected row
 // in the blue gradient.
+import { placedEntries, type ItemPage } from '@cloudcraft/core-protocol';
 import { Avatar, PlusIcon, ScrollArea, Seg, useT } from '@cloudcraft/ui-kit';
-import type { TicketGroupVM } from './types.ts';
+import { Fragment, type ReactNode } from 'react';
+import type { TicketGroupVM, TicketRowVM } from './types.ts';
 
 const DOT: Record<string, string> = {
   blue: 'var(--blue)',
@@ -12,7 +14,20 @@ const DOT: Record<string, string> = {
   gray: 'var(--text-3)',
 };
 
+/** 每行第二排能放的字段（docs/10 §8.1） */
+const FIELDS: Record<string, (r: TicketRowVM) => ReactNode> = {
+  source: (r) =>
+    r.source ? (
+      <span className={`wb-src${r.sourceOutline ? ' is-outline' : ''}`}>{r.source}</span>
+    ) : null,
+  note: (r) => (
+    <span className={`wb-row-note ell${r.noteTone ? ` is-${r.noteTone}` : ''}`}>{r.note}</span>
+  ),
+};
+
 export function TicketList(p: {
+  /** 事项的页面配置：每行放哪两样 */
+  page: ItemPage;
   board?: React.ReactNode;
   groups: TicketGroupVM[];
   total: number;
@@ -25,6 +40,7 @@ export function TicketList(p: {
   filter?: React.ReactNode;
 }) {
   const t = useT();
+  const fields = placedEntries(p.page.list.fields);
   return (
     <section className="glass panel col wb-list">
       <div className="row g8" style={{ padding: '0 8px 2px' }}>
@@ -89,14 +105,9 @@ export function TicketList(p: {
                       ) : null}
                     </div>
                     <div className="row g6" style={{ marginTop: 3 }}>
-                      {r.source ? (
-                        <span className={`wb-src${r.sourceOutline ? ' is-outline' : ''}`}>
-                          {r.source}
-                        </span>
-                      ) : null}
-                      <span className={`wb-row-note ell${r.noteTone ? ` is-${r.noteTone}` : ''}`}>
-                        {r.note}
-                      </span>
+                      {fields.map((f) => (
+                        <Fragment key={f.id}>{FIELDS[f.id]?.(r)}</Fragment>
+                      ))}
                     </div>
                     {r.progress !== undefined ? (
                       <span className="wb-progress">

@@ -5,7 +5,6 @@ import {
   approvalStage,
   DELIVERY_STEPS,
   deliveryStepKey,
-  type ActorPolicyView,
   type DeliveryNodeView,
   type DeliveryView,
   type PersonalAccountRow,
@@ -15,8 +14,9 @@ import {
   type TicketDetail,
 } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
-import { parsePatch } from './diff-map.ts';
-import { shortTime } from './ticket-map.ts';
+import { parsePatch } from '../../diff-map.ts';
+import { policyText } from '../../policy-text.ts';
+import { shortTime } from '../../ticket-map.ts';
 
 export type StepTone = 'ok' | 'run' | 'err' | 'wait' | 'you';
 export type TagTone = 'blue' | 'green' | 'orange' | 'red' | 'teal' | 'gray';
@@ -339,18 +339,6 @@ function groupTone(nodes: DeliveryNodeView[]): StepTone {
   if (nodes.length && nodes.every((n) => n.status === 'done')) return 'ok';
   if (nodes.some((n) => n.status === 'running' || n.status === 'done')) return 'run';
   return 'wait';
-}
-
-/** Names of a policy, as the settings write it: 修复人, 任何人, or the people it names. */
-export function policyText(
-  p: ActorPolicyView | undefined,
-  people: Record<string, string>,
-  t: Translate,
-) {
-  if (!p) return '';
-  if (p.type === 'users')
-    return (p.users ?? []).map((u) => people[u] ?? u).join(t('ob.list_sep')) || t('rel.nobody');
-  return t(`rel.policy.${p.type}`);
 }
 
 /** The first line of a step error that a person can act on (engine errors can be long). */

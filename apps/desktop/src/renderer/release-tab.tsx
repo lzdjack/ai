@@ -13,12 +13,9 @@ import type {
 import { useT } from '@cloudcraft/ui-kit';
 import {
   AccountDialog,
-  BundlePanel,
+  LaterWait,
   RejectDialog,
-  ReleasePanel,
-  ReleaseRail,
-  releaseVM,
-  SideCard,
+  releaseTab,
   type ReleaseActions,
   type ReleaseVM,
   type useAlways,
@@ -64,6 +61,7 @@ export function useReleaseTab(o: {
   onAlways: ReturnType<typeof useAlways>['remember'];
 }): { panel: ReactNode; rail: ReactNode; dialogs: ReactNode; vm: ReleaseVM | null } {
   const t = useT();
+  const tab = releaseTab.use(o.active);
   const calls = useMemo(() => deliveryCalls(o.ws), [o.ws]);
   const ticketId = o.detail?.id ?? null;
   const [view, setView] = useState<DeliveryView | null>(null);
@@ -132,6 +130,9 @@ export function useReleaseTab(o: {
 
   if (!o.detail || !view || view.ticket_id !== o.detail.id)
     return { panel: null, rail: null, dialogs: null, vm: null };
+  if (!tab.value)
+    return { panel: <LaterWait failed={tab.failed} />, rail: null, dialogs: null, vm: null };
+  const { BundlePanel, ReleasePanel, ReleaseRail, releaseVM, SideCard } = tab.value;
   const id = o.detail.id;
   const startOnce = async (body: StartTestReleaseRequest) => {
     const about = JSON.stringify([id, body]);

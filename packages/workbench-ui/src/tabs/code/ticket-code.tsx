@@ -33,14 +33,14 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
-import { AiCard, decidedNote } from './ai-cards.tsx';
-import type { AiSessionModel } from './ai-data.ts';
-import { askedAbout, failedText } from './ai-refs.tsx';
-import { AiText } from './ai-text.tsx';
-import { diffBlocks, splitRows, type DiffLine } from './diff-map.ts';
-import { errText } from './onboarding-parts.tsx';
-import { shortTime } from './ticket-map.ts';
-import type { DoubtVM } from './types.ts';
+import { AiCard, decidedNote } from '../../ai-cards.tsx';
+import type { AiSessionModel } from '../../ai-data.ts';
+import { askedAbout, failedText } from '../../ai-refs.tsx';
+import { AiText } from '../../ai-text.tsx';
+import { diffBlocks, splitRows, type DiffLine } from '../../diff-map.ts';
+import { errText } from '../../onboarding-parts.tsx';
+import { shortTime } from '../../ticket-map.ts';
+import type { DoubtVM } from '../../types.ts';
 import {
   CodeText,
   FileMark,
@@ -50,7 +50,7 @@ import {
   useFiles,
   type CodeLocation,
   type ReviewCalls,
-} from './review-parts.tsx';
+} from '../../review-parts.tsx';
 
 export type DiffBase = 'base' | 'prev';
 
