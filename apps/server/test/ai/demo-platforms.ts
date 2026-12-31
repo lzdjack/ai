@@ -128,6 +128,19 @@ const reads = {
         })
       : null,
 };
+/** 代码平台上的技能文件 */
+const FILES: Record<string, string> = {
+  'team/rules.md': '# 团队规范\n1. 先写测试。\n2. 改动里不留多余的文件。\n密码: hunter2\n',
+  'team/release.md': '# 发版做法\n先在测试环境走一遍。\n',
+  'team/api.md': '# 接口写法\n字段名用下划线。\n',
+};
+const FILES_AT = 'http://code.test/';
+export const skillFile = (url: string) => {
+  if (!url.startsWith(FILES_AT)) return null;
+  const path = url.slice(FILES_AT.length);
+  return { path, text: FILES[path] ?? null };
+};
+
 const code = {
   manifest: { id: 'demo-code', name: 'Demo code', category: 'code_source', ...forms },
   listsRepos: true,
@@ -139,6 +152,7 @@ const code = {
     has_more: false,
   }),
   getRepo: async (_c: unknown, _k: unknown, id: string) => at(id, `http://code.test/${id}.git`),
+  readLink: async (_c: unknown, _k: unknown, url: string) => skillFile(url),
   ...reads,
 } as unknown as CodeSourceConnector;
 

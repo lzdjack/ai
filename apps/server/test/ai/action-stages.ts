@@ -40,6 +40,7 @@ import { COLLEAGUE_STAGES } from './colleague-bench.ts';
 import { ME_STAGES } from './me-bench.ts';
 import { PLUGIN_STAGES } from './plugins-bench.ts';
 import { SETTINGS_STAGES } from './settings-bench.ts';
+import { SKILL_STAGES } from './skills-bench.ts';
 
 export type Args = Record<string, unknown>;
 
@@ -521,6 +522,7 @@ export const STAGES: Record<string, Stage> = {
   ...SETTINGS_STAGES,
   ...MEMBER_STAGES,
   ...PLUGIN_STAGES,
+  ...SKILL_STAGES,
   ...ME_STAGES,
   ...COLLEAGUE_STAGES,
   'item.send_back': {
