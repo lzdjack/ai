@@ -854,7 +854,7 @@ export async function actionBench(o: BenchOptions = {}) {
         ? { card: d.approvals[0]! }
         : answered(d) && { card: null };
     });
-    const asks = a.level === 'confirm' || (!!o.unasked && !a.unsaid);
+    const asks = a.level === 'confirm' || (!!o.unasked && !a.unsaid && !a.looks);
     if (first.card && !asks) throw new Error('asked though the person said it');
     if (first.card) {
       const c = first.card;

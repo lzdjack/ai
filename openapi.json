@@ -21701,6 +21701,9 @@
               "format": "uuid"
             }
           },
+          "open": {
+            "$ref": "#/components/schemas/AiOpen"
+          },
           "question": {
             "$ref": "#/components/schemas/AiQuestion"
           },
@@ -21989,6 +21992,57 @@
           "tickets": {
             "type": "integer",
             "minimum": 1
+          }
+        }
+      },
+      "AiOpen": {
+        "type": "object",
+        "required": [
+          "page",
+          "name"
+        ],
+        "properties": {
+          "page": {
+            "enum": [
+              "tickets",
+              "releases",
+              "skills",
+              "plugins",
+              "colleague",
+              "projects",
+              "ai",
+              "runners",
+              "connectors",
+              "sources",
+              "members",
+              "account",
+              "notify"
+            ],
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tab": {
+            "enum": [
+              "chat",
+              "code",
+              "evidence",
+              "log",
+              "release"
+            ],
+            "type": "string"
+          },
+          "filter": {
+            "$ref": "#/components/schemas/ItemFilterAt"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -28234,6 +28288,67 @@
           },
           "rev": {
             "type": "integer"
+          }
+        }
+      },
+      "ItemFilterAt": {
+        "type": "object",
+        "required": [
+          "scope",
+          "kind",
+          "label",
+          "fields"
+        ],
+        "properties": {
+          "scope": {
+            "enum": [
+              "mine",
+              "all"
+            ],
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "bug",
+              "requirement"
+            ],
+            "type": "string",
+            "nullable": true
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 40,
+            "nullable": true
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "connector_id",
+                "key",
+                "name",
+                "values"
+              ],
+              "properties": {
+                "connector_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "values": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SourceFieldOption"
+                  }
+                }
+              }
+            }
           }
         }
       },

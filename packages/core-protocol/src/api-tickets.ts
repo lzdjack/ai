@@ -593,6 +593,25 @@ export const TicketSummary = Type.Object({
   updated_at: Type.String(),
 });
 export type TicketSummary = Static<typeof TicketSummary>;
+/**
+ * 「我的」: assigned to the caller, or a delivery step waits on them as tester or MR reviewer, or they said it
+ * too; a collected ticket with no fixer yet has nobody else to wait on, so it shows to whoever can see it.
+ * What is over is not in it.
+ */
+export const isMine = (x: {
+  status: string;
+  is_assignee: boolean;
+  waiting_on_me: string | null;
+  missing_fixer: boolean;
+  waiting_reporter_me?: boolean;
+  said_by_me: boolean;
+}) =>
+  x.status !== 'done' &&
+  (x.is_assignee ||
+    !!x.waiting_on_me ||
+    x.missing_fixer ||
+    !!x.waiting_reporter_me ||
+    x.said_by_me);
 export const TicketList = Page(TicketSummary);
 export type TicketList = Static<typeof TicketList>;
 

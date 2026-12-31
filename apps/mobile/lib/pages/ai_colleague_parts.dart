@@ -30,6 +30,7 @@ import 'did_list.dart';
 import 'log_parts.dart';
 import 'night_parts.dart';
 import 'onboarding_envs_page.dart' show openAccountForm;
+import 'open_at.dart';
 import 'request_parts.dart';
 import 'ticket_page.dart';
 
@@ -62,6 +63,42 @@ class AicMark extends StatelessWidget {
         gradient: LinearGradient(colors: [c.blue, c.purple], begin: Alignment.topLeft, end: Alignment.bottomRight),
       ),
       child: Icon(CupertinoIcons.sparkles, size: size * .55, color: _white),
+    );
+  }
+}
+
+/// 「看：…」：AI 找到的页面，点「打开」过去；手机上没有这一页的只写是哪里
+class AicOpenRow extends StatelessWidget {
+  const AicOpenRow({super.key, required this.name, required this.onOpen});
+  final String name;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    return Row(
+      children: [
+        Icon(CupertinoIcons.eye, size: 12, color: c.inkGreen),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(l.aicOpenLine(name), style: TextStyle(fontSize: 12, color: c.text)),
+        ),
+        if (onOpen != null)
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onOpen,
+            child: Container(
+              height: CcSize.mTouch,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              alignment: Alignment.center,
+              child: Text(
+                l.aicOpenGo,
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.accent),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -1092,6 +1129,10 @@ class _AicFeedState extends ConsumerState<AicFeed> {
         ],
       ),
       AiItemKind.tool when x.logLookup != null => LookupRow(x.logLookup!, goesOn: widget.task != null),
+      AiItemKind.tool when x.open != null && x.tool?.failed != true => AicOpenRow(
+        name: x.open!.name,
+        onOpen: openAt(context, ref, x.open!, onUnbuilt: widget.onUnbuilt ?? () {}),
+      ),
       AiItemKind.tool => AicToolRow(
         x.tool,
         undo: x.undo == null

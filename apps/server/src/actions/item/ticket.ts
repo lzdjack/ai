@@ -48,8 +48,8 @@ export const RUNNING_TICKET = kind(async (tx, ref, lock) => {
   return byId(tx, id, false);
 });
 
-/** 一次要动两张：做的时候两张按编号的顺序一起锁 */
-export const ONE_OF_TWO = kind(async (tx, ref) => byId(tx, await idOf(tx, ref), false));
+/** 不锁：只是看，或者一次要动两张、做的时候两张按编号的顺序一起锁 */
+export const TICKET_AS_IS = kind(async (tx, ref) => byId(tx, await idOf(tx, ref), false));
 
 export const otherTicket = async (tx: Tx, ref: string) => byId(tx, await idOf(tx, ref), false);
 

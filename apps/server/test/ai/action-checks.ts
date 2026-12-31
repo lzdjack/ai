@@ -47,7 +47,8 @@ const noTime = (body: unknown) =>
   ) as unknown;
 
 /** 告诉模型的结果 */
-const result = (r: { text: string }) => JSON.parse(r.text.slice(r.text.indexOf('{'))) as object;
+const result = (r: { text: string }) =>
+  JSON.parse(r.text.slice(r.text.indexOf('{')).split('\n')[0]!) as object;
 /** 找不到的：页面给的是编号，人说的是名字，话不一样，是同一个意思 */
 const sameNo = (code: string | null) => code?.replace('.named_', '.');
 
@@ -143,7 +144,8 @@ const checkDone = (actions: readonly Action[]) =>
         expect(events.at(-1)).toEqual({
           type: 'done',
           reason: null,
-          actions: [{ what: expect.any(String), outcome: 'done' }],
+          // 只是打开给人看的，没有动什么
+          actions: a.looks ? [] : [{ what: expect.any(String), outcome: 'done' }],
         });
       },
       60_000,
@@ -168,7 +170,7 @@ const checkDone = (actions: readonly Action[]) =>
       expect(nothing).toEqual({ refused: 'action.bad_args', changes: {} });
     }, 60_000);
 
-    if (a.unsaid)
+    if (a.unsaid || a.looks)
       it('没说过的也不出卡，照登记时写的办', async () => {
         const s = await b.demoSpace(a);
         const unasked = { by: 'pc', card: () => Promise.resolve() } as const;
@@ -217,29 +219,37 @@ const checkDone = (actions: readonly Action[]) =>
           }
       }, 60_000);
 
-    it('管理员打开「AI 只能看、不能改」：说话做不了，点按钮照常；等确认的时候打开的，点了也不做', async () => {
-      const s = await b.demoSpace(a);
-      if (a.unsaid) await b.lookOnly(s, true);
-      else {
-        const late = await b.watching(s, () =>
-          b.talk(s, s.userId, a, b.argsOf(s, a, e), {
-            unasked: { by: 'pc', card: () => b.lookOnly(s, true) },
-          }),
+    if (a.looks)
+      it('管理员打开「AI 只能看、不能改」：照样能打开给人看', async () => {
+        const s = await b.demoSpace(a);
+        await b.lookOnly(s, true);
+        for (const as of b.waysToTalk(a))
+          expect(await b.talk(s, s.userId, a, b.argsOf(s, a, e), { as }), as).toBeNull();
+      }, 60_000);
+    else
+      it('管理员打开「AI 只能看、不能改」：说话做不了，点按钮照常；等确认的时候打开的，点了也不做', async () => {
+        const s = await b.demoSpace(a);
+        if (a.unsaid) await b.lookOnly(s, true);
+        else {
+          const late = await b.watching(s, () =>
+            b.talk(s, s.userId, a, b.argsOf(s, a, e), {
+              unasked: { by: 'pc', card: () => b.lookOnly(s, true) },
+            }),
+          );
+          expect(late.refused).toBe('ai.read_only');
+        }
+        for (const as of b.waysToTalk(a))
+          expect(await b.talk(s, s.userId, a, b.argsOf(s, a, e), { as }), as).toBe('ai.read_only');
+        expect(await b.runs(s)).toEqual([]);
+        const [button] = b.waysToPress(a);
+        if (!button) return;
+        const { press } = button;
+        const held = b.held(a);
+        expect(b.refusal(await press(s, s.userId, a, b.argsOf(s, a, e)))).toBe(
+          held ? 'ai.read_only' : null,
         );
-        expect(late.refused).toBe('ai.read_only');
-      }
-      for (const as of b.waysToTalk(a))
-        expect(await b.talk(s, s.userId, a, b.argsOf(s, a, e), { as }), as).toBe('ai.read_only');
-      expect(await b.runs(s)).toEqual([]);
-      const [button] = b.waysToPress(a);
-      if (!button) return;
-      const { press } = button;
-      const held = b.held(a);
-      expect(b.refusal(await press(s, s.userId, a, b.argsOf(s, a, e)))).toBe(
-        held ? 'ai.read_only' : null,
-      );
-      expect(await b.runs(s)).toHaveLength(held ? 0 : 1);
-    }, 60_000);
+        expect(await b.runs(s)).toHaveLength(held ? 0 : 1);
+      }, 60_000);
 
     if (a.level === 'undoable')
       it.each(a.examples.map((x) => [x.say, x] as const))(

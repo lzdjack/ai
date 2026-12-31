@@ -1,7 +1,7 @@
 // 操作清单怎么给 AI 用（docs/10 §3.2 第 3 条、§4.3）：放在手边的那几个直接是工具；其余的和插件的功能用 find_action 找到，
 // 再用 do_action 做。说明、参数、要不要确认、怎么做都来自登记的那一份，这里不另写；执行走 runAction，和人在页面上点按钮
 // 是同一处。工具列表人人一样，谁能用插件的哪个，在找和做的时候按本人的权限现查，跑之前再查一遍。
-import type { PluginToolKind } from '@cloudcraft/core-protocol';
+import { openLink, type AiOpen, type PluginToolKind } from '@cloudcraft/core-protocol';
 import { map, obj, opt, str, unknown, type ToolArgs } from '@cloudcraft/durable-session';
 import { Type, type TObject } from 'typebox';
 import { Value } from 'typebox/value';
@@ -53,7 +53,7 @@ export async function doAction(
     ...(s?.confirmed ? { confirmed: s.confirmed } : {}),
     ...(call.key ? { accessKey: call.key } : {}),
   });
-  const { taught, undid, ...told } = result;
+  const { taught, undid, open, ...told } = result;
   const { request_id } = result;
   const cards = {
     // 对着一个问题做的，回答下面跟着那张问题卡
@@ -64,11 +64,22 @@ export async function doAction(
     ...(a.undo && !taught ? { run: runId } : {}),
     // 撤回的是前面哪几件，那几行跟着变
     ...(undid ? { undid: undid as string[] } : {}),
+    ...(open ? { open: open as AiOpen } : {}),
   };
+  const shown = open ? `\n${whereShown(call, open as AiOpen)}` : '';
   return {
-    text: `Done: ${a.id} ${JSON.stringify(told)}`,
+    text: `Done: ${a.id} ${JSON.stringify(told)}${shown}`,
     ...(Object.keys(cards).length ? { cards } : {}),
   };
+}
+
+/** 打开的东西人看不看得到：电脑上说的真的打开；手机上是一个按钮；别的程序里没有界面，给内容和地址（docs/10 §3.6） */
+function whereShown(call: AiToolCall, open: AiOpen): string {
+  if (call.key)
+    return `Nothing was opened: this conversation has no workbench on screen. Tell the person what is there from the result above, and give this address, which opens it in the desktop app: ${openLink(ownerOf(call).ws, open)}`;
+  return call.source?.said?.via === 'mobile'
+    ? 'The person is on the phone: below your answer there is a line that opens it when tapped. Tell them so in one short sentence; do not say it has been opened.'
+    : 'It opens on their screen as soon as you finish answering. Say in one short sentence what you opened.';
 }
 
 /** 要人自己填最后一步的：准备好表单交给人，什么都没改。断了重跑还是同一张卡 */
@@ -134,14 +145,14 @@ export const parametersOf = (a: Action): TObject =>
 
 /** 重跑带着同一个编号，已经做过的得到上次的结果；动到外面又只能做一次的，断了不自动再来 */
 const effectOf = (a: Action) =>
-  a.level === 'person' ? 'read' : a.repeat === 'once' ? 'irreversible' : 'idempotent';
+  a.level === 'person' || a.looks ? 'read' : a.repeat === 'once' ? 'irreversible' : 'idempotent';
 
 /**
  * 人这回合说过就直接做，没说过的先问（§16.20.1 U4），登记时写了 `unsaid` 的照它；要确认的每次都问；只准备表单的
- * 什么都没改，不用问
+ * 和只是打开给人看的什么都没改，不用问
  */
 function classOf(a: Action, args: Record<string, unknown>): ActionClass {
-  if (a.level === 'person') return { tier: 'read' };
+  if (a.level === 'person' || a.looks) return { tier: 'read' };
   if (a.level === 'confirm') return { tier: 'workspace', ask: true };
   const unsaid = typeof a.unsaid === 'function' ? a.unsaid(args) : a.unsaid;
   if (unsaid === 'do') return { tier: 'workspace' };

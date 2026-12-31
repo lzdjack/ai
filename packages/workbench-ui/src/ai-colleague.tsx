@@ -10,6 +10,7 @@ import type {
   AiSessionGuard,
   AiSettledCard,
   AiItem,
+  AiOpen,
   AiRef,
   AiRoutine,
   AiRoutineDetail,
@@ -29,6 +30,7 @@ import {
   BranchIcon,
   Button,
   CheckIcon,
+  EyeIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   ClockIcon,
@@ -394,8 +396,36 @@ interface LineUndo {
   onUndo: () => void;
 }
 
-function ToolLine({ item, undo }: { item: AiItem; undo?: LineUndo | undefined }) {
+function ToolLine({
+  item,
+  undo,
+  onOpen,
+}: {
+  item: AiItem;
+  undo?: LineUndo | undefined;
+  onOpen?: ((at: AiOpen) => void) | undefined;
+}) {
   const t = useT();
+  const to = item.open;
+  if (to && !item.tool?.failed)
+    return (
+      <div className="row g6 f12 aic-tool is-did">
+        <EyeIcon width={12} height={12} />
+        {t('aic.open.line', { name: to.name })}
+        {onOpen ? (
+          <>
+            <span className="grow" />
+            <button
+              type="button"
+              className="cc-btn cc-btn-xs cc-btn-sec"
+              onClick={() => onOpen(to)}
+            >
+              {t('aic.open.go')}
+            </button>
+          </>
+        ) : null}
+      </div>
+    );
   if (item.log_lookup)
     return (
       <div className="aic-log">
@@ -541,6 +571,8 @@ export interface AiConversationProps {
   did?: DidCalls;
   /** 撤回了几件以后：旁边列着的记忆、要求、单子跟着重读 */
   onUndone?: () => void;
+  /** 「看：…」那一行点「打开」 */
+  onOpen?: (at: AiOpen) => void;
 }
 
 const noUpload: UploadFile = () => Promise.reject(new Error());
@@ -801,7 +833,8 @@ export function AiConversation(p: AiConversationProps) {
           }
         />,
       );
-    else if (x.kind === 'tool') flow.push(<ToolLine key={x.id} item={x} undo={undoOf(x)} />);
+    else if (x.kind === 'tool')
+      flow.push(<ToolLine key={x.id} item={x} undo={undoOf(x)} onOpen={p.onOpen} />);
     else if (x.kind === 'turn_end')
       flow.push(
         <TurnEnd
@@ -1462,6 +1495,8 @@ export function AiColleaguePage(p: {
   onOpenSkill?: (id: string) => void;
   /** 主动检查卡链接「去发布列表」 */
   onReleases?: () => void;
+  /** 打开一个页面。`from`：AI 答完自己打开的，是在哪个会话里要的 */
+  onOpen: (at: AiOpen, from?: string) => void;
   /** 主动检查右栏与卡链接跳转设置子页（免打扰 / 执行器 / 来源采集） */
   onOpenSettings?: (section: 'notify' | 'executors' | 'sources') => void;
   /** 桌面端：这台电脑，可以登记成本机（AC5-4b）；网页版不传 */
@@ -1499,7 +1534,7 @@ export function AiColleaguePage(p: {
     onRemembered || onFeed
       ? (main?.id ?? null)
       : (rt.items.find((r) => r.id === picked)?.session_id ?? picked ?? main?.id ?? null);
-  const model = useAiSession(p.calls, p.live, id, reload);
+  const model = useAiSession(p.calls, p.live, id, reload, (at) => p.onOpen(at, id ?? undefined));
   const routine =
     onRemembered || onFeed ? null : (rt.items.find((r) => r.session_id === id) ?? null);
   /** 主对话里最近说的那件事 */
@@ -1771,6 +1806,7 @@ export function AiColleaguePage(p: {
           suggestions={head.kind === 'main' ? suggestionsOf(t) : undefined}
           hello={<TeamTaught n={book.list?.taught} onOpen={toRemembered} />}
           did={p.calls}
+          onOpen={p.onOpen}
           onUndone={() => {
             void reload();
             loadRules();

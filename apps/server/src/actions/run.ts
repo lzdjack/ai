@@ -201,7 +201,7 @@ export async function runAction(
           prepared,
         };
       }
-      if (via.clientSource === 'ai' && (await guardOf(tx)).read_only)
+      if (via.clientSource === 'ai' && !a.looks && (await guardOf(tx)).read_only)
         throw new ApiFailure(403, 'ai.read_only');
       const target = await a.on.find(tx, saidOf(a, args), true);
       const no = await refusalOf(tx, who.userId, a, target, args);

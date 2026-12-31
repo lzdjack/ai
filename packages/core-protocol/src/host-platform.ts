@@ -2,6 +2,8 @@
 // explicit capabilities. Each one is either there or says why not; nothing is a silent no-op, so a
 // screen that needs one shows its own way around it (the web build has no window chrome, M2 brings
 // the admin hand-off, M3 the local runner). The shared packages reach the host only through this.
+import { Value } from 'typebox/value';
+import { ITEM_TABS, OpenAt, type ItemFilterAt, type ItemTab } from './open-at.ts';
 import type { LocalFolder } from './slots.ts';
 
 /** why a capability is missing: this host cannot do it, or a later phase brings it */
@@ -190,7 +192,9 @@ export const DESKTOP_OPEN_LINK = 'cloudcraft://open';
 
 export type DeepLink =
   /** tab: open on the change (「发到 PC」 from the phone) instead of the conversation */
-  | { kind: 'ticket'; workspace_id: string; ticket_id: string; tab?: 'code' }
+  | { kind: 'ticket'; workspace_id: string; ticket_id: string; tab?: ItemTab }
+  /** a page of the workbench, or the ticket list filtered (docs/10 §3.6) */
+  | { kind: 'page'; workspace_id: string; at: OpenAt }
   /** an AI colleague topic (a card the phone sent to the computer, 「在电脑上提醒我」) */
   | { kind: 'ai_session'; workspace_id: string; session_id: string }
   /** something said that has no ticket yet (06 §16.20.1) */
@@ -201,8 +205,8 @@ export type DeepLink =
   | { kind: 'sso'; code: string }
   | { kind: 'sso'; error: string; email?: string };
 
-/** `cloudcraft://workspaces/<ws>/tickets/<id>[?tab=code]` */
-export const ticketLink = (workspaceId: string, ticketId: string, tab?: 'code') =>
+/** `cloudcraft://workspaces/<ws>/tickets/<id>[?tab=<tab>]` */
+export const ticketLink = (workspaceId: string, ticketId: string, tab?: ItemTab) =>
   `cloudcraft://workspaces/${encodeURIComponent(workspaceId)}/tickets/${encodeURIComponent(ticketId)}${tab ? `?tab=${tab}` : ''}`;
 
 /** `cloudcraft://workspaces/<ws>/ai/<session>` */
@@ -212,6 +216,40 @@ export const aiSessionLink = (workspaceId: string, sessionId: string) =>
 /** `cloudcraft://workspaces/<ws>/requests/<id>` */
 export const requestLink = (workspaceId: string, requestId: string) =>
   `cloudcraft://workspaces/${encodeURIComponent(workspaceId)}/requests/${encodeURIComponent(requestId)}`;
+
+/** one value of a source field in a link: connector, field, value and the two names the filter chip shows */
+const fieldPart = (f: ItemFilterAt['fields'][number], v: { id: string; text: string }) =>
+  [f.connector_id, f.key, v.id, f.name, v.text].map(encodeURIComponent).join(':');
+
+function filterOf(q: URLSearchParams): ItemFilterAt | undefined {
+  const scope = q.get('scope');
+  if (scope !== 'mine' && scope !== 'all') return;
+  const fields: ItemFilterAt['fields'] = [];
+  for (const raw of q.getAll('field')) {
+    const [connector_id = '', key = '', id = '', name = '', text = ''] = raw
+      .split(':')
+      .map(decodeURIComponent);
+    const same = fields.find((f) => f.connector_id === connector_id && f.key === key);
+    if (same) same.values.push({ id, text });
+    else fields.push({ connector_id, key, name, values: [{ id, text }] });
+  }
+  return { scope, kind: q.get('kind') as ItemFilterAt['kind'], label: q.get('label'), fields };
+}
+
+/** the address of a place in the workbench: a ticket, or `cloudcraft://workspaces/<ws>/pages/<page>[?…]` */
+export function openLink(workspaceId: string, at: OpenAt): string {
+  if (at.ticket_id) return ticketLink(workspaceId, at.ticket_id, at.tab);
+  const q = new URLSearchParams();
+  if (at.project_id) q.set('project', at.project_id);
+  if (at.filter) {
+    q.set('scope', at.filter.scope);
+    if (at.filter.kind) q.set('kind', at.filter.kind);
+    if (at.filter.label) q.set('label', at.filter.label);
+    for (const f of at.filter.fields) for (const v of f.values) q.append('field', fieldPart(f, v));
+  }
+  const query = q.toString();
+  return `cloudcraft://workspaces/${encodeURIComponent(workspaceId)}/pages/${at.page}${query ? `?${query}` : ''}`;
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -238,6 +276,17 @@ export function parseDeepLink(link: string): DeepLink | null {
   }
   const parts = [u.host, ...u.pathname.split('/')].filter(Boolean).map(decodeURIComponent);
   const [a, ws, b, id] = parts;
+  if (parts.length === 4 && a === 'workspaces' && b === 'pages' && UUID.test(ws!)) {
+    const project_id = u.searchParams.get('project');
+    let filter: ItemFilterAt | undefined;
+    try {
+      filter = filterOf(u.searchParams);
+    } catch {
+      return null;
+    }
+    const at = { page: id, ...(project_id ? { project_id } : {}), ...(filter ? { filter } : {}) };
+    return Value.Check(OpenAt, at) ? { kind: 'page', workspace_id: ws!, at } : null;
+  }
   if (parts.length === 4 && a === 'workspaces' && b === 'ai' && UUID.test(ws!) && UUID.test(id!))
     return { kind: 'ai_session', workspace_id: ws!, session_id: id! };
   if (
@@ -254,13 +303,15 @@ export function parseDeepLink(link: string): DeepLink | null {
     b === 'tickets' &&
     UUID.test(ws!) &&
     UUID.test(id!)
-  )
+  ) {
+    const tab = ITEM_TABS.find((x) => x === u.searchParams.get('tab'));
     return {
       kind: 'ticket',
       workspace_id: ws!,
       ticket_id: id!,
-      ...(u.searchParams.get('tab') === 'code' ? { tab: 'code' as const } : {}),
+      ...(tab ? { tab } : {}),
     };
+  }
   return null;
 }
 

@@ -44,6 +44,7 @@ import {
 import { LogLookup } from './api-logs.ts';
 import { AiTaught } from './api-remembered.ts';
 import { ReviewLocation } from './api-tickets.ts';
+import { AiOpen } from './open-at.ts';
 import { Nullable, Page } from './schema-kit.ts';
 
 const uuid = Type.String({ format: 'uuid' });
@@ -261,6 +262,8 @@ export const AiItem = Type.Object({
   undo: Type.Optional(Type.Object({ run: uuid, done: Type.Boolean() })),
   /** tool：撤回了前面哪几件 */
   undid: Type.Optional(Type.Array(uuid)),
+  /** tool：打开了工作台的哪里（docs/10 §3.6） */
+  open: Type.Optional(AiOpen),
   /** tool：AI 停下来问人 */
   question: Type.Optional(AiQuestion),
   /** tool：AI 报做到哪一步了 */

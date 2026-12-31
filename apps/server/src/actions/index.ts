@@ -21,6 +21,7 @@ import { notifySettings, readNotice, testNotice } from './me/notify.ts';
 import { checkAccount, removeAccount, saveAccount } from './me/platform-accounts.ts';
 import { acceptInvite, createSpace, joinSpace, withdrawJoin } from './me/spaces.ts';
 import { restoreRecord } from './oplog/restore.ts';
+import { filterItems, openItem, openPage } from './page/open.ts';
 import { install, state, uninstall, upgrade } from './plugins/lifecycle.ts';
 import { addMarket, removeMarket, syncMarket } from './plugins/markets.ts';
 import { checkFile, connectService, deleteOwn, saveFile, visibility } from './plugins/own.ts';
@@ -333,6 +334,10 @@ const DOES = [
   shareAll,
   connectComputer,
   removeComputer,
+  // 打开、筛选
+  openPage,
+  openItem,
+  filterItems,
   // 页面布局
   saveLayout,
   defaultLayout,

@@ -12,7 +12,7 @@ import {
 import { DEFAULT_SAME_SETTINGS } from '../../service/same-settings.ts';
 import { ticketNo } from '../../service/ticket-service.ts';
 import { defineAction, refusalFrom } from '../define.ts';
-import { field, itemCard, ItemRef, ONE_OF_TWO, otherTicket } from './ticket.ts';
+import { field, itemCard, ItemRef, TICKET_AS_IS, otherTicket } from './ticket.ts';
 
 /** 页面上看到的是第几版 */
 const rev = Type.Optional(Type.Integer());
@@ -39,7 +39,7 @@ export const merge = defineAction({
   page_only: ['rev'],
   level: 'confirm',
   permission: null,
-  on: ONE_OF_TWO,
+  on: TICKET_AS_IS,
   ref: 'item',
   check: (tx, userId, t, a) =>
     refusalFrom(async () =>
@@ -82,7 +82,7 @@ export const notSame = defineAction({
   page_only: ['rev'],
   level: 'direct',
   permission: null,
-  on: ONE_OF_TWO,
+  on: TICKET_AS_IS,
   ref: 'item',
   check: (tx, userId, t, a) =>
     refusalFrom(async () =>
