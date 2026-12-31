@@ -97,6 +97,15 @@ export const arrangePage = defineAction({
       say: '工单页右边的经过不要了',
       args: { changes: [{ where: 'side', do: 'remove', what: '经过' }] },
     },
+    {
+      say: '看原单那个按钮换个名字，叫打开客户的单；左边列表每行把备注加回来',
+      args: {
+        changes: [
+          { where: 'actions', do: 'rename', what: '看原单', name: '打开客户的单' },
+          { where: 'fields', do: 'add', what: '备注' },
+        ],
+      },
+    },
   ],
   input: Type.Object(
     {
