@@ -10,6 +10,7 @@ import type {
   CreatedAccessKey,
   ActionList,
   CardPressResult,
+  DidList,
   AiTaskDetail,
   LogCheck,
   LogLookupEntries,
@@ -187,6 +188,7 @@ import type {
 } from '@cloudcraft/core-protocol';
 import type {
   AiCalls,
+  DidCalls,
   IntakeCalls,
   InviteCalls,
   NotifyCalls,
@@ -359,6 +361,13 @@ export async function call<T>(
   if (!r.ok) throw failure(r, r.text);
   return json as T;
 }
+
+/** 做过的事：看清单、撤回（docs/10 §6.8） */
+const didCalls = (ws: string): DidCalls => ({
+  didList: (of) =>
+    call<DidList>('GET', `/v1/workspaces/${ws}/action-runs?${new URLSearchParams(of)}`),
+  undoRuns: (runs) => call<DidList>('POST', `/v1/workspaces/${ws}/action-runs/undo`, { runs }),
+});
 
 /** 这次操作的编号；没有就由服务端自己起 */
 const withKey = (key?: string) => (key ? { [ACTION_KEY_HEADER]: key } : undefined);
@@ -847,6 +856,7 @@ export function platformCalls(ws: string): PlatformCalls {
       call<AiBlockedItem>('POST', `${w}/ai-guard/blocked/${id}/release`, {
         ...(strongAuth ? { strong_auth: true } : {}),
       }),
+    ...didCalls(ws),
     accessKeys: () => call<AccessKeyList>('GET', `${w}/access-keys`),
     createAccessKey: (body) => call<CreatedAccessKey>('POST', `${w}/access-keys`, body),
     endAccessKey: (id) => call('DELETE', `${w}/access-keys/${id}`),
@@ -1146,6 +1156,7 @@ export function aiCalls(ws: string): AiCalls {
       return call<AiSessionDetail>('GET', `${a}/sessions/${id}${qs ? `?${qs}` : ''}`);
     },
     command: (c) => call<AiReceipt>('POST', `${a}/commands`, c),
+    ...didCalls(ws),
     press: (ref, key) =>
       call<CardPressResult>(
         'POST',

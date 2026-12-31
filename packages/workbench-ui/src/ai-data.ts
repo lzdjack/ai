@@ -57,8 +57,9 @@ import type {
 import { maskSecrets } from '@cloudcraft/core-protocol';
 import type { Live } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { DidCalls } from './did-list.tsx';
 
-export interface AiCalls {
+export interface AiCalls extends DidCalls {
   sessions(cursor?: string): Promise<AiSessionList>;
   create(body: CreateAiTopicRequest): Promise<AiSessionSummary>;
   read(id: string, q?: { before?: number; limit?: number }): Promise<AiSessionDetail>;
