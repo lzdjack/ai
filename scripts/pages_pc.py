@@ -2335,6 +2335,43 @@ def p_aiset_usage_dlg():
     return p_aiset_usage() + '<!--OVERLAY-->' + dlg
 
 
+def p_aiset_models():
+    """AL4b 快的模型、备用模型（10 §12.3、§13.5）：连接卡里多两行"""
+    no = lambda t: f'<span class="f12 t3">{t}</span>'
+    main = f'''<main class="glass pn grow" style="min-width:0">
+<header class="thead"><div class="row g10"><div class="col grow"><h1>全局 AI</h1><div class="f12 t3" style="margin-top:2px">所有项目共用 · 只有管理员能改 · 改了从下一轮开始生效</div></div></div></header>
+<div class="col g12 grow" style="padding:14px 22px;min-height:0;overflow:hidden">
+  <div class="card" style="padding:12px 16px 6px"><div class="row g8" style="margin-bottom:4px"><span class="sec grow">连接</span><span class="row g6 f12" style="color:var(--ink-green)">{I("check",13,3)}已连通 · 今天 10:12 试过，1.2 秒</span><span class="btn2 sm a-sec" style="background:var(--fill);margin-left:8px">{I("refresh",13)}再试一下</span><span class="btn2 sm a-sec" style="background:var(--fill)">换一个</span></div>
+    <div class="kv2"><span class="t2">主力模型</span><span class="f13 w6">gpt-6.2-mini</span></div>
+    <div class="kv2"><span class="t2">看截图</span><span class="row g8"><span class="cc-switch on" style="flex:none"></span>{no("已打开 · 工单里的截图会发给这个模型服务")}</span></div>
+    <div class="kv2"><span class="t2">连接方式</span><span class="row g8"><span class="f13">OpenAI 兼容网关</span><span class="mono f12 t2">https://ai-gateway.example.com</span></span></div>
+    <div class="kv2"><span class="t2">访问令牌</span><span class="row g8"><span class="mono f12 t2">•••• 3f9a</span>{no("加密存在内网服务器上，只给 Bot 用")}</span></div></div>
+  <div class="card" style="padding:12px 16px 6px"><div class="row g8" style="margin-bottom:4px"><span class="sec grow">快的模型和备用模型</span>{no("都可以不填")}</div>
+    <div class="kv2"><span class="t2">快的模型</span><span class="row g8 grow"><span class="f13 w6">gpt-6.2-nano</span><span class="f12 t3 grow">核对「是不是你说的」、整理旧对话用它</span><span class="f12 lnk">改</span></span></div>
+    <div class="kv2"><span class="t2">备用模型</span><span class="row g8 grow"><span class="f13 w6">qwen3-max</span><span class="mono f12 t2">https://backup.example.com</span><span class="grow"></span><span class="f12 lnk">改</span></span></div>
+    <div class="row g6 f12" style="padding:4px 0 8px;color:var(--ink-orange);line-height:1.5">{I("alert",12,2.4)}<span>备用模型还没考过：换成它的时候，AI 要改东西都先问人</span></div></div>
+  <div class="card" style="padding:12px 16px"><div class="row g8"><span class="sec grow">一次修复的上限</span>{no("流程里每个 AI 步骤各算各的，到了就停下来找人")}<span class="f12 lnk" style="margin-left:10px">改</span></div></div>
+</div></main>'''
+    return _aiset_left() + main + _aiset_right()
+
+
+def p_aiset_down():
+    """主模型坏了，正在用备用的"""
+    return p_aiset_models().replace(f'<span class="row g6 f12" style="color:var(--ink-green)">{I("check",13,3)}已连通 · 今天 10:12 试过，1.2 秒</span>',
+        '<span class="f12" style="color:var(--ink-orange)">主力模型 14:20 起没有回答，正在用备用模型 · 每分钟试一次，好了自己换回来</span>')
+
+
+def p_aiset_backup_dlg():
+    f = lambda k, v, sub="": f'''<div class="col" style="gap:6px"><span class="f12 t2 w6">{k}</span><label class="cc-input" style="width:100%"><span class="f14 grow">{v}</span></label>{f'<span class="f12 t3">{sub}</span>' if sub else ""}</div>'''
+    own = f'''<div class="row g8"><span class="cc-switch on" style="flex:none"></span><span class="f13">用另一家的地址</span><span class="f12 t3">关着就和主力模型同一家</span></div>'''
+    dlg = f'''<div class="scrim"></div>
+<div class="dlg" style="left:50%;top:50%;width:460px;transform:translate(-50%,-50%);padding:20px 22px"><div class="f18 w7">备用模型</div>
+  <div class="f12 t3" style="margin-top:4px;line-height:1.6">主力模型一直不行的时候换成它。空着就是没有备用。</div>
+  <div class="col g12" style="margin-top:14px">{f("模型名", "qwen3-max")}{own}{f("接口格式", "OpenAI 兼容网关")}{f("接口地址", "https://backup.example.com")}{f("访问令牌", "••••••••", "加密存在内网服务器上，存好以后谁都看不到")}</div>
+  <div class="row g10" style="margin-top:18px;justify-content:flex-end"><span class="cc-btn cc-btn-sec">取消</span><span class="cc-btn cc-btn-pri" style="padding:0 18px">保存</span></div></div>'''
+    return p_aiset_models() + '<!--OVERLAY-->' + dlg
+
+
 def p_aiset_route_dlg():
     def field(label, body, sub=""):
         return f'''<div class="row g12" style="padding:7px 0"><span class="f13 t2" style="width:72px;flex:none">{label}</span><div class="grow" style="min-width:0">{body}</div>{f'<span class="f11 t3" style="width:150px;flex:none">{sub}</span>' if sub else ""}</div>'''
@@ -4848,6 +4885,9 @@ PAGES = {
     "aiset": ("设置 · 全局 AI", "set", p_aiset()),
     "aiset-routes": ("设置 · 全局 AI · 按单选模型", "set", p_aiset_routes()),
     "aiset-route-new": ("设置 · 全局 AI · 加一条按单选模型", "set", p_aiset_route_dlg()),
+    "aiset-models": ("设置 · 全局 AI · 快的模型和备用模型", "set", p_aiset_models()),
+    "aiset-models-down": ("设置 · 全局 AI · 正在用备用模型", "set", p_aiset_down()),
+    "aiset-backup-dlg": ("设置 · 全局 AI · 填备用模型", "set", p_aiset_backup_dlg()),
     "aiset-usage": ("设置 · 全局 AI · 用量和上限", "set", p_aiset_usage()),
     "aiset-usage-log": ("设置 · 全局 AI · AI 用量", "set", p_aiset_usage_log()),
     "aiset-usage-dlg": ("设置 · 全局 AI · 改用量和上限", "set", p_aiset_usage_dlg()),
