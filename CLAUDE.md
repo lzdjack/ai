@@ -13,10 +13,10 @@
 | 出设计图、改页面 | `01` 对应章节 + `03`；设计规则在 `.claude/rules/design.md` |
 | 改一张单的链路 | `05` 对应步骤（同时改 `scripts/gen-flow.py` 重新出图） |
 | 数据表、状态机 | `06` §2、§3 对应小节 |
-| AI 主导架构：操作清单、SDK、页面可配置、插件之间配合（任务 `AL`） | `10` §15.3 找到任务，再读那一行写的章节 |
+| AI 主导架构：操作清单、SDK、页面可配置、插件之间配合（任务 `AL`） | `10` §15.3 找到任务，再读那一行写的章节；接着派下一批也看这里的分批表 |
 | 判断一项能力是内置还是插件 | `06` §12、§13.1 |
 | 这个方向是不是被否掉过 | `grep -n 关键词 docs/02-决策记录与禁区.md` |
-| 当指挥：给别的 AI 出图、定方案、拆任务、写开发须知、派活 | 用 `commander` 技能（`.claude/skills/commander/`：步骤在 `SKILL.md`，模板在 `templates.md`）；开发的 AI 守 `07` §8.6 |
+| 当指挥：给别的 AI 出图、定方案、拆任务、写开发须知、派活 | 用 `commander` 技能（`.claude/skills/commander/`：步骤在 `SKILL.md`，模板在 `templates.md`；自己开会话派活时怎么分批、定强度、开几个，看第 11 步）；开发的 AI 守 `07` §8.6 |
 | 审别的 AI 交来的 PR | 用 `review-pr` 技能（`.claude/skills/review-pr/`：步骤在 `SKILL.md`，检查项在 `checklist.md`） |
 
 已经实现的部分读代码，不读文档（`06` 已实现的小节标题下有 `> 实现：<路径>`）。不读生成物：`index.html`、`reference/src/**`、`openapi.json`、`pnpm-lock.yaml`。

@@ -16,7 +16,7 @@ import '../ui/page_parts.dart';
 import 'ai_colleague_parts.dart';
 import 'ai_computer_parts.dart' show AicComputerViewPage;
 import 'ai_task_parts.dart';
-import 'change_page.dart';
+import '../tabs/code/change_page.dart';
 import 'review_dock.dart' show showFailure;
 import 'ticket_page.dart';
 
@@ -62,7 +62,7 @@ class _AiTaskPageState extends ConsumerState<AiTaskPage> {
         onUnbuilt: widget.onUnbuilt,
         onLog: () => Navigator.of(ctx).pushReplacement(
           CupertinoPageRoute<void>(
-            builder: (_) => TicketPage(id: ticketId, tab: 3, onUnbuilt: widget.onUnbuilt),
+            builder: (_) => TicketPage(id: ticketId, tab: 'log', onUnbuilt: widget.onUnbuilt),
           ),
         ),
       ),

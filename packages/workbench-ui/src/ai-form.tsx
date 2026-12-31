@@ -29,7 +29,7 @@ import { AccountDrawer, type AccountStart } from './onboarding-env.tsx';
 import { errText, type OnboardingCalls } from './onboarding-parts.tsx';
 import { PasswordDialog, type PasswordCalls } from './password-dialog.tsx';
 import { PluginSettingsDrawer, type PluginSettingsCalls } from './plugin-settings.tsx';
-import { AccountDialog } from './release-view.tsx';
+import { AccountDialog } from './account-dialog.tsx';
 import { ConnectDialog } from './runner-connect.tsx';
 import { BackupDialog, ModelServiceDialog } from './settings-ai.tsx';
 import type { PlatformCalls } from './settings-parts.tsx';

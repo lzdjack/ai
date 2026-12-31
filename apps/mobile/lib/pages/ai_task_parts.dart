@@ -17,7 +17,7 @@ import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 import 'ai_colleague_parts.dart' show aicToolLabel;
 import 'ai_computer_parts.dart' show AicComputerViewPage, AicTaskPcRow;
-import 'change_page.dart';
+import '../tabs/code/change_page.dart';
 import 'card_press.dart' show sendBackHere;
 import 'review_dock.dart' show TintButton, sendToPc, showFailure;
 import 'ticket_page.dart';
@@ -655,7 +655,7 @@ class _AicTaskInfoSheetState extends ConsumerState<AicTaskInfoSheet> {
       onUnbuilt: widget.onUnbuilt,
       onLog: () => Navigator.of(context).pushReplacement(
         CupertinoPageRoute<void>(
-          builder: (_) => TicketPage(id: ticketId, tab: 3, onUnbuilt: widget.onUnbuilt),
+          builder: (_) => TicketPage(id: ticketId, tab: 'log', onUnbuilt: widget.onUnbuilt),
         ),
       ),
     ),

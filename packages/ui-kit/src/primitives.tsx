@@ -47,6 +47,8 @@ export function Tabs<K extends string>(p: {
   items: { key: K; label: ReactNode }[];
   value: K;
   onChange: (k: K) => void;
+  /** the pointer is over a tab: what it opens can get ready */
+  onHover?: (k: K) => void;
 }) {
   return (
     <div className="tab2" role="tablist">
@@ -57,6 +59,7 @@ export function Tabs<K extends string>(p: {
           aria-selected={p.value === i.key}
           className={p.value === i.key ? 'on' : undefined}
           onClick={() => p.onChange(i.key)}
+          onPointerEnter={p.onHover && (() => p.onHover!(i.key))}
         >
           {i.label}
         </span>

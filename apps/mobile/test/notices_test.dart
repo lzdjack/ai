@@ -212,7 +212,7 @@ void main() {
     await _settle(tester);
     expect(server.calls, contains('POST $_ws/notifications/n1/read'));
     final page = tester.widget<TicketPage>(find.byType(TicketPage));
-    expect((page.id, page.tab), ('3', 4));
+    expect((page.id, page.tab), ('3', 'release'));
 
     // 全部已读: no counts left, 待我处理 is empty
     Navigator.of(tester.element(find.byType(TicketPage))).pop();

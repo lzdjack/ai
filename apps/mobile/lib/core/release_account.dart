@@ -1,7 +1,7 @@
 // 先填你的发布账号 (定稿图 `移动端-运行态与异常补齐` screen 1, 07 M3g): a merge or a release runs under the
 // caller's own account on the connector; the server refuses with `delivery.account_missing` while there is none.
 // The form is the plugin's (`personal_auth_schema`), as PC's AccountDialog
-// (packages/workbench-ui/src/release-view.tsx, apps/desktop/src/renderer/release-tab.tsx `act`).
+// (packages/workbench-ui/src/tabs/code/release-view.tsx, apps/desktop/src/renderer/release-tab.tsx `act`).
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 

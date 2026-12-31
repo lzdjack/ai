@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api/export.dart';
+import '../core/item_page.dart';
 import '../core/logs.dart';
 import '../core/market.dart' show seenAt;
 import '../core/release.dart' show deliveryProvider;
@@ -53,7 +54,91 @@ class TicketInfoPage extends ConsumerWidget {
     final at = began == null ? null : seenAt(DateTime.parse(began), l);
     final sf = d.sourceFields;
     final url = Uri.tryParse(src?.url ?? '');
-    final link = url != null && (url.isScheme('https') || url.isScheme('http')) ? url : null;
+    final opens = placedEntries(itemPage.actions).any((x) => x.id == 'open_source');
+    final link = opens && url != null && (url.isScheme('https') || url.isScheme('http')) ? url : null;
+    // 自带的几组：放哪些、先后看页面配置（docs/10 §8.1）；没有内容的是空的
+    final blocks = <String, List<Widget>>{
+      'who': [
+        _Group(
+          title: l.wbRailWho,
+          rows: [
+            _Row(
+              l.wbRailFixer,
+              fixers.isNotEmpty
+                  ? fixers
+                  : d.missingFixer
+                  ? l.wbRailNobody
+                  : l.wbRailNone,
+              dim: fixers.isEmpty,
+            ),
+            if (tester != null) _Row(l.wbRailTester, tester),
+          ],
+        ),
+      ],
+      'source_fields': [
+        if (sf != null) ...[
+          _Group(
+            title: l.wbRailSourceFields,
+            note: conn == null ? null : l.wbRailSourceFrom(conn.name),
+            rows: [
+              for (final f in sf.items)
+                _Row(
+                  f.name,
+                  valuesText(l, f.values.isEmpty ? const [''] : f.values.map((v) => v.text)),
+                  dim: f.values.isEmpty,
+                ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+            child: Text(
+              // a finished ticket no longer follows its report
+              d.status == TicketDetailStatus.done || platform.isEmpty
+                  ? l.wbRailSourceAtDone(shortTime(sf.updatedAt, l, DateTime.now()))
+                  : l.mTiAt(shortTime(sf.updatedAt, l, DateTime.now()), platform),
+              style: TextStyle(fontSize: 12, color: c.text3, height: 1.6),
+            ),
+          ),
+        ],
+      ],
+      'log_words': [
+        _Group(
+          title: l.logsRailWords,
+          rows: [
+            for (final x in ref.watch(ticketLookupsProvider(id)).value ?? const <LogLookup>[])
+              _Row(
+                x.query,
+                x.outcome == LogLookupOutcome.found && !x.truncated ? l.logsN(x.found) : lookupResult(l, x),
+                dim: x.outcome != LogLookupOutcome.found,
+                onTap: x.outcome == LogLookupOutcome.found && x.canSeeRaw
+                    ? () => unawaited(showLookupEntries(context, x))
+                    : null,
+              ),
+          ],
+        ),
+      ],
+      'came_from': [
+        _Group(
+          title: l.mTiFrom,
+          rows: src == null
+              ? [
+                  if (d.createdByName case final name?) _Row(l.mTiReporter, name),
+                  if (at != null) _Row(l.mTiCreated, at),
+                ]
+              : [
+                  if (link != null)
+                    _Row(
+                      l.wbRailUsedMaterialSource,
+                      l.mTiOpen(platform),
+                      onTap: () => unawaited(launchUrl(link, mode: LaunchMode.externalApplication)),
+                    )
+                  else if (src.externalKey case final key?)
+                    _Row(l.wbRailUsedMaterialSource, key),
+                  if (at != null) _Row(l.mTiCollected, at),
+                ],
+        ),
+      ],
+    };
     return CcPushedPage(
       child: Column(
         children: [
@@ -71,78 +156,7 @@ class TicketInfoPage extends ConsumerWidget {
                   [src?.externalKey ?? d.no, d.priority, ?project].join(' · '),
                   style: TextStyle(fontSize: 13, color: c.text3),
                 ),
-                _Group(
-                  title: l.wbRailWho,
-                  rows: [
-                    _Row(
-                      l.wbRailFixer,
-                      fixers.isNotEmpty
-                          ? fixers
-                          : d.missingFixer
-                          ? l.wbRailNobody
-                          : l.wbRailNone,
-                      dim: fixers.isEmpty,
-                    ),
-                    if (tester != null) _Row(l.wbRailTester, tester),
-                  ],
-                ),
-                if (sf != null) ...[
-                  _Group(
-                    title: l.wbRailSourceFields,
-                    note: conn == null ? null : l.wbRailSourceFrom(conn.name),
-                    rows: [
-                      for (final f in sf.items)
-                        _Row(
-                          f.name,
-                          valuesText(l, f.values.isEmpty ? const [''] : f.values.map((v) => v.text)),
-                          dim: f.values.isEmpty,
-                        ),
-                    ],
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-                    child: Text(
-                      // a finished ticket no longer follows its report
-                      d.status == TicketDetailStatus.done || platform.isEmpty
-                          ? l.wbRailSourceAtDone(shortTime(sf.updatedAt, l, DateTime.now()))
-                          : l.mTiAt(shortTime(sf.updatedAt, l, DateTime.now()), platform),
-                      style: TextStyle(fontSize: 12, color: c.text3, height: 1.6),
-                    ),
-                  ),
-                ],
-                _Group(
-                  title: l.logsRailWords,
-                  rows: [
-                    for (final x in ref.watch(ticketLookupsProvider(id)).value ?? const <LogLookup>[])
-                      _Row(
-                        x.query,
-                        x.outcome == LogLookupOutcome.found && !x.truncated ? l.logsN(x.found) : lookupResult(l, x),
-                        dim: x.outcome != LogLookupOutcome.found,
-                        onTap: x.outcome == LogLookupOutcome.found && x.canSeeRaw
-                            ? () => unawaited(showLookupEntries(context, x))
-                            : null,
-                      ),
-                  ],
-                ),
-                _Group(
-                  title: l.mTiFrom,
-                  rows: src == null
-                      ? [
-                          if (d.createdByName case final name?) _Row(l.mTiReporter, name),
-                          if (at != null) _Row(l.mTiCreated, at),
-                        ]
-                      : [
-                          if (link != null)
-                            _Row(
-                              l.wbRailUsedMaterialSource,
-                              l.mTiOpen(platform),
-                              onTap: () => unawaited(launchUrl(link, mode: LaunchMode.externalApplication)),
-                            )
-                          else if (src.externalKey case final key?)
-                            _Row(l.wbRailUsedMaterialSource, key),
-                          if (at != null) _Row(l.mTiCollected, at),
-                        ],
-                ),
+                for (final e in placedEntries(itemPage.side)) ...?blocks[e.id],
               ],
             ),
           ),

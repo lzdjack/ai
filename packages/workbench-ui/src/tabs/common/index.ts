@@ -1,0 +1,27 @@
+// 所有事项都能用的标签：对话、证据、执行日志。「对话」就是事项页本身，不用另外加载。
+import type { TabCard } from '../card.ts';
+import { later, laterView } from '../later.tsx';
+
+const evidence = later(() => import('./ticket-evidence.tsx'));
+const log = later(() => import('./ticket-log.tsx'));
+export const TicketEvidence = laterView(evidence, (m) => m.TicketEvidence);
+export const TicketLog = laterView(log, (m) => m.TicketLog);
+
+export const COMMON_TABS: TabCard[] = [
+  { id: 'chat', name: { key: 'wb.tab.chat' }, from: 'own', group: 'common' },
+  {
+    id: 'evidence',
+    name: { key: 'wb.tab.evidence' },
+    from: 'own',
+    group: 'common',
+    count: (k) => k.counts.evidence,
+    prepare: evidence.prepare,
+  },
+  {
+    id: 'log',
+    name: { key: 'wb.tab.log' },
+    from: 'own',
+    group: 'common',
+    prepare: log.prepare,
+  },
+];

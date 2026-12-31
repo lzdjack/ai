@@ -109,7 +109,6 @@
     "metaAfter": "审批 / 发起审批 · 修复人 林某 · 执行 Bot-01",
     "state": { "tone": "blue", "text": "待我审核 · 第 2 轮" },
     "counts": { "code": 3, "evidence": 4 },
-    "extraTabs": [{ "key": "release", "label": "发布" }],
     "flow": [
       { "kind": "divider", "text": "第 1 轮 · 昨天 22:40 交付 · 你打回了" },
       {

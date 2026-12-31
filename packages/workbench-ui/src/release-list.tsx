@@ -15,7 +15,8 @@ import {
   type Translate,
 } from '@cloudcraft/ui-kit';
 import type { ReactNode } from 'react';
-import { policyText, type ReleaseVM } from './release-map.ts';
+import { policyText } from './policy-text.ts';
+import type { ReleaseVM } from './tabs/code/release-map.ts';
 import { shortTime } from './ticket-map.ts';
 
 export type ReleaseGroupKey = ReleaseRow['group'];

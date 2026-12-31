@@ -3,6 +3,7 @@
 // with the before / after screenshots, and the assignee approves or sends back from the review row.
 // ?demo=1 keeps U1's sample data of the approved design for side-by-side checks.
 import type {
+  ItemFilterAt,
   ConnectorRow,
   EnvironmentRow,
   IdentityIssueRow,
@@ -27,6 +28,7 @@ import type {
   WorkspaceKey,
 } from '@cloudcraft/core-protocol';
 import {
+  DEFAULT_ITEM_PAGE,
   SEND_TO_PC,
   aiSessionLink,
   grants,
@@ -85,7 +87,6 @@ import {
   SkillsPage,
   platformOf,
   type PasswordCalls,
-  NO_FILTER,
   TicketFilter,
   TicketList,
   fieldParams,
@@ -271,6 +272,15 @@ function Shell(p: {
   );
 }
 
+/** 事项的页面长什么样：每种事项一份（docs/10 §8.1），现在都用自带的这份 */
+const itemPage = DEFAULT_ITEM_PAGE;
+/** 照配置或 AI 说的那样筛 */
+const filterFrom = (f: ItemFilterAt): TicketFilterValue => ({
+  kind: f.kind ?? '',
+  label: f.label ?? '',
+  fields: f.fields,
+});
+
 function DemoApp({ me }: { me: Me }) {
   const t = useT();
   const [scope, setScope] = useState<'mine' | 'all'>('mine');
@@ -291,6 +301,7 @@ function DemoApp({ me }: { me: Me }) {
       releaseBadge={demo.badges.release}
     >
       <TicketList
+        page={itemPage}
         groups={demo.groups as TicketGroupVM[]}
         total={demo.total}
         scope={scope}
@@ -299,8 +310,8 @@ function DemoApp({ me }: { me: Me }) {
         onSelect={setSelected}
         onNew={() => {}}
       />
-      <TicketView ticket={ticket} tab={tab} onTab={setTab} />
-      <TicketRail rail={ticket.rail} />
+      <TicketView ticket={ticket} page={itemPage} tab={tab} onTab={setTab} />
+      <TicketRail page={itemPage} rail={ticket.rail} />
     </Shell>
   );
 }
@@ -392,8 +403,8 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   const aiApi = useMemo(() => aiCalls(ws), [ws]);
   const setup = useMemo(() => onboardingCalls(ws), [ws]);
   const [items, setItems] = useState<TicketSummary[]>([]);
-  const [scope, setScope] = useState<'mine' | 'all'>('mine');
-  const [filter, setFilter] = useState<TicketFilterValue>(NO_FILTER);
+  const [scope, setScope] = useState(itemPage.list.filter.scope);
+  const [filter, setFilter] = useState(() => filterFrom(itemPage.list.filter));
   const [availableLabels, setAvailableLabels] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   // said or collected, and nobody knows yet whose code it is (06 §16.20.1)
@@ -949,12 +960,19 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   }, [connectors]);
   const { groups, total } = useMemo(
     () =>
-      groupTickets(items, scope, t, sourceNames, {
-        // the filters are about tickets
-        items: filter.kind || filter.label || filter.fields.length ? [] : reports,
-        me: me.id,
-        nameOf,
-      }),
+      groupTickets(
+        items,
+        scope,
+        t,
+        sourceNames,
+        {
+          // the filters are about tickets
+          items: filter.kind || filter.label || filter.fields.length ? [] : reports,
+          me: me.id,
+          nameOf,
+        },
+        itemPage.list.groups,
+      ),
     [items, scope, t, sourceNames, reports, filter, me.id, nameOf],
   );
   // the open 缺修复人 issue of the ticket on screen
@@ -1381,7 +1399,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     if (project) return layoutHost.leave(() => openProject(project));
     if (only) {
       setScope(only.scope);
-      setFilter({ kind: only.kind ?? '', label: only.label ?? '', fields: only.fields });
+      setFilter(filterFrom(only));
     }
     openDock(...PLACE[at.page]);
   };
@@ -1703,6 +1721,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   return (
     <Shell {...shell}>
       <TicketList
+        page={itemPage}
         groups={groups}
         total={total}
         scope={scope}
@@ -1771,9 +1790,8 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       ) : vm ? (
         <>
           <TicketView
-            ticket={
-              slots.ticket ? { ...vm, extraTabs: [...vm.extraTabs, ...slots.ticket.tabs] } : vm
-            }
+            ticket={vm}
+            page={itemPage}
             tab={tab}
             onTab={(x) => {
               leaveRound();
@@ -1809,7 +1827,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
             panel={slots.ticket?.panel ?? (tab === 'release' ? release.panel : reviewTabs.panel)}
             banner={slots.ticket?.banner}
             badges={slots.ticket?.badges}
-            moreTabs={slots.ticket?.moreTabs}
+            pluginTabs={slots.ticket?.tabs}
             tools={slots.ticket?.tools}
             same={
               detail && same ? (
@@ -1866,19 +1884,18 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
             release.rail
           ) : reviewTabs.panel ? null : (
             <TicketRail
+              page={itemPage}
               rail={vm.rail}
-              cards={
-                <>
-                  {slots.ticket?.rail}
-                  {detail && (
-                    <LayoutSlot
-                      key={detail.id}
-                      slot="ticket_side"
-                      ticket={detail.no}
-                      host={layoutHost}
-                    />
-                  )}
-                </>
+              cards={slots.ticket?.rail}
+              team={
+                detail && (
+                  <LayoutSlot
+                    key={detail.id}
+                    slot="ticket_side"
+                    ticket={detail.no}
+                    host={layoutHost}
+                  />
+                )
               }
               same={
                 detail && same ? (
