@@ -25,8 +25,10 @@ export function insertPart(
   type: string,
   target: string,
   t: Translate,
-  query = 'find_tickets',
+  /** 「填字段」先放哪一项 */
+  field?: string,
 ) {
+  const query = 'find_tickets';
   const e = s.elements;
   function make(type: string, props: UiElement['props'] = {}, children?: string[]) {
     const id = crypto.randomUUID();
@@ -66,7 +68,7 @@ export function insertPart(
   }
   const bind = {
     query,
-    args: query === 'ticket_stats' ? { within_days: 7, group_by: 'project' } : {},
+    args: {},
   };
   const props: Record<string, UiElement['props']> = {
     text: { text: t('ly.default_text') },
@@ -79,6 +81,9 @@ export function insertPart(
       ],
     },
     list: { bind, title_fields: ['title'], sub_fields: [], limit: 5 },
+    fields: { fields: field ? [{ key: field }] : [] },
+    image: { from: 'report' },
+    longtext: { from: 'report' },
     table: { bind, columns: [{ field: 'title', label: t('ly.field.title') }], limit: 5 },
   };
   const key =

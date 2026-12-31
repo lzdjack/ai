@@ -78,7 +78,7 @@ import { LAYOUT_CHILDREN, type LayoutOptions } from './layout.ts';
 import { LAYOUT_LIMITS, LAYOUT_PARTS } from './spec.ts';
 export function describeLayout(catalog: LayoutOptions['catalog']) {
   return [
-    'JSON: {root:"page-id",elements:{id:{type,props,children?:[id]}}}. Root page contains one tabs alone or cards/groups/cols. No shared children. Put link last and at most one stats per card. Only site paths. Use $ticket.ref or $ticket.project only in ticket_side, $item.id and $item.ref only in row actions. Bind stats to count, list to rows, table to rows or groups. Never give literal counts or rows.',
+    'JSON: {root:"page-id",elements:{id:{type,props,children?:[id]}}}. Root page contains one tabs alone or cards/groups/cols. No shared children. Put link last and at most one stats per card. Only site paths. Use $ticket.ref or $ticket.project only in ticket_side and item_page, $ticket.value (as value, next to field: same value as this ticket) only there too. fields (fields of the ticket itself, editable), image and longtext from report need a ticket: ticket_side and item_page only. longtext takes text or from, not both. $item.id and $item.ref only in row actions. Bind stats to count, list to rows, table to rows or groups. Never give literal counts or rows.',
     JSON.stringify(LAYOUT_LIMITS),
     ...Object.entries(LAYOUT_PARTS).map(
       ([k, v]) =>
@@ -94,6 +94,7 @@ export function describeLayout(catalog: LayoutOptions['catalog']) {
         ' fields ' +
         Object.keys(q.fields).join(','),
     ),
+    'Item fields: ' + catalog.item_fields.map((x) => x.key).join(','),
     'Button tools: ' + catalog.tools.join(','),
   ].join('\n');
 }

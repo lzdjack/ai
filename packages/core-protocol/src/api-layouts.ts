@@ -2,8 +2,11 @@
 import { Type, type Static } from 'typebox';
 import { UiSpec, LAYOUT_PARTS } from '@cloudcraft/ui-spec';
 import { RELEASE_ASKS, TICKET_STATUSES } from './api-tickets.ts';
+import { ItemPage } from './item-page.ts';
 import { Nullable, Page } from './schema-kit.ts';
-export const UI_SLOTS = ['board', 'ticket_side', 'ai_side'] as const;
+/** `item_page` 存的是整个事项页（item-page.ts），别的存一份界面 */
+export const UI_SLOTS = ['board', 'ticket_side', 'ai_side', 'item_page'] as const;
+export const ITEM_PAGE_SLOT = 'item_page';
 export type UiSlot = (typeof UI_SLOTS)[number];
 export const LAYOUT_BUTTON_TOOLS = [
   'find_tickets',
@@ -48,6 +51,21 @@ export const FindTickets = Type.Object({
   ),
   updated_since: Type.Optional(
     Type.String({ format: 'date-time', description: 'only tickets changed at or after this time' }),
+  ),
+  field: Type.Optional(
+    Type.String({
+      minLength: 1,
+      maxLength: 100,
+      description:
+        'a field the ticket has on its source platform, by its name there (for example the customer); goes with value',
+    }),
+  ),
+  value: Type.Optional(
+    Type.String({
+      minLength: 1,
+      maxLength: 200,
+      description: 'only tickets whose field has exactly this value; leave out: any value',
+    }),
   ),
 });
 export const ListReleases = Type.Object({
@@ -101,9 +119,14 @@ export const LayoutAction = Type.Object({
   element: Type.String({ maxLength: 40 }),
   item_ref: Type.Optional(Type.String()),
   ticket,
+  /** 事项页里自己搭的哪一个标签 */
+  tab: Type.Optional(Type.String({ maxLength: 40 })),
 });
 export type LayoutAction = Static<typeof LayoutAction>;
-export const LayoutViewQuery = Type.Object({ ticket });
+export const LayoutViewQuery = Type.Object({
+  ticket,
+  tab: Type.Optional(Type.String({ maxLength: 40 })),
+});
 export const LayoutCatalogQuery = Type.Object({ slot });
 export const LayoutVersionsQuery = Type.Object({
   cursor: Type.Optional(Type.String({ pattern: '^[0-9]{1,9}$' })),
@@ -124,6 +147,10 @@ export const LayoutCatalog = Type.Object({
   tools: Type.Array(Type.String()),
   /** project names this person can filter by (editor offers them instead of free text) */
   projects: Type.Array(Type.String()),
+  /** 「填字段」能放哪些 */
+  item_fields: Type.Array(Type.Object({ key: Type.String(), name: Type.String() })),
+  /** 查工单能按哪些来源字段筛 */
+  source_fields: Type.Array(Type.String()),
 });
 export type LayoutCatalog = Static<typeof LayoutCatalog>;
 export const LayoutView = Type.Object({
@@ -133,8 +160,12 @@ export const LayoutView = Type.Object({
   spec: Nullable(UiSpec),
 });
 export type LayoutView = Static<typeof LayoutView>;
+/** 存下来的内容：一份界面，或者整个事项页 */
+export const LayoutContent = Type.Union([UiSpec, ItemPage]);
+export type LayoutContent = Static<typeof LayoutContent>;
+export const isItemPage = (x: LayoutContent): x is ItemPage => 'tabs' in x;
 export const LayoutSource = Type.Object({
-  layout: Nullable(Type.Object({ version_no: no, spec: UiSpec })),
+  layout: Nullable(Type.Object({ version_no: no, spec: LayoutContent })),
 });
 export type LayoutSource = Static<typeof LayoutSource>;
 export const LayoutSave = Type.Object({
@@ -164,11 +195,24 @@ export const LayoutPreview = Type.Object({
   ticket,
 });
 export type LayoutPreview = Static<typeof LayoutPreview>;
-export const LayoutDraft = Type.Object({ slot, spec: UiSpec, note, base_version_no: Nullable(no) });
+export const LayoutDraft = Type.Object({
+  slot,
+  spec: LayoutContent,
+  note,
+  base_version_no: Nullable(no),
+});
 export type LayoutDraft = Static<typeof LayoutDraft>;
+/** 现在用的事项页。自己搭的标签只给名字，里面放什么打开时按这个人的权限另外查 */
+export const ItemPageView = Type.Object({
+  layout: Nullable(Type.Object({ version_no: no, saved_by: Type.String(), saved_at: at })),
+  can_edit: Type.Boolean(),
+  page: ItemPage,
+});
+export type ItemPageView = Static<typeof ItemPageView>;
 export {
   checkLayout,
   LAYOUT_CHILDREN,
+  onItem,
   UI_TONES,
   type LayoutProps,
   type LayoutBinding,

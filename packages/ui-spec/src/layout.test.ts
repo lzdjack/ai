@@ -2,6 +2,7 @@ import { it, expect } from 'vitest';
 import { Type } from 'typebox';
 import { checkLayout, type UiElement } from './index.ts';
 const catalog = {
+  item_fields: [{ key: 'severity' }],
   tools: ['read_ticket'],
   queries: [
     {
@@ -46,6 +47,9 @@ it.each([
   ['link', { label: '测试', href: '//other.test' }, 'link'],
   ['link', { label: '测试', href: '/\\other.test' }, 'link'],
   ['list', { ...list, bind: { ...list.bind, args: { hidden: 1 } } }, 'args'],
+  // 跟着一件事走的，看板上没有
+  ['fields', { fields: [{ key: 'severity' }] }, 'context'],
+  ['image', { from: 'report' }, 'context'],
 ] as const)('拒绝 %s 的不合法设置 %s', (type, props, code) => {
   expect(check(type, props)).toMatchObject({
     ok: false,
@@ -88,4 +92,19 @@ it('插件行必须声明引用才能放按钮', () => {
     problems: [{ element: 'l', code: 'layout.list_button_needs_ref' }],
   });
   expect(test('id').ok).toBe(true);
+});
+
+it('事项页上能放填字段、图片、长文字；字段要是登记过的，不重复', () => {
+  const at = (type: string, props: UiElement['props']) => check(type, props, 'item_page');
+  expect(at('fields', { fields: [{ key: 'severity', name: '急不急' }] }).ok).toBe(true);
+  expect(at('image', { from: 'evidence' }).ok).toBe(true);
+  expect(at('longtext', { text: '先问客户\n再改' })).toMatchObject({
+    ok: true,
+    spec: { elements: { x: { props: { text: '先问客户\n再改' } } } },
+  });
+  for (const fields of [[{ key: 'nope' }], [{ key: 'severity' }, { key: 'severity' }]])
+    expect(at('fields', { fields })).toMatchObject({
+      ok: false,
+      problems: [{ code: 'layout.item_field' }],
+    });
 });

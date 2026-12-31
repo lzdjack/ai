@@ -22,6 +22,8 @@ export interface LayoutOptions {
       title?: string;
     }[];
     tools: readonly string[];
+    /** 「填字段」能放的 */
+    item_fields: readonly { key: string }[];
   };
 }
 export interface LayoutProblem {
@@ -36,8 +38,11 @@ export const LAYOUT_CHILDREN: Record<string, string[]> = {
   tab: containers,
   group: ['cols', 'card'],
   cols: ['card'],
-  card: ['stats', 'text', 'list', 'table', 'link', 'button'],
+  card: ['stats', 'text', 'fields', 'image', 'longtext', 'list', 'table', 'link', 'button'],
 };
+/** 跟着一件事走的地方：能用「这件事」的编号、项目和字段 */
+export const onItem = (slot: string) => slot === 'ticket_side' || slot === 'item_page';
+const ITEM_VARIABLES = ['$ticket.ref', '$ticket.project', '$ticket.value'];
 
 function cleaned(value: unknown): unknown {
   if (typeof value === 'string') return plain(value);
@@ -51,6 +56,8 @@ function cleaned(value: unknown): unknown {
     );
   return value;
 }
+const propertiesOf = (q: { parameters: object }) =>
+  (q.parameters as { properties?: object }).properties ?? {};
 function validVariable(value: unknown, allowed: string[]): boolean {
   if (typeof value === 'string') return !value.startsWith('$') || allowed.includes(value);
   return (
@@ -131,8 +138,13 @@ export function checkLayout(
       bindings++;
       const q = catalog.queries.find((x) => x.name === b.query);
       if (!q || !q.shapes.some((s) => shapes.includes(s))) return fail(id, 'query');
-      if (!validVariable(b.args, slot === 'ticket_side' ? ['$ticket.ref', '$ticket.project'] : []))
-        fail(id, 'context');
+      if (!validVariable(b.args, onItem(slot) ? ITEM_VARIABLES : [])) fail(id, 'context');
+      // 「和这件事一样」只能用在字段的值上，还得说是哪个字段
+      if (
+        Object.entries(b.args).some(([k, v]) => v === '$ticket.value' && k !== 'value') ||
+        (b.args.value !== undefined && b.args.field === undefined && 'field' in propertiesOf(q))
+      )
+        fail(id, 'args');
       if (!Value.Check({ ...q.parameters, additionalProperties: false } as TSchema, b.args))
         fail(id, 'args');
       if (type === 'list' && p.button && q.title && !q.ref) fail(id, 'list_button_needs_ref');
@@ -158,6 +170,21 @@ export function checkLayout(
         ['rows', 'groups'],
         t.columns.map((c) => c.field),
       );
+    }
+    if (type === 'fields') {
+      const { fields } = p as LayoutProps<'fields'>;
+      if (!onItem(slot)) fail(id, 'context');
+      if (
+        fields.some((f) => !catalog.item_fields.some((x) => x.key === f.key)) ||
+        new Set(fields.map((f) => f.key)).size < fields.length
+      )
+        fail(id, 'item_field');
+    }
+    if (type === 'image' && !onItem(slot)) fail(id, 'context');
+    if (type === 'longtext') {
+      const l = p as LayoutProps<'longtext'>;
+      if (!l.text === !l.from) fail(id, 'props');
+      if (l.from && !onItem(slot)) fail(id, 'context');
     }
     if (type === 'button') button(p as UiAction);
     if (type === 'link' && (!isSitePath(String(p.href)) || String(p.href).includes('\\')))

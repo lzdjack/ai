@@ -185,10 +185,22 @@ export function Properties({
     const optsOf = (s: Schema) =>
       s.enum ?? s.anyOf?.map((o) => o.const) ?? s.items?.anyOf?.map((o) => o.const);
     const context = (k: string) =>
-      side && k === 'project' ? '$ticket.project' : side && k === 'ticket' ? '$ticket.ref' : null;
+      !side
+        ? null
+        : k === 'project'
+          ? '$ticket.project'
+          : k === 'ticket'
+            ? '$ticket.ref'
+            : // 「和这张单一样」：同一个客户的反馈就是这样查出来的
+              k === 'value' && args.field
+              ? '$ticket.value'
+              : null;
     const valueText = (k: string, s: Schema, v: unknown) => {
       const x = Array.isArray(v) ? v[0] : v;
-      if (x === context(k)) return t(k === 'project' ? 'ly.project_here' : 'ly.ticket_here');
+      if (x === context(k))
+        return t(
+          k === 'project' ? 'ly.project_here' : k === 'value' ? 'ly.value_here' : 'ly.ticket_here',
+        );
       if (k.endsWith('within_days')) return t('ly.days', { n: Number(x) });
       if (optsOf(s)) {
         const token =
@@ -201,6 +213,11 @@ export function Properties({
       const a = { ...args };
       if (v === '' || v === undefined) delete a[k];
       else a[k] = s.type === 'array' && !Array.isArray(v) ? [v] : v;
+      // 字段和它的值一起说
+      if (k === 'field') {
+        if (!a.field) delete a.value;
+        else if (side && a.value === undefined) a.value = '$ticket.value';
+      }
       apply(a);
     };
     function control(k: string, s: Schema) {
@@ -231,19 +248,26 @@ export function Properties({
       const opts =
         k === 'project'
           ? [...(ctx ? [ctx] : []), ...catalog.projects]
-          : k === 'ticket' && ctx
-            ? [ctx]
-            : optsOf(s);
+          : k === 'field'
+            ? catalog.source_fields
+            : k === 'ticket' && ctx
+              ? [ctx]
+              : optsOf(s);
       if (opts)
         return select(label, v, [...(required.includes(k) ? [] : ['']), ...opts], done, (x) =>
           valueText(k, s, x),
         );
       return (
         <div className="row g6">
-          <div className="grow">
+          <div className="grow col g4">
+            {ctx && v !== ctx ? (
+              <button className="cc-uis-link f12" onClick={() => done(ctx)}>
+                {valueText(k, s, ctx)}
+              </button>
+            ) : null}
             {input(
               label,
-              v,
+              v === ctx ? '' : v,
               (x) => put(k, s, x && s.type === 'integer' ? Number(x) : x),
               s.type === 'integer' ? 'number' : 'text',
             )}
@@ -255,7 +279,12 @@ export function Properties({
       );
     }
     const set = usable.filter(([k]) => args[k] !== undefined);
-    const unset = usable.filter(([k]) => args[k] === undefined);
+    const unset = usable.filter(
+      ([k]) =>
+        args[k] === undefined &&
+        (k !== 'value' || args.field) &&
+        (k !== 'field' || catalog.source_fields.length),
+    );
     if (!usable.length) return null;
     return (
       <div className="ly-field">
@@ -431,6 +460,84 @@ export function Properties({
             >
               + {t('ly.add_cell')}
             </button>
+          )}
+        </>
+      );
+    }
+    if (el.type === 'fields') {
+      const picked = (p as LayoutProps<'fields'>).fields;
+      const nameOfField = (k: string) => catalog.item_fields.find((x) => x.key === k)?.name ?? k;
+      const left = catalog.item_fields.filter((x) => !picked.some((f) => f.key === x.key));
+      const put = (fields: typeof picked) => update({ fields });
+      return (
+        <>
+          {picked.map((f, i) => (
+            <div key={f.key} className="col g4">
+              {select(
+                t('ly.field_n', { n: i + 1 }),
+                f.key,
+                [f.key, ...left.map((x) => x.key)],
+                (key) => put(picked.map((x, j) => (j === i ? { key } : x))),
+                nameOfField,
+              )}
+              {input(t('ly.caption'), f.name ?? nameOfField(f.key), (name) =>
+                put(
+                  picked.map((x, j) =>
+                    j !== i
+                      ? x
+                      : name && name !== nameOfField(f.key)
+                        ? { key: x.key, name }
+                        : { key: x.key },
+                  ),
+                ),
+              )}
+              {picked.length > 1 && (
+                <button
+                  className="cc-uis-link"
+                  onClick={() => put(picked.filter((_, j) => j !== i))}
+                >
+                  {t('ly.remove_item')}
+                </button>
+              )}
+            </div>
+          ))}
+          {left[0] && (
+            <button className="cc-uis-link" onClick={() => put([...picked, { key: left[0]!.key }])}>
+              + {t('ly.add_field')}
+            </button>
+          )}
+          <span className="f12 t3">{t('ly.fields_note')}</span>
+        </>
+      );
+    }
+    if (el.type === 'image')
+      return select(
+        t('ly.image_from'),
+        p.from,
+        ['report', 'evidence'],
+        (from) => change({ from }),
+        (k) => t('ly.image_from.' + k),
+      );
+    if (el.type === 'longtext') {
+      const own = p.from !== 'report';
+      return (
+        <>
+          <Seg
+            size="xs"
+            value={own ? 'own' : 'report'}
+            items={['report', 'own'].map((key) => ({ key, label: t('ly.long_from.' + key) }))}
+            onChange={(k) =>
+              change(k === 'own' ? { text: t('ly.default_text') } : { from: 'report' })
+            }
+          />
+          {own && (
+            <textarea
+              className="cc-textarea"
+              rows={8}
+              aria-label={t('ly.part.longtext')}
+              value={String(p.text ?? '')}
+              onChange={(e) => change({ text: e.target.value })}
+            />
           )}
         </>
       );

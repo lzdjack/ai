@@ -100,7 +100,7 @@ import {
   type ThisComputer,
 } from './ai-computer.tsx';
 import { LogLookupCard } from './log-lookups.tsx';
-import { failedText, RefIcon, RefQuote, refKey, refPlace, refsUsed } from './ai-refs.tsx';
+import { failedText, RefChips, RefIcon, RefQuote, refKey, refPlace, refsUsed } from './ai-refs.tsx';
 import {
   TaskBrief,
   TaskMaterial,
@@ -552,6 +552,7 @@ export interface AiConversationProps {
   /** 只在主对话：AI 主动问的一句，按时间插在对话里 */
   offers?: OfferWorld;
   initialText?: string;
+  initialRefs?: AiRef[];
   /** 结果卡上点了什么 */
   cardHandlers?: AiCardHandlers;
   /** 「差一步，你来填」的表单用到的接口 */
@@ -617,10 +618,11 @@ export function AiConversation(p: AiConversationProps) {
   // 贴的截图、录屏先传上去，跟着下一句话交出去
   const files = useRequestFiles(p.onUpload ?? noUpload);
   const pick = useRef<HTMLInputElement>(null);
-  const refs = files.files.length
-    ? files.files.map((x): AiRef => ({ kind: 'file', file_id: x.id }))
-    : undefined;
-  const said = text.trim() || (refs ? t('aic.file_only') : '');
+  // 从事项列表指着问的（docs/10 §4.2），跟着下一句话交出去
+  const [about, setAbout] = useState<AiRef[]>(p.initialRefs ?? []);
+  const carried = [...about, ...files.files.map((x): AiRef => ({ kind: 'file', file_id: x.id }))];
+  const refs = carried.length ? carried : undefined;
+  const said = text.trim() || (files.files.length ? t('aic.file_only') : '');
   const ready = !!said && !busy && !files.busy && !files.failed;
   const run = async (fn: () => Promise<unknown>, keep?: string) => {
     setBusy(true);
@@ -635,9 +637,13 @@ export function AiConversation(p: AiConversationProps) {
       setBusy(false);
     }
   };
+  const sent = () => {
+    files.clear();
+    setAbout([]);
+  };
   const submit = () => {
     if (!ready) return;
-    void run(() => m.send(said, refs), said).then((ok) => ok && files.clear());
+    void run(() => m.send(said, refs), said).then((ok) => ok && sent());
   };
 
   // 在这里点过「撤回」的，不等重读对话就变
@@ -1150,6 +1156,7 @@ export function AiConversation(p: AiConversationProps) {
           </div>
         ) : null}
         {files.refused ? <div className="f12 aic-err">{files.refused}</div> : null}
+        <RefChips refs={about} onDrop={(i) => setAbout((x) => x.filter((_, j) => j !== i))} />
         <div className="row g10 aic-box">
           <input
             className="f14 grow aic-input"
@@ -1209,7 +1216,7 @@ export function AiConversation(p: AiConversationProps) {
                 className="cc-btn cc-btn-sm cc-btn-sec"
                 disabled={!ready}
                 onClick={() =>
-                  void run(() => m.stopAndSend(said, refs), said).then((ok) => ok && files.clear())
+                  void run(() => m.stopAndSend(said, refs), said).then((ok) => ok && sent())
                 }
               >
                 {t('aic.stop_send')}
@@ -1476,6 +1483,7 @@ export function AiColleaguePage(p: {
   onDraft?: (slot: UiSlot, id: string) => void;
   team?: ReactNode;
   initialText?: string;
+  initialRefs?: AiRef[];
   calls: AiCalls;
   live: AiLive;
   me: string;
@@ -1675,6 +1683,7 @@ export function AiColleaguePage(p: {
 
   const first =
     !p.initialText &&
+    !p.initialRefs &&
     !!list.items &&
     list.items.length === 1 &&
     !rt.items.length &&
@@ -1855,6 +1864,7 @@ export function AiColleaguePage(p: {
               : undefined
           }
           initialText={head.kind === 'main' ? p.initialText : undefined}
+          initialRefs={head.kind === 'main' ? p.initialRefs : undefined}
           cardHandlers={cards((text, ref) => model.send(text, [ref]))}
           forms={p.forms}
           seek={id === p.open ? p.openAt : null}

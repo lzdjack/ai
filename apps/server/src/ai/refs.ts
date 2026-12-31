@@ -4,7 +4,7 @@ import type { LayoutContext } from '../service/layout-resolve.ts';
 import { AI_ASK_ENTRY, maskSecrets, type AiRef } from '@cloudcraft/core-protocol';
 import type { EntryRecord } from '@cloudcraft/durable-session';
 import { and, eq, isNull } from 'drizzle-orm';
-import type { Orm } from '../db/client.ts';
+import type { Orm, Tx } from '../db/client.ts';
 import { bindArgs, type UiAction, type UiSpec } from '@cloudcraft/ui-spec';
 import {
   flowInstances,
@@ -19,6 +19,8 @@ import {
 import type { Plan } from '../orchestrator/advance.ts';
 import { ticketsNamed } from '../service/assistant-tools.ts';
 import { ApiFailure } from '../service/errors.ts';
+import { tr } from '../service/i18n.ts';
+import { tabNameOf } from '../service/item-page-service.ts';
 import { ticketName } from '../service/ticket-action.ts';
 
 /** 一句话连同它的引用，收件箱和会话记录里都是这个样子 */
@@ -83,6 +85,34 @@ export async function resolveRefs(
             work_item_id: t.id,
             ticket_no: ticketName(t),
             title: `${ticketName(t)} ${t.title}`.slice(0, 200),
+          };
+        }
+        case 'page': {
+          const names = r.items ?? (r.ticket_no ? [r.ticket_no] : []);
+          const { found, unknown } = await ticketsNamed(tx, names);
+          const t = r.items
+            ? undefined
+            : r.work_item_id
+              ? (
+                  await tx
+                    .select()
+                    .from(tickets)
+                    .where(and(eq(tickets.id, r.work_item_id), isNull(tickets.deletedAt)))
+                )[0]
+              : found[0];
+          if (unknown.length || (r.items ? !found.length : !t)) throw missing();
+          if (!t) {
+            const items = found.map(ticketName);
+            return { kind: 'page', items, title: tr('ai.ref.picked', { n: items.length }) };
+          }
+          const tab = r.tab ? await tabNameOf(tx as Tx, me, r.tab) : null;
+          return {
+            kind: 'page',
+            work_item_id: t.id,
+            ticket_no: ticketName(t),
+            ...(r.round_no ? { round_no: r.round_no } : {}),
+            ...(tab ? { tab: r.tab } : {}),
+            title: [ticketName(t), tab].filter(Boolean).join(' · ').slice(0, 200),
           };
         }
         case 'card_action':
@@ -186,6 +216,20 @@ function refLine(r: AiRef): string {
         file_id: r.file_id,
         note: 'You cannot open it here; hand it over with new_ticket file_ids, or put a picture on a work item with the action item.add_attachment',
       });
+    case 'page':
+      return r.items
+        ? at({
+            looking_at: 'tickets this person selected in the list',
+            read_with: 'read_ticket',
+            tickets: r.items.join(', '),
+          })
+        : at({
+            looking_at: 'the page of this ticket',
+            read_with: 'read_ticket',
+            ticket: r.ticket_no,
+            round: r.round_no,
+            tab: r.title,
+          });
     case 'ticket':
       return at({ read_with: 'read_ticket', ticket: r.ticket_no });
     case 'card_action':

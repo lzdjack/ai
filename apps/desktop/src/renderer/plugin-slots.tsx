@@ -31,6 +31,8 @@ import {
   useDockOrder,
   usePluginViews,
   viewKey,
+  type PagePlugin,
+  type PagePlugins,
   type TicketTab,
 } from '@cloudcraft/workbench-ui';
 import { useCallback, useMemo, useState } from 'react';
@@ -81,6 +83,8 @@ export function usePluginSlots(o: {
   const openPlace = (to: AppPlace) => (to === 'accounts' ? o.onAccounts() : o.onRunners());
 
   const tabViews = views.of('ticket.tabs');
+  const placedBy = (slot: 'ticket.tabs' | 'ticket.actions' | 'ticket.sidebar.cards') =>
+    views.of(slot).map((v): PagePlugin => ({ id: placeId(v), name: v.title, from: v.module_name }));
   const tabOf = (key: string) => tabViews.find((v) => placeId(v) === key) ?? null;
   const onTab = tabOf(tab);
 
@@ -164,6 +168,12 @@ export function usePluginSlots(o: {
     : null;
 
   return {
+    /** 编辑页面能放的插件内容 */
+    placed: {
+      tabs: placedBy('ticket.tabs'),
+      actions: placedBy('ticket.actions'),
+      side: placedBy('ticket.sidebar.cards'),
+    } satisfies PagePlugins,
     /** the Dock's plugin entries */
     dockItems: views.items.length ? (
       <PluginDockItems

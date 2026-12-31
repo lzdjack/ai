@@ -425,7 +425,10 @@ export function DraftCard({
   save: () => void;
 }) {
   const t = useT();
-  if (!card.view.spec) return <div className="cc-uis-old">{t('error.layout.draft_not_found')}</div>;
+  // 改的是事项页：没有一整张能画的卡，写清改了哪几样
+  const changes = card.changes;
+  if (!card.view.spec && !changes)
+    return <div className="cc-uis-old">{t('error.layout.draft_not_found')}</div>;
   return (
     <section className="cc-card cc-uis">
       <div className="cc-uis-hd">
@@ -435,11 +438,22 @@ export function DraftCard({
         <span className="cc-uis-title">{card.note || t('ly.' + card.slot)}</span>
         <span className="cc-uis-low">{t('ly.draft')}</span>
       </div>
-      <UiLayout view={card.view} busy />
-      <div className="cc-uis-foot">
-        <CheckIcon />
-        {t('ly.draft_source')}
-      </div>
+      {changes ? (
+        <div className="col g4 f13">
+          {changes.map((x) => (
+            <span key={x}>{x}</span>
+          ))}
+          <span className="t3 f12">{t('ip.draft_note')}</span>
+        </div>
+      ) : (
+        <>
+          <UiLayout view={card.view} busy />
+          <div className="cc-uis-foot">
+            <CheckIcon />
+            {t('ly.draft_source')}
+          </div>
+        </>
+      )}
       {!card.can_save && <div className="cc-uis-old">{t('error.layout.forbidden')}</div>}
       {card.saved_no !== null && (
         <div className="cc-uis-foot">
@@ -449,14 +463,14 @@ export function DraftCard({
       )}
       <div className="cc-uis-fa">
         <button className="cc-btn cc-btn-sm cc-btn-sec" disabled={!card.can_save} onClick={open}>
-          {t('ly.draft_open')}
+          {t(changes ? 'ip.draft_open' : 'ly.draft_open')}
         </button>
         <button
           className="cc-btn cc-btn-sm cc-btn-pri"
           disabled={busy || !card.can_save || card.saved_no !== null}
           onClick={save}
         >
-          {t('ly.save')}
+          {t(changes ? 'ip.draft_use' : 'ly.save')}
         </button>
       </div>
     </section>

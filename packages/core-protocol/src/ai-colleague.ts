@@ -232,7 +232,7 @@ export const AI_ASK_ENTRY = 'cc.ask';
  */
 export const AI_ABOUT_KINDS = ['skill', 'setup', 'request'] as const;
 export type AiAboutKind = (typeof AI_ABOUT_KINDS)[number];
-/** 引用能指什么：交付里的一处代码、一步的执行日志、一份 Skill、开工向导的一步、点了结果卡上的哪个按钮、贴的截图或录屏、一张单 */
+/** 引用能指什么：交付里的一处代码、一步的执行日志、一份 Skill、开工向导的一步、点了结果卡上的哪个按钮、贴的截图或录屏、一张单、正在看的那一页或列表里选中的几张 */
 export const AI_REF_KINDS = [
   'code',
   'log',
@@ -241,6 +241,7 @@ export const AI_REF_KINDS = [
   'card_action',
   'file',
   'ticket',
+  'page',
 ] as const;
 /** 开工向导的步骤 */
 export const AI_SETUP_STEPS = ['connect', 'repos', 'envs', 'check'] as const;

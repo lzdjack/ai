@@ -12,6 +12,7 @@ import {
   LayoutVersionsQuery,
   LayoutPreview,
   LayoutDraft,
+  ItemPageView,
 } from '@cloudcraft/core-protocol';
 import { Type, type Static } from 'typebox';
 import type { Action, ActionHost } from '../actions/define.ts';
@@ -46,6 +47,11 @@ export function layoutRoutes(
   const act = async (r: FastifyRequest, action: Action, args: object) =>
     (await runAction(deps, ctx(r), action, { ...args, slot: params(r).slot }, pressed(r))).result;
   app.get(
+    '/v1/workspaces/:ws/item-page',
+    { schema: { params: ws, response: { 200: ItemPageView } } },
+    async (r) => ly.itemPageView(ctx(r)),
+  );
+  app.get(
     B + '/catalog',
     { schema: { params: ws, querystring: LayoutCatalogQuery, response: { 200: LayoutCatalog } } },
     async (r) => ly.layoutCatalog(ctx(r), (r.query as Static<typeof LayoutCatalogQuery>).slot),
@@ -58,8 +64,7 @@ export function layoutRoutes(
   app.get(
     B + '/:slot/view',
     { schema: { params: slot, querystring: LayoutViewQuery, response: { 200: LayoutView } } },
-    async (r) =>
-      ly.layoutView(ctx(r), params(r).slot, (r.query as Static<typeof LayoutViewQuery>).ticket),
+    async (r) => ly.layoutView(ctx(r), params(r).slot, r.query as Static<typeof LayoutViewQuery>),
   );
   app.get(
     B + '/:slot/source',

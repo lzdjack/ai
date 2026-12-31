@@ -23,7 +23,7 @@ it('从空看板加分栏、列表、按钮和标签，删掉多出来的一列�
   const check = () =>
     checkLayout(s, {
       slot: 'board',
-      catalog: { queries: LAYOUT_QUERIES, tools: LAYOUT_BUTTON_TOOLS },
+      catalog: { queries: LAYOUT_QUERIES, tools: LAYOUT_BUTTON_TOOLS, item_fields: [] },
     });
   expect(check().ok).toBe(true);
   const columns = s.elements[table]!.props.columns as object[];

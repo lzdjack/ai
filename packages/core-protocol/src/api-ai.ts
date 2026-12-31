@@ -118,6 +118,13 @@ export const AiRef = Type.Object({
   rev: Type.Optional(Type.Integer({ minimum: 0 })),
   /** ticket：单号（M-8），或外面那边的编号 */
   ticket_no: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
+  /**
+   * page：在看哪一页（§4.2）。只带编号：哪张单（work_item_id）的第几轮、停在哪个标签；在列表里选了几张就写单号
+   */
+  tab: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+  items: Type.Optional(
+    Type.Array(Type.String({ minLength: 1, maxLength: 80 }), { minItems: 1, maxItems: 20 }),
+  ),
   /** file：POST …/request-files 传上来、还没用掉的那一份 */
   file_id: Type.Optional(uuid),
   /** setup：向导的哪一步 */
@@ -197,6 +204,8 @@ export const LayoutDraftCard = Type.Object({
   note: Type.String(),
   view: LayoutView,
   can_save: Type.Boolean(),
+  /** 改的是事项页：一句一样，改了什么 */
+  changes: Type.Optional(Type.Array(Type.String())),
   /** 已经存成第几版；还没存的是空的 */
   saved_no: Nullable(Type.Integer()),
 });

@@ -300,6 +300,54 @@ function parseFilter(raw: string) {
   }
 }
 
+/** 人说的字段名对得上的那几个（几个平台可能都有一个「客户」）；`values` 不写就是填了的都算 */
+export async function fieldNamedFilter(tx: Tx, name: string, values?: string[]): Promise<SQL> {
+  const said = name.trim().toLowerCase();
+  const cs = await tx
+    .select({ id: connectors.id, picked: connectors.ticketFields })
+    .from(connectors)
+    .where(isNull(connectors.deletedAt));
+  const hit = cs.flatMap((c) =>
+    c.picked
+      .filter((f) => f.name.toLowerCase() === said || f.key.toLowerCase() === said)
+      .map((f) => {
+        const has = (v: object) =>
+          sql`${tickets.sourceFields} @> ${JSON.stringify([{ key: f.key, ...v }])}::jsonb`;
+        return and(
+          eq(tickets.connectorId, c.id),
+          values
+            ? or(
+                sql`false`,
+                ...values.flatMap((x) => [
+                  has({ values: [{ text: x }] }),
+                  has({ values: [{ id: x }] }),
+                ]),
+              )
+            : has({}),
+        );
+      }),
+  );
+  return or(sql`false`, ...hit)!;
+}
+
+/** 这张单那个字段填的是什么；没填是空的 */
+export async function fieldValuesOf(
+  tx: Tx,
+  t: Pick<typeof tickets.$inferSelect, 'connectorId' | 'sourceFields'>,
+  name: string,
+): Promise<string[]> {
+  if (!t.connectorId) return [];
+  const said = name.trim().toLowerCase();
+  const [c] = await tx
+    .select({ picked: connectors.ticketFields })
+    .from(connectors)
+    .where(eq(connectors.id, t.connectorId));
+  const f = c?.picked.find((x) => x.name.toLowerCase() === said || x.key.toLowerCase() === said);
+  return (t.sourceFields.find((x) => x.key === f?.key)?.values ?? [])
+    .map((v) => v.id || v.text)
+    .filter(Boolean);
+}
+
 /**
  * The ticket list's `field` parameters: the values of one field are 「或」, different fields 「且」. A field
  * no longer picked, or without fixed options, finds nothing.

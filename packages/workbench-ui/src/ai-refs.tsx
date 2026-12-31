@@ -8,6 +8,7 @@ import type {
   AiSuggestion,
 } from '@cloudcraft/core-protocol';
 import {
+  CloseIcon,
   CodeIcon,
   FileIcon,
   ImageIcon,
@@ -37,7 +38,7 @@ export function refPlace(r: AiRef, t: Translate): string {
   }
   if (r.kind === 'log')
     return t('ai.ref.log', { step: r.step_title ?? r.step_key ?? '', n: r.attempt_no ?? 1 });
-  if (r.kind === 'skill' || r.kind === 'card_action' || r.kind === 'file') return r.title ?? '';
+  if (['skill', 'card_action', 'file', 'page'].includes(r.kind)) return r.title ?? '';
   const no = r.setup_step ? SETUP_NO[r.setup_step] : 1;
   return t('ai.ref.setup', { n: no, step: t(`ob.s${no}.name`) });
 }
@@ -89,6 +90,31 @@ function SentPicture(p: { id: string; name: string; image: (id: string) => Promi
         />
       ) : null}
     </>
+  );
+}
+
+/** 输入框上面的小标签：这句话指着哪里，点 × 就不带了 */
+export function RefChips(p: { refs: AiRef[]; onDrop: (i: number) => void }) {
+  const t = useT();
+  if (!p.refs.length) return null;
+  return (
+    <div className="row g6" style={{ flexWrap: 'wrap', paddingBottom: 6 }}>
+      {p.refs.map((r, i) => (
+        <span key={refKey(r)} className="cc-tag cc-tag-b row g4">
+          <RefIcon r={r} size={12} />
+          {refPlace(r, t)}
+          <button
+            type="button"
+            className="cc-ip-x"
+            style={{ padding: 0, color: 'inherit' }}
+            aria-label={t('uis.take_off', { name: refPlace(r, t) })}
+            onClick={() => p.onDrop(i)}
+          >
+            <CloseIcon width={10} height={10} />
+          </button>
+        </span>
+      ))}
+    </div>
   );
 }
 
@@ -161,6 +187,9 @@ export function refKey(r: AiRef): string {
     r.step_key,
     r.attempt_no,
     r.skill_id,
+    r.tab,
+    r.items?.join(' '),
+    r.kind === 'page' ? r.ticket_no : '',
     r.setup_step,
     r.result_id,
     r.block,

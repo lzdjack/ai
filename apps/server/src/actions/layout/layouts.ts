@@ -1,9 +1,12 @@
 // 团队自己搭的页面（docs/10 §6.2 页面布局）：保存、恢复默认、回到以前的一版，做完都能撤回。看一眼草稿是 draft_layout，
 // 什么都不改，不在这里。
-import { LayoutRevert, LayoutSave } from '@cloudcraft/core-protocol';
+import { ITEM_PAGE_SLOT, LayoutRevert, LayoutSave } from '@cloudcraft/core-protocol';
 import { Type } from 'typebox';
 import { tr } from '../../service/i18n.ts';
+import { PageChange } from '../../service/item-page-service.ts';
 import {
+  arrangeIn,
+  toArrange,
   removeIn,
   revertIn,
   saveIn,
@@ -28,7 +31,9 @@ const same = {
   on: SPACE,
   ref: null,
 } as const;
-const Slot = said('哪一处：团队看板、团队区块（工单页旁边）、团队小部件（对话旁边）');
+const Slot = said(
+  '哪一处：团队看板、团队区块（工单页旁边）、团队小部件（对话旁边）、事项页（打开一张单看到的标签、按钮、列表和右栏）',
+);
 
 export const saveLayout = defineAction({
   ...same,
@@ -66,6 +71,57 @@ export const saveLayout = defineAction({
     return {
       text: tr('ai.card.layout_save', { name: slotName(slot) }),
       fields: [row('version', tr('ly.version', { n: no })), row('note', tr('ai.card.layout_seen'))],
+    };
+  },
+});
+
+export const arrangePage = defineAction({
+  ...same,
+  id: 'layout.arrange',
+  description:
+    '改全队打开一张单看到的页面：上面的标签、旁边的按钮、右栏、左边的列表，挪位置、改名、去掉、放回来，或者把插件的标签放上去。直接改好，能撤回。去掉按钮只是不显示，权限和确认照旧。',
+  use_when: '人说清楚了要动哪一样、怎么动：把证据放到第一个、代码改动改叫代码、右栏的历史去掉。',
+  not_for:
+    '没说清要动什么（弄简单点、好看点）或者要新搭一个标签：用 draft_layout 起草，slot 写 item_page；改团队看板；只想自己看的时候不一样；退回以前的一版。',
+  examples: [
+    {
+      say: '把证据放到第一个，代码改动改叫代码',
+      args: {
+        changes: [
+          { where: 'tabs', do: 'move', what: '证据', to: 'first' },
+          { where: 'tabs', do: 'rename', what: '代码改动', name: '代码' },
+        ],
+      },
+    },
+    {
+      say: '工单页右边的经过不要了',
+      args: { changes: [{ where: 'side', do: 'remove', what: '经过' }] },
+    },
+  ],
+  input: Type.Object(
+    {
+      changes: Type.Array(PageChange, {
+        minItems: 1,
+        maxItems: 20,
+        description: '一处一条，按先后做',
+      }),
+    },
+    closed,
+  ),
+  check: (tx, userId, _w, a) => refusalFrom(async () => a && toArrange(tx, userId, a.changes)),
+  async run(tx, ctx, userId, w, a, { host }) {
+    const done = await arrangeIn(tx, ctx, { userId, ws: w.id, plugins: host.plugins }, a.changes);
+    return { ...named(done), changes: done.changes.join(tr('ip.did_sep')) };
+  },
+  undo: (tx, ctx, run) => undoSave(tx, ctx, run.result as never),
+  async card(tx, userId, _w, a) {
+    const { lines, no } = await toArrange(tx, userId, a.changes);
+    return {
+      text: tr('ai.card.layout_arrange'),
+      fields: [
+        row('version', tr('ly.version', { n: no })),
+        row('after', lines.join(tr('ip.did_sep'))),
+      ],
     };
   },
 });
@@ -138,7 +194,7 @@ export const defaultLayout = defineAction({
       text: tr('ai.card.layout_default', { name: slotName(slot) }),
       fields: [
         row('now', tr('ly.version', { n: current.v.versionNo })),
-        row('after', tr('ly.empty_slot')),
+        row('after', tr(slot === ITEM_PAGE_SLOT ? 'ip.default' : 'ly.empty_slot')),
       ],
     };
   },

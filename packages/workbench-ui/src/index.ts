@@ -68,4 +68,6 @@ export * from './layout-slot.tsx';
 export * from './layout-history.tsx';
 export * from './layout-board.tsx';
 export * from './layout-editor.tsx';
+export * from './item-page-editor.tsx';
+export { pluginIds, type PagePlugin, type PagePlugins } from './item-page-parts.ts';
 export * from './top-search.tsx';

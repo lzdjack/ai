@@ -647,6 +647,7 @@ html.dark .cc-m-btn-red{background:color-mix(in srgb,var(--red) 18%,transparent)
 .cc-uis-load{display:flex;flex-direction:column;gap:8px}
 .cc-uis-load>.cc-skeleton{height:14px}
 .cc-ip-row{display:flex;align-items:center;gap:8px;min-height:36px;padding:0 9px 0 6px;border-radius:var(--r-md);background:var(--fill);font-size:var(--fs-md);font-weight:600;min-width:0}  /* 编辑页面（AL5b）：名单里的一行 */
+.cc-ip-row>.cc-uis-link,.cc-ip-more>.cc-uis-link{align-self:center}
 .cc-ip-row.is-on{box-shadow:0 0 0 2px var(--focus-ring)}
 .cc-ip-grip{flex:none;color:var(--text-3);font-size:var(--fs-sm);letter-spacing:-3px;padding-right:3px;cursor:grab}
 .cc-ip-x{flex:none;display:inline-flex;color:var(--text-3);border:0;padding:4px;background:none;cursor:pointer}.cc-ip-x:hover{color:var(--ink-red)}

@@ -46,3 +46,11 @@ test('what the team put there: its order and names, a plugin tab in the middle, 
     'wb.tab.release',
   );
 });
+
+test('a tab the team built stands where it was put, under its own name', () => {
+  const page = {
+    ...DEFAULT_ITEM_PAGE,
+    tabs: [{ id: 'my.a', name: '客户信息' }, { id: 'chat' }, { id: 'log', off: true as const }],
+  };
+  expect(labels(tabBar(page, ticket(), t, plugins).row)).toEqual(['客户信息', 'wb.tab.chat']);
+});

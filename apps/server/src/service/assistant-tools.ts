@@ -27,6 +27,7 @@ import type { StoredTriageSuggestion } from '../db/schema/triage.ts';
 import { attentionOf, canOpsHealth } from './attention.ts';
 import { DEFAULT_ATTENTION_SETTINGS, type AttentionSettings } from './attention-settings.ts';
 import { ApiFailure } from './errors.ts';
+import { fieldNamedFilter } from './source-field-service.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { collectStatus, recentIntake } from './intake-service.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
@@ -88,6 +89,8 @@ export interface LookupCtx {
 interface DataOptions {
   tx: Tx;
   within?: string[];
+  /** 字段的值要是这几个里的一个（「和这张单一样」查出来的），代替 value */
+  values?: string[];
 }
 export interface LookupData {
   total?: number;
@@ -185,7 +188,7 @@ async function ticketFilters(
   tx: Tx,
   c: LookupCtx,
   a: Static<typeof FindTickets>,
-  within?: string[],
+  { within, values }: Pick<DataOptions, 'within' | 'values'> = {},
 ) {
   const mine = await assignedTo(tx, c.userId);
   const among = (ids: Iterable<string>) => {
@@ -225,6 +228,9 @@ async function ticketFilters(
       : undefined,
     a.created_since ? gte(tickets.createdAt, new Date(a.created_since)) : undefined,
     a.updated_since ? gte(tickets.updatedAt, new Date(a.updated_since)) : undefined,
+    a.field
+      ? await fieldNamedFilter(tx, a.field, values ?? (a.value ? [a.value] : undefined))
+      : undefined,
   );
 }
 const ticketStats = query<typeof TicketStats>({
@@ -234,11 +240,11 @@ const ticketStats = query<typeof TicketStats>({
   description:
     'Group visible tickets by project, status or priority. Count arrivals, fixes and rejected rounds in the last within_days days.',
   parameters: TicketStats,
-  async data(c, a, { tx, within }) {
+  async data(c, a, { tx, within, values }) {
     return {
       groups: await ticketGroups(
         tx,
-        await ticketFilters(tx, c, a, within),
+        await ticketFilters(tx, c, a, { within, values }),
         a.group_by,
         a.within_days,
       ),
@@ -279,8 +285,8 @@ const findTickets = query<typeof FindTickets>({
   description:
     'Searches the tickets this person can see, newest change first. Also the way to answer what waits for them.',
   parameters: FindTickets,
-  async data(c, a, { tx, within }) {
-    const where = await ticketFilters(tx, c, a, within);
+  async data(c, a, { tx, within, values }) {
+    const where = await ticketFilters(tx, c, a, { within, values });
     const found = await tx
       .select({ t: tickets, project: projects.name, reason: rounds.helpReason })
       .from(tickets)

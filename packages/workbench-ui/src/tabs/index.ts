@@ -1,5 +1,12 @@
-// 事项上的标签（docs/10 §8.2）：`common/` 所有事项都能用，`code/` 只给要改代码的，插件的在 `plugin.ts`。
-import { KEPT_TABS, placedEntries, type ItemPage, type PageEntry } from '@cloudcraft/core-protocol';
+// 事项上的标签（docs/10 §8.2）：`common/` 所有事项都能用，`code/` 只给要改代码的，插件的在 `plugin.ts`，
+// 团队自己搭的（my.xxx）名字就写在页面配置里。
+import {
+  isMyTab,
+  KEPT_TABS,
+  placedEntries,
+  type ItemPage,
+  type PageEntry,
+} from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
 import { TICKET_TABS } from '../plugin-slots.tsx';
 import type { TicketDetailVM } from '../types.ts';
@@ -23,7 +30,15 @@ const labelOf = (c: TabCard, e: PageEntry, k: TicketDetailVM, t: Translate) => {
 
 /** 标签条：照配置一个个找名片，没有名片的不显示。没单独排过的插件标签放前两个，其余收进菜单。 */
 export function tabBar(page: ItemPage, k: TicketDetailVM, t: Translate, plugins: TabCard[] = []) {
-  const cards = new Map([...plugins, ...OWN_TABS].map((c) => [c.id, c]));
+  const team = page.tabs
+    .filter((e) => isMyTab(e.id))
+    .map((e): TabCard => ({
+      id: e.id,
+      name: { text: e.name ?? '' },
+      from: 'team',
+      group: 'common',
+    }));
+  const cards = new Map([...plugins, ...team, ...OWN_TABS].map((c) => [c.id, c]));
   const shown = placedEntries(
     page.tabs,
     KEPT_TABS,

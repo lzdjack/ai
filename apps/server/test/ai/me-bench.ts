@@ -295,6 +295,8 @@ export const ME_STAGES: Record<string, Stage> = {
     },
     now: LAYOUT_NOW,
   },
+  // 页面上是「编辑页面」存整页（layout.save），没有和一句话对应的按钮
+  'layout.arrange': { no_button: true, press: async () => null, now: LAYOUT_NOW },
   'layout.default': {
     ready: built,
     press: async ({ args }) => ({
