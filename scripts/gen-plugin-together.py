@@ -65,7 +65,7 @@ def release(pill, tone, b):
 ASK = "在等李想点确认"
 ASK_SUB = "「团队看板」要做「登记到看板」，确认卡在事项的右栏和铃铛里；点了才往下走"
 FAIL = "「推送到测试分支」失败了"
-FAIL_SUB = "测试分支上有冲突。你没有发布的权限，请有权限的人来重试"
+FAIL_SUB = "测试分支上有冲突。你没有重试这一步的权限，请有权限的人来重试"
 
 
 def pc():
@@ -87,7 +87,7 @@ def pc():
   <div class="row g8"><span class="grow"></span>{btn("以后再说")}{btn("同意选中的 2 条", "pri")}</div></div>'''
     off = f'''<div class="card dlgx"><span class="f15 w7">停用「客户回访」？</span>
   <div class="f12 t3">现在没有事项在等它</div>
-  <div class="cc-banner cc-banner-warn col g6" style="align-items:stretch"><span class="f12 w6">有 2 个插件在用它，停用以后这几个按钮会变灰</span>
+  <div class="cc-banner cc-banner-warn col g6" style="align-items:stretch"><span class="f12 w6">有 2 件事在用它，停用以后这几个按钮会变灰</span>
   <div class="row g8 f12"><span class="grow ell">客户反馈</span><span class="t2">安排回访</span></div><div class="row g8 f12"><span class="grow ell">客户看板</span><span class="t2">看回访结果</span></div></div>
   <div class="row g8"><span class="grow"></span>{btn("取消")}{btn("停用", "red")}</div></div>'''
     up = f'''<div class="card dlgx"><div class="row g8"><span class="f15 w7">「客户回访」的新版本</span>{tag("1.2.0 → 2.0.0", "n")}</div>
