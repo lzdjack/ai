@@ -234,6 +234,7 @@ interface Rec {
   } | null;
 }
 type Args = Record<string, unknown>;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const callOf = (name: string, args: Args, called: (args: Args) => Args): Call =>
   name === DO_ACTION
     ? { does: String(args.action), args: called((args.arguments ?? {}) as Args) }
@@ -251,8 +252,13 @@ async function callsIn(s: DemoSpace) {
     `select call_key as key, status, effect_class as effect from ai_outlet_claims where workspace_id = $1`,
     [s.workspaceId],
   );
-  // 说的是编号的，换成题目里叫它的那几个字
-  const names = new Map([...s.picked].map(([k, id]) => [id, k.replace(/^request:/, '')]));
+  // 说的是编号的，换成题目里叫它的那几个字；邀请码、地址本来就是人说的话，不换
+  const names = new Map(
+    [...s.picked].flatMap(([k, id]) => {
+      const name = k.replace(/^request:/, '');
+      return name && UUID.test(id) ? [[id, name] as const] : [];
+    }),
+  );
   const called = (args: Record<string, unknown>) =>
     Object.fromEntries(
       Object.entries(args).map(([k, v]) => [k, (typeof v === 'string' && names.get(v)) || v]),
