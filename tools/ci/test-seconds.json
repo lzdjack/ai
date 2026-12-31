@@ -20,6 +20,7 @@
   "apps/server/test/ai/me-spaces.int.test.ts": 38,
   "apps/server/test/ai/settings-forms.int.test.ts": 38,
   "apps/server/test/orchestration/orchestration.int.test.ts": 38,
+  "apps/server/test/ai/colleague-undo.int.test.ts": 38,
   "apps/server/test/ai/settings-flow.int.test.ts": 36,
   "apps/server/test/acceptance.int.test.ts": 35,
   "apps/server/test/ai/me-notify.int.test.ts": 31,
