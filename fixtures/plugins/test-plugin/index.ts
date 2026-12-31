@@ -112,6 +112,10 @@ function onResource(req: { uri: string }) {
 const LOGIN = '测试账号 test01 / Plug-9Qx7，单号 TK-20915，提交 479f6f31b3b4b6c3018d85727c86dce888f375ba';
 
 async function onCall(call: Call, host: Host) {
+  // 一直不回话；过一会儿才回话
+  if (call.arguments.hang === true) return hang();
+  if (typeof call.arguments.wait_ms === 'number')
+    await new Promise((r) => setTimeout(r, call.arguments.wait_ms as number));
   if (call.arguments.login === true)
     return call.arguments.fail === true
       ? { content: text(`登录失败：${LOGIN}`), isError: true }
@@ -144,7 +148,6 @@ async function onCall(call: Call, host: Host) {
       structuredContent: {...seen,count:call.project_id?1:0},
     };
   if (call.arguments.fail === true) return { content: text('执行失败：目标拒绝'), isError: true };
-  if (call.arguments.hang === true) return hang();
   return {
     content: text(`已执行 ${String(call.arguments.env ?? call.arguments.slot ?? '')}`.trim()),
     structuredContent: { ...seen, arguments: call.arguments },

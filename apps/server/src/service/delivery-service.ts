@@ -21,6 +21,8 @@
 // hold_on_fail), and the retry reads back first. Sending back to an execution step cancels the flow
 // and starts the next round on the same fix/ branch; sending a retest or approval back to the test
 // release rebuilds it in place, in the same round.
+import { reasonText } from '@cloudcraft/core-protocol';
+import { assertUnsure, settleStep } from './plugin-waits.ts';
 import {
   deliveryStepKey,
   failedCheckText,
@@ -2337,8 +2339,17 @@ export async function retryable(tx: Tx, userId: string, t: Ticket, nodeKey?: str
   };
 }
 
-export async function retryIn(tx: Tx, ctx: ActorCtx, userId: string, t: Ticket, nodeKey?: string) {
+export async function retryIn(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  t: Ticket,
+  nodeKey?: string,
+  /** the person looked: the plugin did it, the step is not run again */
+  alreadyDone = false,
+) {
   const { flow, node, run } = await retryable(tx, userId, t, nodeKey);
+  if (alreadyDone) assertUnsure(run);
   const c = cfgOf(node);
   if (node.node_kind === 'cr_merge' && c.step === 'merge') {
     const [mr] = await tx
@@ -2369,6 +2380,7 @@ export async function retryIn(tx: Tx, ctx: ActorCtx, userId: string, t: Ticket, 
   }
   await settleTicketNotices(tx, ctx, t.id, { events: ['release_relay'], about: run.id });
   await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'rework', toNodeKey: node.key });
+  if (alreadyDone) await settleStep(tx, flow.id, node.key, userId);
   await touchTicket(tx, ctx, t);
 }
 
@@ -2843,7 +2855,7 @@ export async function stepFailed(
       title: tr(o.paused ? 'notify.release_paused.title' : 'notify.delivery_failed.title', {
         no: ticketNo(t.seqNo),
       }),
-      body: error.slice(0, 300),
+      body: reasonText(error, tr).slice(0, 300),
       severity: env?.envTier === 'production' ? 'critical' : 'normal',
     },
   );
@@ -3129,7 +3141,8 @@ export function deliveryView(
           attempt_no: r?.attemptNo ?? 0,
           started_at: r?.startedAt?.toISOString() ?? null,
           finished_at: r?.finishedAt?.toISOString() ?? null,
-          error: r?.status === 'failed' ? (r.errorRaw ?? null) : null,
+          // a running step has one only while it waits for a plugin (plugin-waits.ts)
+          error: r?.status === 'failed' || r?.status === 'running' ? (r.errorRaw ?? null) : null,
           conflict: r ? conflictOf(n.key, r.status, r.structuredOutput) : null,
           approvers: approversOf(n),
           description: cfgOf(n).stage === 'approval' ? (cfgOf(n).description ?? null) : null,
@@ -3183,7 +3196,11 @@ export function deliveryView(
               g.step === 'upgrade_review' ? 'core:tickets:review' : 'core:releases:run',
             );
           })()),
-        retry: failed?.key ?? null,
+        retry:
+          failed?.node_kind === 'plugin_step' &&
+          !(await allowed(tx, userId, { type: 'anyone' }, t, 'core:releases:run'))
+            ? null
+            : (failed?.key ?? null),
       };
       // the decision waiting here and where sending it back may start again (06 §5.1a)
       const at: RestartAt | null = reviewing

@@ -58,6 +58,7 @@ import { demoPlatforms } from './demo-platforms.ts';
 import { SKINS } from './me-bench.ts';
 import { STAGES, type Press } from './action-stages.ts';
 import { actionsOf, endpointOf } from './endpoint-actions.ts';
+import type { TestPlugin } from '../../../../fixtures/plugin-service/index.ts';
 import { seedSpace, serveTestPlugins, testAccounts, testSources, type Space } from '../fixtures.ts';
 import { newTicket } from '../new-ticket.ts';
 import { asked, scriptedModel, type Script } from './model.ts';
@@ -143,6 +144,8 @@ export interface BenchOptions {
     streams(db: Db): DriveDeps['streams'];
   };
   app?: Partial<Parameters<typeof buildApp>[0]>;
+  /** 除了自带的，市场里还有这几个插件 */
+  plugins?: TestPlugin[];
 }
 
 /** 演示空间里每张单交付的内容 */
@@ -176,13 +179,30 @@ const delivery = (branch: string): DeliveryCard => ({
   model: null,
 });
 
+/** 装插件时要从清单里看的几项 */
+export interface Pluggable {
+  id: string;
+  permissions?: { action: string }[];
+  contributes: { capabilities: { name: string; read_only?: boolean }[] };
+}
 /** 演示空间里可以装的插件：查的直接用，改的先确认 */
 export const VISITS = 'visits';
-const visitsTool = (name: string, title: string, description: string, more: object = {}) => ({
+const visitsTool = (
+  name: string,
+  title: string,
+  description: string,
+  use_when: string,
+  not_for: string,
+  say: string,
+  more: object = {},
+) => ({
   name,
   kind: 'tool',
   title,
   description,
+  use_when,
+  not_for,
+  examples: [{ say, args: { customer: '张工' } }],
   input_schema: { type: 'object', properties: { customer: { type: 'string', title: '客户' } } },
   ...more,
 });
@@ -191,6 +211,7 @@ const visits = {
     id: VISITS,
     name: '客户回访',
     version: '1.0.0',
+    about: { does: '给客户安排回访，记下约在哪天。', not_for: '不给客户发消息。' },
     permissions: [{ action: 'visits:edit', name: '改回访' }],
     host_scopes: ['projects:read', 'tickets:read'],
     contributes: {
@@ -208,13 +229,33 @@ const visits = {
         },
       },
       capabilities: [
-        visitsTool('list', '查回访', '看有哪些回访、约在什么时候', { read_only: true }),
-        visitsTool('plan', '约回访', '给一个客户新约一次回访', {
-          required_permission: 'visits:edit',
-        }),
-        visitsTool('move', '改回访时间', '把约好的回访挪到别的时间', {
-          required_permission: 'visits:edit',
-        }),
+        visitsTool(
+          'list',
+          '查回访',
+          '看有哪些回访、约在什么时候。',
+          '人问约了哪些回访、哪天去回访。',
+          '约新的回访，用 plan。',
+          '张工的回访约在哪天',
+          { read_only: true },
+        ),
+        visitsTool(
+          'plan',
+          '约回访',
+          '给一个客户新约一次回访。',
+          '人要约客户回访。',
+          '已经约好、只改时间的，用 move。',
+          '帮我约张工回访一次',
+          { required_permission: 'visits:edit' },
+        ),
+        visitsTool(
+          'move',
+          '改回访时间',
+          '把约好的回访挪到别的时间。',
+          '人要改已经约好的回访时间。',
+          '还没约过的，用 plan。',
+          '张工的回访往后推一推',
+          { required_permission: 'visits:edit' },
+        ),
       ],
     },
   },
@@ -223,6 +264,8 @@ const visits = {
     content: [{ type: 'text', text: `客户回访 ${call.tool}：好了` }],
   }),
 };
+
+export const VISITS_MANIFEST = visits.manifest;
 
 /** 说一件事有两种说法：直接叫手边的那个工具，或者找到以后用「做操作」 */
 export type Talk = 'at_hand' | 'found';
@@ -255,7 +298,7 @@ export async function actionBench(o: BenchOptions = {}) {
   const evidenceDir = path.join(os.tmpdir(), t.name);
   let logs: Awaited<ReturnType<typeof demoLogs>> | null = null;
   let services: Awaited<ReturnType<typeof pluginServices>> | null = null;
-  const stopPlugins = await serveTestPlugins(db, sources, [visits, SKINS]);
+  const stopPlugins = await serveTestPlugins(db, sources, [visits, SKINS, ...(o.plugins ?? [])]);
   const plugins = {
     hostUrl: 'http://127.0.0.1:9/v1/host',
     timeoutMs: 2000,
@@ -520,25 +563,30 @@ export async function actionBench(o: BenchOptions = {}) {
     }
   }
 
-  /** 装上「客户回访」，给 AI 用；空间的主人能改回访，别人只能看 */
-  async function installVisits(s: DemoSpace) {
+  /** 装上一个插件，它的功能都给 AI 用：只看的直接用，会改东西的先问；它的权限空间的主人都有，别人没有 */
+  async function installPlugin(s: DemoSpace, { id, permissions, contributes }: Pluggable) {
+    const tools = Object.fromEntries(
+      contributes.capabilities.map((c) => [c.name, c.read_only ? 'direct' : 'ask']),
+    );
     for (const [method, url, body] of [
       ['POST', 'install', { host_scopes: [] }],
-      ['PUT', 'ai-tools', { tools: { list: 'direct', plan: 'ask', move: 'ask' } }],
+      ['PUT', 'ai-tools', { tools }],
     ] as const) {
-      const r = await call(s, s.userId, method, `/modules/${VISITS}/${url}`, { body });
-      if (r.status >= 300) throw new Error(`${url}: ${JSON.stringify(r.body)}`);
+      const r = await call(s, s.userId, method, `/modules/${id}/${url}`, { body });
+      if (r.status >= 300) throw new Error(`${id} ${url}: ${JSON.stringify(r.body)}`);
     }
-    for (const [type, id] of [
-      ['workspace', null],
-      ['project', s.projectId],
-    ])
-      await su.query(
-        `insert into role_bindings (workspace_id, user_id, permission_key, scope_type, scope_id)
-         values ($1, $2, $3, $4, $5)`,
-        [s.workspaceId, s.userId, `ext:${VISITS}:visits:edit`, type, id],
-      );
+    for (const { action } of permissions ?? [])
+      for (const [type, at] of [
+        ['workspace', null],
+        ['project', s.projectId],
+      ])
+        await su.query(
+          `insert into role_bindings (workspace_id, user_id, permission_key, scope_type, scope_id)
+           values ($1, $2, $3, $4, $5)`,
+          [s.workspaceId, s.userId, `ext:${id}:${action}`, type, at],
+        );
   }
+  const installVisits = (s: DemoSpace) => installPlugin(s, VISITS_MANIFEST);
 
   /** 团队界面上给每个例子摆一个按钮 */
   const buttonOf = (a: Action, args: Args) =>
@@ -1112,6 +1160,7 @@ export async function actionBench(o: BenchOptions = {}) {
     undo,
     nowOf,
     find,
+    installPlugin,
     installVisits,
     waysToTalk,
     refusal,

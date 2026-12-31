@@ -68,6 +68,8 @@ const plugins: PluginSettings = {
   concurrency: 4,
   stepTimeoutMs: 4000,
   stepAttempts: 2,
+  // 正式的是 10 秒
+  chatWaitMs: 600,
 };
 
 async function ok(method: string, url: string, payload?: unknown) {
@@ -342,6 +344,50 @@ describe('AI 同事用插件的功能', () => {
     for (const text of [JSON.stringify(asked), ...stored.rows.map((x) => x.row)])
       expect(text).not.toContain('Plug-9Qx7');
   });
+
+  it('等久了放到后台接着等，做完自己来说；会改东西的没有回话，说不确定，不再做一次', async () => {
+    const topic = await createAiTopic(db, A, {});
+    const made = async () => (await callsMade()).length;
+    const n = await made();
+    await say(topic.id, {
+      calls: [
+        [
+          {
+            name: 'do_action',
+            args: { action: STATUS, ticket: 'M-7', arguments: { wait_ms: 1800 } },
+          },
+        ],
+      ],
+    });
+    // 先答了「还在做」，对话没有一直占着；做完以后自己又说了一次
+    await ended(topic.id, 1);
+    expect(lastAsked()).toContain('Still running');
+    expect(lastAsked()).not.toContain('has ended');
+    await ended(topic.id, 2);
+    expect(lastAsked()).toContain('has ended. It is done.');
+    expect(lastAsked()).toContain('状态正常 M-7');
+    expect(await made()).toBe(n + 1);
+
+    await say(topic.id, {
+      calls: [
+        [{ name: 'do_action', args: { action: ASK, ticket: 'M-7', arguments: { hang: true } } }],
+      ],
+    });
+    const card = await until(
+      'a card',
+      async () => (await readAiSession(db, A, topic.id, {})).approvals[0],
+    );
+    await decideAiCard(db, A, card.id, { decision: 'approved' }, 'pc', waker);
+    await ended(topic.id, 4);
+    expect(lastAsked()).toContain('nobody knows whether this was done');
+    expect(await made()).toBe(n + 2);
+    const { rows } = await su.query<{ status: string }>(
+      `select c.status from ai_outlet_claims c join ai_sessions s using (durable_session_id)
+        where s.id = $1 order by c.created_at desc limit 1`,
+      [topic.id],
+    );
+    expect(rows[0]!.status).toBe('in_doubt');
+  }, 30_000);
 
   it('没有插件权限的人搜不到也调不了；插件停用后谁都用不了', async () => {
     const read = { action: STATUS, ticket: 'M-7' };

@@ -365,6 +365,10 @@ export interface StepNews {
   declined_by?: string;
   /** started without asking: written before the call, so one cut off is not taken for a new one */
   no_confirm?: true;
+  /** times it was tried and the plugin could not be reached, so nothing was done yet */
+  tries?: number;
+  /** somebody looked and says it was done although the plugin never answered */
+  settled_by?: string;
 }
 
 async function tellStep(tx: Tx, ctx: ActorCtx, nodeRunId: string, news: StepNews) {

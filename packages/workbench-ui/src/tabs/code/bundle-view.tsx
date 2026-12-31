@@ -12,6 +12,7 @@ import {
   useT,
 } from '@cloudcraft/ui-kit';
 import { useId, useState, type ReactNode } from 'react';
+import { WaitBanner } from './release-view.tsx';
 import type { BundleUnitVM, BundleVM, ReleaseVM } from './release-map.ts';
 import type { ReleaseActions } from './release-view.tsx';
 
@@ -158,6 +159,7 @@ export function BundlePanel(p: { vm: ReleaseVM; a: ReleaseActions; side: ReactNo
     <ScrollArea className="grow wb-rel-scroll" style={{ minHeight: 0 }}>
       <div className="col g14 wb-rel">
         {a.error ? <div className="wb-err">{a.error}</div> : null}
+        <WaitBanner vm={vm} a={a} />
         <BundleGraph b={b} />
         <div className="row g14" style={{ alignItems: 'flex-start' }}>
           <div className="col g10 grow" style={{ minWidth: 0 }}>

@@ -7,6 +7,7 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { told } from '../plugins/told.ts';
 
 type Obj = Record<string, unknown>;
 
@@ -95,9 +96,9 @@ export async function startPluginService(
   let plugins: TestPlugin[] = [];
   const tools = new Map<string, Tool[]>();
   const set = (list: TestPlugin[]) => {
-    plugins = list;
+    plugins = list.map((p) => ({ ...p, manifest: told(p.manifest) }));
     tools.clear();
-    for (const p of list) toolsOf(p);
+    for (const p of plugins) toolsOf(p);
   };
   const toolsOf = (p: TestPlugin) => {
     const id = p.manifest.id;

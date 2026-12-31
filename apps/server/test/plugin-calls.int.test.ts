@@ -5,13 +5,19 @@
 // §12.7 第 4 条); a step whose service went down is handed over again with the same call id when its
 // tool only reads, a limited number of times, and stops for people otherwise; a disabled plugin
 // offers nothing and its steps stop.
-import type { CapabilityList, McpToolResult, NotificationList } from '@cloudcraft/core-protocol';
+import type {
+  ModuleWaits,
+  CapabilityList,
+  McpToolResult,
+  NotificationList,
+} from '@cloudcraft/core-protocol';
 import { eq } from 'drizzle-orm';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import {
+  flowInstances,
   nodeRuns,
   roleBindings,
   roles,
@@ -162,6 +168,7 @@ const stepFlow = (
   who: Who,
   args: Record<string, unknown> = { env: 'prod' },
   tool: 'deploy' | 'status' = 'deploy',
+  of: { kind: 'round' | 'delivery'; ticketId?: string } = { kind: 'round' },
 ) => {
   const plan: Plan = {
     plan_schema_version: PLAN_SCHEMA_VERSION,
@@ -176,8 +183,22 @@ const stepFlow = (
       },
     ],
   };
-  return withWorkspaceTx(db, { userId: userId[who], workspaceId: A.workspaceId }, (tx, ctx) =>
-    pgOrchestrator.startFlow(tx, ctx, { projectId: A.projectId, kind: 'round', plan }),
+  return withWorkspaceTx(
+    db,
+    { userId: userId[who], workspaceId: A.workspaceId },
+    async (tx, ctx) => {
+      const id = await pgOrchestrator.startFlow(tx, ctx, {
+        projectId: A.projectId,
+        kind: of.kind,
+        plan,
+      });
+      if (of.ticketId)
+        await tx
+          .update(flowInstances)
+          .set({ ticketId: of.ticketId })
+          .where(eq(flowInstances.id, id));
+      return id;
+    },
   );
 };
 const runOf = (flowId: string) =>
@@ -387,11 +408,12 @@ describe('plugin capabilities (06 §12.2)', () => {
     await dies();
     startSys();
     const stopped = await ended(once);
-    expect([stopped.status, stopped.errorRaw]).toEqual(['failed', 'executor_lost']);
+    // nobody knows whether it got there: that is what it says (docs/10 §12.6)
+    expect([stopped.status, stopped.errorRaw]).toEqual(['failed', 'plugin_unsure:测试插件']);
     await stopSys();
   }, 20_000);
 
-  it('a disabled plugin offers nothing; its calls and steps are refused', async () => {
+  it('a disabled plugin offers nothing; its calls are refused', async () => {
     await ok('owner', 'PUT', `/modules/${ID}/state`, { state: 'disabled' });
     expect(
       ((await ok('ops', 'GET', `/capabilities?project_id=${A.projectId}`)) as CapabilityList).items,
@@ -402,13 +424,90 @@ describe('plugin capabilities (06 §12.2)', () => {
     expect(
       (await call('ops', 'POST', '/craft/rollback/run', { project_id: A.projectId })).body.code,
     ).toBe('module.disabled');
-    startSys();
-    const stopped = await ended(await stepFlow('ops'));
-    expect([stopped.status, stopped.errorRaw]).toEqual([
-      'failed',
-      'plugin_refused:module.disabled',
-    ]);
-    await stopSys();
     await ok('owner', 'PUT', `/modules/${ID}/state`, { state: 'enabled' });
+  });
+
+  // docs/10 §14.4「停用插件」
+  it('停用以前说有几个事项在等，停用以后停在那一步；再启用自己接着做', async () => {
+    const waits = async () =>
+      (await ok('owner', 'GET', `/modules/${ID}/waits`)) as unknown as ModuleWaits;
+    const before = (await waits()).total;
+    const flow = await stepFlow('ops', {}, 'status', { kind: 'delivery', ticketId });
+    expect(await waits()).toMatchObject({
+      total: before + 1,
+      items: expect.arrayContaining([
+        expect.objectContaining({ ticket_id: ticketId, title: 'x', step: '执行部署', here: true }),
+      ]),
+    });
+    // who may not manage plugins does not learn which tickets use it
+    expect((await call('ops', 'GET', `/modules/${ID}/waits`)).status).toBe(403);
+
+    await ok('owner', 'PUT', `/modules/${ID}/state`, { state: 'disabled' });
+    startSys();
+    const parked = await until(async () => {
+      const [r] = await runOf(flow);
+      return r?.errorRaw ? r : undefined;
+    });
+    expect([parked.status, parked.errorRaw]).toEqual(['running', 'plugin_off:测试插件']);
+    // it stays there, neither failed nor tried over and over
+    await new Promise((r) => setTimeout(r, 500));
+    expect((await runOf(flow)).map((r) => r.status)).toEqual(['running']);
+
+    await ok('owner', 'PUT', `/modules/${ID}/state`, { state: 'enabled' });
+    const done = await ended(flow);
+    expect([done.status, done.errorRaw]).toEqual(['done', null]);
+    expect((await waits()).total).toBe(before);
+    await stopSys();
+  });
+
+  it('重新启用以后轮到人确认：不再说在等插件', async () => {
+    await ok('owner', 'PUT', `/modules/${ID}/state`, { state: 'disabled' });
+    startSys();
+    const flow = await stepFlow('ops', {}, 'deploy', { kind: 'delivery', ticketId });
+    await until(async () => (await runOf(flow)).find((r) => r.errorRaw));
+    await ok('owner', 'PUT', `/modules/${ID}/state`, { state: 'enabled' });
+    await confirmStep('ops', true, async () => {
+      expect((await runOf(flow)).map((r) => [r.status, r.errorRaw])).toEqual([['running', null]]);
+    });
+    expect((await ended(flow)).status).toBe('done');
+    await stopSys();
+  });
+
+  // docs/10 §14.4「插件」
+  it('已经收到请求、还没回话：写「不确定」，不自动再做；人看过说做成了就往下走', async () => {
+    startSys();
+    const flow = await stepFlow('ops', { hang: true }, 'deploy', { kind: 'delivery', ticketId });
+    await confirmStep('ops');
+    const lost = await ended(flow);
+    expect([lost.status, lost.errorRaw]).toEqual(['failed', 'plugin_unsure:测试插件']);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(await runOf(flow)).toHaveLength(1);
+
+    const url = `/tickets/${ticketId}/delivery/retry`;
+    const said = await call('owner', 'POST', url, {
+      node_key: 'plugin_deploy',
+      already_done: true,
+    });
+    expect(said.status, JSON.stringify(said.body)).toBe(200);
+    // done without another call: this one would hang as the first did
+    const last = await until(async () =>
+      (await runOf(flow)).find((r) => r.attemptNo === 2 && r.status === 'done'),
+    );
+    expect(last.errorRaw).toBeNull();
+    await stopSys();
+    expect(sysErrors).toEqual([]);
+  }, 20_000);
+
+  it('已经说了做不成的，不能说「已经做成了」跳过去', async () => {
+    startSys();
+    const flow = await stepFlow('ops', { fail: true }, 'deploy', { kind: 'delivery', ticketId });
+    await confirmStep('ops');
+    expect((await ended(flow)).status).toBe('failed');
+    const said = await call('owner', 'POST', `/tickets/${ticketId}/delivery/retry`, {
+      node_key: 'plugin_deploy',
+      already_done: true,
+    });
+    expect([said.status, said.body.code]).toEqual([409, 'capability.not_unsure']);
+    await stopSys();
   });
 });

@@ -82,6 +82,10 @@ export class McpError extends Error {
     /** the tool at the service is not the one the plugin's manifest describes (06 §12.7 第 2 条) */
     | 'mismatch';
   readonly reason: string | null;
+  /** the call was handed over and nothing says what became of it: it may have been carried out */
+  unsure = false;
+  /** it says itself that nothing was done */
+  notDone = false;
   constructor(code: McpError['code'], detail: string, reason?: string) {
     super(detail.slice(0, 500));
     this.code = code;
@@ -157,7 +161,10 @@ async function exchange<T>(
         await res.body?.cancel();
         if (res.status === 401 || res.status === 403)
           throw new McpError('sign_in', `signed in: ${res.status}`);
-        throw new McpError('not_mcp', `HTTP ${res.status}`);
+        const e = new McpError('not_mcp', `HTTP ${res.status}`);
+        // turned down before anything was done with it, unlike a service that broke on it (5xx)
+        e.notDone = res.status < 500;
+        throw e;
       }
       const id = asked.method ? asked.id : undefined;
       const read = ReadableStream.from(upTo(res.body ?? [], id)) as unknown as BodyInit;
@@ -403,6 +410,9 @@ export function mcpResource(
   });
 }
 
+/** Errors that say the call was not carried out. */
+const NOT_DONE = new Set<McpError['code']>(['refused', 'sign_in', 'mismatch']);
+
 /**
  * One call. Only text comes back to people and models; anything else is left out. `structuredLimit`:
  * how large the JSON answer may be (a connector's slot answers a page of reports). `signal`: whoever asked
@@ -422,12 +432,14 @@ export function mcpCall(
   // anywhere else would get nothing it can use, so the plugin is paused rather than called
   if (!target.runner && (hasSealed(args) || hasSealed(meta)))
     return Promise.reject(new ApiFailure(409, 'encryption.plugin_paused'));
+  let sent = false;
   return exchange(
     target,
     timeoutMs,
     async (ask) => {
       // tools/list only to check the tool against the manifest, in the same exchange (06 §12.7 第 2 条)
       if (expect) check(await listTools(ask), name, expect);
+      sent = true;
       const r = (await ask('tools/call', {
         name,
         arguments: args,
@@ -458,5 +470,8 @@ export function mcpCall(
       };
     },
     signal,
-  );
+  ).catch((e: unknown) => {
+    if (sent && e instanceof McpError && !e.notDone && !NOT_DONE.has(e.code)) e.unsure = true;
+    throw e;
+  });
 }

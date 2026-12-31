@@ -310,12 +310,22 @@ describe('由谁运行（M2v-4）', () => {
       // cut off at its own limit, well before the server's
       const cut = await stuck;
       expect(cut.status).toBe(502);
-      expect(failure(cut)).toContain('太久没有回应');
+      // it changes something: whether it was done is not known, so it is not called a failure
+      expect(cut.body).toMatchObject({ code: 'capability.unsure' });
       expect(Date.now() - started).toBeLessThan(plugins.stepTimeoutMs - 3000);
 
       // the place is back once it ended
       hang = false;
       expect((await press(self.id)).status).toBe(200);
+
+      // five without a reply in a row: left alone for a minute, the next is not even sent (docs/10 §12.6)
+      hang = true;
+      for (let i = 0; i < 5; i++) await press(self.id);
+      hang = false;
+      const alone = Date.now();
+      expect(failure(await press(self.id))).toContain('先停一分钟再找它');
+      expect(Date.now() - alone).toBeLessThan(900);
+      expect((await press(hosted.id)).status).toBe(200);
     },
   );
 });

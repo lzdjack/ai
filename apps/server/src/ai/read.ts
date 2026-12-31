@@ -245,6 +245,8 @@ export interface ToolCards {
   /** 改了什么，一句话；做到一半发现不能做的带上 refused */
   did?: string;
   refused?: true;
+  /** 放到后台接着做了；有结果以后看认领 */
+  working?: true;
   layout_draft?: LayoutDraftCard;
   form?: Omit<AiFormCard, 'done'>;
   suggestion?: AiSuggestion;

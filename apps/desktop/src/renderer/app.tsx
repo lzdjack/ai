@@ -885,9 +885,14 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     else if (doubts && !draft) setDraft({ comment: doubts });
     setDialog('reject');
   };
-  const retry = async (note: string) => {
+  const retry = async (note: string, done?: boolean) => {
     if (!detail) return;
-    setDetail(await calls.retry(detail.id, note ? { note } : {}));
+    setDetail(
+      await calls.retry(detail.id, {
+        ...(note ? { note } : {}),
+        ...(done ? { already_done: true } : {}),
+      }),
+    );
     void loadList();
   };
   // 我来接手 (06 §3.1): asked first, then the card in the conversation

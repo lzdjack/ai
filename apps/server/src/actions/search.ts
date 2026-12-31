@@ -27,6 +27,8 @@ const linesOf = (x: Found): string[] =>
         x.id,
         x.plugin.c.title ?? '',
         ...(x.plugin.c.description ?? '').split('\n'),
+        x.plugin.c.use_when ?? '',
+        ...(x.plugin.c.examples ?? []).map((e) => e.say),
       ];
 
 /** `may`：哪几个可以找到；`most`：最多给几个 */

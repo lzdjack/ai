@@ -44,6 +44,8 @@ export interface PluginSettings {
   stepTimeoutMs: number;
   /** times such a step is handed over, the first included */
   stepAttempts: number;
+  /** how long a chat waits for a call before it goes on in the background (docs/10 §12.6) */
+  chatWaitMs?: number;
 }
 
 // ---------- queueing ----------

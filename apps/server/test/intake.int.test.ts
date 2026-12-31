@@ -3,6 +3,7 @@
 // over again while open → handed over again after closing → several projects / entered and left →
 // nobody found and the three ways out → a dead credential and a flaky platform → the report closed or
 // withdrawn on the platform while the ticket is still open (M2k-1).
+import { told } from '../../../fixtures/plugins/told.ts';
 import type {
   CodeSourceConnector,
   CollectStatus,
@@ -876,7 +877,7 @@ describe('intake (06 §4)', () => {
 // signed for the plugin and the workspace, the connection's settings in `_meta`.
 describe('a plugin declaring a connector type (M2w-3)', () => {
   const TYPE = 'helpdesk';
-  const manifest = {
+  const manifest = told({
     id: TYPE,
     name: '服务台',
     version: '1.0.0',
@@ -899,7 +900,7 @@ describe('a plugin declaring a connector type (M2w-3)', () => {
         },
       ],
     },
-  };
+  });
   const slots = ['verify', 'list_projects', 'query_text', 'pull'];
   const tools = slots.map((x) => ({
     name: `${TYPE}__${x}`,

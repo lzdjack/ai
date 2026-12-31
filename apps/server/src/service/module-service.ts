@@ -3,6 +3,7 @@
 // keys are granted to no role; uninstalling takes the grants away and keeps a snapshot, from which a
 // reinstall puts back the deny rules only. Every change of authorisation is recorded as
 // events(security_audit) in the same transaction. Lifecycle writes take cc:modules and cc:roles.
+import { resumeSteps, waitsFor } from './plugin-waits.ts';
 import {
   assistantToolsOf,
   extKey,
@@ -991,6 +992,7 @@ async function written(tx: Tx, ctx: ActorCtx, s: ModuleSettings, id: string, wri
     },
   });
   await bumpEpoch(tx, ctx, done.affected);
+  if (done.row.status === 'enabled') await resumeSteps(tx, ctx, id);
   await publish(tx, ctx, {
     entity: 'module',
     entityId: done.row.id,
@@ -1278,6 +1280,13 @@ export async function installForMe(
 async function assertNotConnected(tx: Tx, id: string) {
   if ((await connectedPlugins(tx)).has(id)) throw new ApiFailure(409, 'module.in_use');
 }
+
+/** What would stop at a step of this plugin were it turned off or removed (docs/10 §13.6). */
+export const moduleWaits = (db: Db, userId: string, ws: string, id: string) =>
+  inWorkspace(db, userId, ws, async (tx) => {
+    await actorPerms(tx, userId, MANAGE);
+    return waitsFor(tx, id);
+  });
 
 /** Enabled ⇄ disabled; roles and bindings stay as they are. */
 export function setModuleState(
