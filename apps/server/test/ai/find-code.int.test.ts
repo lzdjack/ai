@@ -1284,7 +1284,7 @@ describe('同时来很多条、同仓多项目', () => {
 
   it('一次来很多条：只有几条同时在找，别的排着；排着的不算没抓好', async () => {
     const { slots } = workerSettings;
-    workerSettings.slots = 0;
+    workerSettings.slots = { talk: 0, work: 0 };
     try {
       await wait(300);
       await said('批量的一句', 30);

@@ -56,7 +56,7 @@ function startWorker(o: Partial<WorkerConfig> = {}): Worker {
     appUrl: t.appUrl,
     name,
     settings: {
-      slots: 4,
+      slots: { talk: 4, work: 4 },
       leaseMs: LEASE_MS,
       idleInTxMs: 1000,
       pollMs: 50,

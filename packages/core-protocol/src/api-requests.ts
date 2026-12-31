@@ -34,6 +34,8 @@ export const REQUEST_REASONS = [
   'not_connected',
   'no_model',
   'quota',
+  /** 用量到了上限（docs/10 §12.5），等管理员加或者到了下一天、下个月 */
+  'used_up',
   'failed',
   /** no rule's field conditions hold (06 §4.8) */
   'field_unmatched',

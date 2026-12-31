@@ -962,7 +962,7 @@ async function resumeStep(db: Db, lease: Lease, step: Extract<Step, { kind: 'res
     if (
       done === 'sent' &&
       step.runId &&
-      ['computer', 'quota', 'credit', 'read_only'].includes(r.wait ?? '')
+      ['computer', 'quota', 'credit', 'read_only', 'used_up'].includes(r.wait ?? '')
     )
       await giveBackTime(tx, step.runId, Date.now() - r.since);
     await completeWork(tx, lease, 'done');

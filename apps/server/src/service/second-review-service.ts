@@ -33,6 +33,7 @@ import { evidences, rounds, tickets, users, verifyRuns } from '../db/schema/inde
 import { redact } from '../db/write.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { aiModels } from './ai-settings-service.ts';
+import { countUsage, usedOf, usedUp, type Tokens } from './ai-usage-service.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { fixes } from './ticket-service.ts';
@@ -227,14 +228,18 @@ async function reviewOne(db: Db, o: SecondReviewSettings, lease: Lease) {
       ticket,
       card,
       model: await reviewModel(tx, o),
+      full: await usedUp(tx, lease.workspaceId, null),
       skill: await resolveStageSkill(tx, ctx, 'second_review'),
       ...(await materialOf(tx, o.evidenceDir, lease.workspaceId, ticket, card, v)),
     };
   });
-  const r = job ? await conclude(o, job) : null;
+  let used: ({ model: string } & Tokens) | null = null;
+  const r = job ? await conclude(o, job, (u) => (used = u)) : null;
   await withLeaseTx(db, lease, async (tx, ctx) => {
     if (job && r) {
       await keep(tx, job.verifyRunId, r);
+      if (used)
+        await countUsage(tx, lease.workspaceId, { ...used, userId: null, source: 'review' });
       const [t] = await tx.select().from(tickets).where(eq(tickets.id, job.ticket.id));
       await publish(tx, ctx, {
         entity: 'ticket',
@@ -260,10 +265,12 @@ async function conclude(
   job: {
     card: DeliveryCard;
     model: Awaited<ReturnType<typeof reviewModel>>;
+    full: 'month' | 'day' | null;
     skill: StageSkill;
     material: string;
     files: Map<string, { repo: string; path: string }>;
   },
+  onUsed: (u: { model: string } & Tokens) => void,
 ): Promise<Conclusion> {
   const failed = (error: string, model: string | null): Conclusion => ({
     status: 'failed',
@@ -284,8 +291,10 @@ async function conclude(
           () => null,
         ));
   if (model === made) return failed('same_model', model);
+  if (job.full) return failed('used_up', model);
   const token = crypto.randomBytes(32).toString('hex');
   const signal = AbortSignal.timeout(o.timeoutMs);
+  let api: string | null = null;
   try {
     const [{ port }, opened] = await Promise.all([
       o.proxy.info(),
@@ -294,6 +303,7 @@ async function conclude(
       const none = e instanceof ModelProxyError && e.status === 409;
       throw new NotAsked(none ? 'no_model' : 'proxy_offline', { cause: e });
     });
+    api = opened.api;
     const text = await askOnce(
       {
         api: opened.api,
@@ -314,7 +324,8 @@ async function conclude(
     if (e instanceof NotAsked) return failed(e.message, model);
     return failed(signal.aborted ? 'timeout' : 'model_failed', model);
   } finally {
-    await o.proxy.closeRound(token).catch(() => null);
+    const closed = await o.proxy.closeRound(token).catch(() => null);
+    if (api && closed) onUsed({ model, ...usedOf(api, closed) });
   }
 }
 

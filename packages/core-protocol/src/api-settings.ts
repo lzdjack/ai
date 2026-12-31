@@ -135,6 +135,9 @@ export type MyCapabilities = Static<typeof MyCapabilities>;
 
 export const MODEL_APIS = ['openai-completions', 'openai-responses', 'anthropic-messages'] as const;
 
+/** 用量上限最多能填多少 token */
+export const AI_TOKENS_MAX = 1_000_000_000_000;
+
 /**
  * How far one AI step of a round may go before it stops and is handed to people (06 §5.4). When to stop
  * and ask is written in the shared prompt; the AI then stops through its own tool with a reason.
@@ -153,6 +156,11 @@ export const AiLimits = Type.Object(
     score_days: Type.Optional(Type.Integer({ minimum: 1, maximum: 365 })),
     /** how many minutes without new activity before a task shows 可能卡住 (06 §16.2 D6); only a hint */
     task_stuck_minutes: Type.Optional(Type.Integer({ minimum: 3, maximum: 240 })),
+    /** 没人在等的活（修单、定时、分配负责人），这个空间同时最多做几个（docs/10 §12.8） */
+    at_once: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+    /** 用量上限（docs/10 §12.5），按 token 数，新读的加写出来的；0 是不设 */
+    month_tokens: Type.Optional(Type.Integer({ minimum: 0, maximum: AI_TOKENS_MAX })),
+    person_day_tokens: Type.Optional(Type.Integer({ minimum: 0, maximum: AI_TOKENS_MAX })),
   },
   closed,
 );
@@ -165,6 +173,9 @@ export const AI_LIMIT_DEFAULTS: AiLimits = {
   auto_retry: 1,
   score_days: 30,
   task_stuck_minutes: 10,
+  at_once: 10,
+  month_tokens: 0,
+  person_day_tokens: 0,
 };
 
 export const UpdateAiSettingsRequest = Type.Object(

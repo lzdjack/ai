@@ -21839,6 +21839,12 @@
                     }
                   }
                 }
+              },
+              "admins": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -21899,6 +21905,21 @@
             "type": "integer",
             "minimum": 3,
             "maximum": 240
+          },
+          "at_once": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "month_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000000
+          },
+          "person_day_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000000
           }
         },
         "additionalProperties": false
@@ -24105,6 +24126,8 @@
           "too_many_blocks",
           "too_many_changes",
           "read_only",
+          "month_used_up",
+          "day_used_up",
           "model_error",
           "no_model",
           "interrupted"
@@ -34988,6 +35011,7 @@
               "not_connected",
               "no_model",
               "quota",
+              "used_up",
               "failed",
               "field_unmatched",
               "skipped_transient"
@@ -39668,6 +39692,7 @@
               "timeout",
               "invalid_output",
               "over_limit",
+              "used_up",
               "internal"
             ],
             "type": "string",
@@ -41300,6 +41325,7 @@
               "timeout",
               "invalid_output",
               "over_limit",
+              "used_up",
               "internal"
             ],
             "type": "string",
@@ -41578,6 +41604,7 @@
               "timeout",
               "invalid_output",
               "over_limit",
+              "used_up",
               "internal"
             ],
             "type": "string",

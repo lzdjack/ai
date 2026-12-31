@@ -286,6 +286,8 @@ export const AiItem = Type.Object({
           outcome: AiCallOutcome,
         }),
       ),
+      /** 用量到了上限：找谁加 */
+      admins: Type.Optional(Type.Array(Type.String())),
     }),
   ),
   /** assistant：生成到一半被打断留下的部分 */

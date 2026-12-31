@@ -3,6 +3,7 @@
 import crypto from 'node:crypto';
 import { askOnce } from '@cloudcraft/durable-session';
 import { redact } from '../db/write.ts';
+import { usedOf } from '../service/ai-usage-service.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
 import type { AiReviewer } from './guard.ts';
 import { reviewerInstructions } from './role-rules.ts';
@@ -11,8 +12,9 @@ const ANSWER_TOKENS = 400;
 const REASON_CHARS = 300;
 
 export function aiReviewer(proxy: ModelProxy): AiReviewer {
-  return async ({ words, action, model, gateway, signal }) => {
+  return async ({ words, action, model, gateway, signal, onUsed }) => {
     const token = crypto.randomBytes(32).toString('hex');
+    let asked: { api: string; model: string } | undefined;
     try {
       // 空间自己的网关：审查模型换网关里的另一个；没写模型就用和对话一样的
       const route = gateway
@@ -24,6 +26,7 @@ export function aiReviewer(proxy: ModelProxy): AiReviewer {
         proxy.info(),
         proxy.openRound(token, { max_requests: 1, ...route }),
       ]);
+      asked = opened;
       const text = await askOnce(
         {
           api: opened.api,
@@ -42,7 +45,9 @@ export function aiReviewer(proxy: ModelProxy): AiReviewer {
     } catch {
       return null;
     } finally {
-      await proxy.closeRound(token).catch(() => null);
+      const used = await proxy.closeRound(token).catch(() => null);
+      if (asked && used)
+        await onUsed({ model: asked.model, ...usedOf(asked.api, used) }).catch(() => {});
     }
   };
 }

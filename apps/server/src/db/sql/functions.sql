@@ -1275,36 +1275,124 @@ grant execute on function app_org_enter(uuid, uuid, uuid) to cc_app;
 -- fail. What that holder was let through to do and never reported is in doubt from here on.
 -- A stop its holder has not picked up for p_stop_ms is due at once, lease or not: the holder is frozen or
 -- gone. Once per stop, so a slow successor is not robbed in turn.
-drop function if exists sys_claim_ai_session(text, int, int);
-create or replace function sys_claim_ai_session(p_owner text, p_worker_version int, p_lease_ms int, p_stop_ms int)
+-- p_queue: 'talk' (somebody waits for the answer) or 'work' (nobody does); each has its own places in a
+-- worker. The workspaces take turns (docs/10 §12.8): the one with the fewest running goes first, then the one
+-- served longest ago. In 'work' a workspace has at most its own limit running, p_at_once when it set none;
+-- taking over a session it already holds, or handling a stop, is never held back.
+drop function if exists sys_claim_ai_session(text, int, int, int);
+create or replace function sys_claim_ai_session(p_owner text, p_worker_version int, p_lease_ms int,
+  p_stop_ms int, p_queue text, p_at_once int)
 returns table (workspace_id uuid, durable_session_id uuid, lease_token bigint)
 language plpgsql security definer set search_path = public, pg_temp as $$
 #variable_conflict use_column
 declare
+  w record;
   s record;
 begin
-  update ai_durable_sessions d
-  set lease_token = d.lease_token + 1, lease_owner = p_owner,
-      lease_expires_at = clock_timestamp() + p_lease_ms * interval '1 ms', stop_since = null,
-      updated_at = now()
-  where d.id = (
-    select c.id from ai_durable_sessions c
-    where c.wake_at <= clock_timestamp() and c.deleted_at is null
-      and (c.lease_expires_at is null or c.lease_expires_at <= clock_timestamp()
-        or c.stop_since <= clock_timestamp() - p_stop_ms * interval '1 ms')
-      and c.min_worker_version <= p_worker_version
-    order by c.wake_at
-    limit 1
-    for update skip locked
-  )
-  returning d.workspace_id, d.id, d.lease_token into s;
-  if not found then
-    return;
+  -- counted, then claimed: two workers doing so at once would let one too many through
+  if p_queue = 'work' then
+    perform pg_advisory_xact_lock(hashtext('cc:ai_claim_work'));
   end if;
-  update ai_outlet_claims o set status = 'in_doubt', updated_at = now()
-  where o.durable_session_id = s.id and o.status = 'claimed' and o.lease_token < s.lease_token;
-  return query select s.workspace_id, s.id, s.lease_token;
+  for w in
+    select due.ws, p_queue <> 'work'
+        or held.n < coalesce((a.limits->>'at_once')::int, p_at_once) as room
+    from (
+      select c.workspace_id as ws, min(c.wake_at) as since from ai_durable_sessions c
+      where c.queue = p_queue and c.wake_at <= clock_timestamp() and c.deleted_at is null
+        and (c.lease_expires_at is null or c.lease_expires_at <= clock_timestamp()
+          or c.stop_since <= clock_timestamp() - p_stop_ms * interval '1 ms')
+        and c.min_worker_version <= p_worker_version
+      group by c.workspace_id
+    ) due
+    left join ai_settings a on a.workspace_id = due.ws and a.deleted_at is null
+    cross join lateral (
+      select count(*) as n from ai_durable_sessions h
+      where h.queue = p_queue and h.workspace_id = due.ws and h.lease_owner is not null
+        and h.lease_expires_at > clock_timestamp()
+    ) held
+    cross join lateral (
+      select max(l.claimed_at) as at from ai_durable_sessions l
+      where l.queue = p_queue and l.workspace_id = due.ws
+    ) served
+    order by held.n, served.at nulls first, due.since
+  loop
+    update ai_durable_sessions d
+    set lease_token = d.lease_token + 1, lease_owner = p_owner,
+        lease_expires_at = clock_timestamp() + p_lease_ms * interval '1 ms', stop_since = null,
+        claimed_at = clock_timestamp(), updated_at = now()
+    where d.id = (
+      select c.id from ai_durable_sessions c
+      where c.queue = p_queue and c.workspace_id = w.ws
+        and c.wake_at <= clock_timestamp() and c.deleted_at is null
+        and (c.lease_expires_at is null or c.lease_expires_at <= clock_timestamp()
+          or c.stop_since <= clock_timestamp() - p_stop_ms * interval '1 ms')
+        and c.min_worker_version <= p_worker_version
+        and (w.room or c.stop_since is not null)
+      order by c.wake_at
+      limit 1
+      for update skip locked
+    )
+    returning d.workspace_id, d.id, d.lease_token into s;
+    if found then
+      update ai_outlet_claims o set status = 'in_doubt', updated_at = now()
+      where o.durable_session_id = s.id and o.status = 'claimed' and o.lease_token < s.lease_token;
+      return query select s.workspace_id, s.id, s.lease_token;
+      return;
+    end if;
+  end loop;
 end $$;
+
+-- Where a session of the transaction's workspace stands in its line (docs/10 §12.8): how many are taken up
+-- before it and about how many seconds that is (null: nothing to go by). No row: it is not waiting. Taking
+-- turns, every other workspace gets at most one more than this one has ahead of it. How long one takes is
+-- the average of this workspace's last ones; only counts leave this function.
+create or replace function app_ai_line(p_session uuid, p_at_once int)
+returns table (ahead int, seconds int)
+language sql stable security definer set search_path = public, pg_temp as $$
+  with me as (
+    select d.id, d.workspace_id, d.queue, d.wake_at from ai_sessions s
+    join ai_durable_sessions d on d.id = s.durable_session_id
+    where s.id = p_session
+      and s.workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
+      and (d.owner_user_id is null
+        or d.owner_user_id = nullif(current_setting('app.current_user_id', true), '')::uuid)
+      and d.wake_at <= clock_timestamp() and d.deleted_at is null
+      and (d.lease_expires_at is null or d.lease_expires_at <= clock_timestamp())
+  ), due as (
+    select d.workspace_id = me.workspace_id as ours, d.workspace_id, count(*) as n
+    from me join ai_durable_sessions d on d.queue = me.queue and d.id <> me.id
+    where d.wake_at <= clock_timestamp() and d.deleted_at is null
+      and (d.lease_expires_at is null or d.lease_expires_at <= clock_timestamp())
+      and (d.workspace_id <> me.workspace_id or (d.wake_at, d.id) < (me.wake_at, me.id))
+    group by d.workspace_id, me.workspace_id
+  ), running as (
+    select count(*) as all_n, count(*) filter (where d.workspace_id = me.workspace_id) as our_n
+    from me join ai_durable_sessions d on d.queue = me.queue
+    where d.lease_owner is not null and d.lease_expires_at > clock_timestamp()
+  ), spent as (
+    select avg(x.held_ms) as ms, count(*) as n from me cross join lateral (
+      select d.held_ms from ai_durable_sessions d
+      where d.queue = me.queue and d.workspace_id = me.workspace_id and d.held_ms is not null
+      order by d.claimed_at desc limit 20) x
+  ), at as (
+    select ours.n as ours,
+      me.queue = 'work' and running.our_n >= coalesce((select (a.limits->>'at_once')::int
+        from ai_settings a where a.workspace_id = me.workspace_id and a.deleted_at is null), p_at_once) as full_up
+    from me cross join running
+    cross join lateral (select coalesce(sum(n), 0) as n from due where due.ours) ours
+  ), line as (
+    select at.ours + case when at.full_up then 0
+        else (select coalesce(sum(least(due.n, at.ours + 1)), 0) from due where not due.ours) end as ahead,
+      case when at.full_up then running.our_n else running.all_n end as places
+    from at cross join running
+  )
+  select line.ahead::int,
+    case when spent.n >= 3 and line.places > 0
+      then ceil((line.ahead + 1) * spent.ms / line.places / 1000)::int end
+  from line cross join spent
+$$;
+revoke all on function app_ai_line(uuid, int) from public;
+grant execute on function app_ai_line(uuid, int) to cc_app;
 
 -- false: somebody else holds the session (or took it away); the worker drops it. A late renewal is
 -- fine as long as the token still stands: then nobody took over.
@@ -1421,12 +1509,12 @@ begin
   return found;
 end $$;
 
-revoke all on function sys_claim_ai_session(text, int, int, int) from public;
+revoke all on function sys_claim_ai_session(text, int, int, int, text, int) from public;
 revoke all on function sys_renew_ai_session(uuid, bigint, int) from public;
 revoke all on function app_enter_ai_session(uuid, bigint, boolean, int) from public;
 revoke all on function sys_claim_ai_outlet(uuid, uuid, bigint, text, uuid, text, text, text, text, uuid, uuid, uuid) from public;
 revoke all on function sys_finish_ai_outlet(uuid, uuid, bigint, text, text, text) from public;
-grant execute on function sys_claim_ai_session(text, int, int, int) to cc_app;
+grant execute on function sys_claim_ai_session(text, int, int, int, text, int) to cc_app;
 grant execute on function sys_renew_ai_session(uuid, bigint, int) to cc_app;
 grant execute on function app_enter_ai_session(uuid, bigint, boolean, int) to cc_app;
 grant execute on function sys_claim_ai_outlet(uuid, uuid, bigint, text, uuid, text, text, text, text, uuid, uuid, uuid) to cc_app;

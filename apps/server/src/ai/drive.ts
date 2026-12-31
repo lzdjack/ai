@@ -75,7 +75,9 @@ import {
   type AiToolSession,
 } from './tools.ts';
 import { afterTaskTurn, tellTicket } from '../service/ai-task-resume.ts';
-import { endReason, entriesSince, submissionOf, writeTurnEnd } from './turn-end.ts';
+import { endReason, entriesSince, submissionOf, USED_UP, writeTurnEnd } from './turn-end.ts';
+import { countAnswer } from './usage.ts';
+import { usedUp } from '../service/ai-usage-service.ts';
 import { SessionView, type Generating } from './view.ts';
 import { AI_DELTA_CHANNEL, aiChanged } from './wake.ts';
 
@@ -182,6 +184,8 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
 
   async function run(): Promise<void> {
     await loadSessions();
+    // 一个会话里的几条对话是同一个人、同一把钥匙、同一种活，用量记在一处
+    const using = [...sessions.values()][0]!;
     const triage = [...sessions.values()].find((x) => x.kind === 'triage');
     // 会话打开时定下来，跑着的时候不变，提示缓存才一直有效；团队改了「怎么做」，下次打开会话起照新的
     const role = triage
@@ -230,7 +234,16 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
       contextWindow: s.contextWindow,
       maxTokens: s.maxOutputTokens,
       timeoutMs: s.modelCallMs,
-      enter: (signal) => door.enter(signal),
+      enter: async (signal) => {
+        const full = await inTx((tx) => usedUp(tx, lease.workspaceId, using.ownerUserId));
+        if (full) throw new Error(`${USED_UP}:${full}`);
+        return door.enter(signal);
+      },
+      // 会话已经是别人的了也不能让这次请求算错：记不下就报出来，回答照常交
+      answered: (answer) =>
+        inTx((tx) => countAnswer(tx, lease.workspaceId, using, answer)).catch((e: unknown) => {
+          if (!lost) d.onError(e, id);
+        }),
     });
     let failure: unknown;
     const storage = await PgStorage.open(lease, sessionTransaction(d.db, lease, s, changed));

@@ -238,7 +238,7 @@ export const pushSettings = (c: Config): PushSettings => {
 /** Limits of the AI session workers (06 §16.4). */
 export const aiWorkerSettings = (c: Config): AiWorkerSettings => ({
   ...AI_WORKER_DEFAULTS,
-  slots: c.CC_AI_SLOTS,
+  slots: { talk: c.CC_AI_SLOTS, work: c.CC_AI_WORK_SLOTS },
   leaseMs: c.CC_AI_LEASE_SECONDS * 1000,
   stopAnswerMs: c.CC_AI_STOP_ANSWER_MS,
   turnMs: c.CC_AI_TURN_MINUTES * 60_000,

@@ -1122,6 +1122,9 @@ export function mapEndReasonToError(
       return 'timeout';
     case 'step_limit':
       return 'over_limit';
+    case 'month_used_up':
+    case 'day_used_up':
+      return 'used_up';
     default:
       return 'internal';
   }

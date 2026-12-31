@@ -23,6 +23,7 @@ export const TRIAGE_ERROR_CODES = [
   'timeout',
   'invalid_output',
   'over_limit',
+  'used_up',
   'internal',
 ] as const;
 export type TriageErrorCode = (typeof TRIAGE_ERROR_CODES)[number];

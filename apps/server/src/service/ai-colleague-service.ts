@@ -24,6 +24,7 @@ import {
   type AiTurnState,
   type CreateAiTopicRequest,
   type AiInboxKind,
+  queueOf,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Orm, Tx } from '../db/client.ts';
@@ -113,7 +114,7 @@ export async function newSession(
   const agentProfileId = await profileOf(tx, who);
   const [durable] = await tx
     .insert(aiDurableSessions)
-    .values({ workspaceId: who.workspaceId, ownerUserId: who.userId })
+    .values({ workspaceId: who.workspaceId, ownerUserId: who.userId, queue: queueOf(o.kind) })
     .returning({ id: aiDurableSessions.id });
   const [row] = await tx
     .insert(aiSessions)

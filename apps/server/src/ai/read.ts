@@ -509,7 +509,11 @@ export async function transcript(
         ...base,
         kind: 'turn_end',
         text: '',
-        end: { reason: d.reason, calls: d.calls.map(({ tool, outcome }) => ({ tool, outcome })) },
+        end: {
+          reason: d.reason,
+          calls: d.calls.map(({ tool, outcome }) => ({ tool, outcome })),
+          ...(d.admins ? { admins: d.admins } : {}),
+        },
       });
     } else if (e.kind === 'pi.compaction' && e.head !== undefined) {
       items.push({

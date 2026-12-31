@@ -16,6 +16,7 @@ import {
 import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Orm } from '../db/client.ts';
 import type { LoginClient } from '../db/events.ts';
+import type { Tokens } from '../service/ai-usage-service.ts';
 import type { ModelGateway } from '../service/model-proxy.ts';
 import {
   aiAgentProfiles,
@@ -61,6 +62,8 @@ export type AiReviewer = (o: {
   /** 空间自己的模型网关 */
   gateway: ModelGateway | null;
   signal: AbortSignal;
+  /** 这次审查用了多少 */
+  onUsed(u: { model: string } & Tokens): Promise<void>;
 }) => Promise<{ allow: boolean; reason: string } | null>;
 
 export const guardOf = async (tx: Orm): Promise<AiGuard> => {

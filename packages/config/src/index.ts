@@ -106,10 +106,12 @@ export const ConfigSchema = Type.Object({
   CC_SYS_REAP_INTERVAL_MS: Type.Integer({ minimum: 200, default: 15000 }),
   // 后台多久看一次有没有要做的流程步骤（交付检查、开 MR、开 AI 步、第二模型复核、插件步骤，06 §3.3）
   CC_SYS_STEP_INTERVAL_MS: Type.Integer({ minimum: 50, default: 500 }),
-  // AI 会话的工作进程（06 §16.4，`main.ts ai`）：开几个进程（0 = 按 CPU 核数）、每个进程同时带几个会话、会话
-  // 租约时长、停止登记多少毫秒没人处理就换一个进程接手
+  // AI 会话的工作进程（06 §16.4，`main.ts ai`）：开几个进程（0 = 按 CPU 核数）、每个进程同时带几个有人在等的会话
+  // （对话）和几个没人在等的（修单、定时、分配负责人；两队的位子不互相占，10 §12.8）、会话租约时长、停止登记多少
+  // 毫秒没人处理就换一个进程接手
   CC_AI_WORKERS: Type.Integer({ minimum: 0, default: 0 }),
   CC_AI_SLOTS: Type.Integer({ minimum: 1, default: 20 }),
+  CC_AI_WORK_SLOTS: Type.Integer({ minimum: 1, default: 20 }),
   CC_AI_LEASE_SECONDS: Type.Integer({ minimum: 2, default: 30 }),
   CC_AI_STOP_ANSWER_MS: Type.Integer({ minimum: 200, default: 1000 }),
   // 一个回合最多多久（不算等人确认）、改代码这类任务会话最多多久、最多几步、同一个调用连续失败几次就停

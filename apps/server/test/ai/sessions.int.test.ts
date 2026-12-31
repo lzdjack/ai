@@ -99,7 +99,7 @@ describe('租约', () => {
       'update ai_durable_sessions set wake_at = now(), min_worker_version = 2 where id = $1',
       [s.durableSessionId],
     );
-    const o = { owner: 'w', leaseMs: 60_000, stopAnswerMs: 60_000 };
+    const o = { owner: 'w', leaseMs: 60_000, stopAnswerMs: 60_000, queue: 'talk' as const };
     expect(await claimAiSession(db, { ...o, workerVersion: 1 })).toBeUndefined();
     expect((await claimAiSession(db, { ...o, workerVersion: 2 }))?.durableSessionId).toBe(
       s.durableSessionId,
@@ -183,7 +183,13 @@ describe('隔离', () => {
   });
 });
 
-const worker = { owner: 'w', workerVersion: 0, leaseMs: 60_000, stopAnswerMs: 60_000 };
+const worker = {
+  owner: 'w',
+  workerVersion: 0,
+  leaseMs: 60_000,
+  stopAnswerMs: 60_000,
+  queue: 'talk' as const,
+};
 const ok = async () => ({ value: 'ok' });
 const outletCall = (
   sessionId: string,
