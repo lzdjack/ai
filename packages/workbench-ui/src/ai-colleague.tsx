@@ -69,6 +69,7 @@ import {
   type AiCalls,
   type AiLive,
   type AiSessionModel,
+  lineText,
 } from './ai-data.ts';
 import {
   answerEnds,
@@ -463,8 +464,8 @@ function ToolLine({
   );
 }
 
-/** 改太多、管理员只让看：不是出错，说清楚停在哪、怎么接着 */
-const HELD = ['too_many_changes', 'read_only'];
+/** 改太多、管理员只让看、用量用完了：不是出错，说清楚停在哪、怎么接着 */
+const HELD = ['too_many_changes', 'read_only', 'month_used_up', 'day_used_up'];
 
 function TurnEnd({ item, onGoOn }: { item: AiItem; onGoOn: (() => void) | null }) {
   const t = useT();
@@ -938,13 +939,14 @@ export function AiConversation(p: AiConversationProps) {
   flushTools();
   settledUntil(null);
   const s = m.streaming;
+  const line = lineText(m.line, t);
   const queued = [
     ...(d?.queued ?? []),
     ...m.sent
       .filter((x) => !d?.queued.some((q) => q.client_msg_id === x.client_msg_id))
       .map((x) => ({ client_msg_id: null, text: x.text, sending: true })),
   ];
-  const first = !!d && !items.length && p.head.kind === 'main';
+  const first = !!d && !items.length && !queued.length && p.head.kind === 'main';
 
   return (
     <main className="glass panel col grow wb-main">
@@ -1082,6 +1084,12 @@ export function AiConversation(p: AiConversationProps) {
               />
             </div>
           ))}
+          {line && !d?.queued.some((q) => q.client_msg_id) ? (
+            <span className="row g6 f12 t3">
+              <ClockIcon width={12} height={12} />
+              {line}
+            </span>
+          ) : null}
           {queued.map((q, i) => (
             <div key={q.client_msg_id ?? `s${i}`} className="col g4 aic-queued">
               <div className="aic-me is-queued">{q.text}</div>
@@ -1093,7 +1101,7 @@ export function AiConversation(p: AiConversationProps) {
                 {'sending' in q
                   ? t('aic.sending')
                   : q.client_msg_id
-                    ? t('aic.queued')
+                    ? (line ?? t('aic.queued'))
                     : t('aic.queued_read')}
                 {q.client_msg_id && !('sending' in q) ? (
                   <button
@@ -1674,6 +1682,7 @@ export function AiColleaguePage(p: {
     !!model.detail &&
     model.detail.session.kind === 'main' &&
     !model.detail.items.length &&
+    !model.detail.queued.length &&
     !model.detail.turn &&
     !model.sent.length;
 

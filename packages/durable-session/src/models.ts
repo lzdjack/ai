@@ -6,6 +6,7 @@ import {
   lazyStream,
   normalizeContext,
   type Api,
+  type AssistantMessage,
   type AssistantMessageEvent,
   type Model,
   type Models,
@@ -136,6 +137,8 @@ export function sessionModels(
     maxTokens: number;
     timeoutMs: number;
     enter(signal: AbortSignal | undefined): Promise<() => void>;
+    /** 一次请求有了结果（答完、出错、中途被停）：模型说自己用了多少、要做什么都在里面 */
+    answered(answer: AssistantMessage): Promise<void>;
   },
 ): SessionModels {
   const models = createModels();
@@ -164,8 +167,11 @@ export function sessionModels(
               const late = AbortSignal.timeout(o.timeoutMs);
               const signal = options?.signal ? AbortSignal.any([options.signal, late]) : late;
               return ending(
-                inTime(streams[call](model, context, { ...options, signal }), () =>
-                  Boolean(late.aborted && !options?.signal?.aborted),
+                counted(
+                  inTime(streams[call](model, context, { ...options, signal }), () =>
+                    Boolean(late.aborted && !options?.signal?.aborted),
+                  ),
+                  (answer) => o.answered(answer),
                 ),
                 leave,
               );
@@ -177,6 +183,18 @@ export function sessionModels(
     }),
   );
   return { models, ref: { provider: PROVIDER, modelId: MODEL } };
+}
+
+/** 先记下用了多少，再把结果交给会话：下一次请求看上限时已经算上这一次 */
+async function* counted(
+  source: AsyncIterable<AssistantMessageEvent>,
+  answered: (answer: AssistantMessage) => Promise<void>,
+): AsyncGenerator<AssistantMessageEvent> {
+  for await (const e of source) {
+    if (e.type === 'done') await answered(e.message);
+    else if (e.type === 'error') await answered(e.error);
+    yield e;
+  }
 }
 
 /** 到时间断开的请求在协议层看来是「被取消」，这里改成可重试的超时错误 */

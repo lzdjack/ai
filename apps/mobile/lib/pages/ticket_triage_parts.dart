@@ -91,6 +91,7 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
   String _failedReason(L l, TriageResultViewErrorCode? code) => switch (code) {
     TriageResultViewErrorCode.modelUnavailable => l.triageErrorModelUnavailable,
     TriageResultViewErrorCode.noCredit => l.triageErrorNoCredit,
+    TriageResultViewErrorCode.usedUp => l.triageErrorUsedUp,
     TriageResultViewErrorCode.timeout => l.triageErrorTimeout,
     TriageResultViewErrorCode.invalidOutput => l.triageErrorInvalidOutput,
     TriageResultViewErrorCode.overLimit => l.triageErrorOverLimit,

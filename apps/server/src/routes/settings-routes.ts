@@ -11,6 +11,7 @@ import {
   AiEgressEventQuery,
   AiEgressView,
   AiSettingsView,
+  AiUsageView,
   AiGuardView,
   SetMyAiCapabilitiesRequest,
   SetMyCodeHostWriteRequest,
@@ -79,6 +80,7 @@ import type { AccountSettings } from '../service/account-service.ts';
 import * as egress from '../service/ai-egress-service.ts';
 import * as guard from '../service/ai-guard-service.ts';
 import * as ai from '../service/ai-settings-service.ts';
+import { readAiUsage } from '../service/ai-usage-service.ts';
 import * as routes from '../service/engine-route-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { myCapabilities } from '../service/capability-service.ts';
@@ -276,6 +278,11 @@ export function settingsRoutes(
   const Ai = { 200: AiSettingsView };
   app.get(AI, { schema: { params: Ws, response: Ai } }, async (req) =>
     ai.getAiSettings(db, proxy, user(req), p(req).ws),
+  );
+  app.get(
+    '/v1/workspaces/:ws/ai-usage',
+    { schema: { params: Ws, response: { 200: AiUsageView } } },
+    async (req) => readAiUsage(db, user(req), p(req).ws),
   );
   app.patch(
     AI,

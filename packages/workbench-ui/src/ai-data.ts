@@ -43,6 +43,7 @@ import type {
   UpdateAiProactiveConfigRequest,
   AiRoutineList,
   AiSessionDetail,
+  AiSessionLine,
   AiSessionGuard,
   AiSessionList,
   AiSessionSummary,
@@ -57,6 +58,7 @@ import type {
 } from '@cloudcraft/core-protocol';
 import { maskSecrets } from '@cloudcraft/core-protocol';
 import type { Live } from '@cloudcraft/ui-kit';
+import type { Translate } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DidCalls } from './did-list.tsx';
 import { openWatch } from './opened.tsx';
@@ -69,6 +71,8 @@ export interface AiCalls extends DidCalls {
   /** 点了结果卡、团队界面上的按钮；key 是这次操作的编号 */
   press(ref: AiRef, key: string): Promise<CardPressResult>;
   decide(id: string, decision: AiDecision): Promise<AiApprovalOutcome>;
+  /** 还没轮到的话前面有几个；轮到了是空（docs/10 §12.8） */
+  line(sessionId: string): Promise<AiSessionLine['line']>;
   /** 话题右栏：从 since 起这个话题的审批统计，和最近答过的卡 */
   guard(sessionId: string, since: string): Promise<AiSessionGuard>;
   /** 不给话题：我所有记住的要求（记忆与规则页） */
@@ -256,12 +260,25 @@ function watching(live: AiLive): Watching {
   return w;
 }
 
+/** 隔多久问一次前面还有几个 */
+const LINE_MS = 5000;
+
+/** 「前面还有 3 个，大约 1 分钟」；估不出时间只说几个，没在等或马上轮到是空 */
+export const lineText = (line: AiSessionLine['line'], t: Translate) =>
+  !line?.ahead
+    ? null
+    : line.seconds === null
+      ? t('aic.line', { n: line.ahead })
+      : t('aic.line.about', { n: line.ahead, m: Math.max(1, Math.round(line.seconds / 60)) });
+
 export interface AiSessionModel {
   detail: AiSessionDetail | null;
   /** 读不到这个会话 */
   failed: boolean;
   streaming: AiStreaming | null;
   sent: AiSent[];
+  /** 还没轮到：前面有几个、大约多少秒 */
+  line: AiSessionLine['line'];
   /** 不经 `send` 发进会话 `to` 的话，也是这台电脑上说的 */
   mine(to: string, text: string): void;
   /** 重读这一条：卡上点过什么以后 */
@@ -296,6 +313,7 @@ export function useAiSession(
   const [failed, setFailed] = useState(false);
   const [streaming, setStreaming] = useState<AiStreaming | null>(null);
   const [sent, setSent] = useState<AiSent[]>([]);
+  const [line, setLine] = useState<AiSessionLine['line']>(null);
   const now = useRef({ id, detail, streaming, failed });
   now.current = { id, detail, streaming, failed };
   const user = useRef(onUser);
@@ -396,6 +414,27 @@ export function useAiSession(
     };
   }, [live, id, load, watch]);
 
+  // 有话在排队、任务还没做完，就隔几秒问一次前面还有几个；轮到了服务端回空
+  const task = detail?.session.task?.state;
+  const inLine =
+    !!detail && !streaming && (detail.queued.length > 0 || task === 'queued' || task === 'running');
+  useEffect(() => {
+    setLine(null);
+    if (!id || !inLine) return;
+    let live = true;
+    const ask = () =>
+      calls.line(id).then(
+        (x) => live && setLine(x),
+        () => live && setLine(null),
+      );
+    void ask();
+    const timer = setInterval(() => void ask(), LINE_MS);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [calls, id, inLine]);
+
   // 发出去的话出现在排队里或会话里，就不再单独显示
   useEffect(() => {
     if (!detail) return;
@@ -457,6 +496,7 @@ export function useAiSession(
       failed,
       streaming,
       sent,
+      line,
       mine,
       async refresh(entryId) {
         const d = await calls.read(sid(), { before: entryId + 1, limit: 1 });
@@ -554,7 +594,7 @@ export function useAiSession(
         return out;
       },
     };
-  }, [calls, id, detail, failed, streaming, sent, watch]);
+  }, [calls, id, detail, failed, streaming, sent, line, watch]);
 }
 
 /**

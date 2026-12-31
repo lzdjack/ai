@@ -65,7 +65,10 @@ const role = process.argv[2] ?? 'all';
 const c = loadConfig();
 // the pool only looks after its processes; they open what they need
 if (role === 'ai') await runAiPool(c.CC_AI_WORKERS);
-const db = createDb(databaseUrls(c).app, role === 'ai-worker' ? { max: c.CC_AI_SLOTS + 5 } : {});
+const db = createDb(
+  databaseUrls(c).app,
+  role === 'ai-worker' ? { max: c.CC_AI_SLOTS + c.CC_AI_WORK_SLOTS + 5 } : {},
+);
 
 // before anything calls a plugin's service, the integrations service's catalog included
 configureOutbound({

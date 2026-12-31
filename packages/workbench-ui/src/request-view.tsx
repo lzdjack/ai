@@ -657,13 +657,14 @@ export function AskBlock(p: {
   const choose = r.status === 'asking' && offered.length > 0 && !say;
   const handed = r.reason === 'handed_over';
   const noModel = r.reason === 'no_model';
-  const idle = noModel || r.reason === 'quota';
+  const spent = r.reason === 'quota' || r.reason === 'used_up';
+  const idle = noModel || spent;
   const note = handed ? (
     <Warn icon={SearchIcon}>
       {t('request.wait.handed', { name: r.created_by ? w.nameOf(r.created_by) : '' })}
     </Warn>
-  ) : r.reason === 'quota' ? (
-    <Warn icon={ClockIcon}>{t('request.wait.quota')}</Warn>
+  ) : spent ? (
+    <Warn icon={ClockIcon}>{t(`request.wait.${r.reason}`)}</Warn>
   ) : noModel ? (
     <Warn icon={WarnIcon}>
       {t('request.wait.no_model')}

@@ -60,6 +60,7 @@ import {
   AI_ROUTINE_OUTCOMES,
   AI_ROUTINE_DELIVERIES,
   AI_ROUTINE_PAUSE_REASONS,
+  AI_QUEUES,
   AI_SESSION_KINDS,
   AI_SHOWS,
   AI_SESSION_STATUSES,
@@ -70,6 +71,7 @@ import {
   GATE_LEVELS,
   GATE_RESULTS,
   USER_CHANGE_KINDS,
+  type AiQueue,
 } from '@cloudcraft/core-protocol';
 import { LOGIN_CLIENTS } from '../events.ts';
 import { accessKeys } from './access-keys.ts';
@@ -143,8 +145,18 @@ export const aiDurableSessions = workspaceTable(
     /** 用户什么时候按的停止，持有会话的进程取走就清空；太久没人取，别的进程可以直接接手 */
     stopSince: ts(),
     minWorkerVersion: integer().notNull().default(0),
+    /** 排哪一队（docs/10 §12.8），建会话时照种类定 */
+    queue: text().$type<AiQueue>().notNull().default('talk'),
+    /** 最近一次认领是什么时候、那一次占了多久：各个空间轮着来、估要等多久，都从这里算 */
+    claimedAt: ts(),
+    heldMs: big(),
   },
   (t) => [
+    enumCheck('ai_durable_sessions_queue_check', 'queue', AI_QUEUES),
+    index('ai_durable_sessions_held_idx')
+      .on(t.queue, t.workspaceId)
+      .where(sql`lease_owner is not null`),
+    index('ai_durable_sessions_claimed_idx').on(t.queue, t.workspaceId, t.claimedAt),
     index('ai_durable_sessions_wake_idx')
       .on(t.wakeAt)
       .where(sql`wake_at is not null and deleted_at is null`),

@@ -15,6 +15,7 @@ import {
   type AiReceipt,
   type AiRef,
   type AiSessionDetail,
+  type AiSessionLine,
   type AiSessionKind,
   type AiSessionList,
   type AiSessionSummary,
@@ -24,6 +25,7 @@ import {
   type AiTurnState,
   type CreateAiTopicRequest,
   type AiInboxKind,
+  queueOf,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, gt, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Orm, Tx } from '../db/client.ts';
@@ -42,6 +44,7 @@ import {
   users,
 } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
+import { aiLine } from '../repo/ai-usage-repo.ts';
 import { keyIn, spendMessage, spendRoom, type KeyWho } from './access-key-service.ts';
 import { ApiFailure } from './errors.ts';
 import { fillForms } from './ai-form-service.ts';
@@ -113,7 +116,7 @@ export async function newSession(
   const agentProfileId = await profileOf(tx, who);
   const [durable] = await tx
     .insert(aiDurableSessions)
-    .values({ workspaceId: who.workspaceId, ownerUserId: who.userId })
+    .values({ workspaceId: who.workspaceId, ownerUserId: who.userId, queue: queueOf(o.kind) })
     .returning({ id: aiDurableSessions.id });
   const [row] = await tx
     .insert(aiSessions)
@@ -394,6 +397,13 @@ async function sessionRow(r: Reader, who: Who, sessionId: string): Promise<Sessi
   return row;
 }
 
+/** 还没轮到的话前面有几个；会话不是本人的、不存在一样查不到 */
+export const readAiLine = (db: Db, who: Who, sessionId: string): Promise<AiSessionLine> =>
+  readInWorkspace(db, who, async (r) => {
+    await sessionRow(r, who, sessionId);
+    return { line: await aiLine(r.orm, sessionId) };
+  });
+
 /** 回合现状和排队的消息：排队的有两种，还在收件箱里等 worker 取的，和已经交给 AI、它还没读到的 */
 export async function liveState(
   r: Reader,
@@ -413,6 +423,7 @@ export async function liveState(
     .select({
       id: aiInbox.id,
       clientMsgId: aiInbox.clientMsgId,
+      kind: aiInbox.kind,
       payload: aiInbox.payload,
       status: aiInbox.status,
     })
@@ -420,19 +431,28 @@ export async function liveState(
     .where(
       and(
         eq(aiInbox.sessionId, sessionId),
-        inArray(aiInbox.kind, ['message', 'steer']),
+        inArray(aiInbox.kind, ['message', 'steer', 'withdraw']),
         or(eq(aiInbox.status, 'queued'), handed.length ? inArray(aiInbox.id, handed) : undefined),
       ),
     )
     .orderBy(asc(aiInbox.createdAt), asc(aiInbox.orderNo));
   const byId = new Map(rows.map((x) => [x.id, x]));
+  // 点了撤回的，还没轮到处理也不再显示
+  const takenBack = new Set(
+    rows.flatMap((x) =>
+      x.kind === 'withdraw' ? [(x.payload as { client_msg_id?: string }).client_msg_id] : [],
+    ),
+  );
   const queued = [
     ...handed.flatMap((id) => {
       const x = byId.get(id);
       return x ? [x] : [];
     }),
-    ...rows.filter((x) => x.status === 'queued'),
-  ].map((x) => {
+    ...rows.filter((x) => x.status === 'queued' && x.kind !== 'withdraw'),
+  ].flatMap((x) => {
+    // 任务单和系统叫它接着做的话不是人说的，不显示，也就没有「撤回」
+    const own = x.payload as { brief?: unknown; hidden?: boolean };
+    if (takenBack.has(x.clientMsgId) || own.brief || own.hidden) return [];
     const { text, refs } = x.payload as Partial<Ask>;
     return {
       client_msg_id: x.clientMsgId,

@@ -30,6 +30,7 @@ import {
   AiReceipt,
   AiReceiptQuery,
   AiSessionDetail,
+  AiSessionLine,
   AiSessionGuard,
   AiSessionList,
   AiSessionQuery,
@@ -59,6 +60,7 @@ import {
   readAiConstraint,
   readAiTopic,
   listAiSessions,
+  readAiLine,
   readAiSession,
 } from '../service/ai-colleague-service.ts';
 import {
@@ -163,6 +165,11 @@ export function aiRoutes(
         req.query as Static<typeof AiSessionQuery>,
         layouts,
       ),
+  );
+  app.get(
+    `${B}/sessions/:id/line`,
+    { schema: { params: One, response: { 200: AiSessionLine } } },
+    async (req) => readAiLine(db, await speaker(req), (req.params as Static<typeof One>).id),
   );
   app.get(
     `${B}/sessions/:id/task`,

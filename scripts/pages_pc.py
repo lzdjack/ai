@@ -2290,6 +2290,51 @@ def p_aiset_blocked():
 </div>"""
     return _aiset_left() + _guard_main() + _guard_right() + '<!--OVERLAY-->' + drw
 
+# ---------- 设置 · 全局 AI · 用量和上限（AL4a，10 §12.5、§12.8）----------
+def _use_bar(pct, c="blue"):
+    return f'<span style="display:block;height:6px;border-radius:3px;background:var(--fill);overflow:hidden"><i style="display:block;height:100%;width:{pct}%;border-radius:3px;background:var(--{c})"></i></span>'
+
+
+def p_aiset_usage():
+    row = lambda k, sub, v, bar="": f'''<div class="col g6" style="padding:9px 0;border-top:1px solid var(--hair)"><div class="row g8"><span class="f13 w6">{k}</span><span class="f12 t3 grow ell">{sub}</span><span class="f13">{v}</span></div>{bar}</div>'''
+    main = f'''<main class="glass pn grow" style="min-width:0">
+<header class="thead"><div class="row g10"><div class="col grow"><h1>全局 AI</h1><div class="f12 t3" style="margin-top:2px">所有项目共用 · 只有管理员能改 · 改了从下一轮开始生效</div></div></div></header>
+<div class="col g12 grow" style="padding:14px 22px;min-height:0;overflow:hidden">
+  <div class="card" style="padding:12px 16px"><div class="row g8"><span class="sec grow">一次修复的上限</span><span class="f12 t3">流程里每个 AI 步骤各算各的，到了就停下来找人</span><span class="f12 lnk" style="margin-left:10px">改</span></div>
+    <div class="row g12" style="margin-top:8px">{"".join(f'<div class="row g8 grow" style="padding:9px 12px;border-radius:10px;background:var(--fill)"><span class="f12 t3 grow ell">{k}</span><span class="f15 w7">{v}</span></div>' for k, v in [("最长时间（分钟）", "60"), ("最多请求模型（次）", "200"), ("执行失败自动重跑（次）", "1")])}</div></div>
+  <div class="card" style="padding:12px 16px 6px"><div class="row g8" style="margin-bottom:6px"><span class="sec grow">用量和上限</span><span class="f12 t3">单位是 Token，读过再用的不算</span><span class="f12 lnk" style="margin-left:10px">看每天和每个人</span><span class="f12 lnk" style="margin-left:10px">改</span></div>
+    {row("整个空间，这个月", "用完了，大家的 AI 都停下来等", '<b>2,460 万</b> <span class="t3">/ 3,000 万</span>', _use_bar(82, "orange"))}
+    {row("每个人，每天最多", "用完了，这个人的 AI 停到明天", "<b>200 万</b>")}
+    {row("修 Bug、定时这些，同时最多做", "多出来的排队等，不影响对话", "<b>10 件</b>")}</div>
+  <div class="card" style="padding:12px 16px"><div class="row g8"><span class="sec grow">共用修复提示词</span><span class="f12 t3">所有项目、所有单都会带上，什么时候停下来问人也写在这里</span><span class="f12 lnk" style="margin-left:10px">改</span></div>
+    <div class="f13 t2" style="margin-top:8px;line-height:1.7">先复现再改；只改和根因有关的代码；改完按工单步骤再走一遍；缺账号、要改接口或数据库先问人。</div></div>
+</div></main>'''
+    return _aiset_left() + main + _aiset_right()
+
+
+def p_aiset_usage_log():
+    days = [38, 52, 61, 44, 12, 8, 70, 66, 81, 59, 63, 15, 10, 74, 88, 92, 69, 77, 18, 14, 85, 96, 79, 83, 90, 22, 16, 100, 87, 41]
+    bars = "".join(f'<i style="flex:1;height:{d}%;border-radius:3px 3px 0 0;background:var(--blue);opacity:{1 if i == 29 else .55}"></i>' for i, d in enumerate(days))
+    tot = lambda k, v: f'<div class="col grow" style="gap:2px;padding:10px 12px;border-radius:12px;background:var(--fill)"><span class="f12 t3">{k}</span><span class="f15 w7">{v}</span></div>'
+    def line(name, today, month, pct):
+        return f'''<div style="display:grid;grid-template-columns:minmax(0,1fr) 88px 96px 130px;gap:12px;align-items:center;padding:9px 0;border-top:1px solid var(--hair)"><span class="f13 w6 ell">{name}</span><span class="f13" style="text-align:right">{today}</span><span class="f13 w6" style="text-align:right">{month}</span>{_use_bar(pct)}</div>'''
+    hd = lambda a: f'<div class="f12 t3 w6" style="display:grid;grid-template-columns:minmax(0,1fr) 88px 96px 130px;gap:12px;padding:0 0 6px"><span>{a}</span><span style="text-align:right">今天</span><span style="text-align:right">这个月</span><span></span></div>'
+    body = f'''<div class="col g8"><span class="sec">这个月</span><div class="row g8">{tot("新读的", "2,130 万")}{tot("写出来的", "330 万")}{tot("读过再用的，不算上限", "1.2 亿")}</div></div>
+<div class="col g8"><div class="row"><span class="sec grow">每天</span><span class="f12 t3">最近 30 天</span></div><div class="row" style="align-items:flex-end;gap:4px;height:96px">{bars}</div><div class="row f11 t3"><span class="grow">12-02</span><span>今天 86 万</span></div></div>
+<div class="col"><span class="sec" style="margin-bottom:8px">每个人</span>{hd("名字")}{line("林某", "42 万", "980 万", 100)}{line("周某", "21 万", "640 万", 65)}{line("赵某", "15 万", "510 万", 52)}{line("团队同事", "8 万", "330 万", 34)}</div>
+<div class="col"><span class="sec" style="margin-bottom:8px">用在哪</span>{hd("做什么")}{line("修 Bug 和别的任务", "51 万", "1,690 万", 100)}{line("对话", "20 万", "430 万", 25)}{line("分诊", "8 万", "210 万", 12)}{line("定时", "7 万", "130 万", 8)}</div>'''
+    return p_aiset_usage() + '<!--OVERLAY-->' + _air_drawer("AI 用量", "单位是 Token · 只有管理员能看", "", body)
+
+
+def p_aiset_usage_dlg():
+    f = lambda k, v, u, sub: f'''<div class="col" style="gap:6px"><span class="f12 t2 w6">{k}</span><label class="cc-input" style="width:100%"><span class="f14 grow">{v}</span><span class="f12 t3">{u}</span></label><span class="f12 t3">{sub}</span></div>'''
+    dlg = f'''<div class="scrim"></div>
+<div class="dlg" style="left:50%;top:50%;width:420px;transform:translate(-50%,-50%);padding:20px 22px"><div class="f18 w7">改用量和上限</div>
+  <div class="col g12" style="margin-top:14px">{f("整个空间，这个月最多", "3,000", "万 Token", "空着就是不设上限 · 这个月已经用了 2,460 万")}{f("每个人，每天最多", "200", "万 Token", "空着就是不设上限")}{f("修 Bug、定时这些，同时最多做", "10", "件", "可填 1～100")}</div>
+  <div class="row g10" style="margin-top:18px;justify-content:flex-end"><span class="cc-btn cc-btn-sec">取消</span><span class="cc-btn cc-btn-pri" style="padding:0 18px">保存</span></div></div>'''
+    return p_aiset_usage() + '<!--OVERLAY-->' + dlg
+
+
 def p_aiset_route_dlg():
     def field(label, body, sub=""):
         return f'''<div class="row g12" style="padding:7px 0"><span class="f13 t2" style="width:72px;flex:none">{label}</span><div class="grow" style="min-width:0">{body}</div>{f'<span class="f11 t3" style="width:150px;flex:none">{sub}</span>' if sub else ""}</div>'''
@@ -4803,6 +4848,9 @@ PAGES = {
     "aiset": ("设置 · 全局 AI", "set", p_aiset()),
     "aiset-routes": ("设置 · 全局 AI · 按单选模型", "set", p_aiset_routes()),
     "aiset-route-new": ("设置 · 全局 AI · 加一条按单选模型", "set", p_aiset_route_dlg()),
+    "aiset-usage": ("设置 · 全局 AI · 用量和上限", "set", p_aiset_usage()),
+    "aiset-usage-log": ("设置 · 全局 AI · AI 用量", "set", p_aiset_usage_log()),
+    "aiset-usage-dlg": ("设置 · 全局 AI · 改用量和上限", "set", p_aiset_usage_dlg()),
     "aiset-guard": ("设置 · 全局 AI · AI 同事能做什么", "set", p_aiset_guard()),
     "aiset-only-look": ("设置 · 全局 AI · AI 只能看、不能改", "set", p_aiset_guard(only_look=True)),
     "aiset-blocked": ("设置 · 全局 AI · 被拦记录", "set", p_aiset_blocked()),

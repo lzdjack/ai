@@ -34,7 +34,7 @@ import type { Db, Orm } from '../db/client.ts';
 import type { TaughtRecord } from '../service/teach-service.ts';
 import * as schema from '../db/schema/index.ts';
 import { askOf, ASKED_KINDS, textOf } from './refs.ts';
-import { TOO_MANY } from './turn-end.ts';
+import { TOO_MANY, USED_UP } from './turn-end.ts';
 
 export interface Reader {
   orm: Orm;
@@ -456,7 +456,12 @@ export async function transcript(
       items.push(lastUser);
     } else if (e.kind === 'pi.assistant') {
       const text = textOf(m);
-      const stop = (m as { stopReason?: string } | undefined)?.stopReason;
+      const { stopReason: stop, errorMessage } = (m ?? {}) as {
+        stopReason?: string;
+        errorMessage?: string;
+      };
+      // 用量用完，这次没有问模型：没有回答可看，后面那句会说清楚
+      if (!text && errorMessage?.includes(USED_UP)) continue;
       if (text || stop === 'aborted' || stop === 'error')
         items.push({
           ...base,
@@ -509,7 +514,11 @@ export async function transcript(
         ...base,
         kind: 'turn_end',
         text: '',
-        end: { reason: d.reason, calls: d.calls.map(({ tool, outcome }) => ({ tool, outcome })) },
+        end: {
+          reason: d.reason,
+          calls: d.calls.map(({ tool, outcome }) => ({ tool, outcome })),
+          ...(d.admins ? { admins: d.admins } : {}),
+        },
       });
     } else if (e.kind === 'pi.compaction' && e.head !== undefined) {
       items.push({

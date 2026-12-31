@@ -31,6 +31,7 @@ import {
 } from '../repo/learning-repo.ts';
 import { mostSimilar } from '../repo/relevance.ts';
 import { gatewayOf, learnsFromFeedback } from './ai-settings-service.ts';
+import { countUsage, usedOf, usedUp } from './ai-usage-service.ts';
 import { tr } from './i18n.ts';
 import { proposeLearned } from './lesson-service.ts';
 import { ModelProxyError, type ModelGateway, type ModelProxy } from './model-proxy.ts';
@@ -193,6 +194,7 @@ interface Material {
 async function materialOf(tx: Tx, ctx: ActorCtx, job: DraftJob): Promise<Material | null> {
   const found = await evidenceFor(tx, job);
   if (!found || (await learningTokensToday(tx)) >= limits.dailyTokens) return null;
+  if (await usedUp(tx, ctx.workspaceId, null)) return null;
   const src = LEARNING_SOURCES.find((x) => x.source === job.source)!;
   const writes = src.writes(job.topic);
   const evidence = found.slice(0, SHOWN);
@@ -228,7 +230,18 @@ async function draftOne(db: Db, o: LearningSettings, lease: Lease) {
   const r = m ? await draft(o, m) : null;
   await withLeaseTx(db, lease, async (tx, ctx) => {
     if (m && r) {
-      if (r.usage) await noteUsage(tx, lease.workItemId, r.usage);
+      if (r.usage) {
+        await noteUsage(tx, lease.workItemId, r.usage);
+        const { model, input, output, cache_read: cacheRead } = r.usage;
+        await countUsage(tx, lease.workspaceId, {
+          userId: null,
+          source: 'learn',
+          model,
+          input,
+          output,
+          cacheRead,
+        });
+      }
       // 问模型的这会儿可能有人关了开关、撤了单
       if (r.said && (await evidenceFor(tx, m.job)))
         await proposeLearned(tx, ctx, {
@@ -266,7 +279,7 @@ interface Drafted {
 
 async function draft(o: LearningSettings, m: Material): Promise<Drafted> {
   const token = crypto.randomBytes(32).toString('hex');
-  let model: string | null = null;
+  let asked: { api: string; model: string } | null = null;
   let answer: string | null = null;
   try {
     const { port } = await o.proxy.info();
@@ -274,7 +287,7 @@ async function draft(o: LearningSettings, m: Material): Promise<Drafted> {
       max_requests: 1,
       ...(m.gateway ? { gateway: m.gateway } : {}),
     });
-    model = opened.model;
+    asked = opened;
     answer = await askOnce(
       {
         api: opened.api,
@@ -294,12 +307,13 @@ async function draft(o: LearningSettings, m: Material): Promise<Drafted> {
     if (e instanceof ModelProxyError && e.status === 409)
       return { said: null, usage: null, failed: false };
   }
-  const used = model ? await o.proxy.closeRound(token).catch(() => null) : null;
+  const closed = asked ? await o.proxy.closeRound(token).catch(() => null) : null;
+  const used = asked && closed ? usedOf(asked.api, closed) : null;
   return {
     said: answer === null ? null : saidIn(answer, m),
     usage:
-      model && used
-        ? { model, input: used.input, output: used.output, cache_read: used.cacheRead }
+      asked && used
+        ? { model: asked.model, input: used.input, output: used.output, cache_read: used.cacheRead }
         : null,
     failed: answer === null,
   };

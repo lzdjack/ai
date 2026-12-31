@@ -593,6 +593,7 @@ it('工单对话（topicFlow）不显示工作流材料（material 项），只�
           ],
         } as never,
         sent: [],
+        line: null,
         streaming: null,
       },
     },

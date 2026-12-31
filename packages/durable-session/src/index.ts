@@ -35,6 +35,7 @@ export {
   type ToolRegistration,
 } from '@earendil-works/pi-durable';
 export { fitImage, type FittedImage } from './images.ts';
+export type { AssistantMessage } from '@earendil-works/pi-ai';
 export {
   askOnce,
   proxiedStreams,

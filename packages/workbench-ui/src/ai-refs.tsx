@@ -226,7 +226,10 @@ export function askedAbout(
 
 /** AI 回合没答完的原因，说给人听 */
 export const failedText = (end: NonNullable<AiItem['end']>, t: Translate) =>
-  t(`aic.end.${end.reason}`, { n: end.calls.filter((c) => c.outcome === 'done').length });
+  t(`aic.end.${end.reason}`, {
+    n: end.calls.filter((c) => c.outcome === 'done').length,
+    who: end.admins?.join(t('aic.reg.sep')) || t('aic.end.an_admin'),
+  });
 
 // ---------- 建议稿卡（PC-Skills 右栏） ----------
 

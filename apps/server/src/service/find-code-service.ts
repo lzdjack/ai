@@ -8,10 +8,10 @@ import {
   type IntakeItem,
   type RequestCandidate,
   type RequestQuestion,
-  type RequestReason,
   type TeamAgentSettings,
   type TicketKind,
   type TriageFieldKey,
+  type RequestReason,
 } from '@cloudcraft/core-protocol';
 import type { UiCalls } from '@cloudcraft/ui-spec';
 import { and, eq, isNull, ne, sql } from 'drizzle-orm';
@@ -714,8 +714,15 @@ async function watchFind(tx: Tx, ctx: ActorCtx, p: FindPayload, cfg: FindCodeSet
   // 还没开始的那条撤掉：人这边已经停下了，AI 不该过后又去找
   await asOwner(tx, r.scopeUserId, () => settleInbox(tx, p.inbox_id!, 'withdrawn'));
   if (same) await placeNow(tx, ctx, r);
-  else await waitFor(tx, ctx, r, end.reason === 'no_model' ? 'no_model' : 'failed');
+  else await waitFor(tx, ctx, r, WAITS[end.reason ?? ''] ?? 'failed');
 }
+
+/** 没找成的原因里，页面上单独说的；别的都是「没找成」 */
+const WAITS: Record<string, RequestReason> = {
+  no_model: 'no_model',
+  month_used_up: 'used_up',
+  day_used_up: 'used_up',
+};
 
 /** 从 `since` 起等够了没有：等够了按没找成停下，没有就接着看 */
 const waited = (since: Date | string, ms: number) =>

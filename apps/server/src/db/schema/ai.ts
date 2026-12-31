@@ -1,7 +1,9 @@
 // The workspace's AI settings (docs/06 §2.4 ai_settings; 01 设置 → 全局 AI): one row per workspace,
 // none until something is changed. The credential of the workspace's own model gateway is sealed to
 // the model proxy's key (secret_items, class llm_gateway): this process cannot open it.
+import { sql } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   foreignKey,
   index,
@@ -12,16 +14,21 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import {
+  AI_USAGE_SOURCES,
   ENGINE_ROUTE_CAUSES,
   ENGINE_THINKING,
   type AiLimits,
+  type AiUsageSource,
   type AiGuard,
   type AiTryResult,
   type AiEgressKind,
 } from '@cloudcraft/core-protocol';
+import { accessKeys } from './access-keys.ts';
 import { evalRuns } from './tickets.ts';
 import { repos, secretItems } from './sources.ts';
-import { enumCheck, projectTable, workspaceTable } from './tenant.ts';
+import { enumCheck, projectTable, users, workspaceTable } from './tenant.ts';
+
+const big = () => bigint({ mode: 'number' });
 
 /** 出网规则存的样子：密钥在 secret_items，这里只记是哪一行 */
 export interface AiEgressStored {
@@ -87,8 +94,43 @@ export const aiSettings = workspaceTable(
       foreignColumns: [secretItems.workspaceId, secretItems.id],
     }),
   ],
-  // last_try is written by itself, without an event; everything else goes through updateRow
-  { audit: false },
+  // last_try is written by itself, without an event; everything else goes through updateRow. How many a
+  // workspace may have running is read when a session is claimed (sys_claim_ai_session)
+  { audit: false, definerAccess: true },
+);
+
+/**
+ * 用量（docs/10 §12.5）：每次请求模型记一行，新读的、读过再用的、写出来的各多少，是谁、哪把登录钥匙、为了什么、做哪个
+ * 操作用的。只有数字，没有内容；怎么看、怎么算上限都从这里合计。
+ */
+export const aiUsage = workspaceTable(
+  'ai_usage',
+  {
+    /** 团队同事替全队做的没有人 */
+    userId: uuid().references(() => users.id),
+    accessKeyId: uuid(),
+    source: text().$type<AiUsageSource>().notNull(),
+    /** 这次回答要做的操作，按编号；只说话的为空 */
+    actions: text()
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
+    model: text().notNull(),
+    input: big().notNull(),
+    cacheRead: big().notNull(),
+    output: big().notNull(),
+  },
+  (t) => [
+    enumCheck('ai_usage_source_check', 'source', AI_USAGE_SOURCES),
+    foreignKey({
+      name: 'ai_usage_access_key_fk',
+      columns: [t.workspaceId, t.accessKeyId],
+      foreignColumns: [accessKeys.workspaceId, accessKeys.id],
+    }),
+    index('ai_usage_day_idx').on(t.workspaceId, t.createdAt),
+    index('ai_usage_person_idx').on(t.workspaceId, t.userId, t.createdAt),
+  ],
+  { audit: false, appendOnly: true },
 );
 
 /**

@@ -286,6 +286,8 @@ export const AiItem = Type.Object({
           outcome: AiCallOutcome,
         }),
       ),
+      /** 用量到了上限：找谁加 */
+      admins: Type.Optional(Type.Array(Type.String())),
     }),
   ),
   /** assistant：生成到一半被打断留下的部分 */
@@ -378,6 +380,12 @@ export const AiSessionGuard = Type.Object({
   settled: Type.Array(AiSettledCard),
 });
 export type AiSessionGuard = Static<typeof AiSessionGuard>;
+
+/** 还没轮到的话前面有几个、大约多少秒（docs/10 §12.8）；轮到了是空，估不出时间 `seconds` 是空 */
+export const AiSessionLine = Type.Object({
+  line: Nullable(Type.Object({ ahead: Type.Integer(), seconds: Nullable(Type.Integer()) })),
+});
+export type AiSessionLine = Static<typeof AiSessionLine>;
 
 export const AiSessionDetail = Type.Object({
   session: AiSessionSummary,

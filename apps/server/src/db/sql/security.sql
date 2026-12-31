@@ -279,12 +279,13 @@ drop trigger if exists cc_append_only on ai_sessions;
 drop trigger if exists cc_visible_to_creator on ai_sessions;
 drop trigger if exists cc_audit_probe on ai_sessions;
 
--- ai_settings (workspace)
+-- ai_settings (workspace, definer)
 alter table ai_settings enable row level security;
 alter table ai_settings force row level security;
 drop policy if exists cc_tenant on ai_settings;
 create policy cc_tenant on ai_settings using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
 drop policy if exists cc_definer on ai_settings;
+create policy cc_definer on ai_settings to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on ai_settings;
 drop trigger if exists cc_visible_to_creator on ai_settings;
 drop trigger if exists cc_audit_probe on ai_settings;
@@ -299,6 +300,18 @@ create policy cc_definer on ai_tasks to cc_migrator using (true) with check (tru
 drop trigger if exists cc_append_only on ai_tasks;
 drop trigger if exists cc_visible_to_creator on ai_tasks;
 drop trigger if exists cc_audit_probe on ai_tasks;
+
+-- ai_usage (workspace, append-only)
+alter table ai_usage enable row level security;
+alter table ai_usage force row level security;
+drop policy if exists cc_tenant on ai_usage;
+create policy cc_tenant on ai_usage using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+drop policy if exists cc_definer on ai_usage;
+drop trigger if exists cc_append_only on ai_usage;
+revoke update, delete, truncate on ai_usage from cc_app;
+create trigger cc_append_only before update or delete on ai_usage for each row execute function cc_reject_change();
+drop trigger if exists cc_visible_to_creator on ai_usage;
+drop trigger if exists cc_audit_probe on ai_usage;
 
 -- audit_log (workspace, append-only)
 alter table audit_log enable row level security;

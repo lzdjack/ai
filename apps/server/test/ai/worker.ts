@@ -22,7 +22,9 @@ const cfg = JSON.parse(process.argv[2]!) as WorkerConfig;
 const log = (...a: unknown[]) => console.log(cfg.name, ...a);
 configureFaults(cfg.faults);
 const settings = { ...AI_WORKER_DEFAULTS, ...cfg.settings };
-const db = createDb(`${cfg.appUrl}?application_name=${cfg.name}`, { max: settings.slots + 4 });
+const db = createDb(`${cfg.appUrl}?application_name=${cfg.name}`, {
+  max: settings.slots.talk + settings.slots.work + 4,
+});
 
 // 出口没放行的记一笔，测试据此知道旧进程醒来后确实走到了出口
 const query = db.pool.query.bind(db.pool) as (...a: unknown[]) => Promise<{ rows: unknown[] }>;

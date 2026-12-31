@@ -7,6 +7,7 @@ import {
   type AiAccess,
   type AiAccessLevel,
   type IntakeItem,
+  queueOf,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { readAs, withAllProjects, type ActorCtx, type Orm, type Tx } from '../db/client.ts';
@@ -302,7 +303,7 @@ export async function ensureFindSession(
   if (known) return known;
   const [durable] = await tx
     .insert(aiDurableSessions)
-    .values({ workspaceId: ws, ownerUserId })
+    .values({ workspaceId: ws, ownerUserId, queue: queueOf('triage') })
     .returning({ id: aiDurableSessions.id });
   const [session] = await tx
     .insert(aiSessions)

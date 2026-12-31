@@ -501,7 +501,7 @@ export const SecondReview = Type.Object({
   status: Type.Union([Type.Literal('pending'), Type.Literal('done'), Type.Literal('failed')]),
   model: Nullable(Type.String()),
   findings: Type.Array(SecondReviewFinding),
-  /** failed: no_model, same_model, timeout, model_failed, proxy_offline, answer_unreadable, lost */
+  /** failed: no_model, same_model, timeout, model_failed, proxy_offline, answer_unreadable, used_up, lost */
   error: Nullable(Type.String()),
   at: Type.String(),
 });

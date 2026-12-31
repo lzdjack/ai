@@ -14,6 +14,25 @@ export const AI_SESSION_KINDS = [
   'triage',
 ] as const;
 export type AiSessionKind = (typeof AI_SESSION_KINDS)[number];
+/**
+ * AI 的活分两队（docs/10 §12.8）：talk 有人在等着看回答，work 没人在等（修单、定时、分配负责人、找代码）。两队各有
+ * 各的位子，后一队再忙也不占前一队的
+ */
+export const AI_QUEUES = ['talk', 'work'] as const;
+export type AiQueue = (typeof AI_QUEUES)[number];
+export const queueOf = (kind: AiSessionKind): AiQueue =>
+  kind === 'task' || kind === 'routine_run' || kind === 'triage' ? 'work' : 'talk';
+/** 模型用量是为了什么（docs/10 §12.5）：对话、修单和别的任务、定时、分配负责人、找代码、核对、总结团队经验 */
+export const AI_USAGE_SOURCES = [
+  'talk',
+  'task',
+  'routine',
+  'triage',
+  'find',
+  'review',
+  'learn',
+] as const;
+export type AiUsageSource = (typeof AI_USAGE_SOURCES)[number];
 export const AI_SESSION_STATUSES = ['active', 'archived'] as const;
 
 export const AI_TRUST = ['trusted', 'untrusted'] as const;
@@ -94,6 +113,9 @@ export const AI_TURN_END_REASONS = [
   'too_many_changes',
   /** 管理员打开了「AI 只能看、不能改」：修单的任务停在原地等，关掉以后自己接着做 */
   'read_only',
+  /** 用量到了上限（docs/10 §12.5）：整个空间这个月的、这个人今天的。修单的任务停在原地等，加了以后自己接着做 */
+  'month_used_up',
+  'day_used_up',
   'model_error',
   'no_model',
   'interrupted',
@@ -164,6 +186,8 @@ export interface AiTurnEnd {
   [k: string]: unknown;
   reason: AiTurnEndReason;
   calls: { call_key: string; tool: string; outcome: AiCallOutcome }[];
+  /** 用量到了上限：能加的那几个人的名字 */
+  admins?: string[];
 }
 
 /**

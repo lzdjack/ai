@@ -125,6 +125,8 @@ import type {
   AiEgressEventList,
   AiEgressView,
   AiBlockedList,
+  AiSessionLine,
+  AiUsageView,
   AiGuardView,
   AiTryResult,
   AiVisionResult,
@@ -844,6 +846,7 @@ export function platformCalls(ws: string): PlatformCalls {
         : call<EngineRouteList>('POST', `${w}/engine-routes`, body),
     deleteEngineRoute: (id, rev) =>
       call<EngineRouteList>('DELETE', `${w}/engine-routes/${id}?rev=${rev}`),
+    aiUsage: () => call<AiUsageView>('GET', `${w}/ai-usage`),
     aiGuard: () => call<AiGuardView>('GET', `${w}/ai-guard`),
     saveAiGuard: (body) => call<AiGuardView>('PUT', `${w}/ai-guard`, body),
     setMyAiCapabilities: (body) => call<AiGuardView>('PUT', `${w}/ai-guard/mine`, body),
@@ -1170,6 +1173,7 @@ export function aiCalls(ws: string): AiCalls {
       ),
     decide: (id, decision) =>
       call<AiApprovalOutcome>('POST', `${a}/approvals/${id}/decision`, decision),
+    line: async (id) => (await call<AiSessionLine>('GET', `${a}/sessions/${id}/line`)).line,
     guard: (id, since) =>
       call<AiSessionGuard>('GET', `${a}/sessions/${id}/guard?since=${encodeURIComponent(since)}`),
     constraints: (sessionId) =>

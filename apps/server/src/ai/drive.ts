@@ -75,7 +75,9 @@ import {
   type AiToolSession,
 } from './tools.ts';
 import { afterTaskTurn, tellTicket } from '../service/ai-task-resume.ts';
-import { endReason, entriesSince, submissionOf, writeTurnEnd } from './turn-end.ts';
+import { endReason, entriesSince, submissionOf, USED_UP, writeTurnEnd } from './turn-end.ts';
+import { countAnswer } from './usage.ts';
+import { usedUp } from '../service/ai-usage-service.ts';
 import { SessionView, type Generating } from './view.ts';
 import { AI_DELTA_CHANNEL, aiChanged } from './wake.ts';
 
@@ -182,6 +184,8 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
 
   async function run(): Promise<void> {
     await loadSessions();
+    // 一个会话里的几条对话是同一个人、同一把钥匙、同一种活，用量记在一处
+    const using = [...sessions.values()][0]!;
     const triage = [...sessions.values()].find((x) => x.kind === 'triage');
     // 会话打开时定下来，跑着的时候不变，提示缓存才一直有效；团队改了「怎么做」，下次打开会话起照新的
     const role = triage
@@ -230,7 +234,16 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
       contextWindow: s.contextWindow,
       maxTokens: s.maxOutputTokens,
       timeoutMs: s.modelCallMs,
-      enter: (signal) => door.enter(signal),
+      enter: async (signal) => {
+        const full = await inTx((tx) => usedUp(tx, lease.workspaceId, using.ownerUserId));
+        if (full) throw new Error(`${USED_UP}:${full}`);
+        return door.enter(signal);
+      },
+      // 会话已经是别人的了也不能让这次请求算错：记不下就报出来，回答照常交
+      answered: (answer) =>
+        inTx((tx) => countAnswer(tx, lease.workspaceId, using, answer)).catch((e: unknown) => {
+          if (!lost) d.onError(e, id);
+        }),
     });
     let failure: unknown;
     const storage = await PgStorage.open(lease, sessionTransaction(d.db, lease, s, changed));
@@ -357,8 +370,8 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
         forget();
         await open(to);
       };
-      const handle = (m: QueuedInput) =>
-        handleInput(m, {
+      const handle = (m: QueuedInput, takenBack: boolean) =>
+        handleInput(m, takenBack, {
           harness,
           inTx,
           open,
@@ -389,7 +402,7 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
         }
         const inbox = await inTx((tx) => takeInbox(tx, id));
         for (const m of inbox) {
-          const r = await handle(m);
+          const r = await handle(m, takenBack(inbox, m));
           await inTx((tx) => settleInbox(tx, m.id, r.status, r.reason));
         }
         // 打开时的停止、插话先生效，再接着跑
@@ -487,16 +500,25 @@ interface InputDeps {
   stopTurn(x: Open, why: AiTurnEndReason): Promise<void>;
 }
 type Settled = {
-  status: 'consumed' | 'converted' | 'rejected';
+  status: 'consumed' | 'converted' | 'withdrawn' | 'rejected';
   reason?: Parameters<typeof settleInbox>[3];
 };
 const CONSUMED: Settled = { status: 'consumed' };
+
+/** 还没轮到就撤回了：两条一起取到，这句话不交给 AI */
+const takenBack = (inbox: QueuedInput[], m: QueuedInput) =>
+  inbox.some(
+    (x) =>
+      x.kind === 'withdraw' &&
+      x.sessionId === m.sessionId &&
+      (x.payload as { client_msg_id?: string }).client_msg_id === m.clientMsgId,
+  );
 
 /**
  * 一条输入落到会话里（§16.5 第 5 条）。崩溃后会再来一遍，所以每一种都得能重复做：消息和插话以这条的编号作
  * 请求编号，pi-durable 认得出来；停止再停一次没有效果；信号重复送达会被忽略。
  */
-async function handleInput(m: QueuedInput, d: InputDeps): Promise<Settled> {
+async function handleInput(m: QueuedInput, takenBack: boolean, d: InputDeps): Promise<Settled> {
   const x = await d.open(m.conversationId as ConversationId);
   const { harness } = d;
   const { conversation } = x;
@@ -549,6 +571,10 @@ async function handleInput(m: QueuedInput, d: InputDeps): Promise<Settled> {
       const wakeVoided = async () => {
         for (const callKey of payload.voided ?? []) await settle(callKey);
       };
+      if (!known && takenBack) {
+        await wakeVoided();
+        return { status: 'withdrawn' };
+      }
       if (!known && elsewhere && run) {
         await wakeVoided();
         return { status: 'rejected', reason: 'turn_changed' };
@@ -631,6 +657,7 @@ async function withdraw(
   d: InputDeps,
 ): Promise<Settled> {
   const target = await d.inTx((tx) => inboxByClientId(tx, m.sessionId, clientMsgId));
+  if (target?.status === 'withdrawn') return CONSUMED;
   const sent = target && (await submissionOf(x.conversation, target.id, ctx));
   if (!sent) return { status: 'rejected', reason: 'not_found' };
   const withdrawn =

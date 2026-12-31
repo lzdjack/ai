@@ -2633,6 +2633,47 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai-usage": {
+      "get": {
+        "operationId": "getWorkspacesAiUsage",
+        "tags": [
+          "ai-usage"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiUsageView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/ai/approvals/{id}/decision": {
       "post": {
         "operationId": "postWorkspacesAiApprovalsByIdDecision",
@@ -4640,6 +4681,56 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AiSessionGuard"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai/sessions/{id}/line": {
+      "get": {
+        "operationId": "getWorkspacesAiSessionsByIdLine",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSessionLine"
                 }
               }
             }
@@ -21839,6 +21930,12 @@
                     }
                   }
                 }
+              },
+              "admins": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -21899,6 +21996,21 @@
             "type": "integer",
             "minimum": 3,
             "maximum": 240
+          },
+          "at_once": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "month_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000000
+          },
+          "person_day_tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000000000000
           }
         },
         "additionalProperties": false
@@ -23216,6 +23328,31 @@
           }
         }
       },
+      "AiSessionLine": {
+        "type": "object",
+        "required": [
+          "line"
+        ],
+        "properties": {
+          "line": {
+            "type": "object",
+            "required": [
+              "ahead",
+              "seconds"
+            ],
+            "properties": {
+              "ahead": {
+                "type": "integer"
+              },
+              "seconds": {
+                "type": "integer",
+                "nullable": true
+              }
+            },
+            "nullable": true
+          }
+        }
+      },
       "AiSessionList": {
         "type": "object",
         "required": [
@@ -24105,6 +24242,8 @@
           "too_many_blocks",
           "too_many_changes",
           "read_only",
+          "month_used_up",
+          "day_used_up",
           "model_error",
           "no_model",
           "interrupted"
@@ -24118,6 +24257,108 @@
           "waiting"
         ],
         "type": "string"
+      },
+      "AiUsageView": {
+        "type": "object",
+        "required": [
+          "month",
+          "days",
+          "people",
+          "sources"
+        ],
+        "properties": {
+          "month": {
+            "type": "object",
+            "required": [
+              "input",
+              "output",
+              "cache_read"
+            ],
+            "properties": {
+              "input": {
+                "type": "integer"
+              },
+              "output": {
+                "type": "integer"
+              },
+              "cache_read": {
+                "type": "integer"
+              }
+            }
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "day",
+                "tokens"
+              ],
+              "properties": {
+                "day": {
+                  "type": "string"
+                },
+                "tokens": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "today",
+                "month"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "today": {
+                  "type": "integer"
+                },
+                "month": {
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "source",
+                "today",
+                "month"
+              ],
+              "properties": {
+                "source": {
+                  "enum": [
+                    "talk",
+                    "task",
+                    "routine",
+                    "triage",
+                    "find",
+                    "review",
+                    "learn"
+                  ],
+                  "type": "string"
+                },
+                "today": {
+                  "type": "integer"
+                },
+                "month": {
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        }
       },
       "AiVersions": {
         "type": "object",
@@ -34988,6 +35229,7 @@
               "not_connected",
               "no_model",
               "quota",
+              "used_up",
               "failed",
               "field_unmatched",
               "skipped_transient"
@@ -39668,6 +39910,7 @@
               "timeout",
               "invalid_output",
               "over_limit",
+              "used_up",
               "internal"
             ],
             "type": "string",
@@ -41300,6 +41543,7 @@
               "timeout",
               "invalid_output",
               "over_limit",
+              "used_up",
               "internal"
             ],
             "type": "string",
@@ -41578,6 +41822,7 @@
               "timeout",
               "invalid_output",
               "over_limit",
+              "used_up",
               "internal"
             ],
             "type": "string",

@@ -64,3 +64,19 @@ it('确认卡写着改之前和改之后；最近几次里被拦的次数不能�
     }),
   ).toBe('ai.guard_window');
 }, 60_000);
+
+it('说一句就能改用量上限；没写到的上限不动，用量只有管理员能看', async () => {
+  const b = bench();
+  const s = await b.demoSpace(changeAiSettings);
+  const before = (await b.call(s, s.userId, 'GET', '/ai-settings')).body as AiSettingsView;
+  const args = { limits: { month_tokens: 50_000_000 } };
+  const card = await b.cardFor(s, changeAiSettings, args);
+  expect(card.fields).toEqual([
+    { label: '整个空间，每个月最多用', value: '不设上限 → 50,000,000 Token' },
+  ]);
+  expect(await b.talk(s, s.userId, changeAiSettings, args)).toBeNull();
+  const after = (await b.call(s, s.userId, 'GET', '/ai-settings')).body as AiSettingsView;
+  expect(after.limits).toEqual({ ...before.limits, month_tokens: 50_000_000 });
+  expect((await b.call(s, s.userId, 'GET', '/ai-usage')).status).toBe(200);
+  expect((await b.call(s, s.viewer, 'GET', '/ai-usage')).status).toBe(403);
+}, 60_000);

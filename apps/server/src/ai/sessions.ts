@@ -1,5 +1,6 @@
 // AI 会话的租约（docs/06 §16.4、§16.5）：同一会话同一时间只有一个进程能写。认领 → 续租 → 写 → 还回去，
 // 每次换手令牌加一；拿着旧令牌的进程续不了租、写不进记录，也过不了出口（outlet.ts）。
+import { AI_LIMIT_DEFAULTS, type AiQueue } from '@cloudcraft/core-protocol';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { SessionTransaction } from '@cloudcraft/durable-session';
@@ -36,20 +37,31 @@ export class AiLeaseLostError extends Error {
   }
 }
 
-/** 认领一个到点又没人持有的会话，或者停止登记了 `stopAnswerMs` 还没被取走的；没有就返回 undefined。 */
+/**
+ * 从一队里认领一个到点又没人持有的会话，或者停止登记了 `stopAnswerMs` 还没被取走的；没有、或者有活的空间都满了就
+ * 返回 undefined。各个空间轮着来（docs/10 §12.8）。
+ */
 export async function claimAiSession(
   db: Db,
-  o: { owner: string; workerVersion: number; leaseMs: number; stopAnswerMs: number },
+  o: {
+    owner: string;
+    workerVersion: number;
+    leaseMs: number;
+    stopAnswerMs: number;
+    queue: AiQueue;
+  },
 ): Promise<AiSessionLease | undefined> {
   const r = await db.pool.query<{
     workspace_id: string;
     durable_session_id: string;
     lease_token: string;
-  }>('select * from sys_claim_ai_session($1, $2, $3, $4)', [
+  }>('select * from sys_claim_ai_session($1, $2, $3, $4, $5, $6)', [
     o.owner,
     o.workerVersion,
     o.leaseMs,
     o.stopAnswerMs,
+    o.queue,
+    AI_LIMIT_DEFAULTS.at_once,
   ]);
   const x = r.rows[0];
   return (
@@ -162,7 +174,8 @@ export const releaseAiSession = (
         : sql`${wakeAt?.toISOString() ?? null}::timestamptz`;
       await tx.execute(sql`
         update ai_durable_sessions
-        set lease_owner = null, lease_expires_at = null, wake_at = ${next}, updated_at = now()
+        set lease_owner = null, lease_expires_at = null, wake_at = ${next}, updated_at = now(),
+            held_ms = extract(epoch from clock_timestamp() - claimed_at) * 1000
         where id = ${lease.durableSessionId}::uuid`);
     },
     s,

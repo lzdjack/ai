@@ -973,6 +973,8 @@ const REASONS: Record<string, true> = {
   time_limit: true,
   model_error: true,
   no_model: true,
+  month_used_up: true,
+  day_used_up: true,
   rejected: true,
 };
 

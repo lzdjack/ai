@@ -1,9 +1,10 @@
 // AI 会话工作进程的各种上限（docs/06 §16.4「默认上限」）。正式环境从 CC_AI_* 来（service/settings.ts）。
+import type { AiQueue } from '@cloudcraft/core-protocol';
 import { AI_LEASE_DEFAULTS, type AiLeaseSettings } from './sessions.ts';
 
 export interface AiWorkerSettings extends AiLeaseSettings {
-  /** 一个进程同时带几个会话 */
-  slots: number;
+  /** 一个进程同时带几个会话，两队各有各的位子（docs/10 §12.8） */
+  slots: Record<AiQueue, number>;
   /** 没收到通知时，多久看一次有没有活；通知丢了最多晚这么久 */
   pollMs: number;
   /** 单回合时长，不算等人确认的时间；任务会话、团队同事分诊、找代码的回合各另有一个 */
@@ -63,7 +64,7 @@ export interface AiWorkerSettings extends AiLeaseSettings {
 const MINUTE = 60_000;
 export const AI_WORKER_DEFAULTS: AiWorkerSettings = {
   ...AI_LEASE_DEFAULTS,
-  slots: 20,
+  slots: { talk: 20, work: 20 },
   pollMs: 1_000,
   turnMs: 30 * MINUTE,
   taskTurnMs: 360 * MINUTE,

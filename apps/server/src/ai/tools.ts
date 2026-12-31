@@ -57,6 +57,7 @@ import {
 import { routineScope } from '../service/ai-routine-service.ts';
 import type { ModelGateway } from '../service/model-proxy.ts';
 import { gatewayOf } from '../service/ai-settings-service.ts';
+import { countUsage } from '../service/ai-usage-service.ts';
 import { tellLater } from './card-notice.ts';
 import { KEY_BLOCK, opens, underKey, type SessionKey } from './key-rules.ts';
 import { OutletRefusedError, resumeClaim, throughOutlet } from './outlet.ts';
@@ -812,6 +813,15 @@ async function rule(
             model,
             gateway,
             signal: AbortSignal.timeout(d.settings.reviewMs),
+            onUsed: (u) =>
+              inTx((tx) =>
+                countUsage(tx, d.lease.workspaceId, {
+                  ...u,
+                  userId: session.ownerUserId,
+                  accessKeyId: session.key?.id,
+                  source: 'review',
+                }),
+              ),
           })
           .catch(() => null)
       : null;

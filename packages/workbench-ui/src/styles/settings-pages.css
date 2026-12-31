@@ -1268,3 +1268,70 @@
   padding-top: 12px;
   border-top: 1px solid var(--hair);
 }
+
+/* —— 全局 AI：用量和上限（定稿图 PC-设置-全局AI-用量和上限、-AI用量） —— */
+.aiu-row {
+  padding: 9px 0;
+  border-top: 1px solid var(--hair);
+}
+.aiu-v {
+  flex: none;
+}
+.aiu-bar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--fill);
+  overflow: hidden;
+}
+.aiu-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--blue);
+}
+.aiu-bar.is-near > i {
+  background: var(--orange);
+}
+.aiu-ic {
+  background: var(--btn-pri-bg);
+}
+.aiu-tot {
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--fill);
+}
+.aiu-days {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 96px;
+}
+.aiu-days > i {
+  flex: 1;
+  min-height: 1px;
+  border-radius: 3px 3px 0 0;
+  background: var(--blue);
+  opacity: 0.55;
+}
+.aiu-days > i:last-child,
+.aiu-days > i:hover {
+  opacity: 1;
+}
+.aiu-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 88px 96px 130px;
+  gap: 12px;
+  align-items: center;
+  padding: 9px 0;
+  border-top: 1px solid var(--hair);
+}
+.aiu-line.is-head {
+  padding: 0 0 6px;
+  border-top: 0;
+}
+.aiu-line > span:nth-child(2),
+.aiu-line > span:nth-child(3) {
+  text-align: right;
+}

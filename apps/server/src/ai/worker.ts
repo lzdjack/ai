@@ -1,6 +1,7 @@
 // AI 会话的工作进程（docs/06 §16.4）：一个进程同时带多个会话，谁都可以接手任何一个会话，进程里没有别处找不到的
 // 状态。有活的通知一来就认领，通知丢了每秒也会看一次；发版时不再认领，手上的每个会话做完当前一步就还回去。
 import os from 'node:os';
+import { AI_QUEUES, type AiQueue } from '@cloudcraft/core-protocol';
 import type { Notifications } from '../realtime/notifications.ts';
 import { driveAiSession, type Drive, type DriveDeps } from './drive.ts';
 import { claimAiSession } from './sessions.ts';
@@ -26,32 +27,35 @@ export interface AiWorker {
 export async function startAiWorker(d: AiWorkerDeps): Promise<AiWorker> {
   const s = d.settings;
   const owner = d.name ?? `${os.hostname()}:${process.pid}`;
-  const drives = new Map<string, Drive>();
+  const drives = new Map<string, { drive: Drive; queue: AiQueue }>();
   let stopping = false;
   let timer: NodeJS.Timeout | undefined;
   let looking: Promise<void> | undefined;
   let again = false;
 
+  const taken = (queue: AiQueue) => [...drives.values()].filter((x) => x.queue === queue).length;
   const claim = async () => {
     do {
       again = false;
-      while (!stopping && drives.size < s.slots) {
-        const lease = await claimAiSession(d.db, {
-          owner,
-          workerVersion: AI_WORKER_VERSION,
-          leaseMs: s.leaseMs,
-          stopAnswerMs: s.stopAnswerMs,
-        });
-        if (!lease) break;
-        const id = lease.durableSessionId;
-        const drive = driveAiSession(lease, d);
-        // 自己手上的会话也可能换了令牌回来（停止太久没处理），旧的那个发现租约没了会自己退
-        drives.set(id, drive);
-        void drive.done.then(() => {
-          if (drives.get(id) === drive) drives.delete(id);
-          look();
-        });
-      }
+      for (const queue of AI_QUEUES)
+        while (!stopping && taken(queue) < s.slots[queue]) {
+          const lease = await claimAiSession(d.db, {
+            owner,
+            workerVersion: AI_WORKER_VERSION,
+            leaseMs: s.leaseMs,
+            stopAnswerMs: s.stopAnswerMs,
+            queue,
+          });
+          if (!lease) break;
+          const id = lease.durableSessionId;
+          const drive = driveAiSession(lease, d);
+          // 自己手上的会话也可能换了令牌回来（停止太久没处理），旧的那个发现租约没了会自己退
+          drives.set(id, { drive, queue });
+          void drive.done.then(() => {
+            if (drives.get(id)?.drive === drive) drives.delete(id);
+            look();
+          });
+        }
     } while (again && !stopping);
   };
   const look = () => {
@@ -69,7 +73,7 @@ export async function startAiWorker(d: AiWorkerDeps): Promise<AiWorker> {
       });
   };
   await onAiWake(d.notifications, (id) => {
-    const mine = drives.get(id);
+    const mine = drives.get(id)?.drive;
     if (mine) return mine.poke();
     look();
     // 别人手上的会话被点了停止而那边冻住了：到了能接手的时候马上再看一次，不等下一次轮询
@@ -82,7 +86,7 @@ export async function startAiWorker(d: AiWorkerDeps): Promise<AiWorker> {
       stopping = true;
       clearTimeout(timer);
       await looking;
-      const all = [...drives.values()];
+      const all = [...drives.values()].map((x) => x.drive);
       for (const x of all) x.drain();
       const late = setTimeout(() => all.forEach((x) => x.cut()), graceMs);
       await Promise.all(all.map((x) => x.done));

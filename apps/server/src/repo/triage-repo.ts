@@ -10,6 +10,7 @@ import {
   type TeamAgentSettings,
   type TriageFieldKey,
   type TriageTrigger,
+  queueOf,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import type { ActorCtx, Orm, Tx } from '../db/client.ts';
@@ -191,7 +192,7 @@ export async function ensureTriageSessionRepo(
 
   const [durable] = await tx
     .insert(aiDurableSessions)
-    .values({ workspaceId: ws, ownerUserId: null })
+    .values({ workspaceId: ws, ownerUserId: null, queue: queueOf('triage') })
     .returning({ id: aiDurableSessions.id });
   const [session] = await tx
     .insert(aiSessions)

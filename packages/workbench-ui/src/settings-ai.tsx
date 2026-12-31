@@ -31,6 +31,7 @@ import { AiBlockedDrawer, AiGuardCards, AiGuardRail, useAiGuard } from './settin
 import { useAiVision } from './settings-ai-vision.tsx';
 import { AiActionsDrawer } from './settings-ai-actions.tsx';
 import { AiRoleDrawer, AiRolesCard, useAiRoles } from './settings-ai-roles.tsx';
+import { AiUsageCard, AiUsageDialog, AiUsageDrawer } from './settings-ai-usage.tsx';
 import { EngineRouteCards } from './settings-ai-routes.tsx';
 import { LearnCard, TeamAgentCards, TeamAgentRail, useTeamAgent } from './settings-team-agent.tsx';
 import { PageHead, Pick, SmallDialog, type PlatformCalls } from './settings-parts.tsx';
@@ -79,6 +80,9 @@ export function SettingsAi(p: {
   const [connect, setConnect] = useState(false);
   const [reset, setReset] = useState(false);
   const [limits, setLimits] = useState(false);
+  /** 改用量和上限：打开时这个月用了多少，读不到是空 */
+  const [usage, setUsage] = useState<{ used: number | null } | null>(null);
+  const [usageLog, setUsageLog] = useState(false);
   const [prompt, setPrompt] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -313,6 +317,13 @@ export function SettingsAi(p: {
                 ))}
               </div>
             </Card>
+            <AiUsageCard
+              platform={platform}
+              limits={ai.limits}
+              edit={edit}
+              onEdit={(used) => setUsage({ used })}
+              onLog={() => setUsageLog(true)}
+            />
             <Card style={{ padding: '12px 16px' }}>
               <div className="row g8">
                 <span className="wb-sec grow">{t('ai.prompt')}</span>
@@ -512,6 +523,17 @@ export function SettingsAi(p: {
           onSave={(v) => void save({ limits: v }).then((ok) => ok && setLimits(false))}
         />
       ) : null}
+      {usage ? (
+        <AiUsageDialog
+          limits={ai.limits}
+          used={usage.used}
+          busy={busy}
+          error={error}
+          onClose={() => setUsage(null)}
+          onSave={(v) => void save({ limits: v }).then((ok) => ok && setUsage(null))}
+        />
+      ) : null}
+      {usageLog ? <AiUsageDrawer platform={platform} onClose={() => setUsageLog(false)} /> : null}
     </>
   );
 }

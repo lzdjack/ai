@@ -17,6 +17,7 @@ import {
 import { and, eq, inArray } from 'drizzle-orm';
 import type { Orm } from '../db/client.ts';
 import { aiOutletClaims } from '../db/schema/index.ts';
+import { adminNames } from '../service/ai-usage-service.ts';
 import type { OutletClaim } from './outlet.ts';
 
 type RunFailure = NonNullable<LiveState['runFailure']>;
@@ -28,16 +29,23 @@ const REASONS: Partial<Record<RunFailure['reason'], AiTurnEndReason>> = {
   no_model: 'no_model',
 };
 export const endReason = (f: RunFailure): AiTurnEndReason =>
-  f.detail?.includes(NO_MODEL)
-    ? 'no_model'
-    : f.detail?.includes(STEP_REQUESTS)
-      ? 'step_limit'
-      : (REASONS[f.reason] ?? 'interrupted');
+  f.detail?.includes(`${USED_UP}:month`)
+    ? 'month_used_up'
+    : f.detail?.includes(`${USED_UP}:day`)
+      ? 'day_used_up'
+      : f.detail?.includes(NO_MODEL)
+        ? 'no_model'
+        : f.detail?.includes(STEP_REQUESTS)
+          ? 'step_limit'
+          : (REASONS[f.reason] ?? 'interrupted');
 
 /** models.ts 在没有可用模型时给出的错误 */
 export const NO_MODEL = 'cc.no_model';
 /** models.ts 在工作流 AI 步请求模型的次数到了上限时给出的错误 */
 export const STEP_REQUESTS = 'cc.step_requests';
+
+/** 用量到了上限，下一次请求不发（drive.ts），后面跟着是哪一个上限 */
+export const USED_UP = 'cc.used_up';
 
 /** 一次回答里改满了，没做的那一步读到的话（tools.ts） */
 export const TOO_MANY =
@@ -62,6 +70,10 @@ const WHY: Record<AiTurnEndReason, string> = {
     'This turn was stopped: it had changed as many things as one answer may. What was done stays done; go on with the rest only when the person says so.',
   read_only:
     'This turn was stopped: an admin has set the AI to look only, so it may change nothing. It is taken up again by itself once that is switched off.',
+  month_used_up:
+    'This turn was stopped: the workspace has used all it may use this month. Only an admin can allow more.',
+  day_used_up:
+    'This turn was stopped: this person has used all they may use today. An admin can allow more; otherwise it goes on tomorrow.',
   model_error: 'This turn ended early: the model did not answer.',
   no_model: 'This turn ended early: no model is set up.',
   interrupted: 'This turn ended early: it was interrupted.',
@@ -179,7 +191,9 @@ export async function writeTurnEnd(
           : 'in_doubt';
     return [{ call_key: callKey, tool: message.toolName, outcome }];
   });
-  const data: AiTurnEnd = { reason, calls };
+  const admins =
+    reason === 'month_used_up' || reason === 'day_used_up' ? await inTx(adminNames) : undefined;
+  const data: AiTurnEnd = { reason, calls, ...(admins ? { admins } : {}) };
   const lines = [WHY[reason], ...calls.map((c) => `- ${c.tool}: ${OUTCOME[c.outcome]}`)];
   await conversation.submit(
     {

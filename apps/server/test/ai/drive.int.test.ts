@@ -16,6 +16,7 @@ import { startAiWorker, type AiWorker } from '../../src/ai/worker.ts';
 import { createDb, withWorkspaceTx, type Db } from '../../src/db/client.ts';
 import { aiTasks, constraints, memoryItems } from '../../src/db/schema/index.ts';
 import { notifications } from '../../src/realtime/notifications.ts';
+import { readAiSession } from '../../src/service/ai-colleague-service.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, type Space } from '../fixtures.ts';
 import { asked, scriptedModel, testTools, type Script, peeks } from './model.ts';
@@ -369,6 +370,33 @@ describe('插话、排队和撤回', () => {
     const late = await post(s, 'withdraw', { client_msg_id: kept.clientMsgId });
     await idle(s);
     expect(await inboxOf(late.id)).toEqual({ status: 'rejected', reject_reason: 'already_read' });
+  });
+
+  it('还没轮到就撤回的：马上不再显示，轮到时也不交给 AI', async () => {
+    const s = await newAiSession(db, S);
+    const gone = await post(s, 'message', { text: '还没轮到就撤掉的' });
+    const next: Script = { calls: [], say: '只答这句' };
+    const kept = await post(s, 'message', { text: JSON.stringify(next) });
+    const back = await post(s, 'withdraw', { client_msg_id: gone.clientMsgId });
+    const shown = await readAiSession(
+      db,
+      { workspaceId: S.workspaceId, userId: S.userId },
+      s.sessionId,
+      {},
+    );
+    expect(shown.queued.map((x) => x.client_msg_id)).toEqual([kept.clientMsgId]);
+    await hire();
+    await idle(s);
+    expect((await inboxOf(gone.id))?.status).toBe('withdrawn');
+    expect((await inboxOf(back.id))?.status).toBe('consumed');
+    expect(lastAsked(next).join('\n')).not.toContain('还没轮到就撤掉的');
+  });
+
+  it('系统叫它接着做的话在排队：不当成人说的显示出来', async () => {
+    const s = await newAiSession(db, S);
+    await post(s, 'message', { text: JSON.stringify({ calls: [], say: '接着做' }), hidden: true });
+    const who = { workspaceId: S.workspaceId, userId: S.userId };
+    expect((await readAiSession(db, who, s.sessionId, {})).queued).toEqual([]);
   });
 });
 
