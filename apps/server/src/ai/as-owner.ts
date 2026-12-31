@@ -14,7 +14,9 @@ import type { AttentionSettings } from '../service/attention-settings.ts';
 import type { FindCodeSettings } from '../service/find-code-service.ts';
 import type { ConnectorRegistry } from '../service/plugins.ts';
 import type { Vault } from '../service/vault.ts';
+import type { ChangedField } from '../db/same-spot.ts';
 import type { AiTool, AiToolCall, AiToolWho } from './tools.ts';
+import { NEXT, whyNot, type RetrySettings, type WhyNot } from './why-not.ts';
 
 export interface WorkToolDeps {
   db: Db;
@@ -28,6 +30,8 @@ export interface WorkToolDeps {
   proxy?: ModelProxy;
   /** 一张单一轮里最多停下来问人几次（CC_AI_TASK_ASK_MAX）；不传用推荐默认值 */
   askMax?: number;
+  /** 过一会儿会好的再试几次、等多久（CC_AI_ACTION_RETRIES、CC_AI_ACTION_RETRY_MS）；不传用推荐默认值 */
+  retry?: RetrySettings;
   /** 找代码的上限，修单的 AI 自己最多换几次地方（CC_AI_FIND_*）；不传用推荐默认值 */
   find?: FindCodeSettings;
   /** 换空间要用的限流和邮件设置；没有就做不了 */
@@ -100,18 +104,36 @@ export async function oneTicket(d: WorkToolDeps, call: AiToolCall, name: string)
   return found[0];
 }
 
-export const Refused = (code: string, problems: string[] = []) => ({
-  text: `Not done: ${code}.${problems.map((p) => `\n- ${p}`).join('')}`,
+export const Refused = (code: string, problems: string[] = [], why?: WhyNot | null) => ({
+  text: `Not done: ${code}.${problems.map((p) => `\n- ${p}`).join('')}${why ? `\n${NEXT[why]}` : ''}`,
   refused: true as const,
+  ...(why === 'seen' ? { cards: { not_run: true as const } } : {}),
 });
 
-/** 业务上的拒绝告诉模型为什么，不算工具出错 */
+/** 报错里带着的具体几条：哪里不对，或者谁把哪一处改成了什么 */
+const problemsOf = (data: unknown): string[] | undefined => {
+  const d = data as
+    { problems?: string[]; by?: string | null; fields?: ChangedField[] } | undefined;
+  return (
+    d?.problems ??
+    d?.fields?.map(
+      (f) => `${f.field} is now ${JSON.stringify(f.now)}${d.by ? `, set by ${d.by}` : ''}`,
+    )
+  );
+};
+
+/** 业务上的拒绝告诉模型为什么、接下来怎么办，不算工具出错 */
 export const refusing = async (fn: () => ReturnType<AiTool['run']>) => {
   try {
     return await fn();
   } catch (e) {
-    if (e instanceof ApiFailure)
-      return Refused(e.code, (e.data as { problems?: string[] } | undefined)?.problems);
-    throw e;
+    const why = whyNot(e);
+    if (!why) throw e;
+    const { code = 'common.unavailable', data } = e as { code?: string; data?: unknown };
+    return Refused(
+      e instanceof ApiFailure || why !== 'later' ? code : 'common.unavailable',
+      problemsOf(data),
+      why,
+    );
   }
 };

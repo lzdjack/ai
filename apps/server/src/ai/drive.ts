@@ -56,6 +56,8 @@ import {
   type AiSessionLease,
 } from './sessions.ts';
 import type { TurnOf } from './models.ts';
+import { outcomeOf } from './outlet.ts';
+import type { ToolCards } from './read.ts';
 import type { AiWorkerSettings } from './settings.ts';
 import { coreTools } from './core-tools.ts';
 import {
@@ -835,6 +837,7 @@ async function doneBefore(
     .map((e) => ({
       callKey: String(e.byTaskId),
       tool: (e.model?.[0] as { toolName?: string }).toolName ?? '',
+      said: (e.model?.[0] as { details?: ToolCards }).details,
     }));
   if (!results.length) return [];
   const claims = await d.inTx((tx) =>
@@ -855,12 +858,10 @@ async function doneBefore(
         ),
       ),
   );
-  return results.flatMap(({ callKey, tool }) => {
+  return results.flatMap(({ callKey, tool, said }) => {
     const c = claims.find((x) => x.callKey === callKey);
     if (!c || c.effect === 'read') return [];
-    const outcome: AiCallOutcome =
-      c.status === 'succeeded' ? 'done' : c.status === 'failed' ? 'failed' : 'in_doubt';
-    return [{ tool, outcome }];
+    return [{ tool, outcome: outcomeOf(c, said) }];
   });
 }
 

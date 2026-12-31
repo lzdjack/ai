@@ -27,6 +27,7 @@ import { ctxOf, ownerOf, Refused, refusing, sessionOf, type WorkToolDeps } from 
 import { offActionsOf, type ActionClass } from './guard.ts';
 import { mayFind } from './key-rules.ts';
 import { FOUND_RULE } from './role-rules.ts';
+import { RETRY, retrying } from './why-not.ts';
 import { defineAiTool, type AiTool, type AiToolCall, type AiToolWho } from './tools.ts';
 
 /** 说「刚才做的」的，要知道是哪次对话 */
@@ -41,19 +42,23 @@ export async function doAction(
   args: Record<string, unknown>,
 ) {
   const s = call.source;
-  const { result, runId } = await runAction(d, ownerOf(call), a, inChat(a, args, call), {
-    key: call.idempotencyKey,
-    clientSource: 'ai',
-    ...(s?.said ? { said: { sessionId: call.sessionId, ...s.said } } : {}),
-    turn: {
-      sessionId: call.sessionId,
-      no: call.turn,
-      said: call.said ?? '',
-      sure: call.approved === true,
-    },
-    ...(s?.confirmed ? { confirmed: s.confirmed } : {}),
-    ...(call.key ? { accessKey: call.key } : {}),
-  });
+  const once = () =>
+    runAction(d, ownerOf(call), a, inChat(a, args, call), {
+      key: call.idempotencyKey,
+      clientSource: 'ai',
+      ...(s?.said ? { said: { sessionId: call.sessionId, ...s.said } } : {}),
+      turn: {
+        sessionId: call.sessionId,
+        no: call.turn,
+        said: call.said ?? '',
+        sure: call.approved === true,
+      },
+      ...(s?.confirmed ? { confirmed: s.confirmed } : {}),
+      ...(call.key ? { accessKey: call.key } : {}),
+    });
+  // 同一个编号：上一次其实做成了的，再来得到的是那次的结果
+  const { result, runId } =
+    a.repeat === 'once' ? await once() : await retrying(once, d.retry ?? RETRY, call.signal);
   const { taught, undid, open, ...told } = result;
   const { request_id } = result;
   const cards = {

@@ -411,7 +411,11 @@ export type RunnerConnectInfo = Static<typeof RunnerConnectInfo>;
 
 /** Saving it; null clears it back to the deployment's address. */
 export const SaveRunnerConnectRequest = Type.Object(
-  { url: Type.Union([Type.String({ pattern: '^https?://', maxLength: 300 }), Type.Null()]) },
+  {
+    url: Type.Union([Type.String({ pattern: '^https?://', maxLength: 300 }), Type.Null()]),
+    /** 打开时看到的：别人在这之后改过同一处，先不改（docs/10 §13.4） */
+    was: Type.Optional(Nullable(Type.String())),
+  },
   closed,
 );
 export type SaveRunnerConnectRequest = Static<typeof SaveRunnerConnectRequest>;

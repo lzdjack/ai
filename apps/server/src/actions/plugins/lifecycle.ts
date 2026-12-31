@@ -129,6 +129,7 @@ export const install = defineAction({
   ref: 'plugin',
   check: async (_tx, _userId, p) =>
     installed(p) ? { status: 409, code: 'module.already_installed' } : null,
+  repeat: 'safe',
   async prepare(host, who, p, a) {
     const secret = toSeal(p.offer ? fieldsOf(p.offer) : [], a.filled_settings);
     return {
@@ -243,6 +244,7 @@ export const upgrade = defineAction({
   ref: 'plugin',
   check: async (_tx, _userId, p) =>
     notInstalled(p) ?? (p.upgradable ? null : { status: 409, code: 'module.up_to_date' }),
+  repeat: 'safe',
   prepare: async (host, who, p, a) =>
     p.row?.runBy === 'executor' || envGiven(a)
       ? host.vault.setting(who, 'plugin_env', {

@@ -332,6 +332,7 @@ export const checkLog = defineAction({
   level: 'direct',
   check: (tx, userId, p, a) =>
     refusalFrom(async () => void (a && (await placeAsked(tx, userId, p.id, a)))),
+  repeat: 'safe',
   async prepare(host, who, p, a) {
     const { location, timezone } = await inWorkspace(host.db, who.userId, who.ws, (tx) =>
       placeAsked(tx, who.userId, p.id, a),
@@ -421,8 +422,10 @@ export const addLog = defineAction({
   ),
   page_only: ['location', 'checked'],
   level: 'undoable',
+  no_rev: 'new',
   check: (tx, userId, _p, a) =>
     refusalFrom(async () => void (a && (await newPlace(tx, userId, a)))),
+  repeat: 'safe',
   prepare: (host, who, p, a) => tryPlace(host, who, p.id, a, zoneOf(a.timezone) ?? null),
   async run(tx, ctx, _userId, p, a, { prepared }) {
     const at = prepared as TriedPlace;
@@ -537,6 +540,7 @@ export const moveLog = defineAction({
       await newPlace(tx, userId, a);
       await plannedLogEdit(tx, s, editOf(a));
     }),
+  repeat: 'safe',
   prepare: (host, who, s, a) =>
     tryPlace(host, who, s.projectId, a, zoneOf(a.timezone) ?? s.timezone),
   async run(tx, ctx, userId, s, a, { prepared }) {

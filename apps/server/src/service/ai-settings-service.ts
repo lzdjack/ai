@@ -400,7 +400,7 @@ export async function updateAiSettings(
       ...(req.fast_model !== undefined ? { fastModel: req.fast_model.trim() || null } : {}),
       ...(req.limits ? { limits: { ...AI_LIMIT_DEFAULTS, ...s.limits, ...req.limits } } : {}),
     },
-    { expectedRev: req.rev },
+    { expectedRev: req.rev, merge: true },
   );
 }
 

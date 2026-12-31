@@ -96,7 +96,7 @@ export async function saveProjectNoOwnerPolicy(
       noOwnerPolicy: req.policy,
       fallbackOwnerUserId: req.policy === 'fallback' ? req.fallback_owner_user_id : null,
     } as never,
-    { expectedRev: req.rev },
+    { expectedRev: req.rev, merge: true },
   );
   if (req.policy !== 'wait') {
     await startWaitingOwnerRoundsForProject(tx, ctx, projectId);

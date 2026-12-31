@@ -17,7 +17,7 @@ import { grants } from '@cloudcraft/core-protocol';
 import { eq, sql } from 'drizzle-orm';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { workspaces } from '../db/schema/index.ts';
-import { recordEvent } from '../db/write.ts';
+import { onTopOf, recordEvent } from '../db/write.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 
@@ -69,10 +69,22 @@ export async function savedRunnerUrl(tx: Tx, ws: string): Promise<string | null>
   return w?.url ?? null;
 }
 
-export async function saveRunnerConnect(tx: Tx, ctx: ActorCtx, raw: string | null) {
+export async function saveRunnerConnect(
+  tx: Tx,
+  ctx: ActorCtx,
+  raw: string | null,
+  seen?: string | null,
+) {
   const ws = ctx.workspaceId;
-  const url = raw === null ? null : normalizeRunnerUrl(raw);
   const was = await savedRunnerUrl(tx, ws);
+  const { runner_server_url: url } = await onTopOf(
+    tx,
+    ctx,
+    { type: 'workspaces', id: ws },
+    seen === undefined ? undefined : { runner_server_url: seen },
+    { runner_server_url: was },
+    { runner_server_url: raw === null ? null : normalizeRunnerUrl(raw) },
+  );
   if (was === url) return;
   await tx
     .update(workspaces)

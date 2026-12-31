@@ -599,6 +599,7 @@ export const modelService = defineAction({
   on: SPACE,
   ref: null,
   check: async () => null,
+  repeat: 'safe',
   prepare: (host) => infoOf(host.proxy),
   async run(tx, ctx, _userId, _w, { rev, ...a }, { prepared }) {
     const now = await gatewayNow(tx);
@@ -641,6 +642,7 @@ export const serverModel = defineAction({
     refusalFrom(async () => {
       if (!(await gatewayNow(tx))) throw new ApiFailure(409, 'ai.server_model_already');
     }),
+  repeat: 'safe',
   prepare: (host) => infoOf(host.proxy),
   async run(tx, ctx, _userId, _w, a, { prepared }) {
     const info = prepared as ModelProxyInfo | null;
@@ -709,6 +711,7 @@ export const backupModel = defineAction({
   on: SPACE,
   ref: null,
   check: async () => null,
+  repeat: 'safe',
   prepare: (host) => infoOf(host.proxy),
   async run(tx, ctx, _userId, _w, { rev, model, ...a }, { prepared }) {
     if (!model) throw new ApiFailure(400, 'ai.model_required');

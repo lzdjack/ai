@@ -352,7 +352,13 @@
 .aic-tool .cc-btn {
   flex: none;
 }
-.aic-tool.is-failed svg,
+.aic-tool.is-failed svg {
+  color: var(--ink-red);
+}
+.aic-tool.is-not_run svg {
+  color: var(--text-3);
+}
+.aic-tool.is-in_doubt svg,
 .aic-end,
 .aic-warn {
   color: var(--ink-orange);

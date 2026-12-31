@@ -21870,14 +21870,14 @@
             "type": "object",
             "required": [
               "name",
-              "failed"
+              "outcome"
             ],
             "properties": {
               "name": {
                 "type": "string"
               },
-              "failed": {
-                "type": "boolean"
+              "outcome": {
+                "$ref": "#/components/schemas/AiCallOutcome"
               },
               "about": {
                 "type": "string"
@@ -33415,6 +33415,10 @@
           },
           "retest_policy": {
             "$ref": "#/components/schemas/ActorPolicy"
+          },
+          "was": {
+            "type": "object",
+            "additionalProperties": {}
           }
         }
       },
@@ -37494,6 +37498,10 @@
           "values": {
             "type": "object",
             "additionalProperties": {}
+          },
+          "was": {
+            "type": "object",
+            "additionalProperties": {}
           }
         }
       },
@@ -37533,6 +37541,10 @@
             "type": "string",
             "maxLength": 300,
             "pattern": "^https?://",
+            "nullable": true
+          },
+          "was": {
+            "type": "string",
             "nullable": true
           }
         },
@@ -37623,6 +37635,28 @@
               "skip"
             ],
             "type": "string"
+          },
+          "was": {
+            "type": "object",
+            "required": [
+              "keys",
+              "field_unmatched"
+            ],
+            "properties": {
+              "keys": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "field_unmatched": {
+                "enum": [
+                  "queue",
+                  "skip"
+                ],
+                "type": "string"
+              }
+            }
           }
         },
         "additionalProperties": false
@@ -38294,6 +38328,12 @@
                 }
               }
             }
+          },
+          "was": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MemberOrgUnit"
+            }
           }
         }
       },
@@ -38307,6 +38347,13 @@
             "type": "array",
             "minItems": 1,
             "maxItems": 10,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "was": {
+            "type": "array",
             "items": {
               "type": "string",
               "format": "uuid"
@@ -42611,6 +42658,30 @@
               "read_only",
               "read_write"
             ]
+          },
+          "was": {
+            "type": "object",
+            "required": [
+              "role_name",
+              "account_name",
+              "data_permission"
+            ],
+            "properties": {
+              "role_name": {
+                "type": "string"
+              },
+              "account_name": {
+                "type": "string",
+                "nullable": true
+              },
+              "data_permission": {
+                "type": "string",
+                "enum": [
+                  "read_only",
+                  "read_write"
+                ]
+              }
+            }
           }
         },
         "additionalProperties": false
@@ -42852,6 +42923,53 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "was": {
+            "type": "object",
+            "properties": {
+              "default_branch": {
+                "type": "string"
+              },
+              "package_manager": {
+                "type": "string",
+                "enum": [
+                  "pnpm",
+                  "npm",
+                  "yarn"
+                ],
+                "nullable": true
+              },
+              "build_command": {
+                "type": "string",
+                "nullable": true
+              },
+              "test_command": {
+                "type": "string",
+                "nullable": true
+              },
+              "typecheck_command": {
+                "type": "string",
+                "nullable": true
+              },
+              "dist_dir": {
+                "type": "string",
+                "nullable": true
+              },
+              "verify_strategy": {
+                "type": "string",
+                "enum": [
+                  "browser_dist_replace",
+                  "test_suite",
+                  "service_api_probe"
+                ]
+              },
+              "asset_url_patterns": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
             }
           },
           "rev": {

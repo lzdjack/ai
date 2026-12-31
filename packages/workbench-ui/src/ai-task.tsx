@@ -300,7 +300,7 @@ export function didOf(items: AiItem[]) {
       runs += 1;
       if (x.command.exit_code === null) pending += 1;
       else if (x.command.exit_code !== 0) failedRuns += 1;
-    } else if (READS.has(x.tool?.name ?? '') && !x.tool?.failed) read.add(String(x.id));
+    } else if (READS.has(x.tool?.name ?? '') && x.tool?.outcome === 'done') read.add(String(x.id));
     else rest.push(x);
   }
   const lines = [...changed.values()];

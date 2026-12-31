@@ -96,7 +96,7 @@ export async function updateTeamAgent(
       status: next.enabled ? 'active' : 'disabled',
       settings: next,
     },
-    { expectedRev: req.rev },
+    { expectedRev: req.rev, merge: true },
   );
   // 关闭团队同事或调小等待时长时，立刻放行已到点的 waiting_triage 轮次，不让单子空等（06 §16.18.9）
   if (!next.enabled || next.wait_before_fix_min === 0) {

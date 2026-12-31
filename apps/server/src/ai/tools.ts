@@ -114,7 +114,7 @@ export interface AiToolCall extends AiToolWho {
 /** 照哪句话做的、在哪种客户端上说的，出了确认卡的是谁点的（docs/10 §6.5）；都按会话记录查，不听模型说 */
 export interface CallSource {
   /** 定时自己跑的没有人说话 */
-  said?: { entryId: number; via: SpokenVia | null };
+  said?: { entryId: number; via: SpokenVia | null; at: Date | null };
   confirmed?: ActionVia['confirmed'];
 }
 
@@ -191,7 +191,7 @@ export interface AiTool {
     images?: FittedImage[];
     resultRef?: string;
     cards?: ToolCards;
-    /** 没做：按业务规则退回来了 */
+    /** 没做成：按业务规则退回来了 */
     refused?: true;
   }>;
   /** 回合停下时这次调用还没有结果：让正替它跑着的东西也停下。不写就是没有东西在别处跑着 */
@@ -989,7 +989,10 @@ async function sourceOf(
 ): Promise<CallSource> {
   const [entry] = run
     ? await tx
-        .select({ id: aiRecordEntries.id })
+        .select({
+          id: aiRecordEntries.id,
+          at: sql<string | null>`${aiRecordEntries.record} -> 'model' -> 0 ->> 'timestamp'`,
+        })
         .from(aiRecordEntries)
         .where(
           and(
@@ -1035,7 +1038,15 @@ async function sourceOf(
         .where(and(eq(aiApprovals.id, approvalId), isNotNull(aiApprovals.decidedBy)))
     : [];
   return {
-    ...(entry ? { said: { entryId: entry.id, via: (from?.channel as SpokenVia) ?? null } } : {}),
+    ...(entry
+      ? {
+          said: {
+            entryId: entry.id,
+            via: (from?.channel as SpokenVia) ?? null,
+            at: entry.at ? new Date(Number(entry.at)) : null,
+          },
+        }
+      : {}),
     ...(card
       ? {
           confirmed: {

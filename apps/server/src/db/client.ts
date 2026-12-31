@@ -49,6 +49,10 @@ export interface ActorCtx {
   actorUserId: string | null;
   clientSource: ClientSource;
   requestId?: string;
+  /** 看过第几版以后，仍然要「改成我写的」（docs/10 §13.4） */
+  over?: number;
+  /** AI 照人说的改已有的内容：哪个会话、那句话是什么时候说的 */
+  asked?: { sessionId: string; at: Date };
   /** a plugin acting through the Host API (06 §12.3); then there is no acting user */
   moduleId?: string;
 }

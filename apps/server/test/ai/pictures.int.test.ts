@@ -267,7 +267,7 @@ it('能看图时看得到这张单的图；关掉后前面看过的也不再发�
   expect(r.body).toContain('cannot see pictures');
   expect(r.items.findLast((x) => x.kind === 'tool')!.tool).toEqual({
     name: 'view_attachment',
-    failed: false,
+    outcome: 'done',
   });
 
   await vision(true);

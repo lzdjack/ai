@@ -34,6 +34,7 @@ import type { PoolClient } from 'pg';
 import type { Db, Orm } from '../db/client.ts';
 import type { TaughtRecord } from '../service/teach-service.ts';
 import * as schema from '../db/schema/index.ts';
+import { outcomeOf } from './outlet.ts';
 import { askOf, ASKED_KINDS, textOf } from './refs.ts';
 import { TOO_MANY, USED_UP } from './turn-end.ts';
 
@@ -246,6 +247,8 @@ export interface ToolCards {
   /** 改了什么，一句话；做到一半发现不能做的带上 refused */
   did?: string;
   refused?: true;
+  /** 要改的地方别人刚改过，先没动（docs/10 §13.4） */
+  not_run?: true;
   layout_draft?: LayoutDraftCard;
   form?: Omit<AiFormCard, 'done'>;
   suggestion?: AiSuggestion;
@@ -362,13 +365,17 @@ export async function transcript(
   // 动过东西的调用：出口认领里不是只读的
   const callKeys = all.filter((e) => e.byTaskId !== undefined).map((e) => String(e.byTaskId));
   const writes = new Set<string>();
+  const claims = new Map<string, { effect: string; status: string }>();
   if (callKeys.length) {
-    const { rows } = await r.client.query<{ call_key: string }>(
-      `select call_key from ai_outlet_claims
-       where durable_session_id = $1 and effect_class <> 'read' and call_key = any($2::text[])`,
+    const { rows } = await r.client.query<{ call_key: string; effect: string; status: string }>(
+      `select call_key, effect_class effect, status from ai_outlet_claims
+       where durable_session_id = $1 and call_key = any($2::text[])`,
       [o.durableSessionId, callKeys],
     );
-    for (const x of rows) writes.add(x.call_key);
+    for (const x of rows) {
+      claims.set(x.call_key, x);
+      if (x.effect !== 'read') writes.add(x.call_key);
+    }
   }
 
   // 只补新内容时，动过东西的那次调用和它答的那句话可能不在同一批：那句话已经推过，写着「能重答」，要带上它再推一次
@@ -507,7 +514,7 @@ export async function transcript(
         text: '',
         tool: {
           name: tr.toolName ?? '',
-          failed: tr.isError === true || tr.details?.refused === true,
+          outcome: outcomeOf(claims.get(String(e.byTaskId)), tr.details),
           ...(tr.details?.about ? { about: tr.details.about } : {}),
           ...(tr.details?.did ? { did: tr.details.did } : {}),
         },

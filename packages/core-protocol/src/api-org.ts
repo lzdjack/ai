@@ -71,6 +71,8 @@ export const SetMemberOrgUnitsRequest = Type.Object({
     Type.Object({ org_unit_id: Uuid, expires_at: Nullable(Type.String({ format: 'date-time' })) }),
     { maxItems: 20 },
   ),
+  /** 打开时看到的：别人在这之后改过同一处，先不改（docs/10 §13.4） */
+  was: Type.Optional(Type.Array(MemberOrgUnit)),
 });
 export type SetMemberOrgUnitsRequest = Static<typeof SetMemberOrgUnitsRequest>;
 
@@ -111,6 +113,8 @@ export type UpdateRoleRequest = Static<typeof UpdateRoleRequest>;
 /** Replaces the workspace-wide roles of a member. */
 export const SetMemberRolesRequest = Type.Object({
   role_ids: Type.Array(Uuid, { minItems: 1, maxItems: 10 }),
+  /** 打开时看到的：别人在这之后改过同一处，先不改（docs/10 §13.4） */
+  was: Type.Optional(Type.Array(Uuid)),
 });
 export type SetMemberRolesRequest = Static<typeof SetMemberRolesRequest>;
 

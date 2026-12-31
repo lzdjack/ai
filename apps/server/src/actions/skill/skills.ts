@@ -75,6 +75,7 @@ export const readLink = defineAction({
   on: SPACE,
   ref: null,
   check: async () => null,
+  repeat: 'safe',
   prepare: (host, who, _space, a) => host.vault.setting(who, 'skill_link', a),
   run: async (_tx, _ctx, _userId, _space, _a, { prepared }) => ({
     name: prepared.file_name,
@@ -132,11 +133,13 @@ export const create = defineAction({
   ),
   page_only: ['skill_key', 'project_id', 'load_mode', 'default_on', 'summary', 'draft', 'origin'],
   level: 'undoable',
+  no_rev: 'new',
   permission: MANAGE,
   on: SPACE,
   ref: null,
   check: async (_tx, _userId, _space, a) =>
     a && !a.body === !a.link ? { status: 400, code: 'skill.body_or_link' } : null,
+  repeat: 'safe',
   prepare: async (host, who, _space, a): Promise<SkillLinkFile | null> =>
     a.link ? host.vault.setting(who, 'skill_link', { url: a.link }) : null,
   async run(tx, ctx, userId, _space, a, { prepared, spoken }) {
@@ -178,6 +181,7 @@ export const copy = defineAction({
   ],
   input: Type.Object({ skill: SkillRef }, closed),
   level: 'undoable',
+  no_rev: 'new',
   permission: MANAGE,
   whole_space: true,
   on: SKILL,

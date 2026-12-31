@@ -76,6 +76,7 @@ export const addRule = defineAction({
   ),
   page_only: ['session_id', 'entry_id'],
   level: 'undoable',
+  no_rev: 'new',
   on: SPACE,
   ref: null,
   check: (_tx, _userId, _w, a) =>
@@ -84,6 +85,7 @@ export const addRule = defineAction({
       mustBeLater(a?.expires_at);
     }),
   // 页面上点的是哪句话，回到对话记录里核对
+  repeat: 'safe',
   prepare: async ({ db }, who, _w, { session_id: at, entry_id: entry }) =>
     at && entry
       ? ((await wordsAt(db, { userId: who.userId, workspaceId: who.ws }, at, entry)) ?? '')
@@ -138,6 +140,7 @@ export const editRule = defineAction({
     { ...closed, minProperties: 2 },
   ),
   level: 'undoable',
+  no_rev: 'own',
   on: RULE,
   ref: 'rule',
   check: (_tx, _userId, _c, a) => refusalFrom(async () => mustBeLater(a?.expires_at)),

@@ -236,11 +236,11 @@ export const AiItem = Type.Object({
   read_only: Type.Optional(Type.Boolean()),
   /** user：这句话之后的回答有几个版本 */
   versions: Type.Optional(Nullable(AiVersions)),
-  /** tool：哪个工具、结果是否出错；about 是看的哪一个（附件名）；did 是改了什么，一句话 */
+  /** tool：哪个工具、四种结果里的哪一种；about 是看的哪一个（附件名）；did 是改了什么，一句话 */
   tool: Type.Optional(
     Type.Object({
       name: Type.String(),
-      failed: Type.Boolean(),
+      outcome: AiCallOutcome,
       about: Type.Optional(Type.String()),
       did: Type.Optional(Type.String()),
     }),

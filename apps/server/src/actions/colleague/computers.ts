@@ -26,6 +26,7 @@ export const connectComputer = defineAction({
   ref: null,
   check: async () => null,
   // 登记码只还给点按钮的人，不进操作记录
+  repeat: 'safe',
   async prepare(host, who) {
     if (!host.deviceCode) throw new Error('device codes are not given to actions');
     return host.deviceCode(who);

@@ -2,7 +2,12 @@
 // 服务）都从 throughOutlet 走。先认领再执行：令牌不是会话当前的就拒绝，不可逆的调用一辈子只放行一次，要确认卡的
 // 得是那张卡批准过的同一份参数。挡不住的只有「认领之后、执行之前冻住」：那一次会照常执行，另记成结果不确定。
 import crypto from 'node:crypto';
-import { canonicalJson, type AiEffectClass, type AiOutletAnswer } from '@cloudcraft/core-protocol';
+import {
+  canonicalJson,
+  type AiCallOutcome,
+  type AiEffectClass,
+  type AiOutletAnswer,
+} from '@cloudcraft/core-protocol';
 import type { Db } from '../db/client.ts';
 import { faultPoint } from './faults.ts';
 import type { AiSessionLease } from './sessions.ts';
@@ -36,6 +41,20 @@ export interface OutletClaim {
   tool: { name: string; version: string; effect: AiEffectClass };
   argsDigest: string;
   envId: string | null;
+}
+
+/**
+ * 一次调用最后是哪一种（docs/10 §13.2），凡是要列结果的地方都问这里。没认领过的就是没去做；认领了又没有结果的，只看
+ * 不改的算没做成，别的不确定。`said` 是工具自己说的：按规则退回来了，或者发现别人刚改过、先没动
+ */
+export function outcomeOf(
+  c: { effect: string; status: string } | undefined,
+  said: { refused?: boolean; not_run?: boolean } = {},
+): AiCallOutcome {
+  if (!c || said.not_run) return 'not_run';
+  if (c.status === 'failed' || said.refused) return 'failed';
+  if (c.status === 'succeeded') return 'done';
+  return c.effect === 'read' ? 'failed' : 'in_doubt';
 }
 
 const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');

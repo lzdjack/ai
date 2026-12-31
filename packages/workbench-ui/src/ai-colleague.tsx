@@ -30,6 +30,7 @@ import {
   BranchIcon,
   Button,
   CheckIcon,
+  CloseIcon,
   EyeIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -43,6 +44,7 @@ import {
   PaperclipIcon,
   PlusIcon,
   RefreshIcon,
+  MoreIcon,
   ReviewIcon,
   RocketIcon,
   ScrollArea,
@@ -397,6 +399,9 @@ interface LineUndo {
   onUndo: () => void;
 }
 
+/** 做成了、没做成、没有做、不确定，各一个图标（docs/10 §13.2） */
+const OUTCOME_ICON = { done: CheckIcon, failed: CloseIcon, not_run: MoreIcon, in_doubt: WarnIcon };
+
 function ToolLine({
   item,
   undo,
@@ -408,7 +413,8 @@ function ToolLine({
 }) {
   const t = useT();
   const to = item.open;
-  if (to && !item.tool?.failed)
+  const outcome = item.tool?.outcome ?? 'done';
+  if (to && outcome === 'done')
     return (
       <div className="row g6 f12 aic-tool is-did">
         <EyeIcon width={12} height={12} />
@@ -433,17 +439,17 @@ function ToolLine({
         <LogLookupCard x={item.log_lookup} />
       </div>
     );
-  const failed = item.tool?.failed;
   // 改了东西的一做完就写出来，不等 AI 说完那句话
-  const did = !failed && !!item.tool?.did;
+  const OutcomeIcon = OUTCOME_ICON[outcome];
+  const did = outcome === 'done' && !!item.tool?.did;
   return (
     <div
-      className={`row g6 f12 aic-tool${failed ? ' is-failed' : did && !(undo && undo.state !== 'can') ? ' is-did' : ''}`}
+      className={`row g6 f12 aic-tool${outcome === 'done' ? (did && !(undo && undo.state !== 'can') ? ' is-did' : '') : ` is-${outcome}`}`}
     >
-      {failed ? <WarnIcon width={12} height={12} /> : <CheckIcon width={12} height={12} />}
+      <OutcomeIcon width={12} height={12} />
       {toolLabel(t, item.tool)}
-      {failed
-        ? ` · ${t('aic.tool.failed')}`
+      {outcome !== 'done'
+        ? ` · ${t(`aic.tool.${outcome}`)}`
         : did
           ? ` · ${t(undo?.state === 'undone' ? 'did.undone' : undo?.state === 'changed' ? 'did.changed' : 'aic.tool.done')}`
           : null}

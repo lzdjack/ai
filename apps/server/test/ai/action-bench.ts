@@ -997,7 +997,7 @@ export async function actionBench(o: BenchOptions = {}) {
       c.args,
       key,
       {
-        said: { entryId: 1, via: 'pc' },
+        said: { at: null, entryId: 1, via: 'pc' },
         ...(card ? { confirmed: { by: s.userId, via: 'pc', card } } : {}),
       },
       wordsOf(a, args, as),

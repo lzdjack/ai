@@ -188,6 +188,7 @@ export const testConnector = defineAction({
   on: CONNECTOR,
   ref: 'connector',
   check: async () => null,
+  repeat: 'safe',
   prepare: (host, who, c) => host.vault.setting(who, 'test', c.id),
   async run(_tx, _ctx, _userId, c, _a, { prepared }) {
     const v = prepared as VerifyResult;
@@ -298,6 +299,7 @@ export const editConnector = defineAction({
         throw new ApiFailure(400, 'action.nothing_said');
       if (a.status === 'disabled') await assertCanDisable(tx, c);
     }),
+  repeat: 'safe',
   prepare: async (host, who, c, { config, credential }): Promise<ConnectorChange | null> =>
     config || credential
       ? host.vault.setting(who, 'change', { id: c.id, config, credential })
@@ -400,6 +402,7 @@ export const connectPlatform = defineAction({
   on: SPACE,
   ref: null,
   check: async () => null,
+  repeat: 'safe',
   async prepare(host, who, _w, a): Promise<NewConnector> {
     const { id } = await inWorkspace(host.db, who.userId, who.ws, (tx) => platformOf(tx, host, a));
     return host.vault.setting(who, 'connect', {

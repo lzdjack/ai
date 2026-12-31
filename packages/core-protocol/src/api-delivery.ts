@@ -280,6 +280,8 @@ export const ReleaseConfigRequest = Type.Object({
   prod_deployers: Type.Optional(ActorPolicy),
   /** who retests by default (one person: the reporter, an assignee or the named person) */
   retest_policy: Type.Optional(ActorPolicy),
+  /** 打开时看到的：别人在这之后改过同一处，先不改（docs/10 §13.4） */
+  was: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
 });
 export type ReleaseConfigRequest = Static<typeof ReleaseConfigRequest>;
 

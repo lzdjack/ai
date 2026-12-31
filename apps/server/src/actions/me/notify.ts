@@ -56,6 +56,7 @@ export const readNotice = defineAction({
 export const testNotice = defineAction({
   id: 'me.test_notice',
   fix: 'none',
+  repeat: 'safe',
   page: 'notify',
   description: '给自己发一条测试通知，登录着的设备几秒内会弹出来，免打扰的时候也弹。',
   use_when: '人想试试自己收不收得到通知。',
@@ -149,6 +150,7 @@ export const notifySettings = defineAction({
     { ...closed, minProperties: 1 },
   ),
   level: 'undoable',
+  no_rev: 'own',
   permission: null,
   on: SPACE,
   ref: null,

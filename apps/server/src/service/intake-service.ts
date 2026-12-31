@@ -274,7 +274,10 @@ export async function saveTrigger(
   const connectorId = connector.id;
   const existing = await savedRule(tx, connectorId, req.project_id);
   const row = existing
-    ? await updateRow(tx, ctx, triggers, existing.id, values as never, { expectedRev: req.rev })
+    ? await updateRow(tx, ctx, triggers, existing.id, values as never, {
+        expectedRev: req.rev,
+        merge: true,
+      })
     : await insertRow(tx, ctx, triggers, { projectId: req.project_id, connectorId, ...values });
   await enqueueWork(tx, ctx, {
     kind: INTAKE_COLLECT,

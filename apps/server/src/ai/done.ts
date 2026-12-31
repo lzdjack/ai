@@ -27,6 +27,7 @@ import { tr } from '../service/i18n.ts';
 import { ticketName } from '../service/ticket-action.ts';
 import { actionDigestOf, LATER } from './guard.ts';
 import { DO_ACTION } from './action-names.ts';
+import { outcomeOf } from './outlet.ts';
 import type { Reader, ToolCards } from './read.ts';
 
 /** 一次给最近几个回合的：两个回合挨着结束时，前一个也收得到 */
@@ -239,16 +240,7 @@ async function whatIn(
       return does && !c && !outside && !results.slice(i + 1).some((x) => x.does === does)
         ? [{ what: nameOf(ACTIONS, does), outcome: 'not_run' as const }]
         : [];
-    const outcome: AiDoneOutcome =
-      no?.kind === LATER.kind
-        ? 'later'
-        : !c
-          ? 'not_run'
-          : c.status === 'failed' || details.refused
-            ? 'failed'
-            : c.status === 'succeeded'
-              ? 'done'
-              : 'in_doubt';
+    const outcome: AiDoneOutcome = no?.kind === LATER.kind ? 'later' : outcomeOf(c, details);
     return [{ what, outcome }];
   });
   return { actions, cards: outside ? [] : await cardsOf(r, row.workspaceId, results, args) };

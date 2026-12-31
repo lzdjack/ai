@@ -123,7 +123,7 @@ export async function updateAiGuard(
     aiSettings,
     s.id,
     { guard: changedGuard(await guardOf(tx), c) },
-    { expectedRev: rev },
+    { expectedRev: rev, merge: true },
   );
 }
 

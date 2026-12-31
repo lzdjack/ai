@@ -169,6 +169,7 @@ export const aiSites = defineAction({
         throw new ApiFailure(400, 'action.nothing_said');
       await plannedEgress(tx, a as EgressChange);
     }),
+  repeat: 'safe',
   prepare: async (host, who, _w, a): Promise<Record<string, SecretColumns>> =>
     a.secrets
       ? host.vault.setting(
@@ -288,7 +289,9 @@ export const aiVision = defineAction({
     closed,
   ),
   level: 'confirm',
+  no_rev: 'pick',
   check: async () => null,
+  repeat: 'safe',
   prepare: (host, who, _w, a) => triedVision(host.db, host.proxy, who, a),
   async run(tx, ctx, _userId, _w, a, { prepared }) {
     const { tried } = prepared as Awaited<ReturnType<typeof triedVision>>;
@@ -329,6 +332,7 @@ export const tryAi = defineAction({
   input: Type.Object({}, closed),
   level: 'direct',
   check: async () => null,
+  repeat: 'safe',
   prepare: (host, who) => triedModel(host.db, host.proxy, who),
   async run(tx, ctx, _userId, _w, _a, { prepared }) {
     const r = prepared as Awaited<ReturnType<typeof triedModel>>;

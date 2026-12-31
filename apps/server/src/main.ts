@@ -106,6 +106,7 @@ const toolSet = (vault: Vault) => {
       joining: joiningSettings(c),
       oplog: oplogSettings(c),
       askMax: c.CC_AI_TASK_ASK_MAX,
+      retry: { times: c.CC_AI_ACTION_RETRIES, waitMs: c.CC_AI_ACTION_RETRY_MS },
       find,
     },
     layout: { timeoutMs: c.CC_LAYOUT_QUERY_TIMEOUT_MS, viewTimeoutMs: c.CC_LAYOUT_VIEW_TIMEOUT_MS },

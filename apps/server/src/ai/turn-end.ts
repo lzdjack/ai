@@ -18,7 +18,8 @@ import { and, eq, inArray } from 'drizzle-orm';
 import type { Orm } from '../db/client.ts';
 import { aiOutletClaims } from '../db/schema/index.ts';
 import { adminNames } from '../service/ai-usage-service.ts';
-import type { OutletClaim } from './outlet.ts';
+import { outcomeOf, type OutletClaim } from './outlet.ts';
+import type { ToolCards } from './read.ts';
 
 type RunFailure = NonNullable<LiveState['runFailure']>;
 
@@ -182,13 +183,7 @@ export async function writeTurnEnd(
   const calls = results.flatMap(({ callKey, message }) => {
     const c = claims.find((x) => x.callKey === callKey);
     if (c?.effect === 'read' || message?.role !== 'toolResult') return [];
-    const outcome: AiCallOutcome = !c
-      ? 'not_run'
-      : c.status === 'succeeded'
-        ? 'done'
-        : c.status === 'failed'
-          ? 'failed'
-          : 'in_doubt';
+    const outcome = outcomeOf(c, message.details as ToolCards | undefined);
     return [{ call_key: callKey, tool: message.toolName, outcome }];
   });
   const admins =
