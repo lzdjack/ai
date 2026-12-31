@@ -3,13 +3,14 @@
 import type { SkillDetail, SkillList, SkillStageList } from '@cloudcraft/core-protocol';
 import { edited, stageKey, type Edits } from '../../src/actions/skill/targets.ts';
 import type { PageAt, Press, Ready, Stage } from './action-stages.ts';
+import { addSkillVersion } from '../skills.ts';
 import { skillFile } from './demo-platforms.ts';
 
 const DRAFT = '发版说明';
 
 /** 前端规范出到第 2 版；发版说明是改过的草稿；定时现在照接口约定 */
-async function written({ send, picked }: Ready) {
-  await send('POST', `/skills/${picked.get('前端规范')}/versions`, {
+async function written({ send, picked, db, s: at }: Ready) {
+  await addSkillVersion(db, at.userId, at.workspaceId, picked.get('前端规范')!, {
     body: '前端规范 第一版\n图片要压缩',
   });
   const d = await send<SkillDetail>('POST', '/skills', {

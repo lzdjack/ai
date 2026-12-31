@@ -45,6 +45,7 @@ import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
 import { outsideWorld } from './ai/seed.ts';
 import { newTicket } from './new-ticket.ts';
+import { addSkillVersion } from './skills.ts';
 
 type Report = Omit<IntakeItem, 'matched'> & { tags: string[] };
 
@@ -490,10 +491,7 @@ describe('AC9a 底座：团队同事设置、分诊规则、多租户隔离与�
     expect(builtin).toMatchObject({ builtin: true, follows_latest: true, fallback: false });
 
     const own = await create('收银组分诊', false);
-    const v2 = await call('POST', `${wsA()}/skills/${own}/versions`, adminId, {
-      body: '先看支付渠道，再看金额。',
-    });
-    expect(v2.status).toBe(201);
+    await addSkillVersion(db, adminId, A.workspaceId, own, { body: '先看支付渠道，再看金额。' });
     // 选定的是哪一版就照哪一版，不跟着最新的走；没有管理权限的人看得到选了哪份，但改不了
     expect((await put(own, 1)).status).toBe(200);
     const mine = { skill_id: own, skill_name: '收银组分诊', builtin: false };

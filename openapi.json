@@ -16272,59 +16272,6 @@
         }
       }
     },
-    "/v1/workspaces/{ws}/skills/{sid}/versions": {
-      "post": {
-        "operationId": "postWorkspacesSkillsBySidVersions",
-        "tags": [
-          "skills"
-        ],
-        "parameters": [
-          {
-            "name": "ws",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "sid",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SkillVersionRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK"
-          },
-          "default": {
-            "description": "ApiError",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/workspaces/{ws}/team-agent": {
       "get": {
         "operationId": "getWorkspacesTeamAgent",
@@ -39002,28 +38949,6 @@
             "type": "integer"
           }
         }
-      },
-      "SkillVersionRequest": {
-        "type": "object",
-        "required": [
-          "body"
-        ],
-        "properties": {
-          "body": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 20000
-          },
-          "summary": {
-            "type": "string",
-            "maxLength": 120
-          },
-          "note": {
-            "type": "string",
-            "maxLength": 200
-          }
-        },
-        "additionalProperties": false
       },
       "SkillVersionView": {
         "type": "object",

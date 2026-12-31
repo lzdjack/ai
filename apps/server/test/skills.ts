@@ -9,6 +9,7 @@ import type {
 import type { ActorCtx, Db, Tx } from '../src/db/client.ts';
 import { inWorkspace } from '../src/service/iam-service.ts';
 import {
+  addVersionTx,
   copySkillTx,
   createSkillTx,
   rolloutSkillTx,
@@ -28,6 +29,10 @@ const step =
 export const createSkill = step<[CreateSkillRequest]>(createSkillTx);
 export const copySkill = step<[string]>(copySkillTx);
 export const saveSkillDraft = step<[string, SaveSkillDraftRequest]>(saveSkillDraftTx);
+/** 直接出一版，不经过草稿 */
+export const addSkillVersion = step<[string, Parameters<typeof addVersionTx>[3]]>(
+  async (tx, ctx, _userId, id, v) => (await addVersionTx(tx, ctx, id, v)).skill,
+);
 export const rolloutSkill = step<[string, SkillRolloutRequest]>(rolloutSkillTx);
 
 export const setSkillStage = (

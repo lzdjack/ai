@@ -9,7 +9,6 @@ import {
   SaveStageBodyRequest,
   SetSkillStageRequest,
   SkillRolloutRequest,
-  SkillVersionRequest,
   ProjectSkillList,
   SkillDetail,
   SkillLinkFile,
@@ -218,13 +217,5 @@ export function skillRoutes(
     '/v1/workspaces/:ws/skills/:sid',
     { schema: { params: Skill, response: { 200: SkillDetail } } },
     async (req) => sk.skillDetail(db, user(req), p(req).ws, p(req).sid!),
-  );
-  app.post(
-    '/v1/workspaces/:ws/skills/:sid/versions',
-    { schema: { params: Skill, body: SkillVersionRequest } },
-    async (req, reply) => {
-      const s = await sk.addSkillVersion(db, user(req), p(req).ws, p(req).sid!, req.body as never);
-      return reply.code(201).send(s);
-    },
   );
 }
