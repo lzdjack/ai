@@ -30,6 +30,8 @@
   "apps/server/test/ai/plugins-use.int.test.ts": 111,
   "apps/server/test/ai/plugins-own.int.test.ts": 120,
   "apps/server/test/ai/plugins-markets.int.test.ts": 62,
+  "apps/server/test/ai/skills-write.int.test.ts": 88,
+  "apps/server/test/ai/skills-publish.int.test.ts": 58,
   "apps/server/test/ai/colleague-undo.int.test.ts": 38,
   "apps/server/test/ai/settings-flow.int.test.ts": 36,
   "apps/server/test/acceptance.int.test.ts": 35,
