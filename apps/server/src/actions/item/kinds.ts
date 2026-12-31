@@ -99,6 +99,10 @@ export const kindAdd = defineAction({
         create_roles: ['客服'],
       },
     },
+    {
+      say: '新建一种事项叫安全问题，字母用 S，会泄露数据、能被人钻空子的都算',
+      args: { name: '安全问题', prefix: 'S', hint: '会泄露数据、能被人钻空子的问题，要改代码。' },
+    },
   ],
   input: Type.Object(
     {
@@ -141,6 +145,7 @@ export const kindEdit = defineAction({
   examples: [
     { say: '把「性能优化」改名叫「性能」', args: { kind: '性能优化', name: '性能' } },
     { say: '需求只让项目经理建', args: { kind: '需求', create_roles: ['项目经理'] } },
+    { say: '性能优化以后编号用 X 开头', args: { kind: '性能优化', prefix: 'X' } },
   ],
   input: Type.Object(
     {
@@ -178,6 +183,7 @@ export const kindSwitch = defineAction({
   examples: [
     { say: '性能优化先停用', args: { kind: '性能优化', on: false } },
     { say: '把需求重新打开', args: { kind: '需求', on: true } },
+    { say: '以后不让再建文案调整了，在做的照样做完', args: { kind: '文案调整', on: false } },
   ],
   input: Type.Object(
     { kind: Which, on: Type.Boolean({ description: '启用写 true，停用写 false' }) },
@@ -209,6 +215,7 @@ export const kindDelete = defineAction({
   examples: [
     { say: '「文案调整」这一种删掉吧', args: { kind: '文案调整' } },
     { say: '不要性能优化这种事项了', args: { kind: '性能优化' } },
+    { say: '把性能优化从事项的种类里去掉', args: { kind: '性能优化' } },
   ],
   input: Type.Object({ kind: Which }, closed),
   check: (tx, _userId, _w, a) => refusalFrom(async () => a && toDelete(tx, a.kind)),
@@ -237,6 +244,7 @@ export const kindRevert = defineAction({
   examples: [
     { say: 'Bug 这一种恢复默认', args: { kind: 'Bug', version_no: 0 } },
     { say: '性能优化改坏了，回到上一版', args: { kind: '性能优化' } },
+    { say: '把性能优化换回第 1 版', args: { kind: '性能优化', version_no: 1 } },
   ],
   input: Type.Object(
     {
