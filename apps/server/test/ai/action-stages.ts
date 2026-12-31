@@ -95,6 +95,8 @@ export interface Stage {
   unlogged?: true;
   /** 要有一个答得上话的日志服务 */
   log_service?: true;
+  /** 没接邮件的部署才做得了；整个测试台一起换，和要邮件的不能同时做 */
+  no_mail?: true;
   /** 只问一下，除了记一笔什么都不改 */
   asks?: true;
   /** 做成的回答只给一次的：同一个编号再来，说的是哪个原因 */

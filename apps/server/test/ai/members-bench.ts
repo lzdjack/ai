@@ -285,7 +285,7 @@ const BUTTONS: Record<string, (x: PageAt) => Promise<Press>> = {
 
 const MORE: Record<string, Partial<Stage>> = {
   'members.invite': { once: 'invitation.already_shown' },
-  'members.reset_link': { once: 'member.reset_link_shown' },
+  'members.reset_link': { no_mail: true, once: 'member.reset_link_shown' },
   'members.unknown_person': { from: 'new', ready: unknown },
 };
 

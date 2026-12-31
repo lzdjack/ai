@@ -231,8 +231,8 @@ export async function actionBench(o: BenchOptions = {}) {
   const db = createDb(t.appUrl, { max: 8 });
   const workerDb = createDb(`${t.appUrl}?application_name=worker`, { max: 10 });
   const su = new pg.Pool({ connectionString: t.superUrl, max: 2 });
-  // 没有邮件的私有部署：管理员能给成员生成重置密码的链接；都从本机来：考一遍题库就要登录上千次
-  const { settings } = testAccounts({ smtpEnabled: false, ipRateLimitPerHour: 1_000_000 });
+  // 都从本机来：考一遍题库就要登录上千次
+  const { settings: accounts } = testAccounts({ ipRateLimitPerHour: 1_000_000 });
   const sources = testSources(demoPlatforms());
   const evidenceDir = path.join(os.tmpdir(), t.name);
   let logs: Awaited<ReturnType<typeof demoLogs>> | null = null;
@@ -250,7 +250,7 @@ export async function actionBench(o: BenchOptions = {}) {
     db,
     evidenceDir,
     runner: { leaseSeconds: 30, pollMs: 100 },
-    accounts: settings,
+    accounts,
     sources,
     plugins,
     modelProxy: demoProxy,
@@ -267,7 +267,7 @@ export async function actionBench(o: BenchOptions = {}) {
     evidenceDir,
     proxy: demoProxy,
     connectors: sources.connectors,
-    joining: settings,
+    joining: accounts,
   };
   const tools = o.ai?.tools(deps) ?? [...workTools(deps), ...taskTools(deps)];
   /** 审查的 AI 认不认这是人自己说的 */
@@ -286,7 +286,7 @@ export async function actionBench(o: BenchOptions = {}) {
   });
 
   const headersOf = (userId: string, o: { key?: string; client?: LoginClient }) => ({
-    authorization: `Bearer ${signAccessToken(settings, userId, Date.now(), o.client)}`,
+    authorization: `Bearer ${signAccessToken(accounts, userId, Date.now(), o.client)}`,
     ...(o.key ? { [ACTION_KEY_HEADER]: o.key } : {}),
   });
   async function call(
@@ -357,6 +357,7 @@ export async function actionBench(o: BenchOptions = {}) {
     });
     const items = new Map<string, string>();
     const stage = STAGES[ready?.id ?? at?.of ?? ''];
+    accounts.smtpEnabled = !stage?.no_mail;
     // 发布的操作从审核通过了的单子开始
     const from = stage?.from ?? (own && at?.of.startsWith('release.') ? 'approved' : undefined);
     const stateOf = (no: string) => (own && !at?.items.includes(no) ? own[no]!.state : from);
@@ -679,14 +680,18 @@ export async function actionBench(o: BenchOptions = {}) {
       [s.userId, '<本人>'],
       ...[...s.items, ...s.picked].map(([no, id]) => [id, `<${no}>`] as [string, string]),
     ]);
-    return JSON.stringify(r)
-      .replace(UUID, (id) => known.get(id.toLowerCase()) ?? '<编号>')
-      .replaceAll(s.slug, '<空间>')
-      .replace(/"own-[0-9a-f]+"/g, '"<插件>"')
-      .replace(/"custom_[0-9a-f]{8}"/g, '"<角色>"')
-      .replace(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d[^"\\]*/g, '<时间>')
-      .replace(/\b[0-9a-f]{64}\b/g, '<摘要>')
-      .replace(/"password_hash":"[^"]+"/g, '"password_hash":"<密码>"');
+    return (
+      JSON.stringify(r)
+        .replace(UUID, (id) => known.get(id.toLowerCase()) ?? '<编号>')
+        .replaceAll(s.slug, '<空间>')
+        .replace(/"own-[0-9a-f]+"/g, '"<插件>"')
+        .replace(/"custom_[0-9a-f]{8}"/g, '"<角色>"')
+        .replace(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d[^"\\]*/g, '<时间>')
+        // 操作记录的名字只写到分钟，两次做可能跨过一分钟
+        .replace(/· \d{4}-\d\d-\d\d \d\d:\d\d/g, '· <时间>')
+        .replace(/\b[0-9a-f]{64}\b/g, '<摘要>')
+        .replace(/"password_hash":"[^"]+"/g, '"password_hash":"<密码>"')
+    );
   }
 
   /** 做一件事，看它改了哪些数据 */
