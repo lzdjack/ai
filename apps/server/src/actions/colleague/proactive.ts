@@ -118,7 +118,7 @@ export const checkNow = defineAction({
       { userId, workspaceId: ctx.workspaceId },
       host.attention ?? DEFAULT_ATTENTION_SETTINGS,
     );
-    return { found: findings, new: created };
+    return { found: findings, fresh: created };
   },
   card: async () => ({ text: tr('ai.card.check_now'), fields: [] }),
 });

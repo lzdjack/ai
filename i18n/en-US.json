@@ -10278,7 +10278,7 @@
   "action.colleague.proactive.done": "The proactive check is changed",
   "action.colleague.check_now.title": "Check now",
   "action.colleague.check_now.who": "Anyone, only what they can see",
-  "action.colleague.check_now.done": "Checked: {found} found, {new} new",
+  "action.colleague.check_now.done": "Checked: {found} found, {fresh} new",
   "ai.card.edit_routine": "Change the routine “{title}”",
   "ai.card.delete_routine": "Delete the routine “{title}” together with its past results",
   "ai.card.proactive": "Change the proactive check",

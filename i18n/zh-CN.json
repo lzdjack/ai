@@ -10278,7 +10278,7 @@
   "action.colleague.proactive.done": "主动检查的设置改好了",
   "action.colleague.check_now.title": "现在检查一次",
   "action.colleague.check_now.who": "谁都可以，只查自己看得到的",
-  "action.colleague.check_now.done": "检查完了：查到 {found} 项，新的 {new} 项",
+  "action.colleague.check_now.done": "检查完了：查到 {found} 项，新的 {fresh} 项",
   "ai.card.edit_routine": "改定时「{title}」",
   "ai.card.delete_routine": "删掉定时「{title}」，它以前的结果也一起收起来",
   "ai.card.proactive": "改主动检查的设置",
