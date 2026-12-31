@@ -87,7 +87,7 @@ export const ENDPOINTS: Record<string, For> = {
   'POST ~/tickets/:id/source-recall': 'item.recall_decide',
   'POST ~/tickets/:id/merge': 'item.merge',
   'POST ~/tickets/:id/not-same': 'item.not_same',
-  'POST ~/tickets/:id/project': 'item.move_project',
+  'POST ~/tickets/:id/project': 'colleague.teach',
   'POST ~/tickets/:id/attachments': 'item.add_attachment',
   'POST ~/tickets/:id/send-to-pc': 'item.send_to_pc',
   'POST ~/tickets/:id/info-requests/:reqId/answer': 'item.answer',
