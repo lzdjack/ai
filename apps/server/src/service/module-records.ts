@@ -278,6 +278,31 @@ export interface ConfirmData {
   asked_by?: { via: Via; chain: Hop[] };
 }
 
+/** Writes a card's state; every recipient's bell reads again (theirs shows who answered it). */
+export async function setCardState(
+  tx: Tx,
+  ctx: ActorCtx,
+  row: RecordEntity,
+  state: ConfirmState,
+  by: string | null,
+) {
+  const d = row.data as ConfirmData;
+  const [next] = await tx
+    .update(moduleRecords)
+    .set({ data: { ...d, state, decided_by: by }, rev: row.rev + 1 })
+    .where(eq(moduleRecords.id, row.id))
+    .returning();
+  for (const u of d.user_ids)
+    await publish(tx, ctx, {
+      entity: 'notification',
+      entityId: row.id,
+      op: 'upsert',
+      rev: next!.rev,
+      recipientUserId: u,
+    });
+  return next!;
+}
+
 /** The cards behind some notices, as their recipients see them. */
 export async function confirmCards(tx: Tx, ids: string[]): Promise<Map<string, ConfirmCard>> {
   if (!ids.length) return new Map();
@@ -307,7 +332,13 @@ export async function confirmCards(tx: Tx, ids: string[]): Promise<Map<string, C
           id: r.id,
           module_id: r.moduleId,
           // a card whose record went (the plugin uninstalled) can no longer be answered
-          state: r.deletedAt && d.state === 'pending' ? 'declined' : d.state,
+          state: !r.deletedAt
+            ? d.state
+            : d.state === 'pending'
+              ? 'declined'
+              : d.state === 'unsure'
+                ? 'approved'
+                : d.state,
           confirm_label: d.confirm_label,
           decided_by: d.decided_by ? (names.get(d.decided_by) ?? null) : null,
         },

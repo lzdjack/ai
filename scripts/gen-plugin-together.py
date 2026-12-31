@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""AL6b 插件之间配合（docs/10 §7.4、§7.5）：PC 一张（8 格）、移动端一板（3 屏）。
+"""AL6b 插件之间配合（docs/10 §7.4、§7.5）：PC 一张（9 格）、移动端一板（4 屏）。
 PC：插件详情「和谁配合」；换一个；装上时确认；停用以前说谁在用它；升级会断开哪几条；事项上的共用数据；
-发布在等人点确认；发布失败、没有权限重试。
-移动端：事项上的共用数据；发布在等人点确认；发布失败、没有权限重试。
+发布在等人点确认；发布失败、没有权限重试；确认卡点了同意、插件没有回答。
+移动端：事项上的共用数据；发布在等人点确认；发布失败、没有权限重试；确认卡点了同意、插件没有回答。
 用法：python3 scripts/gen-plugin-together.py
 """
 import pathlib
@@ -19,8 +19,8 @@ def I(n, s=16, st=""):
     return f'<i data-i="{n}" data-s="{s}"' + (f' style="{st}"' if st else "") + "></i>"
 
 
-CSS = '''.root{height:1720px;padding:22px 28px;box-sizing:border-box}
-.sg{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1.25fr 1.25fr 1fr .72fr;gap:20px 18px;width:100%;height:100%}
+CSS = '''.root{height:1920px;padding:22px 28px;box-sizing:border-box}
+.sg{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1.25fr 1.25fr 1fr .72fr .62fr;gap:20px 18px;width:100%;height:100%}
 .et{display:flex;flex-direction:column;gap:8px;min-height:0;min-width:0}.el{display:flex;align-items:baseline;gap:10px;padding:0 4px}
 .el .no{width:22px;height:22px;border-radius:50%;background:var(--btn-pri-bg);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
 .el b{font-size:15px;flex:none}.el em{font-style:normal;font-size:12.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -68,6 +68,10 @@ FAIL = "「推送到测试分支」失败了"
 FAIL_SUB = "测试分支上有冲突。你没有重试这一步的权限，请有权限的人来重试"
 
 
+ASKED = "客户反馈想用「客户回访」做「安排回访」"
+UNSURE = "李想 同意以后，插件没有回答，不确定做成没有。先去看一下再选"
+
+
 def pc():
     two = btn("换一个") + btn("断开")
     together = f'''<div class="card" style="padding:16px 18px"><div class="row" style="margin-bottom:8px"><span class="f14 w7 grow">和谁配合</span><span class="f12 t3">它要做的事，由哪个插件来做</span></div>
@@ -99,6 +103,10 @@ def pc():
   {link("AI 花费", "Token 费用检测 · 今天 14:20", "", '<span class="f14 w7">￥3.20</span>')}
   {link("返工原因", "Token 费用检测 · 李想 · 今天 14:32", "", '<span class="f13">改错了接口，退回上一版</span>')}
   {link("回访结果", "客户回访 · 12-20 09:10", tag("插件已停用，不再更新", "n"), '<span class="f13">已回访，满意</span>')}</div>'''
+    unsure = f'''<div class="row g10" style="align-items:flex-start;width:420px;padding:10px;border-radius:14px;background:var(--glass-2);border:1px solid color-mix(in srgb,var(--orange) 45%,transparent)">
+  <span style="width:28px;height:28px;border-radius:9px;flex:none;display:flex;align-items:center;justify-content:center;color:#fff;background:linear-gradient(160deg,#5b8cff,#6a3df0)">{I("layers", 15)}</span>
+  <div class="col grow" style="min-width:0"><div class="row g6"><span class="f12 w7 grow ell">{ASKED}</span><span class="f11 t3">2 分钟前</span></div>
+  <div class="row g8" style="margin-top:4px"><span class="f11 t2 grow" style="min-width:0">{UNSURE}</span><button class="cc-btn cc-btn-xs cc-btn-sec">已经做成了</button><button class="cc-btn cc-btn-xs cc-btn-pri">再做一次</button></div></div></div>'''
     tiles = [
         tile(1, "插件详情 · 和谁配合", "一行一条；没配好的先用不了", together),
         tile(2, "换一个", "选由谁来做，内容怎么对应；不同项目可以选不同的", change),
@@ -108,6 +116,7 @@ def pc():
         tile(6, "事项上的共用数据", "谁放的、什么时候改的", data),
         tile(7, "发布 · 在等人点确认", "写清楚在等谁、点什么", release("等确认", "orange", banner(ASK, ASK_SUB, icon="clock"))),
         tile(8, "发布失败 · 没有权限的人", "不放「重试」，说请谁来", release("失败", "red", banner(FAIL, FAIL_SUB))),
+        tile(9, "铃铛 · 点了同意，插件没有回答", "停在「不确定」，再点同意不会再做；看过以后才选", unsure),
     ]
     return f'<div class="sg">{"".join(tiles)}</div>'
 
@@ -158,7 +167,17 @@ def m_fail():
         ("合到测试分支", "没有冲突 · 3.9 秒", OK), ("推送到测试分支", "测试分支上有冲突", '<span class="tg tg-r">失败</span>'), ("发布到测试环境", "由发布执行器发布", '<span class="tg tg-n">还没到</span>'))))
 
 
-PHONES = [(m_data, "事项上的共用数据", "谁放的、什么时候改的"), (m_wait, "发布 · 在等人点确认", "写清楚在等谁、点什么"), (m_fail, "发布失败 · 没有权限的人", "不放「重试」")]
+def m_unsure():
+    b = lambda t, st: f'<span class="f14 w7" style="flex:1;height:44px;border-radius:14px;display:flex;align-items:center;justify-content:center;{st}">{t}</span>'
+    return phone(f'''<div class="pad" style="padding-top:14px"><div style="font-size:20px;font-weight:700">通知</div>
+<div class="row g10" style="align-items:flex-start;margin-top:18px"><span style="width:32px;height:32px;border-radius:10px;flex:none;display:flex;align-items:center;justify-content:center;color:#fff;background:linear-gradient(160deg,#5b8cff,#6a3df0)">{I("layers", 17)}</span>
+<div class="col grow" style="min-width:0"><div class="row g6"><span class="f14 w7 grow ell">{ASKED}</span><span class="f12 t3">2 分钟</span></div>
+<span class="f13 t2" style="margin-top:2px;line-height:1.45">客户：张工<br>日期：2027-01-13</span>
+<span class="f13" style="margin-top:6px;line-height:1.45;color:var(--ink-orange)">{UNSURE}</span>
+<div class="row g8" style="margin-top:10px">{b("已经做成了", "background:var(--fill)")}{b("再做一次", "background:var(--btn-pri-bg);color:#fff")}</div></div></div></div>''')
+
+
+PHONES = [(m_data, "事项上的共用数据", "谁放的、什么时候改的"), (m_wait, "发布 · 在等人点确认", "写清楚在等谁、点什么"), (m_fail, "发布失败 · 没有权限的人", "不放「重试」"), (m_unsure, "点了同意，插件没有回答", "看过以后才选")]
 
 
 def board():
@@ -166,7 +185,7 @@ def board():
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>移动端 · 插件之间配合</title>
 <link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="m.css">
 <script>(function(){{var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')}})()</script>
-</head><body><div class="board" style="width:1440px;gap:44px">{cols}</div>
+</head><body><div class="board" style="width:1880px;gap:44px">{cols}</div>
 <script src="../v3/shots.js"></script><script src="icons.js"></script></body></html>'''
 
 

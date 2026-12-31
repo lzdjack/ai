@@ -262,7 +262,8 @@ export const RequestConfirmRequest = Type.Object({
 });
 export type RequestConfirmRequest = Static<typeof RequestConfirmRequest>;
 
-export const CONFIRM_STATES = ['pending', 'approved', 'declined'] as const;
+/** unsure: approved and handed to the plugin, and nothing says whether it was done; not run again by itself */
+export const CONFIRM_STATES = ['pending', 'approved', 'declined', 'unsure'] as const;
 export type ConfirmState = (typeof CONFIRM_STATES)[number];
 
 /** A confirmation card in the bell, as its notice carries it. */
@@ -276,7 +277,11 @@ export const ConfirmCard = Type.Object({
 });
 export type ConfirmCard = Static<typeof ConfirmCard>;
 
-export const DecideConfirmRequest = Type.Object({ approve: Type.Boolean() });
+export const DecideConfirmRequest = Type.Object({
+  approve: Type.Boolean(),
+  /** only on a card that is `unsure`: somebody looked, and it is to be run again or was done already */
+  looked: Type.Optional(Type.Enum(['again', 'done'])),
+});
 export type DecideConfirmRequest = Static<typeof DecideConfirmRequest>;
 /** how the card stands now; approved: what its tool answered */
 export const DecidedConfirm = Type.Object({

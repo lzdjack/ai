@@ -463,7 +463,7 @@ export function moduleRoutes(
     async (req) => {
       const x = req.params as Static<typeof Confirm>;
       const b = req.body as DecideConfirmRequest;
-      return view.decideConfirm(db, s, plugins, user(req), x.ws, x.id, b.approve);
+      return view.decideConfirm(db, s, plugins, user(req), x.ws, x.id, b);
     },
   );
 }

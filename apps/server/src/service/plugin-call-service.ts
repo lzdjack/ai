@@ -43,6 +43,7 @@ import {
   type Tx,
 } from '../db/client.ts';
 import {
+  moduleRecords,
   craftMappings,
   environments,
   flowInstances,
@@ -96,6 +97,7 @@ import {
   startRun,
   type StepNews,
 } from './plugin-run-service.ts';
+import { setCardState, type ConfirmData } from './module-records.ts';
 import { hopOf } from './plugin-needs.ts';
 import { inputNames, settleRequest, type Hop, type Via } from './plugin-links.ts';
 import type { McpTarget } from './mcp-client.ts';
@@ -133,6 +135,8 @@ interface CallPayload {
   via?: Via;
   /** what plugins did before that led to this call */
   chain?: Hop[];
+  /** the confirmation card whose answer runs it: what became of it is written there */
+  confirm_id?: string;
   /** it ended and nothing said whether it was done */
   unsure?: true;
 }
@@ -425,6 +429,19 @@ export async function runCall(db: Db, o: PluginSettings, job: Prepared, withinMs
   return out;
 }
 
+/**
+ * What a confirmed call came to, on its card: no answer keeps it from being run again until somebody looked;
+ * surely not done, it waits for an answer again. Another plugin asked for it: that one asks anew instead.
+ */
+async function settleCard(tx: Tx, ctx: ActorCtx, id: string, out: Outcome, asked: boolean) {
+  const state = out.unsure ? 'unsure' : out.error !== null && !asked ? 'pending' : null;
+  if (!state) return;
+  const [r] = await tx.select().from(moduleRecords).where(eq(moduleRecords.id, id)).for('update');
+  const d = r?.data as ConfirmData | undefined;
+  if (r && !r.deletedAt && d?.state === 'approved')
+    await setCardState(tx, ctx, r, state, state === 'unsure' ? d.decided_by : null);
+}
+
 /** A call ended: written down, and told in the chat that went on without it. */
 async function endCall(tx: Tx, ctx: ActorCtx, lease: Lease, out: Outcome, secrets: string[]) {
   await completeWork(tx, lease, out.error === null ? 'done' : 'failed', out.error ?? undefined);
@@ -438,6 +455,7 @@ async function endCall(tx: Tx, ctx: ActorCtx, lease: Lease, out: Outcome, secret
       .where(eq(workItems.id, item.id));
   const p = item.payload as CallPayload;
   if (p.chat && p.goes_on) await tellChat(tx, p.actor_user_id, p.chat, scrub(out, secrets));
+  if (p.confirm_id) await settleCard(tx, ctx, p.confirm_id, out, !!p.via);
   if (p.via)
     await settleRequest(tx, ctx, p.via, answerOf(out, secrets), {
       ticketId: p.ticket_id,
@@ -557,6 +575,7 @@ export async function prepare(
     chat?: ChatCall;
     via?: Via;
     chain?: Hop[];
+    confirm_id?: string;
     /** the click's number: the same one again is the same call */
     key?: string;
   },
@@ -588,6 +607,7 @@ export async function prepare(
     ...(r.chat ? { chat: r.chat } : {}),
     ...(r.via ? { via: r.via } : {}),
     ...(r.chain ? { chain: r.chain } : {}),
+    ...(r.confirm_id ? { confirm_id: r.confirm_id } : {}),
   };
   const id =
     r.key && !c.read_only
@@ -692,12 +712,10 @@ export async function callCapability(
   tool: string,
   req: CallCapabilityRequest,
   key?: string,
-  /** the person confirmed what another plugin asked for */
-  asked?: { via: Via; chain: Hop[] },
 ): Promise<McpToolResult> {
   const plugins = needPlugins(o);
   const job = await inWorkspace(db, userId, ws, (tx, ctx) =>
-    prepare(tx, ctx, s, plugins, userId, { moduleId, tool }, 'ui', { ...req, key, ...asked }),
+    prepare(tx, ctx, s, plugins, userId, { moduleId, tool }, 'ui', { ...req, key }),
   );
   return runNow(db, plugins, job);
 }

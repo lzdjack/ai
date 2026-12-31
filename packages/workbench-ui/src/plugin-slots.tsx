@@ -7,6 +7,7 @@ import type {
   BadgeTone,
   CallCapabilityRequest,
   CapabilityList,
+  DecideConfirmRequest,
   McpToolResult,
   PluginAppResource,
   PluginViewAction,
@@ -43,7 +44,7 @@ export interface PluginCalls extends PluginSettingsCalls {
   /** what the caller may do with each plugin's tools in a project */
   capabilities(projectId: string): Promise<CapabilityList>;
   callTool(moduleId: string, tool: string, body: CallCapabilityRequest): Promise<McpToolResult>;
-  decide(id: string, approve: boolean): Promise<unknown>;
+  decide(id: string, answer: DecideConfirmRequest): Promise<unknown>;
 }
 
 /** The SLOT_LIMITS of core-protocol, read here as numbers (01 §3.2). */

@@ -341,7 +341,9 @@ export function listNotifications(db: Db, userId: string, wsId: string): Promise
         ref_type: latest.refType,
         ref_id: latest.refId,
         severity: g.some((r) => r.severity === 'critical') ? 'critical' : 'normal',
-        actionable: confirm ? confirm.state === 'pending' : !!spec?.actionable,
+        actionable: confirm
+          ? confirm.state === 'pending' || confirm.state === 'unsure'
+          : !!spec?.actionable,
         count: g.length,
         read_at: read ? latest.readAt!.toISOString() : null,
         created_at: latest.createdAt.toISOString(),

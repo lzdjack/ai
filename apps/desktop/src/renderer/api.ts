@@ -962,7 +962,7 @@ export function pluginCalls(ws: string): PluginCalls {
         `${w}/modules/${encodeURIComponent(id)}/tools/${encodeURIComponent(tool)}/call`,
         body,
       ),
-    decide: (id, approve) => call<unknown>('POST', `${w}/confirmations/${id}/decide`, { approve }),
+    decide: (id, answer) => call<unknown>('POST', `${w}/confirmations/${id}/decide`, answer),
     settings: (id, projectId) =>
       call<PluginSettingsView>(
         'GET',

@@ -474,7 +474,10 @@ export function kept(result: NeedAnswer['result']): NeedAnswer['result'] {
   return { text: result.text.slice(0, 8_000), data };
 }
 
-/** A request ended: written down, and told to the plugin when it had to wait for a person. */
+/**
+ * A request ended: written down, and told to the plugin when it had to wait for a person. One that ended
+ * `unsure` can end once more, when somebody looked and had it run again or said it was done.
+ */
 export async function settleRequest(
   tx: Tx,
   ctx: ActorCtx,
@@ -483,7 +486,7 @@ export async function settleRequest(
   about: { ticketId: string | null; userId: string | null },
 ): Promise<void> {
   const was = await requestOf(tx, v);
-  if (!was || (was.state !== 'running' && was.state !== 'waiting')) return;
+  if (!was || !['running', 'waiting', 'unsure'].includes(was.state)) return;
   const { projectId, ...data } = was;
   await putRequest(tx, ctx, v, projectId, { ...data, ...end, result: kept(end.result) });
   if (was.asked && projectId)

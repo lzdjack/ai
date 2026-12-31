@@ -26097,7 +26097,8 @@
             "enum": [
               "pending",
               "approved",
-              "declined"
+              "declined",
+              "unsure"
             ],
             "type": "string"
           },
@@ -26970,6 +26971,13 @@
         "properties": {
           "approve": {
             "type": "boolean"
+          },
+          "looked": {
+            "enum": [
+              "again",
+              "done"
+            ],
+            "type": "string"
           }
         }
       },
@@ -26984,7 +26992,8 @@
             "enum": [
               "pending",
               "approved",
-              "declined"
+              "declined",
+              "unsure"
             ],
             "type": "string"
           },

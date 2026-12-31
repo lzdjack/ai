@@ -67,6 +67,8 @@ let askInEvent = false;
 /** writes its own data back when told, as two plugins that react to each other would */
 let echo = false;
 let visits = 0;
+/** 「客户回访」 takes the call and never answers */
+let silent = false;
 
 const feedback = (): TestPlugin =>
   ({
@@ -174,6 +176,7 @@ const visit = (over: { version?: string; required?: string[]; destructive?: bool
       visits += 1;
       const { who, day, times } = c.arguments as { who: string; day?: string; times?: number };
       const { id: on } = c.ticket as { id: string };
+      if (who === '不回话的人' && silent) return new Promise<never>(() => {});
       if (who === '没这个人') return { content: text('visit.nobody: 没有这位客户'), isError: true };
       const r = await api(host, 'PUT', `/tickets/${on}/data/date`, {
         value: day ?? null,
@@ -477,6 +480,44 @@ it('要先问人的出确认卡，点了才做，做完再告诉请的那个', a
   expect(e).toMatchObject({ need: 'arrange_visit', request: { id: 'card', state: 'done' } });
   expect(visits).toBe(before + 1);
 });
+
+it('点了确认、对方没回话：请的那个先知道「不确定」；人看过再做一次，做成了再告诉它一次', async () => {
+  const [before, told] = [visits, heard.length];
+  silent = true;
+  await ask({ id: 'lost', who: '不回话的人', day: '2027-01-13' });
+  const card = await until('card', async () =>
+    (await ok<NotificationList>('GET', '/notifications')).items.find(
+      (n) => n.confirm?.state === 'pending',
+    ),
+  );
+  const decide = (body: Obj) =>
+    call('owner', 'POST', `/confirmations/${card.confirm!.id}/decide`, body);
+  const settled = (state: string) =>
+    until(state, async () =>
+      heard
+        .slice(told)
+        .find(
+          (x) =>
+            x.topic === 'need.settled' &&
+            (x as unknown as Obj & { request: Obj }).request.state === state,
+        ),
+    );
+  expect((await decide({ approve: true })).body).toMatchObject({ state: 'unsure' });
+  await settled('unsure');
+  expect((await decide({ approve: true })).body.code).toBe('confirm.unsure');
+  // asked again under the same number: nothing is sent either
+  expect(await ask({ id: 'lost', who: '不回话的人', day: '2027-01-13' })).toMatchObject({
+    state: 'unsure',
+  });
+  expect(visits).toBe(before + 1);
+
+  silent = false;
+  expect((await decide({ approve: true, looked: 'again' })).body).toMatchObject({
+    state: 'approved',
+  });
+  expect(visits).toBe(before + 2);
+  await settled('done');
+}, 40_000);
 
 it('升级会断开的先说哪一条，不同意就留在旧版本；卸载以后对应还在，写不能用', async () => {
   await serveTestPlugins(db, sources, [
