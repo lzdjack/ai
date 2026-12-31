@@ -407,7 +407,8 @@ describe('备用模型（docs/10 §13.5）', () => {
     await turn(socket, s);
     expect(new Set(asked())).toEqual(new Set(['spare']));
 
-    const o = { proxy: modelProxy(socket), everyMs: 0 };
+    // 马上到点：排的时候用本机的钟，领的时候看库的钟，两个会差几十毫秒，所以排早一点
+    const o = { proxy: modelProxy(socket), everyMs: -1000 };
     await runModelChecks(db, o, 'w');
     expect(await down()).toBe('main');
     broken.clear();
