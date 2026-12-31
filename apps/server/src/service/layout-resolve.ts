@@ -32,7 +32,7 @@ function display(row: Row, field: string) {
         ? tr('ly.hours', { count: hours })
         : tr('ly.days', { count: Math.floor(hours / 24) });
   }
-  const key = 'ly.' + field + '.' + String(v);
+  const key = (field === 'phase' ? '' : 'ly.') + field + '.' + String(v);
   if (hasText(key)) return tr(key);
   return String(v);
 }

@@ -1,7 +1,13 @@
 // The ticket list's filter (06 §4.8 item 11; 01 §10.19; design PC-工单-原单字段和筛选): one button with
 // how many are on, a chip per one that takes it off, and the pop-over beside the list — kind and label
 // (one each) and the fields brought from the platforms (several values: any of them).
-import { TICKET_KINDS, type TicketFieldFilters, type TicketKind } from '@cloudcraft/core-protocol';
+import {
+  ITEM_PHASES,
+  TICKET_KINDS,
+  type ItemPhase,
+  type TicketFieldFilters,
+  type TicketKind,
+} from '@cloudcraft/core-protocol';
 import {
   CheckIcon,
   ChevronRightIcon,
@@ -27,10 +33,11 @@ export const fieldParams = (cs: FieldChoice[]) =>
 
 export interface TicketFilterValue {
   kind: TicketKind | '';
+  phase: ItemPhase | '';
   label: string;
   fields: FieldChoice[];
 }
-export const NO_FILTER: TicketFilterValue = { kind: '', label: '', fields: [] };
+export const NO_FILTER: TicketFilterValue = { kind: '', phase: '', label: '', fields: [] };
 
 const same = (a: { connector_id: string; key: string }, b: { connector_id: string; key: string }) =>
   a.connector_id === b.connector_id && a.key === b.key;
@@ -56,6 +63,7 @@ export function TicketFilter(p: {
     // what is on stands open; with nothing on, the first field
     const on: Record<string, boolean> = {
       kind: !!value.kind,
+      phase: !!value.phase,
       label: !!value.label,
       ...Object.fromEntries(value.fields.map((c) => [idOf(c), true])),
     };
@@ -109,6 +117,18 @@ export function TicketFilter(p: {
               value: t(`triage.kind.${value.kind}`),
             }),
             off: { ...value, kind: '' as const },
+          },
+        ]
+      : []),
+    ...(value.phase
+      ? [
+          {
+            key: 'phase',
+            text: t('wb.filter.chip', {
+              name: t('wb.filter.phase'),
+              value: t(`phase.${value.phase}`),
+            }),
+            off: { ...value, phase: '' as const },
           },
         ]
       : []),
@@ -234,6 +254,22 @@ export function TicketFilter(p: {
                           value.kind === k,
                           t(`triage.kind.${k}`),
                           () => p.onChange({ ...value, kind: value.kind === k ? '' : k }),
+                          undefined,
+                          true,
+                        ),
+                      ),
+                    )}
+                    {group(
+                      'phase',
+                      t('wb.filter.phase'),
+                      value.phase && t(`phase.${value.phase}`),
+                      '',
+                      ITEM_PHASES.map((k) =>
+                        option(
+                          k,
+                          value.phase === k,
+                          t(`phase.${k}`),
+                          () => p.onChange({ ...value, phase: value.phase === k ? '' : k }),
                           undefined,
                           true,
                         ),

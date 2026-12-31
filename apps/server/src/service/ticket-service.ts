@@ -105,7 +105,7 @@ import { pushedThroughProxy } from '../repo/git-push-repo.ts';
 import { lessonTeachers } from '../repo/lessons-repo.ts';
 import { flowsOutOfCredit } from './ai-task-resume.ts';
 import { roundTasks } from './ai-task-service.ts';
-import { nextTicketNo, ticketsRolledBack } from '../repo/ticket-repo.ts';
+import { nextTicketNo, phaseSql, phasesOf, ticketsRolledBack } from '../repo/ticket-repo.ts';
 import {
   mergedInto,
   peopleIn,
@@ -1667,11 +1667,13 @@ export const listTickets = (db: Db, userId: string, ws: string, query?: TicketLi
 export async function ticketRows(tx: Tx, userId: string, query?: TicketListQuery) {
   const filters = [isNull(tickets.deletedAt)];
   if (query?.kind) filters.push(eq(tickets.kind, query.kind));
+  if (query?.phase) filters.push(eq(phaseSql, query.phase));
   if (query?.label) filters.push(sql`${query.label} = any(${tickets.labels})`);
   filters.push(...(await fieldFilters(tx, query?.field)));
   const rows = await tx
     .select({
       t: tickets,
+      phase: phaseSql,
       reporter: users.displayName,
       reason: rounds.helpReason,
       startedAt: rounds.createdAt,
@@ -1832,6 +1834,7 @@ export async function ticketRows(tx: Tx, userId: string, query?: TicketListQuery
   return {
     items: rows.map((r) => ({
       ...ticketSummary(r.t),
+      phase: r.phase,
       // collected: who reported it on the platform (created_by is the fixer found, 06 §4.4)
       reporter_name: r.t.connectorId
         ? ((r.t.sourceSnapshot as IntakeSnapshot | null)?.reporter ?? null)
@@ -2125,6 +2128,7 @@ export function ticketDetail(
         kind: (t.kind === 'requirement' ? 'requirement' : 'bug') as TicketKind,
         labels: [...(t.labels ?? [])],
         status: t.status as TicketDetail['status'],
+        phase: (await phasesOf(tx, [t.id])).get(t.id)!,
         close_reason: t.closeReason,
         project_id: t.projectId,
         current_round: t.currentRound,

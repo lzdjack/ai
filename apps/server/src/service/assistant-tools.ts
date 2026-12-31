@@ -32,7 +32,8 @@ import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { collectStatus, recentIntake } from './intake-service.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
 import { like } from '../repo/search-repo.ts';
-import { ticketGroups, withinTickets } from '../repo/ticket-repo.ts';
+import { tr } from './i18n.ts';
+import { phaseSql, phasesOf, ticketGroups, withinTickets } from '../repo/ticket-repo.ts';
 import { releaseAsksOf, releaseRows } from './release-list-service.ts';
 import { requestsOpen } from './request-service.ts';
 import { fence, ticketMaterial } from './ticket-material.ts';
@@ -147,12 +148,17 @@ async function rowsOf(
 ) {
   const mine = await assignedTo(tx, userId);
   const waiting = await releaseAsksOf(tx, userId);
+  const phases = await phasesOf(
+    tx,
+    found.map(({ t }) => t.id),
+  );
   return found.map(({ t, project }) => ({
     id: t.id,
     no: ticketNo(t.seqNo),
     external_key: t.externalKey,
     title: t.title,
     status: t.status,
+    phase: phases.get(t.id)!,
     priority: t.priority,
     current_round: t.currentRound,
     project_name: project,
@@ -210,6 +216,7 @@ async function ticketFilters(
         )
       : undefined,
     a.status?.length ? inArray(tickets.status, a.status) : undefined,
+    a.phase?.length ? inArray(phaseSql, a.phase) : undefined,
     a.mine ? among(mine) : undefined,
     step === 'review' || step === 'answer'
       ? and(among(mine), eq(tickets.status, step === 'review' ? 'in_review' : 'needs_help'))
@@ -238,16 +245,18 @@ const ticketStats = query<typeof TicketStats>({
   notInTasks: true,
   taints: 'ticket',
   description:
-    'Group visible tickets by project, status or priority. Count arrivals, fixes and rejected rounds in the last within_days days.',
+    'Group visible tickets by project, phase (not started, going on, waiting for a person, done), status or priority. Count arrivals, fixes and rejected rounds in the last within_days days.',
   parameters: TicketStats,
   async data(c, a, { tx, within, values }) {
+    const groups = await ticketGroups(
+      tx,
+      await ticketFilters(tx, c, a, { within, values }),
+      a.group_by,
+      a.within_days,
+    );
+    const words = { phase: 'phase.', status: 'ly.status.' }[a.group_by as string];
     return {
-      groups: await ticketGroups(
-        tx,
-        await ticketFilters(tx, c, a, { within, values }),
-        a.group_by,
-        a.within_days,
-      ),
+      groups: words ? groups.map((g) => ({ ...g, label: tr(words + g.key) })) : groups,
     };
   },
 });
@@ -315,6 +324,7 @@ const findTickets = query<typeof FindTickets>({
         no: r.no,
         ...(r.external_key ? { source_no: r.external_key } : {}),
         title: r.title,
+        phase: r.phase,
         status: r.status,
         priority: r.priority,
         round: r.current_round,

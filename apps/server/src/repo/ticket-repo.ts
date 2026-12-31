@@ -1,6 +1,7 @@
 // Ticket numbers (docs/06 §2.3 workspace_counters): one UPDATE … RETURNING, no gaps from races.
+import { PHASE_OF_STATUS, TICKET_STATUSES, type ItemPhase } from '@cloudcraft/core-protocol';
 import { projects, tickets } from '../db/schema/index.ts';
-import { and, eq, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import type { Tx } from '../db/client.ts';
 
 export async function nextTicketNo(tx: Tx, workspaceId: string): Promise<number> {
@@ -50,6 +51,27 @@ export async function ticketsRolledBack(tx: Tx, ids: string[]): Promise<Set<stri
   return new Set(r.rows.map((x) => x.id));
 }
 
+/**
+ * Which of the four phases an item is in (10 §8.5): the one place it is worked out, never stored. It goes by
+ * the status; an approved one waits for a person unless its delivery runs with no step of it waiting for one.
+ */
+export const phaseSql = sql<ItemPhase>`case
+  when tickets.status = 'approved' and not exists (
+    select 1 from flow_instances fi
+     where fi.ticket_id = tickets.id and fi.kind = 'delivery' and fi.status = 'running'
+       and not exists (select 1 from node_runs nr
+         where nr.flow_instance_id = fi.id and nr.status = 'waiting_human')) then 'waiting'
+  ${sql.raw(TICKET_STATUSES.map((s) => `when tickets.status = '${s}' then '${PHASE_OF_STATUS[s]}'`).join(' '))} end`;
+
+export async function phasesOf(tx: Tx, ids: string[]) {
+  if (!ids.length) return new Map<string, ItemPhase>();
+  const rows = await tx
+    .select({ id: tickets.id, phase: phaseSql })
+    .from(tickets)
+    .where(inArray(tickets.id, ids));
+  return new Map(rows.map((r) => [r.id, r.phase]));
+}
+
 export function ticketGroups(tx: Tx, where: SQL | undefined, group: string, days: number) {
   const since = new Date(Date.now() - days * 86400000);
   const key =
@@ -57,7 +79,9 @@ export function ticketGroups(tx: Tx, where: SQL | undefined, group: string, days
       ? tickets.projectId
       : group === 'priority'
         ? tickets.priority
-        : tickets.status;
+        : group === 'phase'
+          ? phaseSql
+          : tickets.status;
   const label = group === 'project' ? projects.name : key;
   return tx
     .select({

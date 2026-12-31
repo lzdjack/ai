@@ -16935,6 +16935,20 @@
             }
           },
           {
+            "name": "phase",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "todo",
+                "doing",
+                "waiting",
+                "done"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "label",
             "in": "query",
             "required": false,
@@ -29138,6 +29152,7 @@
         "required": [
           "scope",
           "kind",
+          "phase",
           "label",
           "fields"
         ],
@@ -29153,6 +29168,16 @@
             "enum": [
               "bug",
               "requirement"
+            ],
+            "type": "string",
+            "nullable": true
+          },
+          "phase": {
+            "enum": [
+              "todo",
+              "doing",
+              "waiting",
+              "done"
             ],
             "type": "string",
             "nullable": true
@@ -41620,6 +41645,7 @@
           "kind",
           "labels",
           "status",
+          "phase",
           "close_reason",
           "project_id",
           "current_round",
@@ -41702,6 +41728,15 @@
               "in_review",
               "rework",
               "approved",
+              "done"
+            ],
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "todo",
+              "doing",
+              "waiting",
               "done"
             ],
             "type": "string"
@@ -42036,6 +42071,7 @@
           "external_key",
           "title",
           "status",
+          "phase",
           "close_reason",
           "current_round",
           "project_name",
@@ -42064,6 +42100,15 @@
               "in_review",
               "rework",
               "approved",
+              "done"
+            ],
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "todo",
+              "doing",
+              "waiting",
               "done"
             ],
             "type": "string"
@@ -42567,6 +42612,7 @@
           "no",
           "title",
           "status",
+          "phase",
           "close_reason",
           "priority",
           "kind",
@@ -42608,6 +42654,15 @@
               "in_review",
               "rework",
               "approved",
+              "done"
+            ],
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "todo",
+              "doing",
+              "waiting",
               "done"
             ],
             "type": "string"

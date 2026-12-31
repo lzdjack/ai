@@ -1,7 +1,7 @@
 // 顶栏搜索 (docs/06 §18): tickets, merge requests and releases found by what people remember of them.
 import { Type, type Static } from 'typebox';
 import { MR_STATES, RELEASE_STATUSES, ReleaseStage } from './api-delivery.ts';
-import { TICKET_STATUSES } from './api-tickets.ts';
+import { ITEM_PHASES, TICKET_STATUSES } from './api-tickets.ts';
 import { Nullable, Page } from './schema-kit.ts';
 
 /** what each group lists at most; there is no next page, more words narrow it */
@@ -21,6 +21,7 @@ export const TicketHit = Type.Object({
   external_key: Nullable(Type.String()),
   title: Type.String(),
   status: Type.Enum(TICKET_STATUSES),
+  phase: Type.Enum(ITEM_PHASES),
   close_reason: Nullable(Type.String()),
   current_round: Type.Integer(),
   project_name: Type.String(),

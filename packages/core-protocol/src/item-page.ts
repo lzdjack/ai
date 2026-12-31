@@ -104,7 +104,7 @@ export const DEFAULT_ITEM_PAGE: ItemPage = {
     fields: all(LIST_FIELDS),
     group_by: 'waiting_on',
     groups: [...ITEM_GROUPS],
-    filter: { scope: 'mine', kind: null, label: null, fields: [] },
+    filter: { scope: 'mine', kind: null, phase: null, label: null, fields: [] },
   },
   side: all([...SIDE_BLOCKS.filter((x) => x !== 'team'), PLUGINS_HERE, 'team']),
   built: {},

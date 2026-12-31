@@ -289,6 +289,7 @@ function Shell(p: {
 /** 照配置或 AI 说的那样筛 */
 const filterFrom = (f: ItemFilterAt): TicketFilterValue => ({
   kind: f.kind ?? '',
+  phase: f.phase ?? '',
   label: f.label ?? '',
   fields: f.fields,
 });
@@ -679,6 +680,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       calls
         .list({
           ...(filter.kind ? { kind: filter.kind } : {}),
+          ...(filter.phase ? { phase: filter.phase } : {}),
           ...(filter.label ? { label: filter.label } : {}),
           ...(filter.fields.length ? { field: fieldParams(filter.fields) } : {}),
         })
@@ -1010,7 +1012,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
         sourceNames,
         {
           // the filters are about tickets
-          items: filter.kind || filter.label || filter.fields.length ? [] : reports,
+          items: filter.kind || filter.phase || filter.label || filter.fields.length ? [] : reports,
           me: me.id,
           nameOf,
         },

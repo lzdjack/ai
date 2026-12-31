@@ -12,6 +12,7 @@ import {
   rounds,
   tickets,
 } from '../db/schema/index.ts';
+import { phaseSql } from './ticket-repo.ts';
 
 /** literal text inside an ILIKE pattern */
 export const like = (s: string) => `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
@@ -77,6 +78,7 @@ export function searchTickets(tx: Tx, words: string[], limit: number) {
       externalKey: tickets.externalKey,
       title: tickets.title,
       status: tickets.status,
+      phase: phaseSql,
       closeReason: tickets.closeReason,
       currentRound: tickets.currentRound,
       projectName: projects.name,

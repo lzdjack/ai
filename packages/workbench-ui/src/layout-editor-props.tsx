@@ -19,6 +19,12 @@ type Schema = {
   format?: string;
   title?: string;
 };
+/** where the words of a condition's choices are; the others' are under `ly.value.` */
+const OPTION: Record<string, string> = {
+  status: 'ly.status.',
+  phase: 'phase.',
+  group_by: 'ly.field.',
+};
 export function Properties({
   index,
   set,
@@ -128,9 +134,7 @@ export function Properties({
               ['', ...opts],
               (v) => put(s.type === 'array' && v ? [v] : v),
               (v) => {
-                const token =
-                  (k === 'status' ? 'ly.status.' : k === 'group_by' ? 'ly.field.' : 'ly.value.') +
-                  v;
+                const token = (OPTION[k] ?? 'ly.value.') + v;
                 return t(token) === token ? v : t(token);
               },
             )
@@ -203,8 +207,7 @@ export function Properties({
         );
       if (k.endsWith('within_days')) return t('ly.days', { n: Number(x) });
       if (optsOf(s)) {
-        const token =
-          (k === 'status' ? 'ly.status.' : k === 'group_by' ? 'ly.field.' : 'ly.value.') + x;
+        const token = (OPTION[k] ?? 'ly.value.') + x;
         return t(token) === token ? String(x) : t(token);
       }
       return String(x);

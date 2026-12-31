@@ -67,6 +67,7 @@ export function search(db: Db, userId: string, ws: string, q: string): Promise<S
             external_key: r.externalKey,
             title: r.title,
             status: r.status as TicketHit['status'],
+            phase: r.phase,
             close_reason: r.closeReason,
             current_round: r.currentRound,
             project_name: r.projectName,

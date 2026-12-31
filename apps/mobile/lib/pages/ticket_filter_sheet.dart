@@ -87,6 +87,7 @@ class FilterChips extends ConsumerWidget {
       children: [
         for (final (name, value, off) in [
           if (f.kind case final k?) (l.wbFilterKind, kindText(l, k), f.withKind(null)),
+          if (f.phase case final p?) (l.wbFilterPhase, phaseText(l, p), f.withPhase(null)),
           if (f.label case final x?) (l.wbFilterLabel, x, f.withLabel(null)),
           for (final x in f.fields) (x.name, valuesText(l, x.values.values), f.without(x)),
         ])
@@ -160,7 +161,7 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
     final list = ref.watch(shownTicketsProvider);
 
     String idOf(FilterField x) => '${x.connectorId}:${x.key}';
-    final on = {if (f.kind != null) 'kind', if (f.label != null) 'label', for (final x in f.fields) x.id};
+    final on = {if (f.kind != null) 'kind', if (f.phase != null) 'phase', if (f.label != null) 'label', for (final x in f.fields) x.id};
     final open = _open ?? (on.isEmpty && fields.isNotEmpty ? {idOf(fields.first)} : on);
     // what stands open stays so as its values go on and off
     void set(TicketFilter v) {
@@ -212,6 +213,15 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
               on: f.kind == k,
               one: true,
               onTap: () => set(f.withKind(f.kind == k ? null : k)),
+            ),
+        ]),
+        ...dimension('phase', l.wbFilterPhase, f.phase == null ? '' : phaseText(l, f.phase!), '', [
+          for (final p in const [Phase.todo, Phase.doing, Phase.waiting, Phase.done])
+            _Value(
+              name: phaseText(l, p),
+              on: f.phase == p,
+              one: true,
+              onTap: () => set(f.withPhase(f.phase == p ? null : p)),
             ),
         ]),
         if (labels.isNotEmpty)
