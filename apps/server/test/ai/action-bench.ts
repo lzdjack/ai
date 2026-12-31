@@ -90,9 +90,9 @@ export interface Outcome {
 /** 表 → 少了哪些行、多了哪些行；改过的行两边各一条 */
 export type Changes = Record<string, { before: string[]; after: string[] }>;
 
-/** 说话这件事自己留下的记录，和做了什么操作无关；用钥匙说话会记下它最近一次用的时间，连推送要一张一次性的票 */
+/** 说话这件事自己留下的记录，和做了什么操作无关；用钥匙说话会记下它最近一次用的时间，连推送要一张一次性的票，用了多少也记一笔 */
 const TALK =
-  /^(access_keys|ai_(approvals|durable_sessions|inbox|outlet_claims|record_\w+|session_views|sessions)|user_changes|ws_tickets)$/;
+  /^(access_keys|ai_(approvals|durable_sessions|inbox|outlet_claims|record_\w+|session_views|sessions|usage)|user_changes|ws_tickets)$/;
 /** 只说明「从哪来」的几项（单独核对），和每次都不同的编号 */
 const WHERE_FROM: Record<string, string[]> = {
   audit_probe: ['txid'],

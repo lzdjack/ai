@@ -381,6 +381,12 @@ export const AiSessionGuard = Type.Object({
 });
 export type AiSessionGuard = Static<typeof AiSessionGuard>;
 
+/** 还没轮到的话前面有几个、大约多少秒（docs/10 §12.8）；轮到了是空，估不出时间 `seconds` 是空 */
+export const AiSessionLine = Type.Object({
+  line: Nullable(Type.Object({ ahead: Type.Integer(), seconds: Nullable(Type.Integer()) })),
+});
+export type AiSessionLine = Static<typeof AiSessionLine>;
+
 export const AiSessionDetail = Type.Object({
   session: AiSessionSummary,
   /** 正在进行的回合：编号是它第一条输入的提交编号，插话和停止带上它 */

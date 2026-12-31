@@ -3,6 +3,7 @@
 // workspace's AI settings. The model credential is sealed to the model proxy's key before it is
 // stored, so neither the API process nor an executor can read it back.
 import { Type, type Static } from 'typebox';
+import { AI_USAGE_SOURCES } from './ai-colleague.ts';
 import { Nullable } from './schema-kit.ts';
 import { RunnerSummary } from './api-ops.ts';
 import { RunnerComputerSlots } from './runner-transport.ts';
@@ -177,6 +178,24 @@ export const AI_LIMIT_DEFAULTS: AiLimits = {
   month_tokens: 0,
   person_day_tokens: 0,
 };
+
+const UsedTokens = { today: Type.Integer(), month: Type.Integer() };
+
+/** 设置 → 全局 AI「AI 用量」（docs/10 §12.5），只有管理员能看。除了 `cache_read` 都是新读的加写出来的 */
+export const AiUsageView = Type.Object({
+  month: Type.Object({
+    input: Type.Integer(),
+    output: Type.Integer(),
+    /** 读过再用的，不算进上限 */
+    cache_read: Type.Integer(),
+  }),
+  /** 最近 30 天，旧的在前，没用过的日子是 0；日期照空间的时区 */
+  days: Type.Array(Type.Object({ day: Type.String(), tokens: Type.Integer() })),
+  /** 这个月用过的人，用得多的在前；`name` 为空是团队同事替全队做的 */
+  people: Type.Array(Type.Object({ name: Nullable(Type.String()), ...UsedTokens })),
+  sources: Type.Array(Type.Object({ source: Type.Enum(AI_USAGE_SOURCES), ...UsedTokens })),
+});
+export type AiUsageView = Static<typeof AiUsageView>;
 
 export const UpdateAiSettingsRequest = Type.Object(
   {

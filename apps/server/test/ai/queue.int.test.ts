@@ -11,7 +11,8 @@ import { startAiWorker } from '../../src/ai/worker.ts';
 import { createDb, withWorkspaceTx, type Db } from '../../src/db/client.ts';
 import { notifications } from '../../src/realtime/notifications.ts';
 import { aiLine } from '../../src/repo/ai-usage-repo.ts';
-import { countUsage, usedUp } from '../../src/service/ai-usage-service.ts';
+import { readAiLine } from '../../src/service/ai-colleague-service.ts';
+import { countUsage, readAiUsage, usedUp } from '../../src/service/ai-usage-service.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, type Space } from '../fixtures.ts';
 import { scriptedModel, testTools, type Script } from './model.ts';
@@ -198,6 +199,43 @@ it('各个空间轮着来，一个空间最多同时做几个；说得出前面�
     [mine[4]!.durableSessionId],
   );
   expect((await claim())?.durableSessionId).toBe(mine[4]!.durableSessionId);
+});
+
+it('「AI 用量」按人、按用途、按天数清楚，只有管理员能看；排到第几只告诉本人', async () => {
+  const [a, b] = spaces as [Space, Space];
+  await su.query('truncate ai_usage');
+  const used = (who: string | null, source: string, output: number, ago = '0 s') =>
+    su.query(
+      `insert into ai_usage (workspace_id, user_id, source, model, input, cache_read, output, created_at)
+       values ($1, $2, $3, 'm', 10, 1000, $4, now() - $5::interval)`,
+      [a.workspaceId, who, source, output, ago],
+    );
+  await used(a.userId, 'talk', 90);
+  await used(a.userId, 'task', 190);
+  await used(null, 'triage', 40);
+  await used(a.userId, 'task', 990, '29 days');
+  await used(a.userId, 'task', 5000, '70 days');
+  const u = await readAiUsage(db, a.userId, a.workspaceId);
+  expect(u.days).toHaveLength(30);
+  expect(u.days.at(-1)!.tokens).toBe(350);
+  expect(u.people.map((x) => x.today)).toEqual([300, 50]);
+  expect(u.people[1]!.name).toBeNull();
+  expect(Object.fromEntries(u.sources.map((x) => [x.source, x.today]))).toEqual({
+    talk: 100,
+    task: 200,
+    triage: 50,
+  });
+  // 每个人加起来、每种用途加起来，都是这个月的总数
+  const month = u.month.input + u.month.output;
+  for (const all of [u.people, u.sources]) expect(all.reduce((n, x) => n + x.month, 0)).toBe(month);
+  await expect(readAiUsage(db, b.userId, a.workspaceId)).rejects.toThrow();
+
+  const [mine] = await due(a, 1, 5);
+  const who = { workspaceId: a.workspaceId, userId: a.userId };
+  expect(await readAiLine(db, who, mine!.sessionId)).toEqual({ line: { ahead: 0, seconds: null } });
+  await expect(
+    readAiLine(db, { workspaceId: b.workspaceId, userId: b.userId }, mine!.sessionId),
+  ).rejects.toMatchObject({ code: 'common.not_found' });
 });
 
 it('两个进程同时领，也不会多领', async () => {

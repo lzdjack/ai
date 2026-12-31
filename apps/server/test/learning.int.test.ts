@@ -418,12 +418,12 @@ describe('从打回里自己学', () => {
       { ticket_ref: one.no, text: '回车还是没反应', by: { user_id: expect.any(String) } },
     ]);
 
-    // 用量记在「学习」上，和 AI 同事的回答分开
+    // 用量记在「学习」上，和 AI 同事的回答分开；读的 100 里有 3 是读过再用的，单独算
     const usage = await withWorkspaceTx(db, A, (tx) =>
       assistantUsageSince(tx, new Date(Date.now() - 3_600_000).toISOString(), 'Asia/Shanghai'),
     );
     expect(usage).toMatchObject([
-      { source: 'learning', model: 'server-model', input: 100, output: 20, cache_read: 3 },
+      { source: 'learning', model: 'server-model', input: 97, output: 20, cache_read: 3 },
     ]);
 
     // 还在等人点头：再打回也不另起一条，新开的单不带它

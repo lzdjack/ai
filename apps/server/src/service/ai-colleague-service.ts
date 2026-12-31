@@ -15,6 +15,7 @@ import {
   type AiReceipt,
   type AiRef,
   type AiSessionDetail,
+  type AiSessionLine,
   type AiSessionKind,
   type AiSessionList,
   type AiSessionSummary,
@@ -43,6 +44,7 @@ import {
   users,
 } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
+import { aiLine } from '../repo/ai-usage-repo.ts';
 import { keyIn, spendMessage, spendRoom, type KeyWho } from './access-key-service.ts';
 import { ApiFailure } from './errors.ts';
 import { fillForms } from './ai-form-service.ts';
@@ -394,6 +396,13 @@ async function sessionRow(r: Reader, who: Who, sessionId: string): Promise<Sessi
   if (!row) throw new NotFoundError();
   return row;
 }
+
+/** 还没轮到的话前面有几个；会话不是本人的、不存在一样查不到 */
+export const readAiLine = (db: Db, who: Who, sessionId: string): Promise<AiSessionLine> =>
+  readInWorkspace(db, who, async (r) => {
+    await sessionRow(r, who, sessionId);
+    return { line: await aiLine(r.orm, sessionId) };
+  });
 
 /** 回合现状和排队的消息：排队的有两种，还在收件箱里等 worker 取的，和已经交给 AI、它还没读到的 */
 export async function liveState(

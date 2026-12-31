@@ -1,11 +1,12 @@
 // AI 用量和上限（docs/10 §12.5）：每次请求模型记一行，上限照这些行现算。算进上限的是新读的加写出来的，读过再用的只显示、
 // 不算。每天、每月从几点开始照空间的时区。
-import { AI_LIMIT_DEFAULTS, type AiUsageSource } from '@cloudcraft/core-protocol';
+import { AI_LIMIT_DEFAULTS, type AiUsageSource, type AiUsageView } from '@cloudcraft/core-protocol';
 import { eq, inArray } from 'drizzle-orm';
-import type { ActorCtx, Orm, Tx } from '../db/client.ts';
+import type { ActorCtx, Db, Orm, Tx } from '../db/client.ts';
 import { aiSettings, aiUsage, users } from '../db/schema/index.ts';
-import { tokensSoFar } from '../repo/ai-usage-repo.ts';
-import { membersWith } from './iam-service.ts';
+import { tokensSoFar, usageRows } from '../repo/ai-usage-repo.ts';
+import { need } from './ai-settings-service.ts';
+import { inWorkspace, membersWith } from './iam-service.ts';
 import { tr } from './i18n.ts';
 import type { ModelUsage } from './model-proxy.ts';
 import { notify } from './notify-service.ts';
@@ -104,6 +105,41 @@ export async function adminNames(tx: AnyTx): Promise<string[]> {
     .where(inArray(users.id, ids));
   return rows.map((x) => x.name);
 }
+
+/** 「AI 用量」：每天、每个人、用在哪（只有管理员能看） */
+export const readAiUsage = (db: Db, userId: string, ws: string): Promise<AiUsageView> =>
+  inWorkspace(db, userId, ws, async (tx) => {
+    await need(tx, userId);
+    const rows = await usageRows(tx, ws);
+    const month = { input: 0, output: 0, cache_read: 0 };
+    const days = new Map<string, number>();
+    const people = new Map<string | null, AiUsageView['people'][number]>();
+    const sources = new Map<AiUsageSource, AiUsageView['sources'][number]>();
+    for (const r of rows) {
+      const n = r.input + r.output;
+      days.set(r.day, (days.get(r.day) ?? 0) + n);
+      if (!r.in_month || !r.source) continue;
+      month.input += r.input;
+      month.output += r.output;
+      month.cache_read += r.cache_read;
+      const person = people.get(r.user_id) ?? { name: r.name, today: 0, month: 0 };
+      const source = sources.get(r.source) ?? { source: r.source, today: 0, month: 0 };
+      for (const x of [person, source]) {
+        x.month += n;
+        if (r.is_today) x.today += n;
+      }
+      people.set(r.user_id, person);
+      sources.set(r.source, source);
+    }
+    const most = <T extends { month: number }>(all: Iterable<T>) =>
+      [...all].sort((a, b) => b.month - a.month);
+    return {
+      month,
+      days: [...days].slice(-30).map(([day, tokens]) => ({ day, tokens })),
+      people: most(people.values()),
+      sources: most(sources.values()),
+    };
+  });
 
 async function tellAdmins(
   tx: AnyTx,

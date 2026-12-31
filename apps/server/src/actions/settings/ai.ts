@@ -89,20 +89,24 @@ function settingChanges(
   return all.filter(([, was, is]) => was !== is);
 }
 const limitText = (k: keyof AiLimits, v: string | number | undefined): string =>
-  k !== 'review_model'
-    ? String(v)
-    : v === undefined
-      ? tr('ai.card.ai.server')
-      : String(v) || tr('ai.card.ai.no_review');
+  k === 'month_tokens' || k === 'person_day_tokens'
+    ? v
+      ? tr('ai.card.ai.tokens', { n: v.toLocaleString('zh-CN') })
+      : tr('ai.card.ai.no_limit')
+    : k !== 'review_model'
+      ? String(v)
+      : v === undefined
+        ? tr('ai.card.ai.server')
+        : String(v) || tr('ai.card.ai.no_review');
 
 export const changeAiSettings = defineAction({
   ...same,
   id: 'settings.ai_settings',
   fix: 'change_back',
   description:
-    '改全局 AI 的共用修复提示词、几个开关和一次修复的上限，所有项目一起变，从下一轮开始用。只改人说到的那几项，别的不动。提示词是整段换掉，要加一句就把原来的和新的一起写上。',
+    '改全局 AI 的共用修复提示词、几个开关、一次修复的上限、用量上限和同时最多做几件，所有项目一起变，从下一轮开始用。只改人说到的那几项，别的不动。提示词是整段换掉，要加一句就把原来的和新的一起写上。',
   use_when:
-    '人要改所有项目共用的提示词、要不要开网页复现、要不要从打回里学、同一个问题要不要合到一起修、一次修复最多多久。',
+    '人要改所有项目共用的提示词、要不要开网页复现、要不要从打回里学、同一个问题要不要合到一起修、一次修复最多多久；要给 AI 每个月、每个人每天能用多少设上限，加一些或取消；要改修 Bug、定时这些同时最多做几件。',
   not_for: '换模型服务或密钥；某类单换模型；AI 能做哪些事；某一个项目自己的流程步骤。',
   examples: [
     {
@@ -112,6 +116,10 @@ export const changeAiSettings = defineAction({
     {
       say: '一次修复最长给 90 分钟，失败自动重跑 2 次',
       args: { limits: { timeout_minutes: 90, auto_retry: 2 } },
+    },
+    {
+      say: '这个月的 AI 用量不够了，加到 5000 万',
+      args: { limits: { month_tokens: 50_000_000 } },
     },
     { say: '别让 AI 从打回里自己学了', args: { learn_from_feedback: false } },
   ],
@@ -130,7 +138,7 @@ export const changeAiSettings = defineAction({
         Type.Partial(AiLimits, {
           ...closed,
           description:
-            '一次修复的上限，只写要改的：timeout_minutes 最长几分钟，max_requests 最多请求模型几次，auto_retry 失败自动重跑几次，review_model 复查交付用的模型（空的是不复查），score_days 跑分几天内有效，task_stuck_minutes 几分钟没动静就提示可能卡住',
+            '一次修复的上限，只写要改的：timeout_minutes 最长几分钟，max_requests 最多请求模型几次，auto_retry 失败自动重跑几次，review_model 复查交付用的模型（空的是不复查），score_days 跑分几天内有效，task_stuck_minutes 几分钟没动静就提示可能卡住，month_tokens 整个空间每个月最多用多少 Token，person_day_tokens 每个人每天最多用多少 Token（这两个 0 是不设上限），at_once 修 Bug、定时这些同时最多做几件',
         }),
       ),
       rev: Rev,

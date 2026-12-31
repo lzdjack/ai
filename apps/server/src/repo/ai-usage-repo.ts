@@ -1,5 +1,5 @@
 // AI 用量的合计（docs/10 §12.5）。只有数字；谁能看由调用的接口定。
-import { AI_LIMIT_DEFAULTS } from '@cloudcraft/core-protocol';
+import { AI_LIMIT_DEFAULTS, type AiUsageSource } from '@cloudcraft/core-protocol';
 import { sql } from 'drizzle-orm';
 import type { Orm, Tx } from '../db/client.ts';
 
@@ -19,6 +19,41 @@ export async function tokensSoFar(tx: Tx | Orm, workspaceId: string, userId: str
      group by t.m, t.d`);
   const x = r.rows[0]!;
   return { month: x.month, day: x.day, monthOf: x.month_of, dayOf: x.day_of };
+}
+
+interface Row extends Record<string, unknown> {
+  day: string;
+  user_id: string | null;
+  name: string | null;
+  source: AiUsageSource;
+  in_month: boolean;
+  is_today: boolean;
+  input: number;
+  output: number;
+  cache_read: number;
+}
+
+/** 这个月和最近 30 天，按天、人、用途合计好的行；没用过的日子也有一行，用量是 0 */
+export async function usageRows(tx: Tx | Orm, workspaceId: string): Promise<Row[]> {
+  const r = await tx.execute<Row>(sql`
+    with t as (
+      select w.timezone as tz, date_trunc('month', now() at time zone w.timezone) as m,
+             date_trunc('day', now() at time zone w.timezone) as d
+        from workspaces w where w.id = ${workspaceId}::uuid),
+    days as (
+      select t.tz, t.m, t.d, x.day from t, generate_series(
+        least(t.m, t.d - interval '29 days'), t.d, interval '1 day') x(day))
+    select to_char(days.day, 'YYYY-MM-DD') as day, u.user_id, p.display_name as name, u.source,
+           days.day >= days.m as in_month, days.day = days.d as is_today,
+           coalesce(sum(u.input), 0)::float8 as input, coalesce(sum(u.output), 0)::float8 as output,
+           coalesce(sum(u.cache_read), 0)::float8 as cache_read
+      from days left join ai_usage u on u.workspace_id = ${workspaceId}::uuid
+        and u.created_at >= days.day at time zone days.tz
+        and u.created_at < (days.day + interval '1 day') at time zone days.tz
+      left join users p on p.id = u.user_id
+     group by days.day, days.m, days.d, u.user_id, p.display_name, u.source
+     order by days.day`);
+  return r.rows;
 }
 
 /** 还没轮到的会话前面有几个、大约多少秒（docs/10 §12.8）；没在等是空，估不出时间 `seconds` 是空 */
