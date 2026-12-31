@@ -35,10 +35,10 @@ import {
   verifyRows,
   videoName,
   type Verdict,
-} from './round-map.ts';
-import { shortTime } from './ticket-map.ts';
-import { Nothing, useFiles, type ReviewCalls } from './review-parts.tsx';
-import { FileViewer, type OpenFile } from './ticket-files.tsx';
+} from '../../round-map.ts';
+import { shortTime } from '../../ticket-map.ts';
+import { Nothing, useFiles, type ReviewCalls } from '../../review-parts.tsx';
+import { FileViewer, type OpenFile } from '../../ticket-files.tsx';
 
 /** a file's address once it is here */
 const ready = (u: string | undefined) => (u === 'loading' || u === 'failed' ? undefined : u);

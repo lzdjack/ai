@@ -1,27 +1,27 @@
 // The ticket's 证据 and 日志 tabs (定稿图 `移动端-证据报错发布` screens 1–2): the screenshots of the round in review
 // with what the caller has looked at, what the verification really ran; the round's steps, each attempt's log and
 // what went wrong first, with 补充后让 Bot 重试 when the round stopped. The rules follow the computer's tabs
-// (packages/workbench-ui/src/ticket-evidence.tsx, ticket-log.tsx).
+// (packages/workbench-ui/src/tabs/common/ticket-evidence.tsx, ticket-log.tsx).
 import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../api/export.dart';
-import '../core/attachments.dart' show AttachedFile, TicketFileAttached;
-import '../core/change.dart';
-import '../core/evidence.dart';
-import '../core/session.dart';
-import '../core/theme.dart';
-import '../core/ticket.dart';
-import '../core/tickets.dart' show shortTime;
-import '../gen/tokens.dart';
-import '../l10n/app_localizations.dart';
-import '../ui/page_parts.dart';
-import '../ui/widgets.dart';
-import 'attachment_parts.dart' show AttachedPreview, VideoPage, openAttached;
-import 'preview_page.dart';
-import 'review_dock.dart';
+import '../../api/export.dart';
+import '../../core/attachments.dart' show AttachedFile, TicketFileAttached;
+import '../../core/change.dart';
+import '../../core/evidence.dart';
+import '../../core/session.dart';
+import '../../core/theme.dart';
+import '../../core/ticket.dart';
+import '../../core/tickets.dart' show shortTime;
+import '../../gen/tokens.dart';
+import '../../l10n/app_localizations.dart';
+import '../../ui/page_parts.dart';
+import '../../ui/widgets.dart';
+import '../../pages/attachment_parts.dart' show AttachedPreview, VideoPage, openAttached;
+import '../code/preview_page.dart';
+import '../../pages/review_dock.dart';
 
 /// A round's record, or why it is not here yet.
 Widget _withRound(
@@ -190,8 +190,8 @@ class _Evidence extends ConsumerWidget {
                   _VerifyLine(
                     row: x,
                     onEvidence: switch (x.evidence) {
-                      LogEvidence() => () => DefaultTabSwitch.of(context)?.call(3),
-                      ReleaseEvidence() => () => DefaultTabSwitch.of(context)?.call(4),
+                      LogEvidence() => () => DefaultTabSwitch.of(context)?.call('log'),
+                      ReleaseEvidence() => () => DefaultTabSwitch.of(context)?.call('release'),
                       VideoEvidence(:final side, :final from, :final to) => play(side, from, to),
                       ImageEvidence(:final name) when r.images.any((i) => i.name == name) => () => zoom(name),
                       _ => null,
@@ -216,9 +216,9 @@ class _Evidence extends ConsumerWidget {
 /// Lets a tab's content switch the ticket to another tab (a verification row's 执行日志 opens 日志).
 class DefaultTabSwitch extends InheritedWidget {
   const DefaultTabSwitch({super.key, required this.onTab, required super.child});
-  final ValueChanged<int> onTab;
+  final ValueChanged<String> onTab;
 
-  static ValueChanged<int>? of(BuildContext context) =>
+  static ValueChanged<String>? of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<DefaultTabSwitch>()?.onTab;
 
   @override

@@ -1,6 +1,6 @@
 // Releases on the phone (定稿图 `移动端-发布`, `移动端-发布-负责人审批`, `移动端-大包与紧急回滚` screen 1, `移动端-证据报错发布` screen 3): one
 // ticket's delivery as the release tab and the Dock「发布」detail show it, a cross-repo bundle's units, and the rows of
-// the Dock list. Ported from the computer: releaseVM and bundleVM from packages/workbench-ui/src/release-map.ts,
+// the Dock list. Ported from the computer: releaseVM and bundleVM from packages/workbench-ui/src/tabs/code/release-map.ts,
 // releaseRowVM and groupReleases from release-list.tsx, the actions from apps/desktop/src/renderer/release-tab.tsx.
 // The phone leaves out what it does not show (the stage table, the log lines, account lines, picking the tester);
 // where the two differ, the computer is right.

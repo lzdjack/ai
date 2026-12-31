@@ -2,6 +2,7 @@
 // feeds them sample data shaped like the approved design.
 
 import type {
+  ItemGroup,
   AcceptanceCheckView,
   AiApprovalCard,
   DeliveryDecision,
@@ -13,16 +14,7 @@ import type {
 export type StatusTone = 'blue' | 'orange' | 'teal' | 'green' | 'red' | 'gray';
 
 /** Groups of the ticket list, by "what is waiting on you" (01 §3.3). */
-export type TicketGroupKey =
-  | 'need_action'
-  | 'waiting_you'
-  | 'bot_asking'
-  | 'bot_fixing'
-  | 'queued'
-  | 'waiting_others'
-  | 'releasing'
-  | 'platform_confirm'
-  | 'done';
+export type TicketGroupKey = ItemGroup;
 
 export interface TicketRowVM {
   id: string;
@@ -313,8 +305,8 @@ export interface TicketDetailVM {
   manual?: boolean;
   state: { tone: StatusTone; text: string };
   counts: { code: number; evidence: number };
-  /** extension tabs enabled for the project (e.g. release) */
-  extraTabs: { key: string; label: string }[];
+  /** it ended without a change: there is nothing to release */
+  noCode?: boolean;
   /** waits for a review: shown above the conversation */
   result?: ResultVM;
   flow: FlowItemVM[];

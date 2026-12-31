@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../l10n/app_localizations.dart';
+import 'item_page.dart';
 import 'session.dart';
 import 'tickets.dart';
 
@@ -28,6 +29,26 @@ class FieldChoice {
 @immutable
 class TicketFilter {
   const TicketFilter({this.kind, this.label, this.fields = const []});
+
+  /// 接口和页面配置里写的那种
+  TicketFilter.at(ItemFilterAt f)
+    : this(
+        kind: switch (f.kind) {
+          ItemFilterAtKind.bug => Kind2.bug,
+          ItemFilterAtKind.requirement => Kind2.requirement,
+          _ => null,
+        },
+        label: f.label,
+        fields: [
+          for (final x in f.fields)
+            FieldChoice(
+              connectorId: x.connectorId,
+              key: x.key,
+              name: x.name,
+              values: {for (final v in x.values) v.id: v.text},
+            ),
+        ],
+      );
   final Kind2? kind;
   final String? label;
   final List<FieldChoice> fields;
@@ -85,14 +106,14 @@ String kindText(L l, Kind2 k) => k == Kind2.requirement ? l.triageKindRequiremen
 /// What values say: 支付、退款; the empty one is 没填.
 String valuesText(L l, Iterable<String> texts) => texts.map((x) => x.isEmpty ? l.sfNotFilled : x).join(l.ikSep);
 
-/// What the list is filtered by now; another workspace starts with none.
+/// What the list is filtered by now; another workspace starts with what its page asks for.
 final ticketFilterProvider = NotifierProvider<TicketFilterNotifier, TicketFilter>(TicketFilterNotifier.new);
 
 class TicketFilterNotifier extends Notifier<TicketFilter> {
   @override
   TicketFilter build() {
     ref.watch(authProvider.select((a) => a.workspaceId));
-    return const TicketFilter();
+    return TicketFilter.at(itemPage.filter);
   }
 
   void set(TicketFilter f) => state = f;

@@ -23,12 +23,12 @@ import {
   type Translate,
 } from '@cloudcraft/ui-kit';
 import { useEffect, useState, type ReactNode } from 'react';
-import { askedAbout, ExplanationCard, failedText } from './ai-refs.tsx';
-import { AiText } from './ai-text.tsx';
-import { inheritedRound, keyLines, logRows, logTone, openingStep } from './round-map.ts';
-import { Nothing, useFiles, type ReviewCalls } from './review-parts.tsx';
-import type { LineAi } from './ticket-code.tsx';
-import { shortTime } from './ticket-map.ts';
+import { askedAbout, ExplanationCard, failedText } from '../../ai-refs.tsx';
+import { AiText } from '../../ai-text.tsx';
+import { inheritedRound, keyLines, logRows, logTone, openingStep } from '../../round-map.ts';
+import { Nothing, useFiles, type ReviewCalls } from '../../review-parts.tsx';
+import type { LineAi } from '../code/ticket-code.tsx';
+import { shortTime } from '../../ticket-map.ts';
 
 const clock = (iso: string) => {
   const d = new Date(iso);

@@ -22,7 +22,7 @@ import {
   type Translate,
 } from '@cloudcraft/ui-kit';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { fileSymbols, fullLines, type DiffLine } from './diff-map.ts';
+import { fileSymbols, fullLines, type DiffLine } from '../../diff-map.ts';
 import {
   clock,
   posterOf,
@@ -33,7 +33,7 @@ import {
   videoName,
   VIDEOS,
   type ImagePair,
-} from './round-map.ts';
+} from '../../round-map.ts';
 import {
   CodeText,
   FileMark,
@@ -42,7 +42,7 @@ import {
   useFiles,
   type CodeLocation,
   type ReviewCalls,
-} from './review-parts.tsx';
+} from '../../review-parts.tsx';
 import { useTree, type DiffBase } from './ticket-code.tsx';
 
 export interface PreviewStart {

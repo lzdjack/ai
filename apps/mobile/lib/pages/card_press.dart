@@ -49,7 +49,7 @@ Future<String?> pressCard(
       await sendBackHere(context, ref, r.ticketId!, onUnbuilt: onUnbuilt);
     } else {
       // 要人先看清再点的（发测试）：打开那张单，发布的到「发布」标签
-      final tab = r.action!.startsWith('release.') ? 4 : 0;
+      final tab = r.action!.startsWith('release.') ? 'release' : 'chat';
       unawaited(
         Navigator.of(context).push(
           CupertinoPageRoute<void>(

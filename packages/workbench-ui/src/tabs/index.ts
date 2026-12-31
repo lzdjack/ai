@@ -1,0 +1,41 @@
+// 事项上的标签（docs/10 §8.2）：`common/` 所有事项都能用，`code/` 只给要改代码的，插件的在 `plugin.ts`。
+import { KEPT_TABS, placedEntries, type ItemPage, type PageEntry } from '@cloudcraft/core-protocol';
+import type { Translate } from '@cloudcraft/ui-kit';
+import { TICKET_TABS } from '../plugin-slots.tsx';
+import type { TicketDetailVM } from '../types.ts';
+import type { TabCard } from './card.ts';
+import { CODE_TABS } from './code/index.ts';
+import { COMMON_TABS } from './common/index.ts';
+
+export type { TabCard } from './card.ts';
+export * from './code/index.ts';
+export * from './common/index.ts';
+export { LaterWait } from './later.tsx';
+export * from './plugin.ts';
+
+export const OWN_TABS: TabCard[] = [...COMMON_TABS, ...CODE_TABS];
+
+const labelOf = (c: TabCard, e: PageEntry, k: TicketDetailVM, t: Translate) => {
+  const n = c.count?.(k);
+  if (e.name) return n === undefined ? e.name : `${e.name} ${n}`;
+  return 'text' in c.name ? c.name.text : t(c.name.key, n === undefined ? {} : { n });
+};
+
+/** 标签条：照配置一个个找名片，没有名片的不显示。没单独排过的插件标签放前两个，其余收进菜单。 */
+export function tabBar(page: ItemPage, k: TicketDetailVM, t: Translate, plugins: TabCard[] = []) {
+  const cards = new Map([...plugins, ...OWN_TABS].map((c) => [c.id, c]));
+  const shown = placedEntries(
+    page.tabs,
+    KEPT_TABS,
+    plugins.map((c) => c.id),
+  ).flatMap((e) => {
+    const c = cards.get(e.id);
+    return c && !c.hidden?.(k) ? [{ key: e.id, label: labelOf(c, e, k, t), loose: e.loose }] : [];
+  });
+  const more = new Set(shown.filter((x) => x.loose).slice(TICKET_TABS));
+  return {
+    row: shown.filter((x) => !more.has(x)),
+    more: [...more],
+    prepare: (key: string) => cards.get(key)?.prepare?.(),
+  };
+}

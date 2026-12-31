@@ -4,11 +4,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../l10n/app_localizations.dart';
+import 'item_page.dart';
 import 'local_store.dart';
 import 'request.dart' show progressText;
 import 'session.dart';
 
 enum TicketGroup { needAction, waitingYou, botAsking, botFixing, queued, releasing, platformConfirm, done }
+
+/// 页面配置里的编号；`waiting_others` 只在电脑的「全部」里有
+const _groupOf = {
+  'need_action': TicketGroup.needAction,
+  'waiting_you': TicketGroup.waitingYou,
+  'bot_asking': TicketGroup.botAsking,
+  'bot_fixing': TicketGroup.botFixing,
+  'queued': TicketGroup.queued,
+  'releasing': TicketGroup.releasing,
+  'platform_confirm': TicketGroup.platformConfirm,
+  'done': TicketGroup.done,
+};
 
 enum RowTone { red, orange, blue, teal, gray, green }
 
@@ -259,7 +272,8 @@ Map<TicketGroup, List<TicketRow>> groupTickets(
     if (rows.isNotEmpty) by[key] = [...rows, ...?by[key]];
   }
   return {
-    for (final g in TicketGroup.values)
+    // 配置里写的在前，漏写的跟在后面：不会有事项看不到
+    for (final g in {for (final id in itemPage.groups) ?_groupOf[id], ...TicketGroup.values})
       if (by.containsKey(g)) g: by[g]!,
   };
 }

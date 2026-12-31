@@ -1,26 +1,26 @@
 // 完整文件与证据预览 (定稿图 `移动端-完整文件与证据预览`): the whole fixed file with its sections to jump to and what
 // 本单 AI said of the picked line, the round's screenshots before and after the fix one under the other, and a
 // screenshot by itself to pinch and zoom. 复制引用, 标为已查阅 and 附到打回 at the bottom. The rules follow the
-// computer's preview (packages/workbench-ui/src/preview-dialog.tsx); where they differ, the computer is right.
+// computer's preview (packages/workbench-ui/src/tabs/code/preview-dialog.tsx); where they differ, the computer is right.
 import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../api/export.dart';
-import '../core/ai_colleague.dart';
-import '../core/ai_text.dart';
-import '../core/change.dart';
-import '../core/evidence.dart';
-import '../core/session.dart';
-import '../core/theme.dart';
-import '../core/ticket.dart';
-import '../gen/tokens.dart';
-import '../l10n/app_localizations.dart';
-import '../ui/page_parts.dart';
-import '../ui/widgets.dart';
+import '../../api/export.dart';
+import '../../core/ai_colleague.dart';
+import '../../core/ai_text.dart';
+import '../../core/change.dart';
+import '../../core/evidence.dart';
+import '../../core/session.dart';
+import '../../core/theme.dart';
+import '../../core/ticket.dart';
+import '../../gen/tokens.dart';
+import '../../l10n/app_localizations.dart';
+import '../../ui/page_parts.dart';
+import '../../ui/widgets.dart';
 import 'change_page.dart';
-import 'evidence_parts.dart';
-import 'review_dock.dart';
+import '../common/evidence_parts.dart';
+import '../../pages/review_dock.dart';
 
 enum _Mode { code, images }
 

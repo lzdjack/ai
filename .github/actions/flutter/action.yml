@@ -37,5 +37,5 @@ runs:
           apps/mobile/lib/gen
           apps/mobile/lib/l10n
           apps/mobile/assets
-        key: mobile-generated-${{ hashFiles('openapi.json', 'i18n/*.json', 'tokens/theme.css', 'tools/mobile/**', 'packages/ui-kit/src/assets/**', 'apps/mobile/*.yaml', 'apps/mobile/pubspec.lock', 'apps/mobile/.flutter-version') }}
+        key: mobile-generated-${{ hashFiles('openapi.json', 'i18n/*.json', 'tokens/theme.css', 'packages/core-protocol/src/item-page.ts', 'tools/mobile/**', 'packages/ui-kit/src/assets/**', 'apps/mobile/*.yaml', 'apps/mobile/pubspec.lock', 'apps/mobile/.flutter-version') }}
         restore-keys: mobile-generated-

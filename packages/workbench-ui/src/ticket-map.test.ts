@@ -1,10 +1,17 @@
 // 无代码结单（M1d）: what a concluded round and a ticket closed so look like in the conversation.
-import type { TicketDetail, TicketSummary } from '@cloudcraft/core-protocol';
+import {
+  DEFAULT_ITEM_PAGE,
+  type TicketDetail,
+  type TicketSummary,
+} from '@cloudcraft/core-protocol';
 import { describe, expect, it } from 'vitest';
 import { videoName } from './round-map.ts';
+import { tabBar } from './tabs/index.ts';
 import { groupTickets, ticketVM } from './ticket-map.ts';
+import type { TicketDetailVM } from './types.ts';
 
 const t = (k: string) => k;
+const tabKeys = (x: TicketDetailVM) => tabBar(DEFAULT_ITEM_PAGE, x, t).row.map((y) => y.key);
 const detail = (over: Record<string, unknown>) =>
   ({
     no: 'M-1',
@@ -71,7 +78,7 @@ it('诊断交付：结果卡是诊断结论，没有通过以后的话；发布�
     },
   });
   expect(x.state.text).toBe('wb.status.in_review_no_code');
-  expect(x.extraTabs).toEqual([]);
+  expect(tabKeys(x)).not.toContain('release');
   expect(x.rail.progress).toMatchObject({
     release: 'wb.rail.release_none',
     codeReviewWaiting: false,
@@ -90,7 +97,7 @@ it('诊断交付：结果卡是诊断结论，没有通过以后的话；发布�
       ],
     }),
   );
-  expect(again.extraTabs).toHaveLength(1);
+  expect(tabKeys(again)).toContain('release');
 });
 
 it('SE10b 查日志的行：交付前的在结果前面，交付后的在后面；话题里已经有的不重复', () => {
@@ -165,7 +172,7 @@ it('SE10b 查日志的行：交付前的在结果前面，交付后的在后面�
 it('确认结单后：详情和列表都写「无需改代码，已结单」，和普通的修复完成分得开', () => {
   const x = vm(detail({ status: 'done', close_reason: 'no_code_fix' }));
   expect(x.state.text).toBe('wb.status.done_no_code');
-  expect(x.extraTabs).toEqual([]);
+  expect(tabKeys(x)).not.toContain('release');
   expect(x.rail.completion).toBeUndefined();
   const row = (close_reason: string) =>
     ({

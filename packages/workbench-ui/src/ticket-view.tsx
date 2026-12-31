@@ -29,7 +29,14 @@ import { HaltedCard, ResultBar, ResultCard, type Changes } from './ticket-result
 import type { OpenFile } from './ticket-files.tsx';
 import { TakeoverCard, type TakeoverCalls } from './takeover-card.tsx';
 import type { FixerWay } from './fixer-dialog.tsx';
-import type { AiApprovalOutcome } from '@cloudcraft/core-protocol';
+import {
+  placedEntries,
+  type AiApprovalOutcome,
+  type ItemPage,
+  type ItemTab,
+} from '@cloudcraft/core-protocol';
+import { MoreTabs } from './plugin-slots.tsx';
+import { tabBar, type TabCard } from './tabs/index.ts';
 import type { AiDecision } from './ai-data.ts';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type {
@@ -736,11 +743,19 @@ function RecallBanner({
   );
 }
 
-export type TicketTab = 'chat' | 'code' | 'evidence' | 'log' | (string & {});
+/** 自带的标签，或者插件的（页面配置里的编号） */
+export type TicketTab = ItemTab | (string & {});
+/** 插件的一样东西，和它在页面配置里的编号 */
+export interface Placed {
+  id: string;
+  node: ReactNode;
+}
 
 export function TicketView(
   p: {
     ticket: TicketDetailVM;
+    /** 事项的页面配置：标签和按钮放哪些、怎么排 */
+    page: ItemPage;
     tab: TicketTab;
     onTab: (t: TicketTab) => void;
     /** the open tab's content, shown in place of the conversation */
@@ -752,10 +767,10 @@ export function TicketView(
     banner?: ReactNode;
     /** plugins' badges on this ticket, by its state */
     badges?: ReactNode;
-    /** plugin tabs past the second (ticket.tabs), at the end of the tab row */
-    moreTabs?: ReactNode;
+    /** plugins' tabs (ticket.tabs) */
+    pluginTabs?: TabCard[];
     /** plugins' buttons on the ticket (ticket.actions), right of the tabs */
-    tools?: ReactNode;
+    tools?: Placed[];
     /** plugins' cards in the conversation (ticket.timeline.cards and what they posted) */
     timeline?: ReactNode;
     /** 团队同事分诊卡与补充信息请求（AC9d，排在收单分隔线下面） */
@@ -768,6 +783,7 @@ export function TicketView(
 ) {
   const t = useT();
   const k = p.ticket;
+  const bar = tabBar(p.page, k, t, p.pluginTabs);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   // a draft belongs to its ticket
@@ -849,25 +865,24 @@ export function TicketView(
           <Pill tone={k.state.tone}>{k.state.text}</Pill>
         </div>
         <div className="row" style={{ marginTop: 10 }}>
-          <Tabs
-            value={p.tab}
-            onChange={p.onTab}
-            items={[
-              { key: 'chat', label: t('wb.tab.chat') },
-              { key: 'code', label: t('wb.tab.code', { n: k.counts.code }) },
-              { key: 'evidence', label: t('wb.tab.evidence', { n: k.counts.evidence }) },
-              { key: 'log', label: t('wb.tab.log') },
-              ...k.extraTabs,
-            ]}
-          />
-          {p.moreTabs}
+          <Tabs value={p.tab} onChange={p.onTab} onHover={bar.prepare} items={bar.row} />
+          <MoreTabs items={bar.more} active={p.tab} onPick={p.onTab} />
           <span className="grow" />
-          {p.tools}
-          {k.source?.url ? (
-            <a className="f12 wb-link" href={k.source.url} target="_blank" rel="noreferrer">
-              {t('wb.open_source', { source: k.source.platform })}
-            </a>
-          ) : null}
+          {placedEntries(
+            p.page.actions,
+            [],
+            (p.tools ?? []).map((x) => x.id),
+          ).map((e) => (
+            <Fragment key={e.id}>
+              {e.id !== 'open_source' ? (
+                p.tools?.find((x) => x.id === e.id)?.node
+              ) : k.source?.url ? (
+                <a className="f12 wb-link" href={k.source.url} target="_blank" rel="noreferrer">
+                  {e.name ?? t('wb.open_source', { source: k.source.platform })}
+                </a>
+              ) : null}
+            </Fragment>
+          ))}
         </div>
         {p.banner}
       </header>

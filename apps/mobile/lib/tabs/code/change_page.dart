@@ -3,26 +3,26 @@
 // long press on another stretches the pick over the lines between; the picked lines can be asked about or the Bot told
 // how to change them, in one input that goes to 本单 AI, and go with the send-back. A file is marked seen when gone
 // through (what lets the phone approve L2 when the project allows it). The rules follow the computer's code tab
-// (packages/workbench-ui/src/ticket-code.tsx).
+// (packages/workbench-ui/src/tabs/code/ticket-code.tsx).
 import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../api/export.dart';
-import '../core/ai_colleague.dart';
-import '../core/ai_text.dart';
-import '../core/change.dart';
-import '../core/session.dart';
-import '../core/theme.dart';
-import '../core/ticket.dart';
-import '../gen/tokens.dart';
-import '../l10n/app_localizations.dart';
-import '../ui/page_parts.dart';
-import '../ui/widgets.dart';
-import 'ai_colleague_parts.dart' show AicCard;
-import 'ai_parts.dart';
+import '../../api/export.dart';
+import '../../core/ai_colleague.dart';
+import '../../core/ai_text.dart';
+import '../../core/change.dart';
+import '../../core/session.dart';
+import '../../core/theme.dart';
+import '../../core/ticket.dart';
+import '../../gen/tokens.dart';
+import '../../l10n/app_localizations.dart';
+import '../../ui/page_parts.dart';
+import '../../ui/widgets.dart';
+import '../../pages/ai_colleague_parts.dart' show AicCard;
+import '../../pages/ai_parts.dart';
 import 'preview_page.dart';
-import 'review_dock.dart';
+import '../../pages/review_dock.dart';
 
 class ChangePage extends ConsumerStatefulWidget {
   const ChangePage({super.key, required this.id, this.file, this.back, required this.onUnbuilt, required this.onLog});
@@ -736,8 +736,7 @@ class _LineCardState extends ConsumerState<_LineCard> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(a.q.text, style: TextStyle(fontSize: 13.5, color: c.text, height: 1.45)),
-                      if (a.q.masked ?? false)
-                        Text(l.requestMasked, style: TextStyle(fontSize: 11, color: c.text3)),
+                      if (a.q.masked ?? false) Text(l.requestMasked, style: TextStyle(fontSize: 11, color: c.text3)),
                     ],
                   ),
                 ),

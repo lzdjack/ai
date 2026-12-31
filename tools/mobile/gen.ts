@@ -1,12 +1,14 @@
 // pnpm mobile:gen — the phone app's generated code, from the same sources as PC (06 §1.3, §9):
 //   openapi.json      → apps/mobile/lib/api/   (swagger_parser + build_runner)
 //   tokens/theme.css  → apps/mobile/lib/gen/tokens.dart
+//   core-protocol 的默认页面配置（item-page.ts） → apps/mobile/lib/gen/item_page.dart
 //   i18n/*.json       → apps/mobile/lib/l10n/*.arb → flutter gen-l10n
 //   ui-kit icons      → apps/mobile/assets/        (the app logo and the Dock icons drawn as files)
 // Uses the project's own Flutter SDK (tools/mobile/bin, version in apps/mobile/.flutter-version); not part of `pnpm gen` (verify runs that without Flutter). Outputs are gitignored.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DEFAULT_ITEM_PAGE } from '@cloudcraft/core-protocol';
 import { cssColors, cssWall, dartTokens, readTheme } from './tokens.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
@@ -171,6 +173,11 @@ function genL10n() {
   return keys.size;
 }
 
+/** 事项页面的默认配置：和电脑同一份 */
+const dartItemPage = () =>
+  `// 生成物，不手改：pnpm mobile:gen 从 packages/core-protocol/src/item-page.ts 生成\n` +
+  `const defaultItemPage = <String, Object?>${JSON.stringify(DEFAULT_ITEM_PAGE, null, 2)};\n`;
+
 const t0 = Date.now();
 // Start clean, or a type dropped from openapi.json keeps its old file and code still using it passes. The *.g.dart
 // stay: build_runner drops the ones whose source is gone and rebuilds only what changed.
@@ -194,6 +201,7 @@ fs.writeFileSync(
   path.join(APP, 'lib/gen/tokens.dart'),
   dartTokens(cssColors(theme), cssWall(theme), theme),
 );
+fs.writeFileSync(path.join(APP, 'lib/gen/item_page.dart'), dartItemPage());
 const words = genL10n();
 fs.mkdirSync(path.join(APP, 'assets'), { recursive: true });
 for (const f of ['app-logo.svg', 'dock-chat.svg', 'dock-release.svg'])

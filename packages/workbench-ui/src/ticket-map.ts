@@ -12,10 +12,12 @@ import type {
   TicketTriageView,
 } from '@cloudcraft/core-protocol';
 import {
+  DEFAULT_ITEM_PAGE,
   helpReasonText,
   isMine,
   isRecording,
   missingOf,
+  placedGroups,
   ROUND_STOPPED,
 } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
@@ -48,19 +50,6 @@ const GROUP: Record<TicketStatus, TicketGroupKey> = {
   approved: 'releasing',
   done: 'done',
 };
-/** "需要处理" first — the user's decision of 2026-11-27, as 01 §3.3 writes it. */
-const ORDER: TicketGroupKey[] = [
-  'need_action',
-  'waiting_you',
-  'bot_asking',
-  'bot_fixing',
-  'queued',
-  // only in 「全部」: its fixer is the one who looks at the result
-  'waiting_others',
-  'releasing',
-  'platform_confirm',
-  'done',
-];
 export const TONE: Record<TicketStatus, StatusTone> = {
   needs_help: 'red',
   in_review: 'blue',
@@ -117,6 +106,8 @@ export function groupTickets(
   t: Translate,
   sources: SourceNames = {},
   waiting: WaitingReports = { items: [], me: '', nameOf: () => '' },
+  /** 组的先后，从事项的页面配置里来 */
+  order: readonly TicketGroupKey[] = DEFAULT_ITEM_PAGE.list.groups,
 ): { groups: TicketGroupVM[]; total: number } {
   const shown = scope === 'all' ? items : items.filter(isMine);
   const by = new Map<TicketGroupKey, TicketRowVM[]>();
@@ -237,7 +228,9 @@ export function groupTickets(
     ]);
   }
   return {
-    groups: ORDER.filter((k) => by.has(k)).map((k) => ({ key: k, items: by.get(k)! })),
+    groups: placedGroups(order)
+      .filter((k) => by.has(k))
+      .map((k) => ({ key: k, items: by.get(k)! })),
     total: shown.length + asked.length,
   };
 }
@@ -1389,7 +1382,7 @@ export function ticketVM(
       code: card ? card.repos.reduce((n, r) => n + r.files.length, 0) : 0,
       evidence: card ? card.screenshots.length + card.videos.length : 0,
     },
-    extraTabs: noCode ? [] : [{ key: 'release', label: t('wb.tab.release') }],
+    ...(noCode ? { noCode } : {}),
     ...(result ? { result } : {}),
     flow,
     composer: {
