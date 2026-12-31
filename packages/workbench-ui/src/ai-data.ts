@@ -168,7 +168,7 @@ function merged(items: AiItem[], more: AiItem[]): AiItem[] {
     if (i !== undefined) out[i] = x;
     else if (!items[0] || x.id > items[0].id) out.push(x);
   }
-  const gone = new Set(more.map((x) => x.replaces));
+  const gone = new Set(more.flatMap((x) => x.replaces ?? []));
   return out.filter((x) => !gone.has(x.id));
 }
 

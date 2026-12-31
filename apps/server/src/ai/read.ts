@@ -160,6 +160,21 @@ function lineageOf(convs: Map<number, Conv>, conversationId: number) {
   return out;
 }
 
+/** 接着读时往前多看几条：认版本，认重新答之前断过几次 */
+const LOOK_BACK = 20;
+
+/** 第 at 条之前紧挨着的、答到一半出错的那几条：这条是重新答的，那几条不留。它们可能早一步推给页面了，所以要写明 */
+function cutBefore(all: EntryRecord[], at: number): number[] {
+  const ids: number[] = [];
+  for (let i = at - 1; i >= 0; i--) {
+    const e = all[i]!;
+    const m = e.model?.[0] as { stopReason?: string } | undefined;
+    if (e.kind !== 'pi.assistant' || m?.stopReason !== 'error') break;
+    ids.push(Number(e.id));
+  }
+  return ids;
+}
+
 /** 整理掉了多少条：摘要起点之前，这条对话看得到的用户的话和回答 */
 async function coveredBy(
   r: Reader,
@@ -334,10 +349,10 @@ export async function transcript(
     );
     const before = await storage.scanEntries(
       { conversationId, maxEntryId: (first - 1) as never },
-      1,
+      LOOK_BACK,
       undefined,
     );
-    all = [...before.items, ...page.items];
+    all = [...before.items.toReversed(), ...page.items];
     shown = [...page.items];
     hasMore = page.next !== undefined;
   } else {
@@ -473,14 +488,8 @@ export async function transcript(
         stopReason?: string;
         errorMessage?: string;
       };
-      // 上一次答到一半出错，这一条是重新答的：那半句不留。它可能早一步推给页面了，所以也写明顶替哪一条
-      const prev = all[at - 1];
-      const cut =
-        prev?.kind === 'pi.assistant' &&
-        (prev.model?.[0] as { stopReason?: string } | undefined)?.stopReason === 'error'
-          ? Number(prev.id)
-          : undefined;
-      if (cut !== undefined && items.at(-1)?.id === cut) items.pop();
+      const over = cutBefore(all, at);
+      while (over.includes(items.at(-1)?.id ?? -1)) items.pop();
       // 用量用完，这次没有问模型：没有回答可看，后面那句会说清楚
       if (!text && errorMessage?.includes(USED_UP)) continue;
       if (text || stop === 'aborted' || stop === 'error') {
@@ -489,7 +498,7 @@ export async function transcript(
           kind: 'assistant',
           text,
           aborted: stop === 'aborted' || stop === 'error',
-          ...(cut !== undefined ? { replaces: cut } : {}),
+          ...(over.length ? { replaces: over } : {}),
         };
         // 「这句是备用模型答的」一回合只写一次，写在最后那句下面
         if (text && byBackup(m as { provider?: string })) {
@@ -501,9 +510,18 @@ export async function transcript(
       }
     } else if (e.kind === 'pi.tool-result') {
       const tr = m as { toolName?: string; isError?: boolean; details?: ToolCards };
+      // 重新答的那次没说话、直接去用功能：由它的结果写明顶替
+      const asker = all.findLastIndex((x, i) => i < at && x.kind === 'pi.assistant');
+      const over = asker < 0 ? [] : cutBefore(all, asker);
       // 分段线：结果文字就是段名
       if (tr.toolName === TOPIC_TOOL) {
-        if (!tr.isError) items.push({ ...base, kind: 'segment', text: textOf(m) });
+        if (!tr.isError)
+          items.push({
+            ...base,
+            kind: 'segment',
+            text: textOf(m),
+            ...(over.length ? { replaces: over } : {}),
+          });
         continue;
       }
       if (tr.details?.taught) taught.set(base.id, tr.details.taught);
@@ -517,6 +535,7 @@ export async function transcript(
         ...base,
         kind: 'tool',
         text: '',
+        ...(over.length ? { replaces: over } : {}),
         tool: {
           name: tr.toolName ?? '',
           outcome: outcomeOf(claims.get(String(e.byTaskId)), tr.details),

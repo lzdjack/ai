@@ -294,8 +294,8 @@ export const AiItem = Type.Object({
   ),
   /** assistant：生成到一半被打断留下的部分 */
   aborted: Type.Optional(Type.Boolean()),
-  /** assistant：上一次答到一半出错，这条是重新答的；那半句不再显示 */
-  replaces: Type.Optional(Type.Integer()),
+  /** 前面答到一半出错的那几条，这条是重新答的；那几条不再显示 */
+  replaces: Type.Optional(Type.Array(Type.Integer())),
   /** assistant：主力模型没有回答，这句是备用模型答的 */
   backup: Type.Optional(Type.Boolean()),
   /** compaction：模型从这里起只读摘要，之前这么多条整理掉了（原文都在，往前翻得到） */

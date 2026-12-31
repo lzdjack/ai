@@ -186,7 +186,7 @@ List<AiItem> _merged(List<AiItem> items, List<AiItem> more) {
       out.add(x);
     }
   }
-  final gone = {for (final x in more) x.replaces};
+  final gone = {for (final x in more) ...?x.replaces};
   return out.where((x) => !gone.contains(x.id)).toList();
 }
 

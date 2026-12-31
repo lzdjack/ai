@@ -425,13 +425,16 @@ describe('备用模型（docs/10 §13.5）', () => {
     expect(
       items.flatMap((x) => (x.kind === 'assistant' ? [[x.text, x.aborted, x.backup]] : [])),
     ).toEqual([[SAY, false, true]]);
-    // 推给页面时断了的那半句可能早到一步：重新答的写明顶替哪一条
+    // 推给页面时断了的那半句可能早到一步：重新答的写明顶替哪几条。这里重新答的先用功能、没说话，由功能那条写明
     const { rows } = await su.query<{ id: string }>(
       `select e.id from ai_record_entries e, json_array_elements(e.record->'model') m
-       where e.durable_session_id = $1 and m->>'stopReason' = 'error' order by e.id desc limit 1`,
+       where e.durable_session_id = $1 and m->>'stopReason' = 'error' order by e.id desc`,
       [s.durableSessionId],
     );
-    expect(items.find((x) => x.kind === 'assistant')?.replaces).toBe(Number(rows[0]!.id));
+    expect(rows).toHaveLength(2);
+    expect(items.flatMap((x) => (x.replaces ? [[x.kind, x.replaces]] : []))).toEqual([
+      ['tool', rows.map((x) => Number(x.id))],
+    ]);
   });
 
   it('两个都不行：停下，按钮照常用', async () => {

@@ -22009,7 +22009,10 @@
             "type": "boolean"
           },
           "replaces": {
-            "type": "integer"
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
           },
           "backup": {
             "type": "boolean"
