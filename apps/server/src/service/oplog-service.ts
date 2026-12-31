@@ -972,8 +972,8 @@ function stands(later: { id: string; of: string | null }[]): boolean {
 }
 
 /**
- * 撤回一次操作（docs/10 §6.8）里对这几张表的改动：照它留下的操作记录倒着来，改过的写回去，新建的删掉。只管能恢复的设置；它让流程
- * 接着跑出来的（开始修了、发了通知）不收回。有一样后来又被改过，就一样都不动；后来的改动已经撤掉了，不算改过。
+ * 撤回一次操作（docs/10 §6.8）里对这几张表的改动：照它留下的操作记录倒着来，改过的写回去，新建的删掉，删掉的
+ * 从回收站拿回来。只管能恢复的设置；它让流程接着跑出来的（开始修了、发了通知）不收回。有一样后来又被改过，就一样都不动；后来的改动已经撤掉了，不算改过。
  */
 export async function undoWrites(
   tx: Tx,
@@ -992,12 +992,16 @@ export async function undoWrites(
   const mine = made.filter(
     (e) =>
       types.includes(e.entityType) &&
-      (changed(e) || (e.actionKind === 'create' && !readied.has(e.entityId))),
+      (changed(e) ||
+        e.actionKind === 'soft_delete' ||
+        (e.actionKind === 'create' && !readied.has(e.entityId))),
   );
   if (!mine.length) throw new ApiFailure(409, 'action.cannot_undo');
   for (const ev of mine) if (await reverted(tx, ev.id)) throw new ApiFailure(409, 'action.undone');
   for (const ev of mine) {
     const created = ev.actionKind === 'create';
+    // 新建的、删掉的看整样东西，改过的只看改的那几项
+    const whole = !changed(ev);
     const later = await tx
       .select({ id: events.id, of: events.revertOfEventId })
       .from(events)
@@ -1007,7 +1011,7 @@ export async function undoWrites(
           eq(events.entityId, ev.entityId),
           gt(events.seq, ev.seq!),
           sql`${events.requestId} is distinct from ${run.id}`,
-          created ? undefined : arrayOverlaps(events.changedFields, fieldsOf(ev)),
+          whole ? undefined : arrayOverlaps(events.changedFields, fieldsOf(ev)),
         ),
       );
     if (stands(later) || (created && (await usedSince(tx, ev.entityType, ev.entityId))))
@@ -1021,7 +1025,13 @@ export async function undoWrites(
       const a = await assess(tx, ev, { ...OPLOG_DEFAULTS, recycleDays: Infinity });
       if (a.block === 'no_change') continue;
       if (a.block) throw new ApiFailure(409, 'oplog.not_restorable', { block: a.block });
-      await apply(tx, ctx, { ev, actor: null, a, children: [], secret: null });
+      try {
+        await apply(tx, ctx, { ev, actor: null, a, children: [], secret: null });
+      } catch (e) {
+        // 删掉以后，同一个位置又有了新的
+        if (pgCode(e) !== '23505') throw e;
+        throw new ApiFailure(409, 'action.changed_since', { name: ev.entityDisplay ?? '' });
+      }
     }
     await markReverted(tx, ctx, ev, run.id);
   }
