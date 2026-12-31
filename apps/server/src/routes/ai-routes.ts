@@ -420,7 +420,7 @@ export function aiRoutes(
       return {
         checked_at: config.last_checked_at,
         findings: result.found,
-        created: result.new,
+        created: result.fresh,
         config,
       };
     },
