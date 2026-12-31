@@ -42,7 +42,7 @@ PC = board(
 (OUT / "pc-ai-usage.html").write_text(board_page("AI 同事 · 排队和用量用完", PC, board_css(900)), encoding="utf-8")
 print("→ pc-ai-usage")
 
-m_wait = lambda t: f'<div class="row g6 f12 t3" style="justify-content:flex-end">{M.I("clock", 12, 2.2)}<span>{t}</span></div>'
+m_wait = lambda t: f'<div class="row f12 t3" style="justify-content:flex-end;gap:4px"><span>{t} ·</span>{BACK}</div>'
 m_stop = lambda t: (f'<div style="padding:11px 13px;border-radius:14px;background:color-mix(in srgb,var(--orange) 11%,transparent)"><div class="row g8" style="align-items:flex-start;color:var(--ink-orange)">'
                     f'<span style="display:flex;margin-top:3px">{M.I("alert", 14, 2.4)}</span><span class="grow" style="font-size:14px;line-height:1.5">{t}</span></div></div>')
 p1 = M.phone(M.HOME + M.feed(M.me(SAY) + m_wait("前面还有 3 个，大约 1 分钟")) + M.CMP)
