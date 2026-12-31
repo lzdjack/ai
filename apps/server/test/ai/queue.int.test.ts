@@ -105,6 +105,15 @@ const running = async (space: Space) =>
       space.workspaceId,
     )
   )[0]!.n;
+/** 模型已经叫它做事、正在做的修单有几个 */
+const atWork = async () =>
+  (
+    await rows<{ n: number }>(
+      `select count(distinct d.id)::int as n from ai_durable_sessions d
+       join ai_record_entries e on e.durable_session_id = d.id and e.record->>'kind' = 'pi.assistant'
+       where d.queue = 'work' and d.lease_owner is not null`,
+    )
+  )[0]!.n;
 const answered = (s: AiSession) =>
   until('an answer', async () => {
     const [x] = await rows(
@@ -121,7 +130,8 @@ it('20 个 Bug 在修，对话照样马上有反应', async () => {
   await hire(new Promise<void>((r) => (done = r)));
   const fix: Script = { calls: [['slow']] };
   await Promise.all([a, b].flatMap((s) => Array.from({ length: 15 }, () => ask(s, 'task', fix))));
-  await until('20 running', async () => (await running(a)) + (await running(b)) === 20);
+  // 领走了还不算在修：等 20 个都启动完、停在做事那一步，再开始计时
+  await until('20 at work', async () => (await atWork()) === 20, 20_000);
 
   const since = Date.now();
   await answered(await ask(a, 'topic', { calls: [], say: 'hi' }));
