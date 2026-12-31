@@ -32,6 +32,7 @@ const detail = (over: Record<string, unknown>) =>
     completion: null,
     assignees: [],
     questions: [],
+    plugin_data: [],
     rounds: [
       {
         round_no: 1,
@@ -788,4 +789,31 @@ it('DP11b 单主干交付完成：rail.completion 带上 delivered 和流程有�
   });
   // the release line of the rail is then about the merge into main, not 发布 · 复测
   expect(x.rail.progress.trunk).toBe(true);
+});
+
+it('插件放在这里的内容：写清是谁放的；停用的写「不再更新」；没有内容就没有这一块', () => {
+  const one = {
+    module_id: 'cost',
+    module_name: 'Token 费用检测',
+    key: 'reason',
+    title: '返工原因',
+    type: 'text' as const,
+    value: '改错了接口',
+    by: '李想',
+    updated_at: '2026-11-29T01:00:00Z',
+    live: true,
+  };
+  const rows = vm(
+    detail({
+      plugin_data: [one, { ...one, key: 'ok', type: 'boolean', value: false, live: false }],
+    }),
+  ).rail.pluginData!;
+  expect(rows[0]).toMatchObject({ value: '改错了接口', long: true });
+  expect(rows[0]!.note).toContain('Token 费用检测 · 李想 · ');
+  expect(rows[1]).toMatchObject({
+    value: t('mk.lk.no'),
+    long: false,
+    note: `Token 费用检测 · ${t('wb.rail.plugin_data_off')}`,
+  });
+  expect(vm(detail({})).rail.pluginData).toBeUndefined();
 });

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """AL6b 插件之间配合（docs/10 §7.4、§7.5）：PC 一张（9 格）、移动端一板（4 屏）。
-PC：插件详情「和谁配合」；换一个；装上时确认；停用以前说谁在用它；升级会断开哪几条；事项上的共用数据；
+PC：插件详情「和谁配合」；换一个；装上时确认；停用以前说谁在用它；升级会断开哪几条；事项页上插件放的内容；
 发布在等人点确认；发布失败、没有权限重试；确认卡点了同意、插件没有回答。
-移动端：事项上的共用数据；发布在等人点确认；发布失败、没有权限重试；确认卡点了同意、插件没有回答。
+移动端：事项页上插件放的内容；发布在等人点确认；发布失败、没有权限重试；确认卡点了同意、插件没有回答。
 用法：python3 scripts/gen-plugin-together.py
 """
 import pathlib
@@ -38,6 +38,13 @@ def tile(no, name, when, body):
 def link(title, sub, tag="", buttons=""):
     return (f'<div class="lk"><div class="col grow" style="gap:3px;min-width:0"><span class="row g8"><span class="f13 w7 ell">{title}</span>{tag}</span>'
             f'<span class="f12 t2">{sub}</span></div>{buttons}</div>')
+
+
+def placed(name, note, value, long=False):
+    v = f'<span class="f13" style="line-height:1.6">{value}</span>' if long else ""
+    r = "" if long else f'<span class="f13 w6">{value}</span>'
+    return (f'<div class="col" style="gap:3px;padding:8px 0;border-top:1px solid var(--hair)"><div class="row g8 f13"><span class="grow t2">{name}</span>{r}</div>'
+            f'{v}<span class="f11 t3">{note}</span></div>')
 
 
 def btn(t, kind="sec", more=""):
@@ -99,10 +106,10 @@ def pc():
   <span class="f12">客户反馈 → 安排回访：新版本多了必填的「电话」</span></div>
   <span class="f12 t2">同意以后这条要重新选；不同意就继续用 1.2.0</span>
   <div class="row g8"><span class="grow"></span>{btn("先不升级")}{btn("同意并升级", "pri")}</div></div>'''
-    data = f'''<div class="card" style="padding:16px 18px"><span class="f14 w7">插件放在这里的内容</span>
-  {link("AI 花费", "Token 费用检测 · 今天 14:20", "", '<span class="f14 w7">￥3.20</span>')}
-  {link("返工原因", "Token 费用检测 · 李想 · 今天 14:32", "", '<span class="f13">改错了接口，退回上一版</span>')}
-  {link("回访结果", "客户回访 · 12-20 09:10", tag("插件已停用，不再更新", "n"), '<span class="f13">已回访，满意</span>')}</div>'''
+    data = f'''<div class="card" style="width:300px;padding:12px 14px;align-self:center"><span class="f12 w6 t3">插件放在这里的内容</span>
+  {placed("AI 花费（元）", "Token 费用检测 · 14:20", "3.2")}
+  {placed("返工原因", "Token 费用检测 · 李想 · 14:32", "改错了接口，退回上一版", True)}
+  {placed("回访结果", "客户回访 · 插件已停用，不再更新", "已回访，满意", True)}</div>'''
     unsure = f'''<div class="row g10" style="align-items:flex-start;width:420px;padding:10px;border-radius:14px;background:var(--glass-2);border:1px solid color-mix(in srgb,var(--orange) 45%,transparent)">
   <span style="width:28px;height:28px;border-radius:9px;flex:none;display:flex;align-items:center;justify-content:center;color:#fff;background:linear-gradient(160deg,#5b8cff,#6a3df0)">{I("layers", 15)}</span>
   <div class="col grow" style="min-width:0"><div class="row g6"><span class="f12 w7 grow ell">{ASKED}</span><span class="f11 t3">2 分钟前</span></div>
@@ -113,7 +120,7 @@ def pc():
         tile(3, "装上以后", "AI 先配好，管理员看一次", install),
         tile(4, "停用以前", "谁在用它、哪几件事会停", off),
         tile(5, "升级以前", "先说会断开哪一条、为什么", up),
-        tile(6, "事项上的共用数据", "谁放的、什么时候改的", data),
+        tile(6, "事项页右栏 · 插件放的内容", "谁放的、什么时候改的；没有内容就没有这一块", data),
         tile(7, "发布 · 在等人点确认", "写清楚在等谁、点什么", release("等确认", "orange", banner(ASK, ASK_SUB, icon="clock"))),
         tile(8, "发布失败 · 没有权限的人", "不放「重试」，说请谁来", release("失败", "red", banner(FAIL, FAIL_SUB))),
         tile(9, "铃铛 · 点了同意，插件没有回答", "停在「不确定」，再点同意不会再做；看过以后才选", unsure),
@@ -151,10 +158,23 @@ OK = '<span class="tg tg-g">成功</span>'
 
 
 def m_data():
-    return phone(top('<span class="tg tg-g">已完成 · 第 1 轮</span>', 0) + body('<div class="f13 t2">插件放在这里的内容</div>' + rows(
-        ("AI 花费", "Token 费用检测 · 今天 14:20", '<span class="f14 w7">￥3.20</span>'),
-        ("返工原因", "改错了接口，退回上一版<br>Token 费用检测 · 李想 · 今天 14:32", ""),
-        ("回访结果", "已回访，满意<br>客户回访 · 插件已停用，不再更新", ""))))
+    nav = f'<div class="nav"><span class="bk">{I("chevr", 20, st="transform:rotate(180deg)")}对话</span><span style="text-align:center;font-weight:600;font-size:15px">工单信息</span><span aria-hidden="true"></span></div>'
+
+    def group(t, rows):
+        return f'<div class="f13 t3" style="margin:16px 4px 7px">{t}</div><div class="dcard" style="margin:0;padding:0 14px;border-radius:18px">{rows}</div>'
+
+    def pair(a, b):
+        return f'<div class="row g10" style="min-height:44px;border-top:1px solid var(--hair)"><span class="grow" style="font-size:15px">{a}</span><span style="font-size:15px;color:var(--text-2)">{b}</span></div>'
+
+    def put(name, note, value, long=False):
+        r = "" if long else f'<span class="w6" style="font-size:15px">{value}</span>'
+        v = f'<span style="font-size:15px;color:var(--text-2);line-height:1.45">{value}</span>' if long else ""
+        return f'<div class="col" style="gap:3px;padding:10px 0;border-top:1px solid var(--hair)"><div class="row g8"><span class="grow" style="font-size:15px">{name}</span>{r}</div>{v}<span class="f12 t3">{note}</span></div>'
+
+    return phone(nav + f'''<div class="pad"><div style="font-size:19px;font-weight:700;line-height:1.35;margin-top:4px">手机上打卡页错位</div><div class="f13 t3" style="margin-top:3px">M-12 · P2 · 考勤</div>
+{group("谁来处理", pair("修复人", "李想") + pair("测试人", "王芳"))}
+{group("插件放在这里的内容", put("AI 花费（元）", "Token 费用检测 · 14:20", "3.2") + put("返工原因", "Token 费用检测 · 李想 · 14:32", "改错了接口，退回上一版", True) + put("回访结果", "客户回访 · 插件已停用，不再更新", "已回访，满意", True))}
+{group("来源", pair("提单人", "李想") + pair("建单时间", "今天 13:58"))}</div>''')
 
 
 def m_wait():
@@ -177,7 +197,7 @@ def m_unsure():
 <div class="row g8" style="margin-top:10px">{b("已经做成了", "background:var(--fill)")}{b("再做一次", "background:var(--btn-pri-bg);color:#fff")}</div></div></div></div>''')
 
 
-PHONES = [(m_data, "事项上的共用数据", "谁放的、什么时候改的"), (m_wait, "发布 · 在等人点确认", "写清楚在等谁、点什么"), (m_fail, "发布失败 · 没有权限的人", "不放「重试」"), (m_unsure, "点了同意，插件没有回答", "看过以后才选")]
+PHONES = [(m_data, "工单信息 · 插件放的内容", "谁放的、什么时候改的"), (m_wait, "发布 · 在等人点确认", "写清楚在等谁、点什么"), (m_fail, "发布失败 · 没有权限的人", "不放「重试」"), (m_unsure, "点了同意，插件没有回答", "看过以后才选")]
 
 
 def board():

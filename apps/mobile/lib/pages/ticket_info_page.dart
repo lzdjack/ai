@@ -37,16 +37,26 @@ class TicketInfoPage extends ConsumerWidget {
         ),
       );
     }
-    final project = (ref.watch(triageProjectsProvider).value ?? const <ProjectRow>[])
-        .where((p) => p.id == d.projectId)
-        .firstOrNull
-        ?.name;
+    final project =
+        (ref.watch(triageProjectsProvider).value ?? const <ProjectRow>[])
+            .where((p) => p.id == d.projectId)
+            .firstOrNull
+            ?.name;
     // the connector's name (公司 Jira), and its platform's as the plugin calls it (Jira)
     final src = d.source;
     final conn = src == null
         ? null
-        : ref.watch(connectorsProvider).value?.where((x) => x.id == src.connectorId).firstOrNull;
-    final platform = (conn == null ? null : ref.watch(platformNamesProvider).value?[conn.pluginId]) ?? conn?.name ?? '';
+        : ref
+              .watch(connectorsProvider)
+              .value
+              ?.where((x) => x.id == src.connectorId)
+              .firstOrNull;
+    final platform =
+        (conn == null
+            ? null
+            : ref.watch(platformNamesProvider).value?[conn.pluginId]) ??
+        conn?.name ??
+        '';
     final delivery = ref.watch(deliveryProvider(id)).value;
     final tester = delivery?.people[delivery.testerId];
     final fixers = d.assignees.map((x) => x.displayName).join(l.ikSep);
@@ -55,8 +65,15 @@ class TicketInfoPage extends ConsumerWidget {
     final sf = d.sourceFields;
     final url = Uri.tryParse(src?.url ?? '');
     final page = ref.watch(itemPageProvider);
-    final opens = placedEntries(page.actions).where((x) => x.id == 'open_source').firstOrNull;
-    final link = opens != null && url != null && (url.isScheme('https') || url.isScheme('http')) ? url : null;
+    final opens = placedEntries(page.actions)
+        .where((x) => x.id == 'open_source')
+        .firstOrNull;
+    final link =
+        opens != null &&
+            url != null &&
+            (url.isScheme('https') || url.isScheme('http'))
+        ? url
+        : null;
     // 自带的几组：放哪些、先后看页面配置（docs/10 §8.1）；没有内容的是空的
     // 团队改了名字的用改过的
     final blocks = <String, List<Widget> Function(String? name)>{
@@ -86,7 +103,10 @@ class TicketInfoPage extends ConsumerWidget {
               for (final f in sf.items)
                 _Row(
                   f.name,
-                  valuesText(l, f.values.isEmpty ? const [''] : f.values.map((v) => v.text)),
+                  valuesText(
+                    l,
+                    f.values.isEmpty ? const [''] : f.values.map((v) => v.text),
+                  ),
                   dim: f.values.isEmpty,
                 ),
             ],
@@ -96,21 +116,36 @@ class TicketInfoPage extends ConsumerWidget {
             child: Text(
               // a finished ticket no longer follows its report
               d.status == TicketDetailStatus.done || platform.isEmpty
-                  ? l.wbRailSourceAtDone(shortTime(sf.updatedAt, l, DateTime.now()))
-                  : l.mTiAt(shortTime(sf.updatedAt, l, DateTime.now()), platform),
+                  ? l.wbRailSourceAtDone(
+                      shortTime(sf.updatedAt, l, DateTime.now()),
+                    )
+                  : l.mTiAt(
+                      shortTime(sf.updatedAt, l, DateTime.now()),
+                      platform,
+                    ),
               style: TextStyle(fontSize: 12, color: c.text3, height: 1.6),
             ),
           ),
         ],
       ],
+      'plugin_data': (name) => [
+        _Group(
+          title: name ?? l.ipSidePluginData,
+          rows: [for (final x in d.pluginData) _Placed(x)],
+        ),
+      ],
       'logs': (name) => [
         _Group(
           title: name ?? l.logsRailWords,
           rows: [
-            for (final x in ref.watch(ticketLookupsProvider(id)).value ?? const <LogLookup>[])
+            for (final x
+                in ref.watch(ticketLookupsProvider(id)).value ??
+                    const <LogLookup>[])
               _Row(
                 x.query,
-                x.outcome == LogLookupOutcome.found && !x.truncated ? l.logsN(x.found) : lookupResult(l, x),
+                x.outcome == LogLookupOutcome.found && !x.truncated
+                    ? l.logsN(x.found)
+                    : lookupResult(l, x),
                 dim: x.outcome != LogLookupOutcome.found,
                 onTap: x.outcome == LogLookupOutcome.found && x.canSeeRaw
                     ? () => unawaited(showLookupEntries(context, x))
@@ -124,7 +159,8 @@ class TicketInfoPage extends ConsumerWidget {
           title: name ?? l.mTiFrom,
           rows: src == null
               ? [
-                  if (d.createdByName case final name?) _Row(l.mTiReporter, name),
+                  if (d.createdByName case final name?)
+                    _Row(l.mTiReporter, name),
                   if (at != null) _Row(l.mTiCreated, at),
                 ]
               : [
@@ -132,7 +168,9 @@ class TicketInfoPage extends ConsumerWidget {
                     _Row(
                       l.wbRailUsedMaterialSource,
                       opens!.name ?? l.mTiOpen(platform),
-                      onTap: () => unawaited(launchUrl(link, mode: LaunchMode.externalApplication)),
+                      onTap: () => unawaited(
+                        launchUrl(link, mode: LaunchMode.externalApplication),
+                      ),
                     )
                   else if (src.externalKey case final key?)
                     _Row(l.wbRailUsedMaterialSource, key),
@@ -151,14 +189,20 @@ class TicketInfoPage extends ConsumerWidget {
               children: [
                 Text(
                   d.title,
-                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: c.text, height: 1.35),
+                  style: TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w700,
+                    color: c.text,
+                    height: 1.35,
+                  ),
                 ),
                 const SizedBox(height: 3),
                 Text(
                   [src?.externalKey ?? d.no, d.priority, ?project].join(' · '),
                   style: TextStyle(fontSize: 13, color: c.text3),
                 ),
-                for (final e in placedEntries(page.side)) ...?blocks[e.id]?.call(e.name),
+                for (final e in placedEntries(page.side))
+                  ...?blocks[e.id]?.call(e.name),
               ],
             ),
           ),
@@ -187,14 +231,85 @@ class _Group extends StatelessWidget {
           child: Row(
             children: [
               Expanded(
-                child: Text(title, style: TextStyle(fontSize: 13, color: c.text3)),
+                child: Text(
+                  title,
+                  style: TextStyle(fontSize: 13, color: c.text3),
+                ),
               ),
-              if (note != null) Text(note!, style: TextStyle(fontSize: 12, color: c.text3)),
+              if (note != null)
+                Text(note!, style: TextStyle(fontSize: 12, color: c.text3)),
             ],
           ),
         ),
         CcCard(children: rows),
       ],
+    );
+  }
+}
+
+/// What a plugin put on the ticket (docs/10 §7.5): whose it is and when it changed under it.
+class _Placed extends StatelessWidget {
+  const _Placed(this.x);
+  final PluginItemData x;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    final long = x.type == PluginItemDataType.text;
+    final value = switch (x.value) {
+      true => l.mkLkYes,
+      false => l.mkLkNo,
+      final v when x.type == PluginItemDataType.datetime => shortTime(
+        '$v',
+        l,
+        DateTime.now(),
+      ),
+      final v => '$v',
+    };
+    final note = [
+      x.moduleName,
+      if (x.live) ...[
+        ?x.by,
+        shortTime(x.updatedAt, l, DateTime.now()),
+      ] else
+        l.wbRailPluginDataOff,
+    ].join(' · ');
+    return MergeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 3,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    x.title,
+                    style: TextStyle(fontSize: 15, color: c.text),
+                  ),
+                ),
+                if (!long)
+                  Text(
+                    value,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: c.text,
+                    ),
+                  ),
+              ],
+            ),
+            if (long)
+              Text(
+                value,
+                style: TextStyle(fontSize: 15, color: c.text2, height: 1.45),
+              ),
+            Text(note, style: TextStyle(fontSize: 12, color: c.text3)),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -241,7 +356,11 @@ class _Row extends StatelessWidget {
     return MergeSemantics(
       child: Semantics(
         link: true,
-        child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, child: row),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: row,
+        ),
       ),
     );
   }
