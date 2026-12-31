@@ -10,6 +10,7 @@ import 'core/session.dart';
 import 'core/theme.dart';
 import 'l10n/app_localizations.dart';
 import 'pages/always.dart' show SaidToast;
+import 'pages/clash_sheet.dart';
 import 'pages/domain_join_page.dart';
 import 'pages/invite_sheet.dart' show JoinedToast;
 import 'pages/login_page.dart';
@@ -51,7 +52,7 @@ class CcApp extends ConsumerWidget {
           data: _saneInsets(MediaQuery.of(context)),
           child: CcTheme(
             dark: MediaQuery.platformBrightnessOf(context) == Brightness.dark,
-            child: Stack(children: [child!, const JoinedToast(), const SaidToast()]),
+            child: Stack(children: [child!, const ClashHost(), const JoinedToast(), const SaidToast()]),
           ),
         );
       },

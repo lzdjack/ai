@@ -834,7 +834,7 @@ const _reads = {'computer_read_file', 'computer_list_files', 'computer_search'};
       } else if (cmd.exitCode != 0) {
         failedRuns += 1;
       }
-    } else if (_reads.contains(x.tool?.name) && !(x.tool?.failed ?? false)) {
+    } else if (_reads.contains(x.tool?.name) && (x.tool?.outcome ?? AiCallOutcome.done) == AiCallOutcome.done) {
       read.add(x.id);
     } else {
       rest.add(x);

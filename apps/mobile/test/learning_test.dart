@@ -293,7 +293,7 @@ Json _item(int id, String kind, String text, {Json? taught}) => {
   'text': text,
   'at': _now,
   if (taught != null) ...{
-    'tool': {'name': 'teach', 'failed': false},
+    'tool': {'name': 'teach', 'outcome': 'done'},
     'taught': taught,
   },
 };

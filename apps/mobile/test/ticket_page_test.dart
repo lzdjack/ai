@@ -667,6 +667,7 @@ class TicketServer implements HttpClientAdapter {
         'taint_sources': <Object>[],
         'can_remember': false,
         'review_failed': false,
+        'unexamined': false,
         'items': <Object>[],
         'total': null,
       });
@@ -1217,7 +1218,7 @@ void main() {
         'kind': 'tool',
         'text': '',
         'at': _now,
-        'tool': {'name': 'search_logs', 'failed': false},
+        'tool': {'name': 'search_logs', 'outcome': 'done'},
         'log_lookup': own,
       },
       {'id': 4, 'seq': 4, 'kind': 'assistant', 'text': '日历服务没回应。', 'at': _now},

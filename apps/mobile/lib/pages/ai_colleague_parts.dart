@@ -103,6 +103,69 @@ class AicOpenRow extends StatelessWidget {
   }
 }
 
+/// 「正在想」：等模型的第一个字等了 10 秒，就说一声还在等（PC ai-colleague.tsx Thinking）
+class AicThinking extends StatefulWidget {
+  const AicThinking({super.key, required this.waiting, required this.asking});
+
+  /// 停下等人点卡
+  final bool waiting;
+
+  /// 正在等模型说话，没有工具在做
+  final bool asking;
+
+  @override
+  State<AicThinking> createState() => _AicThinkingState();
+}
+
+class _AicThinkingState extends State<AicThinking> {
+  static const _slowAfter = Duration(seconds: 10);
+  Timer? _timer;
+  var _slow = false;
+
+  void _watch() {
+    _timer?.cancel();
+    _slow = false;
+    if (widget.asking) _timer = Timer(_slowAfter, () => setState(() => _slow = true));
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _watch();
+  }
+
+  @override
+  void didUpdateWidget(AicThinking old) {
+    super.didUpdateWidget(old);
+    if (old.asking != widget.asking) _watch();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    return Row(
+      children: [
+        const CupertinoActivityIndicator(radius: 6),
+        const SizedBox(width: 6),
+        Text(
+          widget.waiting
+              ? l.aicWaitingCard
+              : _slow
+              ? l.aicSlow
+              : l.aicThinking,
+          style: TextStyle(fontSize: 12, color: context.cc.text3),
+        ),
+      ],
+    );
+  }
+}
+
 /// 做过的一步：叫什么、怎么样了；能撤回的后面跟「撤回」（docs/10 §4.6）
 class AicToolRow extends StatefulWidget {
   const AicToolRow(this.tool, {super.key, this.undo, required this.onUndo});
@@ -131,19 +194,24 @@ class _AicToolRowState extends State<AicToolRow> {
     final c = context.cc;
     final tool = widget.tool;
     final undo = widget.undo;
-    final failed = tool?.failed ?? false;
-    final did = tool?.did != null && !failed;
+    final outcome = tool?.outcome ?? AiCallOutcome.done;
+    final did = tool?.did != null && outcome == AiCallOutcome.done;
     final stands = did && (undo == null || undo == DidItemState.can);
     return Row(
       children: [
         Icon(
-          failed ? CupertinoIcons.exclamationmark_triangle : CupertinoIcons.checkmark_alt,
+          switch (outcome) {
+            AiCallOutcome.failed => CupertinoIcons.xmark,
+            AiCallOutcome.notRun => CupertinoIcons.ellipsis,
+            AiCallOutcome.inDoubt => CupertinoIcons.exclamationmark_triangle,
+            _ => CupertinoIcons.checkmark_alt,
+          },
           size: 12,
-          color: failed
-              ? c.inkOrange
-              : stands
-              ? c.inkGreen
-              : c.text3,
+          color: switch (outcome) {
+            AiCallOutcome.failed => c.inkRed,
+            AiCallOutcome.inDoubt => c.inkOrange,
+            _ => stands ? c.inkGreen : c.text3,
+          },
         ),
         const SizedBox(width: 6),
         Expanded(
@@ -151,8 +219,12 @@ class _AicToolRowState extends State<AicToolRow> {
           child: Text(
             [
               aicToolLabel(l, tool?.name ?? '', about: tool?.about, did: tool?.did),
-              if (failed)
+              if (outcome == AiCallOutcome.failed)
                 l.aicToolFailed
+              else if (outcome == AiCallOutcome.notRun)
+                tool?.changed ?? false ? l.aicToolChanged : l.aicToolNotRun
+              else if (outcome == AiCallOutcome.inDoubt)
+                l.aicToolInDoubt
               else if (did)
                 switch (undo) {
                   DidItemState.undone => l.didUndone,
@@ -160,7 +232,10 @@ class _AicToolRowState extends State<AicToolRow> {
                   _ => l.aicToolDone,
                 },
             ].join(' · '),
-            style: TextStyle(fontSize: 12, color: stands ? c.text : c.text3),
+            style: TextStyle(
+              fontSize: 12,
+              color: stands || outcome == AiCallOutcome.failed || outcome == AiCallOutcome.inDoubt ? c.text : c.text3,
+            ),
           ),
         ),
         if (did && undo == DidItemState.can)
@@ -735,6 +810,7 @@ class _AicCardState extends ConsumerState<AicCard> {
           if (p.reviewFailed) line(CupertinoIcons.checkmark_shield, l.aicCardReviewFailed, c.text2),
           if (p.rationale case final why? when why.isNotEmpty)
             line(CupertinoIcons.sparkles, l.aicCardWhy(why), c.text3),
+          if (p.unexamined) line(CupertinoIcons.exclamationmark_circle, l.aicCardUnexamined, c.text3),
           if (!p.mobileAllowed)
             Container(
               margin: const EdgeInsets.only(top: 10),
@@ -938,8 +1014,7 @@ String? decidedNote(AiApprovalOutcome out, L l) {
   final by = out.decidedByName;
   return switch (out.status) {
     AiApprovalOutcomeStatus.done => null,
-    AiApprovalOutcomeStatus.approved when by != null => l.aicCardByApproved(by),
-    AiApprovalOutcomeStatus.denied when by != null => l.aicCardByDenied(by),
+    _ when by != null => l.aicCardBy(by),
     AiApprovalOutcomeStatus.approved => l.aicCardGoneApproved,
     AiApprovalOutcomeStatus.denied => l.aicCardGoneDenied,
     AiApprovalOutcomeStatus.expired => l.aicCardGoneExpired,
@@ -1177,6 +1252,13 @@ class _AicFeedState extends ConsumerState<AicFeed> {
         ? last
         : null;
 
+    // why it stopped, and what was left undone
+    String ended(End e) => [
+      aicEndReason(l, e),
+      if (e.calls.where((k) => k.outcome == AiCallOutcome.notRun).length case final n when n > 0) l.aicEndNotRun(n),
+      if (e.calls.where((k) => k.outcome == AiCallOutcome.inDoubt).length case final n when n > 0) l.aicEndInDoubt(n),
+    ].join(' · ');
+
     Widget one(AiItem x) => switch (x.kind) {
       AiItemKind.material => const SizedBox.shrink(),
       AiItemKind.segment => divider(x.text),
@@ -1221,10 +1303,11 @@ class _AicFeedState extends ConsumerState<AicFeed> {
         ],
       ),
       AiItemKind.tool when x.logLookup != null => LookupRow(x.logLookup!, goesOn: widget.task != null),
-      AiItemKind.tool when x.open != null && x.tool?.failed != true => AicOpenRow(
-        name: x.open!.name,
-        onOpen: openAt(context, ref, x.open!, onUnbuilt: widget.onUnbuilt ?? () {}),
-      ),
+      AiItemKind.tool when x.open != null && (x.tool?.outcome ?? AiCallOutcome.done) == AiCallOutcome.done =>
+        AicOpenRow(
+          name: x.open!.name,
+          onOpen: openAt(context, ref, x.open!, onUnbuilt: widget.onUnbuilt ?? () {}),
+        ),
       AiItemKind.tool => AicToolRow(
         x.tool,
         undo: x.undo == null
@@ -1236,6 +1319,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
       ),
       AiItemKind.turnEnd
           when const {
+            AiTurnEndReason.modelError,
             AiTurnEndReason.tooManyChanges,
             AiTurnEndReason.readOnly,
             AiTurnEndReason.monthUsedUp,
@@ -1256,10 +1340,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(
-                      aicEndReason(l, x.end!),
-                      style: TextStyle(fontSize: 14, height: 1.5, color: c.inkOrange),
-                    ),
+                    child: Text(ended(x.end!), style: TextStyle(fontSize: 14, height: 1.5, color: c.inkOrange)),
                   ),
                 ],
               ),
@@ -1279,16 +1360,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
           Icon(CupertinoIcons.exclamationmark_triangle, size: 12, color: c.inkOrange),
           const SizedBox(width: 6),
           Expanded(
-            child: Text(
-              [
-                aicEndReason(l, x.end!),
-                if (x.end!.calls.where((k) => k.outcome == AiCallOutcome.notRun).length case final n when n > 0)
-                  l.aicEndNotRun(n),
-                if (x.end!.calls.where((k) => k.outcome == AiCallOutcome.inDoubt).length case final n when n > 0)
-                  l.aicEndInDoubt(n),
-              ].join(' · '),
-              style: small.copyWith(color: c.inkOrange),
-            ),
+            child: Text(ended(x.end!), style: small.copyWith(color: c.inkOrange)),
           ),
         ],
       ),
@@ -1325,6 +1397,17 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                 ),
                 style: say,
               ),
+              if (x.backup ?? false)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Row(
+                    children: [
+                      Icon(CupertinoIcons.refresh, size: 12, color: c.text3),
+                      const SizedBox(width: 6),
+                      Expanded(child: Text(l.aicBackup, style: small)),
+                    ],
+                  ),
+                ),
               if (identical(x, askedWhy))
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
@@ -1548,13 +1631,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                 style: v.streaming!.live ? say : say.copyWith(color: c.text3),
               )
             else
-              Row(
-                children: [
-                  const CupertinoActivityIndicator(radius: 6),
-                  const SizedBox(width: 6),
-                  Text(v.turnWaiting ? l.aicWaitingCard : l.aicThinking, style: small),
-                ],
-              ),
+              AicThinking(waiting: v.turnWaiting, asking: d?.turn?.asking ?? false),
             if (v.streaming != null && !v.streaming!.live) ...[
               const SizedBox(height: 6),
               Row(
@@ -1574,6 +1651,24 @@ class _AicFeedState extends ConsumerState<AicFeed> {
         AicLine(d.approvals.length == 1 ? l.aicCardLine : l.aicCardLines(d.approvals.length)),
       for (final p in d?.approvals ?? const <AiApprovalCard>[])
         AicCard(key: ValueKey(p.id), card: p, sessionId: widget.sessionId),
+      if (v.late case final by?)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+          decoration: BoxDecoration(color: c.blue.withValues(alpha: 0.11), borderRadius: BorderRadius.circular(14)),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: Icon(CupertinoIcons.checkmark_alt, size: 14, color: c.inkBlue),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(l.aicCardBy(by), style: TextStyle(fontSize: 14, height: 1.5, color: c.inkBlue)),
+              ),
+            ],
+          ),
+        ),
       if (aicLineText(l, v.line) case final line? when d!.queued.every((q) => q.clientMsgId == null))
         Row(
           children: [

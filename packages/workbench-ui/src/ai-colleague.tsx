@@ -618,7 +618,7 @@ export function AiConversation(p: AiConversationProps) {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<number | null>(null);
   /** 点晚了的卡：别人先点了。卡收成一行以后还留着这句，说下一句话时去掉 */
-  const [late, setLate] = useState<string | null>(null);
+  const [late, setLate] = useState<{ turn: number | undefined; note: string } | null>(null);
   const end = useRef<HTMLDivElement>(null);
   // 只在等人确认卡：输入框照常，不算正在回答（PC-AI同事）
   const waiting = d?.turn?.state === 'waiting' && !!d.approvals.length;
@@ -646,7 +646,7 @@ export function AiConversation(p: AiConversationProps) {
     if (seeking.current === null && sought === null) end.current?.scrollIntoView({ block: 'end' });
   }, [tail]);
   useEffect(() => setError(null), [d?.session.id]);
-  useEffect(() => setLate(null), [d?.session.id, d?.turn?.id]);
+  useEffect(() => setLate(null), [d?.session.id]);
 
   // 贴的截图、录屏先传上去，跟着下一句话交出去
   const files = useRequestFiles(p.onUpload ?? noUpload);
@@ -1123,16 +1123,16 @@ export function AiConversation(p: AiConversationProps) {
                   const note = decidedNote(out, t);
                   p.onDecided?.();
                   if (!out.decided_by_name) return note;
-                  setLate(note);
+                  setLate(note ? { turn: d?.turn?.id, note } : null);
                   return null;
                 }}
               />
             </div>
           ))}
-          {late ? (
+          {late && (!d?.turn || d.turn.id === late.turn) ? (
             <div className="row g8 f13 aic-held is-blue">
               <CheckIcon width={14} height={14} />
-              <span className="grow">{late}</span>
+              <span className="grow">{late.note}</span>
             </div>
           ) : null}
           {line && !d?.queued.some((q) => q.client_msg_id) ? (

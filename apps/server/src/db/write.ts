@@ -15,14 +15,15 @@ import { toSnakeCase } from 'drizzle-orm/casing';
 import type { PgColumn, PgInsertValue, PgTable, PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import type { ActorCtx, Tx } from './client.ts';
 import {
+  BOOKKEEPING,
+  type ChangedField,
+  type JustChanged,
   mergeOne,
   namesIn,
   sameValue,
   snapshotAt,
   snapshotBefore,
   whoChanged,
-  type ChangedField,
-  type JustChanged,
 } from './same-spot.ts';
 import { redact } from './redact.ts';
 import { events, type ActionKind, type RevertMode } from './events.ts';
@@ -197,8 +198,6 @@ export interface UpdateOptions {
 }
 
 /** 记账用的列：谁、什么时候动的，不是人写的内容 */
-const BOOKKEEPING = /_(at|by)$/;
-
 /** 从 `base` 到现在别人改过的，和这次要写的合到一起；两边都改了同一处的，`mine` 为真照这次的，不然抛出来 */
 async function mergedPatch(
   tx: Tx,

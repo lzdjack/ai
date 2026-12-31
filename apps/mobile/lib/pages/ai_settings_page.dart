@@ -43,6 +43,8 @@ class AiSettingsPage extends ConsumerWidget {
             children: [
               if (!v.proxyOnline)
                 CcTwoLines(title: l.mSetState, sub: l.aiProxyOff, subColor: c.inkRed)
+              else if (v.mainDownSince case final at?)
+                CcTwoLines(title: l.mSetState, sub: l.aiDown(shortTime(at, l, DateTime.now())), subColor: c.inkOrange)
               else if (tried == null)
                 CcKv(l.mSetState, l.aiTriedNone, tone: c.text3)
               else if (failedTry)
@@ -71,6 +73,23 @@ class AiSettingsPage extends ConsumerWidget {
                 AiGatewayViewSource.own => CcKv(l.aiKey, g.keyHint ?? '', mono: true, strong: false),
                 AiGatewayViewSource.server => CcKv(l.aiKey, l.aiKeyServer, tone: c.text3),
                 _ => CcKv(l.aiKey, l.aiKeyNone, tone: c.text3),
+              },
+            ],
+          ),
+          CcSection(l.aiExtra),
+          CcCard(
+            children: [
+              v.fastModel == null
+                  ? CcTwoLines(title: l.aiFast, sub: l.aiFastUnset)
+                  : CcKv(l.aiFast, v.fastModel!, mono: true, strong: false),
+              switch (v.backup) {
+                null => CcTwoLines(title: l.aiBackup, sub: l.aiBackupUnset),
+                final b when !b.examined => CcTwoLines(
+                  title: '${l.aiBackup} · ${b.model}',
+                  sub: l.aiBackupUnexamined,
+                  subColor: c.inkOrange,
+                ),
+                final b => CcKv(l.aiBackup, b.model, mono: true, strong: false),
               },
             ],
           ),

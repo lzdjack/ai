@@ -4069,6 +4069,8 @@
   "ol.key.auto_review": "让 AI 先审一遍",
   "ol.key.model": "模型",
   "ol.key.name": "名字",
+  "ol.key.description": "用途",
+  "ol.key.body": "正文",
   "ol.key.avatar": "头像",
   "ol.key.enabled": "是否启用",
   "ol.key.apply": "分诊结果怎么用",

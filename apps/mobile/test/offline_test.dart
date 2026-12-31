@@ -248,7 +248,7 @@ Map<String, Object?> _aiDetail(String id) => {
     'created_at': _now,
     'updated_at': _now,
   },
-  'turn': id == 's1' ? {'id': 3, 'state': 'waiting'} : null,
+  'turn': id == 's1' ? {'id': 3, 'state': 'waiting', 'asking': false} : null,
   'last_end': null,
   'queued': <Object>[],
   'approvals': [
@@ -268,6 +268,7 @@ Map<String, Object?> _aiDetail(String id) => {
         'taint_sources': <Object>[],
         'can_remember': false,
         'review_failed': false,
+        'unexamined': false,
         'items': <Object>[],
         'total': null,
       },
@@ -621,7 +622,7 @@ void main() {
     // what the AI said comes on the socket, for that session only
     await stream.say('ai.ev', {
       'session_id': 's1',
-      'turn': {'id': 3, 'state': 'running'},
+      'turn': {'id': 3, 'state': 'running', 'asking': true},
       'last_end': null,
       'queued': <Object>[],
       'approvals': <Object>[
@@ -640,6 +641,7 @@ void main() {
           'taint_sources': <Object>[],
           'can_remember': false,
           'review_failed': false,
+          'unexamined': false,
           'items': <Object>[],
           'total': null,
         },

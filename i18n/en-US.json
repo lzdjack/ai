@@ -4069,6 +4069,8 @@
   "ol.key.auto_review": "Reviewed by AI first",
   "ol.key.model": "Model",
   "ol.key.name": "Name",
+  "ol.key.description": "Purpose",
+  "ol.key.body": "Text",
   "ol.key.avatar": "Picture",
   "ol.key.enabled": "On",
   "ol.key.apply": "How triage results are used",

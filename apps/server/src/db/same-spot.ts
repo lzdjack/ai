@@ -43,6 +43,9 @@ export const sameValue = (a: unknown, b: unknown) =>
   canonicalJson(a ?? null) === canonicalJson(b ?? null);
 const isGroup = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v);
 
+/** 谁、几点记的：跟着这一次写，不算两边都改了 */
+export const BOOKKEEPING = /_(at|by)$/;
+
 /** 这一处最后写成什么；`clash` 是两边都改了、又不一样的 */
 interface Merged {
   value: unknown;
@@ -59,7 +62,8 @@ export function mergeOne(
   meant: boolean,
 ): Merged {
   const { base, now, mine } = v;
-  if (sameValue(mine, now) || (now == null && base == null)) return { value: mine };
+  if (sameValue(mine, now) || BOOKKEEPING.test(key) || (now == null && base == null))
+    return { value: mine };
   if (SECRET_KEY.test(key)) return { value: mine, clash: { now: null, mine: null } };
   if (isGroup(now) && isGroup(mine) && (isGroup(base) || base == null)) {
     const out: Row = {};
