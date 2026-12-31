@@ -61,6 +61,7 @@ import { seedSpace, serveTestPlugins, testAccounts, testSources, type Space } fr
 import { newTicket } from '../new-ticket.ts';
 import { asked, scriptedModel, type Script } from './model.ts';
 import { demoLogs, withLogs } from './demo-logs.ts';
+import { pluginServices } from './plugins-bench.ts';
 import { demoProxy, settledProject } from './settings-bench.ts';
 
 type Args = Record<string, unknown>;
@@ -190,7 +191,21 @@ const visits = {
     name: '客户回访',
     version: '1.0.0',
     permissions: [{ action: 'visits:edit', name: '改回访' }],
+    host_scopes: ['projects:read', 'tickets:read'],
     contributes: {
+      configuration: {
+        type: 'object',
+        properties: {
+          every: { type: 'number', title: '回访间隔', scope: 'workspace' },
+          key: {
+            type: 'string',
+            format: 'secret',
+            title: '回访密钥',
+            purpose: '读客户名单',
+            scope: 'workspace',
+          },
+        },
+      },
       capabilities: [
         visitsTool('list', '查回访', '看有哪些回访、约在什么时候', { read_only: true }),
         visitsTool('plan', '约回访', '给一个客户新约一次回访', {
@@ -202,6 +217,7 @@ const visits = {
       ],
     },
   },
+  deploy: { run: 'demo/visits:1', port: 8080, env: [] },
   onCall: (call: { tool?: string }) => ({
     content: [{ type: 'text', text: `客户回访 ${call.tool}：好了` }],
   }),
@@ -222,6 +238,7 @@ const SETTINGS = [
   'workflow_templates',
   'runners',
   'org_units',
+  'module_configs',
 ];
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -236,6 +253,7 @@ export async function actionBench(o: BenchOptions = {}) {
   const sources = testSources(demoPlatforms());
   const evidenceDir = path.join(os.tmpdir(), t.name);
   let logs: Awaited<ReturnType<typeof demoLogs>> | null = null;
+  let services: Awaited<ReturnType<typeof pluginServices>> | null = null;
   const stopPlugins = await serveTestPlugins(db, sources, [visits, SKINS]);
   const plugins = {
     hostUrl: 'http://127.0.0.1:9/v1/host',
@@ -381,6 +399,10 @@ export async function actionBench(o: BenchOptions = {}) {
     if (stage?.log_service) {
       logs ??= await demoLogs();
       await withLogs(db, su, sources, base, picked, logs.url);
+    }
+    if (stage?.plugin_services) {
+      services ??= await pluginServices();
+      picked.set('服务地址', services.service).set('市场地址', services.market);
     }
     if (stage?.ready)
       await stage.ready({
@@ -682,7 +704,7 @@ export async function actionBench(o: BenchOptions = {}) {
     return JSON.stringify(r)
       .replace(UUID, (id) => known.get(id.toLowerCase()) ?? '<编号>')
       .replaceAll(s.slug, '<空间>')
-      .replace(/"own-[0-9a-f]+"/g, '"<插件>"')
+      .replace(/\bown-[0-9a-f]{8}\b/g, '<插件>')
       .replace(/"custom_[0-9a-f]{8}"/g, '"<角色>"')
       .replace(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d[^"\\]*/g, '<时间>')
       .replace(/\b[0-9a-f]{64}\b/g, '<摘要>')
@@ -1111,6 +1133,7 @@ export async function actionBench(o: BenchOptions = {}) {
       await worker.stop(1000);
       await stopPlugins();
       await logs?.close();
+      await services?.close();
       await notes.close();
       await app.close();
       await workerDb.close();

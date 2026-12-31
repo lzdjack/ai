@@ -38,6 +38,7 @@ import type { Space } from '../fixtures.ts';
 import { MEMBER_STAGES } from './members-bench.ts';
 import { COLLEAGUE_STAGES } from './colleague-bench.ts';
 import { ME_STAGES } from './me-bench.ts';
+import { PLUGIN_STAGES } from './plugins-bench.ts';
 import { SETTINGS_STAGES } from './settings-bench.ts';
 
 export type Args = Record<string, unknown>;
@@ -95,6 +96,8 @@ export interface Stage {
   unlogged?: true;
   /** 要有一个答得上话的日志服务 */
   log_service?: true;
+  /** 要有一个能接进来的 MCP 服务、一个放插件清单的仓库 */
+  plugin_services?: true;
   /** 只问一下，除了记一笔什么都不改 */
   asks?: true;
   /** 做成的回答只给一次的：同一个编号再来，说的是哪个原因 */
@@ -517,6 +520,7 @@ const mergeReview = (decision: string) =>
 export const STAGES: Record<string, Stage> = {
   ...SETTINGS_STAGES,
   ...MEMBER_STAGES,
+  ...PLUGIN_STAGES,
   ...ME_STAGES,
   ...COLLEAGUE_STAGES,
   'item.send_back': {

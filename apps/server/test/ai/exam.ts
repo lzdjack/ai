@@ -361,7 +361,10 @@ async function talk(asked: TalkQuestion, sitting: Sitting): Promise<Judgement> {
   // 设置里要先有点什么才做得了的（换回自带的模型，得先接过自己的；看日志，得有答得上话的日志服务）
   const staged = [...wantedIn(asked).flat(), ...(asked.never ?? [])]
     .map((x) => actionOf(x.does))
-    .find((a) => a && !onItem(a) && (STAGES[a.id]?.ready || STAGES[a.id]?.log_service));
+    .find((a) => {
+      const x = a && !onItem(a) && STAGES[a.id];
+      return x && (x.ready || x.log_service || x.plugin_services);
+    });
   const at = asked.stage ?? (staged && { of: staged.id, items: [] });
   const s = await b.demoSpace(undefined, itemsOf(asked), at);
   const q = at ? filled(asked, at.of, s.picked) : asked;
