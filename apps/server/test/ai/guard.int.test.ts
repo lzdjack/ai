@@ -34,18 +34,13 @@ import {
   readAiSession,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
-import {
-  aiSessionGuard,
-  getAiGuard,
-  listAiBlocked,
-  setMyAiCapabilities,
-} from '../../src/service/ai-guard-service.ts';
+import { aiSessionGuard, getAiGuard, listAiBlocked } from '../../src/service/ai-guard-service.ts';
 import { runPhonePushes } from '../../src/service/device-service.ts';
 import { listNotifications, updateNotifySettings } from '../../src/service/notify-service.ts';
 import type { PushChannelAdapter } from '../../src/service/push-channels.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testSources } from '../fixtures.ts';
-import { releaseAiBlocked } from '../ai-setting.ts';
+import { releaseAiBlocked, setMyAiReach } from '../ai-setting.ts';
 import { saveGuard } from './guard-setting.ts';
 import { asked, scriptedModel, type Script } from './model.ts';
 
@@ -345,13 +340,13 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
       rev: g.rev,
       guard: { ...g.guard, capabilities: caps },
     });
-    await setMyAiCapabilities(db, A.userId, A.workspaceId, { off: ['external_messages'] });
+    await setMyAiReach(db, A.userId, A.workspaceId, { external_messages: false });
     await turn({ calls: [[mail('d@x')]] });
     [b] = (await listAiBlocked(db, A.userId, A.workspaceId, { kind: 'rule' })).items;
     expect(b!.reason).toBe('本人关掉了「发外部消息」');
-    expect((await setMyAiCapabilities(db, A.userId, A.workspaceId, { off: [] })).my_off).toEqual(
-      [],
-    );
+    expect(
+      (await setMyAiReach(db, A.userId, A.workspaceId, { external_messages: true })).my_off,
+    ).toEqual([]);
     expect(sent).not.toContain('c@x');
     expect(sent).not.toContain('d@x');
 
@@ -497,9 +492,11 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
     expect((await notices(A)).filter((x) => !x.read_at)).toEqual([]);
 
     // 关掉「推送到这台手机」：铃铛里还有，手机不推
-    await updateNotifySettings(db, testSources(), A.userId, A.workspaceId, {
-      kinds: [{ key: 'ai_approval', mobile: false }],
-    });
+    await withWorkspaceTx(db, A, (tx, ctx) =>
+      updateNotifySettings(tx, ctx, testSources().connectors, A.userId, {
+        kinds: [{ key: 'ai_approval', mobile: false }],
+      }),
+    );
     before = await say({ calls: [[mail('quiet@x')]] });
     c = await card();
     expect(await flush()).toEqual([]);

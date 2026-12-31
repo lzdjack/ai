@@ -26,13 +26,16 @@ export async function pluginSlot(tx: Tx, c: Pick<LayoutContext, 'userId'>, slot:
     throw new ApiFailure(403, 'auth.forbidden');
 }
 
-async function allowed(tx: Tx, c: LayoutContext) {
+async function allowed(tx: Tx, c: Pick<LayoutContext, 'userId' | 'plugins'>) {
   if (!c.plugins) return [];
   return (await assistantCatalog(tx, c.userId)).filter(
     (x) => x.direct && x.kind === 'read' && x.c.read_only && x.c.layout_output && x.c.title,
   );
 }
-export async function pluginQueries(tx: Tx, c: LayoutContext): Promise<LayoutCatalog['queries']> {
+export async function pluginQueries(
+  tx: Tx,
+  c: Pick<LayoutContext, 'userId' | 'plugins'>,
+): Promise<LayoutCatalog['queries']> {
   return (await allowed(tx, c)).map((x) => {
     const output = x.c.layout_output!;
     return {

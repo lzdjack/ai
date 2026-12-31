@@ -75,6 +75,8 @@ export const RESTORE_FIELDS: Readonly<Record<string, readonly string[]>> = {
   // which custom fields come with its reports (06 §4.8), which repositories the AI may look in (06
   // §16.20.1 第 39 条); settings and credentials are not rewound
   connectors: ['ticket_fields', 'field_unmatched', 'ai_access'],
+  // what it says; whether it is in use is decided by a person each time and is not rewound
+  shared_lessons: ['text', 'match'],
 };
 
 /**

@@ -48,6 +48,7 @@ function teamChanges(now: TeamAgentSettings, after: TeamAgentSettings): Change[]
 
 export const changeTeamAgent = defineAction({
   id: 'settings.team_agent',
+  fix: 'change_back',
   page: 'ai',
   description:
     '改团队同事的设置：开关它，分诊结果直接生效还是只出建议，开修前最多等几分钟，每小时最多分几张，用什么模型，有哪些标签，缺信息时怎么问提单人。只改人说到的那几项；标签是整张表换掉，要加一个就把原来的一起写上。',

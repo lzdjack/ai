@@ -117,6 +117,7 @@ export const addEnvironment = defineAction({
 
 export const addProduction = defineAction({
   id: 'settings.add_production',
+  fix: 'remove',
   page: 'projects',
   description: '给项目加一个正式环境。加上以后，有权限的人就能把修好的内容发到真实用户那里。',
   use_when: '人明确说要加正式环境、线上环境，并且给了网址。',
@@ -164,6 +165,7 @@ export const addProduction = defineAction({
 const config = DeleteConfigQuery.properties;
 export const deleteAccount = defineAction({
   id: 'settings.delete_account',
+  fix: 'restore',
   page: 'projects',
   description: '删掉一个环境账号，Bot 不再用它登录。能在「操作记录」里恢复。',
   use_when: '人说某个环境账号不用了、要删掉。',

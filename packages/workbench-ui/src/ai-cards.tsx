@@ -362,13 +362,19 @@ export function DraftCard({
         {t('ly.draft_source')}
       </div>
       {!card.can_save && <div className="cc-uis-old">{t('error.layout.forbidden')}</div>}
+      {card.saved_no !== null && (
+        <div className="cc-uis-foot">
+          <CheckIcon />
+          {t('ly.draft_saved_as', { n: card.saved_no })}
+        </div>
+      )}
       <div className="cc-uis-fa">
         <button className="cc-btn cc-btn-sm cc-btn-sec" disabled={!card.can_save} onClick={open}>
           {t('ly.draft_open')}
         </button>
         <button
           className="cc-btn cc-btn-sm cc-btn-pri"
-          disabled={busy || !card.can_save}
+          disabled={busy || !card.can_save || card.saved_no !== null}
           onClick={save}
         >
           {t('ly.save')}

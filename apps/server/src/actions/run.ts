@@ -1,9 +1,9 @@
 // 统一执行（docs/10 §2.6、§13.2）：找到对象、查权限、看现在能不能做、去做、留记录，全在一个事务里。按钮、AI 都走这里。
 import crypto from 'node:crypto';
-import { canonicalJson, grants, type ActionState } from '@cloudcraft/core-protocol';
+import { canonicalJson, type ActionState } from '@cloudcraft/core-protocol';
 import { and, eq, sql } from 'drizzle-orm';
 import { Value } from 'typebox/value';
-import { guardOf } from '../ai/guard.ts';
+import { guardOf, taintOf } from '../ai/guard.ts';
 import type { Db, Tx } from '../db/client.ts';
 import type { ClientSource, LoginClient, SpokenVia } from '../db/events.ts';
 import { actionRuns } from '../db/schema/index.ts';
@@ -11,15 +11,16 @@ import { ApiFailure } from '../service/errors.ts';
 import { sha256 } from '../service/auth-crypto.ts';
 import { tr, type Locale } from '../service/i18n.ts';
 import { spokenVia } from '../service/request-source.ts';
-import { inWorkspace, permissionsOf } from '../service/iam-service.ts';
+import { inWorkspace } from '../service/iam-service.ts';
 import { ACTIONS } from './index.ts';
-import { takeBack, UNDO } from './undo.ts';
+import { mayDo } from './undo.ts';
 import {
   saidOf,
   type Action,
   type ActionCard,
   type ActionHost,
   type Refusal,
+  type SpokenTurn,
   type TargetRow,
 } from './define.ts';
 
@@ -35,6 +36,8 @@ export interface ActionVia {
   clientSource: ClientSource;
   /** AI 照哪句话做的 */
   said?: { sessionId: string; entryId: number; via: SpokenVia | null };
+  /** AI 做的：在哪个会话、第几回合，这一回合人说了什么，认没认定是他要做的 */
+  turn?: { sessionId: string; no: number | undefined; said: string; sure: boolean };
   /** 拿哪把登录钥匙说的 */
   accessKey?: { id: string; name: string; tail: string };
   /** 出了确认卡的，谁点的，点的时候卡上写着什么 */
@@ -42,6 +45,8 @@ export interface ActionVia {
 }
 
 export interface ActionDone {
+  /** 这一次的编号，撤回时照它找 */
+  runId: string;
   /** 做的是哪个对象 */
   targetId: string;
   result: Record<string, unknown>;
@@ -50,10 +55,6 @@ export interface ActionDone {
   /** 这次 prepare 读回来的：只给按钮的接口用，不进记录、不给 AI；没读成的没有 */
   prepared?: unknown;
 }
-
-const mayDo = async (tx: Tx, userId: string, a: Action, projectId: string | null) =>
-  !a.permission ||
-  grants(await permissionsOf(tx, userId, (!a.whole_space && projectId) || undefined), a.permission);
 
 /** 现在能不能做：权限和 check，页面变灰和执行前问的是同一个 */
 async function refusalOf(
@@ -142,6 +143,17 @@ const withoutSecrets = (a: Action, args: Record<string, unknown>) =>
     Object.entries(args).map(([k, v]) => [k, a.by_person?.includes(k) ? true : v]),
   );
 
+async function spokenIn(tx: Tx, { turn, said }: ActionVia): Promise<SpokenTurn | null> {
+  if (!turn) return null;
+  return {
+    sessionId: turn.sessionId,
+    entryId: said?.entryId ?? null,
+    said: turn.said,
+    sure: turn.sure,
+    outside: (await taintOf(tx, turn.sessionId, turn.no)).length > 0,
+  };
+}
+
 /** 人在哪里点的头：确认卡上点的，不然就是说这句话、点这个按钮的地方 */
 const clientOf = (via: ActionVia): LoginClient =>
   (via.confirmed?.via ?? via.said?.via ?? spokenVia()) === 'mobile' ? 'mobile' : 'pc';
@@ -181,7 +193,13 @@ export async function runAction(
       if (done) {
         if (done.action !== a.id || done.argsDigest !== digest)
           throw new ApiFailure(409, 'action.key_reused');
-        return { targetId: done.targetId, result: done.result, again: true, prepared };
+        return {
+          runId: done.id,
+          targetId: done.targetId,
+          result: done.result,
+          again: true,
+          prepared,
+        };
       }
       if (via.clientSource === 'ai' && (await guardOf(tx)).read_only)
         throw new ApiFailure(403, 'ai.read_only');
@@ -200,6 +218,8 @@ export async function runAction(
         host,
         prepared,
         client: clientOf(via),
+        confirmedVia: via.confirmed?.via ?? null,
+        spoken: await spokenIn(tx, via),
       });
       await tx.insert(actionRuns).values({
         id,
@@ -225,7 +245,7 @@ export async function runAction(
         result,
         tookMs: Math.round(performance.now() - started),
       });
-      return { targetId: target.id, result, again: false, prepared };
+      return { runId: id, targetId: target.id, result, again: false, prepared };
     },
     undefined,
     { clientSource: via.clientSource, requestId: id },
@@ -248,52 +268,6 @@ export async function runOneOf(
   );
   const a = ACTIONS.find((x) => x.id === done[0]?.action) ?? (await pick());
   return runAction(host, who, a, args, via);
-}
-
-/** 撤回自己做过的一次；后来又被改过的不动，整次都不撤（docs/10 §6.8） */
-export async function undoAction(
-  db: Db,
-  who: ActionWho,
-  runId: string,
-  clientSource: ClientSource,
-): Promise<void> {
-  const started = performance.now();
-  const id = crypto.randomUUID();
-  await inWorkspace(
-    db,
-    who.userId,
-    who.ws,
-    async (tx, ctx) => {
-      if (clientSource === 'ai' && (await guardOf(tx)).read_only)
-        throw new ApiFailure(403, 'ai.read_only');
-      const [run] = await tx
-        .select()
-        .from(actionRuns)
-        .where(and(eq(actionRuns.id, runId), eq(actionRuns.userId, who.userId)));
-      if (!run) throw new ApiFailure(404, 'action.run_not_found');
-      const a = ACTIONS.find((x) => x.id === run.action);
-      if (!a?.undo) throw new ApiFailure(409, 'action.cannot_undo');
-      if (!(await mayDo(tx, who.userId, a, run.projectId)))
-        throw new ApiFailure(403, 'auth.forbidden');
-      await takeBack(tx, ctx, a, run);
-      await tx.insert(actionRuns).values({
-        id,
-        workspaceId: who.ws,
-        action: UNDO,
-        runKey: id,
-        argsDigest: sha256(run.id),
-        userId: who.userId,
-        projectId: run.projectId,
-        targetType: run.targetType,
-        targetId: run.targetId,
-        clientSource,
-        result: { undoes: run.id },
-        tookMs: Math.round(performance.now() - started),
-      });
-    },
-    undefined,
-    { clientSource, requestId: id },
-  );
 }
 
 /** 那句话里要填的几项 */

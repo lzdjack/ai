@@ -1,6 +1,7 @@
 // /v1 routes of the settings pages 执行器, 我的账号 and 全局 AI (docs/01 §10; 06 §2.3, §2.4, §5.4), and
 // 项目 → 截图和录像保留 (06 §2.10).
 import {
+  AI_CAPABILITIES,
   ActionHeaders,
   AiBlockedItem,
   AiBlockedList,
@@ -43,6 +44,8 @@ import {
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
 import type { Action, ActionHost } from '../actions/define.ts';
+import { aiReach } from '../actions/me/account.ts';
+import { checkAccount, removeAccount } from '../actions/me/platform-accounts.ts';
 import { runAction } from '../actions/run.ts';
 import { keepEvidence, noOwner } from '../actions/settings/project.ts';
 import {
@@ -83,7 +86,6 @@ import { ApiFailure } from '../service/errors.ts';
 import * as retention from '../service/evidence-retention-service.ts';
 import * as ownerPolicy from '../service/project-owner-policy-service.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
-import { checkPersonalAccount, removePersonalAccount } from '../service/personal-accounts.ts';
 import * as admin from '../service/runner-admin-service.ts';
 import * as connect from '../service/runner-connect-service.ts';
 import type { SourceSettings } from '../service/source-service.ts';
@@ -253,12 +255,16 @@ export function settingsRoutes(
   );
 
   // ---------- 我的账号 (listing and saving: delivery-routes) ----------
-  app.post('/v1/workspaces/:ws/me/accounts/:id/verify', { schema: { params: Item } }, async (req) =>
-    checkPersonalAccount(db, s, user(req), p(req).ws, p(req).id),
+  const Mine = { schema: { params: Item, headers: ActionHeaders } };
+  app.post(
+    '/v1/workspaces/:ws/me/accounts/:id/verify',
+    Mine,
+    async (req) => (await act(req, checkAccount, { connector: p(req).id })).check,
   );
-  app.delete('/v1/workspaces/:ws/me/accounts/:id', { schema: { params: Item } }, async (req) =>
-    removePersonalAccount(db, user(req), p(req).ws, p(req).id),
-  );
+  app.delete('/v1/workspaces/:ws/me/accounts/:id', Mine, async (req) => {
+    await act(req, removeAccount, { connector: p(req).id });
+    return { ok: true };
+  });
   app.get(
     '/v1/workspaces/:ws/me/capabilities',
     { schema: { params: Ws, response: { 200: MyCapabilities } } },
@@ -347,15 +353,37 @@ export function settingsRoutes(
   );
   app.put(
     `${G}/mine`,
-    { schema: { params: Ws, body: SetMyAiCapabilitiesRequest, response: Guard } },
-    async (req) =>
-      guard.setMyAiCapabilities(db, user(req), p(req).ws, req.body as SetMyAiCapabilitiesRequest),
+    {
+      schema: {
+        params: Ws,
+        headers: ActionHeaders,
+        body: SetMyAiCapabilitiesRequest,
+        response: Guard,
+      },
+    },
+    async (req) => {
+      const { off } = req.body as SetMyAiCapabilitiesRequest;
+      const on = Object.fromEntries(AI_CAPABILITIES.map((c) => [c, !off.includes(c)]));
+      await act(req, aiReach, on);
+      return guard.getAiGuard(db, user(req), p(req).ws);
+    },
   );
   app.put(
     `${G}/mine/code-host-write`,
-    { schema: { params: Ws, body: SetMyCodeHostWriteRequest, response: Guard } },
-    async (req) =>
-      guard.setMyCodeHostWrite(db, user(req), p(req).ws, req.body as SetMyCodeHostWriteRequest),
+    {
+      schema: {
+        params: Ws,
+        headers: ActionHeaders,
+        body: SetMyCodeHostWriteRequest,
+        response: Guard,
+      },
+    },
+    async (req) => {
+      const { on, acknowledged } = req.body as SetMyCodeHostWriteRequest;
+      if (on && !acknowledged) throw new ApiFailure(400, 'ai.code_host_write_unacknowledged');
+      await act(req, aiReach, { code_host_write: on });
+      return guard.getAiGuard(db, user(req), p(req).ws);
+    },
   );
   app.delete(
     `${G}/rules/:id`,

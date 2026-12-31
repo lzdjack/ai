@@ -59,6 +59,7 @@ const same = {
 export const checkCode = defineAction({
   ...same,
   id: 'settings.check_code',
+  fix: 'none',
   description: '去代码平台上试一次，看这个仓库的代码现在读不读得到、有几个分支。什么都不改。',
   use_when: '人问某个仓库的代码还读不读得到，或者说检查一下代码来源。',
   not_for: '试构建；重新识别构建命令；测一个连接器通不通；换代码地址。',
@@ -93,6 +94,7 @@ export const checkCode = defineAction({
 export const readRepoSetup = defineAction({
   ...same,
   id: 'settings.read_repo',
+  fix: 'none',
   description:
     '重新读一遍仓库，猜它用什么装依赖、怎么构建、怎么测试。人改过的设置不动，只更新猜的那一份。',
   use_when: '仓库换了构建方式、上次没识别出来，或者人说重新识别一下。',
@@ -334,6 +336,7 @@ const modeText = (mode: string) =>
 export const repoAccess = defineAction({
   ...same,
   id: 'settings.repo_access',
+  fix: 'change_back',
   description:
     '允许或者不再允许 AI 改一个仓库的代码；也能把仓库换到另一个项目。允许以后，AI 能建修复分支、提交代码，合进主分支还是要人审核。没说放哪个项目，就和它引用的仓库放一起，没有就新建一个同名的项目。',
   use_when: '人说可以让 AI 改某个仓库、只许看不许改，或者把仓库放进另一个项目。',
@@ -436,6 +439,7 @@ async function placeSaid(tx: Tx, a: CodeArgs) {
 export const codeSource = defineAction({
   ...same,
   id: 'settings.code_source',
+  fix: 'change_back',
   description:
     '换一个地方读这个仓库的代码：一个 Git 地址，或者团队接好的代码服务。先照新的连一次，读得到才换；项目、设置和以前的记录都留着。',
   use_when: '人说代码搬家了、仓库的 Git 地址换了，或者改成从某个代码服务读。',

@@ -131,6 +131,7 @@ export const invite = defineAction({
       expires_at: made.expiresAt.toISOString(),
     };
   },
+  fix: 'remove',
   async form(tx, _userId, _w, a) {
     const { email, role_key, org_unit_id } = await invited(tx, a);
     return { email, role_key, org_unit_id };
@@ -174,6 +175,7 @@ export const revokeInvite = defineAction({
     await revokeInvitation(tx, ctx, i.id, a.rev);
     return { name: i.name };
   },
+  fix: 'again',
   card: async (_tx, _userId, i) => ({
     text: tr('ai.card.member.revoke_invitation', { name: i.name }),
     fields: [],
@@ -234,6 +236,7 @@ export const deactivate = defineAction({
     const handed = await deactivateMember(tx, ctx, userId, m.id, { successor_user_id: to.id });
     return { name: m.name, to: to.name, handed };
   },
+  fix: 'invite',
   async card(tx, _userId, m, a) {
     const to = await successorOf(tx, a.successor);
     return {
@@ -352,6 +355,7 @@ export const memberDepartments = defineAction({
       departments: none([...until(after).keys()].map((id) => paths.get(id)!)),
     };
   },
+  fix: 'change_back',
   async card(tx, userId, m, a) {
     const [now, after] = [await memberUnits(tx, m.id), await unitsAfter(tx, m.id, a)];
     const had = until(now);
@@ -399,6 +403,7 @@ export const resetPassword = defineAction({
     const link = await memberResetLink(tx, ctx, host.accounts!, m.id, prepared as string);
     return { name: m.name, expires_at: link.expires_at };
   },
+  fix: 'again',
   form: async (_tx, _userId, m) => ({ user_id: m.id, name: m.name, email: m.email }),
   card: async (_tx, _userId, m) => ({
     text: tr('ai.card.member.reset_link', { name: m.name }),
@@ -465,6 +470,7 @@ export const memberRolesAction = defineAction({
     await setMemberRoles(tx, ctx, userId, m.id, { role_ids });
     return { name: m.name, roles: await roleNames(tx, role_ids) };
   },
+  fix: 'change_back',
   async card(tx, userId, m, a) {
     const [now, after] = [await memberRoles(tx, m.id), await rolesAfter(tx, m.id, a)];
     notForSelf(m.id === userId && after.some((id) => !now.includes(id)));

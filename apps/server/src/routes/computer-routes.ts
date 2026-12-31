@@ -7,6 +7,7 @@
 // 和服务端电脑的中继做的一样。
 import net from 'node:net';
 import {
+  ActionHeaders,
   COMPUTER_CLOSE,
   COMPUTER_EGRESS_READY,
   COMPUTER_PATHS,
@@ -30,7 +31,10 @@ import {
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
-import { RunnerAuthError, withRunnerTx, type Db } from '../db/client.ts';
+import { connectComputer, removeComputer } from '../actions/colleague/computers.ts';
+import type { Action, ActionHost } from '../actions/define.ts';
+import { runAction } from '../actions/run.ts';
+import { RunnerAuthError, withRunnerTx } from '../db/client.ts';
 import type { Notifications } from '../realtime/notifications.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
@@ -41,13 +45,11 @@ import {
   computerTarget,
   type ComputerFrameHead,
   computerSeen,
-  deviceCode,
   deviceEgress,
   enrollComputer,
   keyFingerprint,
   listComputers,
   proofHolds,
-  removeMyComputer,
 } from '../service/computer-service.ts';
 import {
   computerViewAllowed,
@@ -59,6 +61,7 @@ import {
 import { egressCa } from '../service/egress-tls.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { linkTarget, type RelayFrame } from '../service/runner-relay.ts';
+import { pressed } from './action-routes.ts';
 
 /** 新连上的执行器这么久不打招呼就断开 */
 const HELLO_MS = 10_000;
@@ -100,12 +103,13 @@ const EGRESS_CHUNK = 32 * 1024;
 
 export function computerRoutes(
   app: FastifyInstance,
-  db: Db,
+  host: ActionHost,
   a: AccountSettings,
   masterKey: Buffer,
   notes: Notifications,
   egress?: ComputerEgressSettings,
 ) {
+  const { db } = host;
   let ca: ReturnType<typeof egressCa> | null = null;
   const caPem = async () => (await (ca ??= egressCa(masterKey))).certPem;
   const who = (req: FastifyRequest) => {
@@ -114,21 +118,25 @@ export function computerRoutes(
     if (!id) throw new ApiFailure(401, 'auth.unauthenticated');
     return { userId: id, workspaceId: (req.params as { ws: string }).ws };
   };
+  const act = (req: FastifyRequest, action: Action, args: object) => {
+    const { userId, workspaceId: ws } = who(req);
+    return runAction(host, { userId, ws }, action, { ...args }, pressed(req));
+  };
   const B = '/v1/workspaces/:ws/ai/computers';
 
   app.post(
     `${B}/device-code`,
-    { schema: { params: Ws, response: { 200: ComputerDeviceCode } } },
-    async (req) => deviceCode(db, masterKey, who(req)),
+    { schema: { params: Ws, headers: ActionHeaders, response: { 200: ComputerDeviceCode } } },
+    async (req) => (await act(req, connectComputer, {})).prepared as ComputerDeviceCode,
   );
   app.get(`${B}`, { schema: { params: Ws, response: { 200: ComputerList } } }, async (req) =>
     listComputers(db, who(req)),
   );
   app.delete(
     `${B}/:id`,
-    { schema: { params: One, response: { 204: Type.Null() } } },
+    { schema: { params: One, headers: ActionHeaders, response: { 204: Type.Null() } } },
     async (req, reply) => {
-      await removeMyComputer(db, who(req), (req.params as Static<typeof One>).id);
+      await act(req, removeComputer, { computer: (req.params as Static<typeof One>).id });
       return reply.code(204).send();
     },
   );

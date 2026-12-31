@@ -1,4 +1,5 @@
 import {
+  ActionHeaders,
   LayoutCatalog,
   LayoutCatalogQuery,
   LayoutView,
@@ -13,12 +14,16 @@ import {
   LayoutDraft,
 } from '@cloudcraft/core-protocol';
 import { Type, type Static } from 'typebox';
+import type { Action, ActionHost } from '../actions/define.ts';
+import { defaultLayout, revertLayout, saveLayout } from '../actions/layout/layouts.ts';
+import { runAction } from '../actions/run.ts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import * as ly from '../service/layout-service.ts';
 import type { LayoutContext } from '../service/layout-resolve.ts';
+import { pressed } from './action-routes.ts';
 
 const uuid = Type.String({ format: 'uuid' });
 const ws = Type.Object({ ws: uuid }),
@@ -29,7 +34,7 @@ const B = '/v1/workspaces/:ws/layouts';
 export function layoutRoutes(
   app: FastifyInstance,
   a: AccountSettings,
-  deps: Omit<LayoutContext, 'userId' | 'ws'>,
+  deps: Omit<LayoutContext, 'userId' | 'ws'> & ActionHost,
 ) {
   const params = (r: FastifyRequest) => r.params as Static<typeof version>;
   const ctx = (r: FastifyRequest) => {
@@ -38,6 +43,8 @@ export function layoutRoutes(
     if (!userId) throw new ApiFailure(401, 'auth.unauthenticated');
     return { ...deps, userId, ws: params(r).ws };
   };
+  const act = async (r: FastifyRequest, action: Action, args: object) =>
+    (await runAction(deps, ctx(r), action, { ...args, slot: params(r).slot }, pressed(r))).result;
   app.get(
     B + '/catalog',
     { schema: { params: ws, querystring: LayoutCatalogQuery, response: { 200: LayoutCatalog } } },
@@ -79,22 +86,36 @@ export function layoutRoutes(
   );
   app.put(
     B + '/:slot',
-    { schema: { params: slot, body: LayoutSave, response: { 200: LayoutSaved } } },
+    {
+      schema: {
+        params: slot,
+        headers: ActionHeaders,
+        body: LayoutSave,
+        response: { 200: LayoutSaved },
+      },
+    },
     async (r) => {
       const { spec, note, base_version_no, draft_id } = r.body as LayoutSave;
-      return ly.save(ctx(r), params(r).slot, { spec, note, base_version_no, draft_id });
+      return act(r, saveLayout, { spec, note, base_version_no, draft_id });
     },
   );
   app.post(
     B + '/:slot/revert',
-    { schema: { params: slot, body: LayoutRevert, response: { 200: LayoutSaved } } },
-    async (r) => ly.revert(ctx(r), params(r).slot, r.body as Static<typeof LayoutRevert>),
+    {
+      schema: {
+        params: slot,
+        headers: ActionHeaders,
+        body: LayoutRevert,
+        response: { 200: LayoutSaved },
+      },
+    },
+    async (r) => act(r, revertLayout, r.body as object),
   );
   app.delete(
     B + '/:slot',
-    { schema: { params: slot, response: { 204: Type.Null() } } },
+    { schema: { params: slot, headers: ActionHeaders, response: { 204: Type.Null() } } },
     async (r, reply) => {
-      await ly.remove(ctx(r), params(r).slot);
+      await act(r, defaultLayout, {});
       return reply.code(204).send();
     },
   );

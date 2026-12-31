@@ -9,8 +9,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createDb, type Db } from '../src/db/client.ts';
 import { getAiEgress, listAiEgressEvents } from '../src/service/ai-egress-service.ts';
-import { updateAiEgress } from './ai-setting.ts';
-import { setMyCodeHostWrite } from '../src/service/ai-guard-service.ts';
+import { setMyAiReach, updateAiEgress } from './ai-setting.ts';
 import {
   egressPlaceholder,
   egressRelayToken,
@@ -635,14 +634,7 @@ describe('出口代理', () => {
       await viaHttps('personal', 'localhost', upPort, { path: '/demo/app', token: off }),
     ).toMatchObject({ status: 200 });
 
-    // 打开要本人确认「我知道」
-    await expect(
-      setMyCodeHostWrite(db, A.userId, A.workspaceId, { on: true }),
-    ).rejects.toMatchObject({ code: 'ai.code_host_write_unacknowledged' });
-    const v = await setMyCodeHostWrite(db, A.userId, A.workspaceId, {
-      on: true,
-      acknowledged: true,
-    });
+    const v = await setMyAiReach(db, A.userId, A.workspaceId, { code_host_write: true });
     expect(v).toMatchObject({ my_code_host_write: true });
     expect(v.code_hosts).toContain('localhost');
     const audit = await su.query<{ n: number }>(
@@ -662,7 +654,7 @@ describe('出口代理', () => {
         expect.objectContaining({ host: 'localhost', path: '/demo/app/-/merge_requests/1/notes' }),
       ]);
     // 关掉照样拦
-    await setMyCodeHostWrite(db, A.userId, A.workspaceId, { on: false });
+    await setMyAiReach(db, A.userId, A.workspaceId, { code_host_write: false });
     expect(await write(await fresh('personal-off-again'))).toMatchObject({
       status: 403,
       reason: 'egress.code_host_write',

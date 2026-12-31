@@ -34,6 +34,7 @@ const forms = {
     label: Type.Optional(Type.String({ title: '标签' })),
   }),
   authSchema: Type.Object({ token: Type.String() }),
+  personalAuthSchema: Type.Object({ token: Type.String() }),
 };
 
 export const DEMO_FIELDS: SourceFieldDef[] = [

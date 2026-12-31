@@ -98,6 +98,7 @@ const limitText = (k: keyof AiLimits, v: string | number | undefined): string =>
 export const changeAiSettings = defineAction({
   ...same,
   id: 'settings.ai_settings',
+  fix: 'change_back',
   description:
     '改全局 AI 的共用修复提示词、几个开关和一次修复的上限，所有项目一起变，从下一轮开始用。只改人说到的那几项，别的不动。提示词是整段换掉，要加一句就把原来的和新的一起写上。',
   use_when:
@@ -188,6 +189,7 @@ const flags = <K extends string>(keys: readonly K[]) =>
 export const changeAiGuard = defineAction({
   ...same,
   id: 'settings.ai_guard',
+  fix: 'change_back',
   description:
     '改 AI 同事能做什么：哪些事能做、每一类动作是直接做还是先问人、一次最多改几处、自动审查怎么停。整个空间的人都受影响。写死的底线（正式发布只能人来、读过外部内容后对外写一律问人）改不了。只改人说到的那几项。',
   use_when: '人明确说要放宽或收紧 AI 能做的事，或者要改成先问人、不用问人。',
@@ -277,6 +279,7 @@ const ALLOW_RULE: TargetKind<{ id: string; projectId: null; action: string }> = 
 export const revokeAiRule = defineAction({
   ...same,
   id: 'settings.revoke_ai_rule',
+  fix: 'again',
   description:
     '收回一条「以后都允许」的放行规则，以后 AI 再做这个动作照样先问。自己的谁都能收回，别人的要能管理空间设置。',
   use_when: '人说某个动作以后还是要先问他，或者不想再让 AI 直接做。',
@@ -364,6 +367,7 @@ async function routeOf(
 export const addAiRoute = defineAction({
   ...same,
   id: 'settings.add_ai_route',
+  fix: 'remove',
   description:
     '加一条模型分配：某个项目（或其中一个仓库）的首次修、重修或全部单用哪个模型，从下一轮开始。这个模型要在这个项目里有最近的跑分，没有就加不了。排在最后，前面对上的先用。',
   use_when: '人要让某个项目、某个仓库或某一种单换一个模型修。',
@@ -432,6 +436,7 @@ async function edited(tx: Tx, route: Route, a: RouteSaid & { project?: string })
 export const editAiRoute = defineAction({
   ...same,
   id: 'settings.edit_ai_route',
+  fix: 'change_back',
   description:
     '改一条已经有的模型分配：换模型、换思考深浅、换管哪些单，从下一轮开始。换的模型要在这个项目里有最近的跑分。只改人说到的那几项。',
   use_when: '人要把某一条模型分配换个模型或者换个范围。',
@@ -485,6 +490,7 @@ export const editAiRoute = defineAction({
 export const deleteAiRoute = defineAction({
   ...same,
   id: 'settings.delete_ai_route',
+  fix: 'again',
   description:
     '删掉一条模型分配，这些单从下一轮起用后面对得上的那条，都没有就用主力模型。删了不能恢复，要再用得重新加。',
   use_when: '人说某一条模型分配不要了。',
@@ -525,6 +531,7 @@ export const modelService = defineAction({
   page: 'ai',
   permission: 'core:workspace:manage',
   id: 'settings.model_service',
+  fix: 'change_back',
   description:
     '换成你们自己的模型服务，或者在现在这家换一个主模型。你把接口格式、地址、模型名填好，密钥由人在打开的表单里自己填；存好以后所有单子都用它。',
   use_when: '人要换模型服务、换一家的模型、换主模型，或者要重新填模型的密钥。',
@@ -587,6 +594,7 @@ export const modelService = defineAction({
 export const serverModel = defineAction({
   ...same,
   id: 'settings.server_model',
+  fix: 'change_back',
   description:
     '不用你们自己的模型服务了，换回服务器自带的模型。原来填的密钥会销毁，以后要再用得重新填。',
   use_when: '人说换回默认的模型、用服务器自带的模型。',

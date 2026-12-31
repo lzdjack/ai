@@ -196,6 +196,8 @@ export const LayoutDraftCard = Type.Object({
   note: Type.String(),
   view: LayoutView,
   can_save: Type.Boolean(),
+  /** 已经存成第几版；还没存的是空的 */
+  saved_no: Nullable(Type.Integer()),
 });
 export type LayoutDraftCard = Static<typeof LayoutDraftCard>;
 
@@ -255,6 +257,10 @@ export const AiItem = Type.Object({
   change: Type.Optional(AiFileChange),
   /** tool：在电脑上跑了一条命令 */
   command: Type.Optional(AiCommandRun),
+  /** tool：做完能撤回的，是哪一次、撤过没有 */
+  undo: Type.Optional(Type.Object({ run: uuid, done: Type.Boolean() })),
+  /** tool：撤回了前面哪几件 */
+  undid: Type.Optional(Type.Array(uuid)),
   /** tool：AI 停下来问人 */
   question: Type.Optional(AiQuestion),
   /** tool：AI 报做到哪一步了 */

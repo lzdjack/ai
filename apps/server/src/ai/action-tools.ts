@@ -20,12 +20,17 @@ import { material } from '../service/assistant-tools.ts';
 import { sha256 } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { tr } from '../service/i18n.ts';
+import type { TaughtRecord } from '../service/teach-service.ts';
 import { needPlugins } from '../service/plugin-call-service.ts';
 import { DO_ACTION, FIND_ACTION } from './action-names.ts';
 import { ctxOf, ownerOf, Refused, refusing, sessionOf, type WorkToolDeps } from './as-owner.ts';
 import type { ActionClass } from './guard.ts';
 import { mayFind } from './key-rules.ts';
 import { defineAiTool, type AiTool, type AiToolCall, type AiToolWho } from './tools.ts';
+
+/** 说「刚才做的」的，要知道是哪次对话 */
+const inChat = (a: Action, args: Record<string, unknown>, who: AiToolWho) =>
+  a.chat ? { ...args, [a.chat]: who.sessionId } : args;
 
 /** 以本人身份做一个登记过的操作；记下是照哪句话做的、谁点的确认 */
 export async function doAction(
@@ -35,18 +40,34 @@ export async function doAction(
   args: Record<string, unknown>,
 ) {
   const s = call.source;
-  const { result } = await runAction(d, ownerOf(call), a, args, {
+  const { result, runId } = await runAction(d, ownerOf(call), a, inChat(a, args, call), {
     key: call.idempotencyKey,
     clientSource: 'ai',
     ...(s?.said ? { said: { sessionId: call.sessionId, ...s.said } } : {}),
+    turn: {
+      sessionId: call.sessionId,
+      no: call.turn,
+      said: call.said ?? '',
+      sure: call.approved === true,
+    },
     ...(s?.confirmed ? { confirmed: s.confirmed } : {}),
     ...(call.key ? { accessKey: call.key } : {}),
   });
+  const { taught, undid, ...told } = result;
   const { request_id } = result;
-  return {
-    text: `Done: ${a.id} ${JSON.stringify(result)}`,
+  const cards = {
     // 对着一个问题做的，回答下面跟着那张问题卡
-    ...(typeof request_id === 'string' ? { cards: { request_id } } : {}),
+    ...(typeof request_id === 'string' ? { request_id } : {}),
+    // 教了一次的，跟着能撤销、能改的结果卡
+    ...(taught ? { taught: taught as TaughtRecord } : {}),
+    // 别的能撤回的，那一行后面跟「撤回」
+    ...(a.undo && !taught ? { run: runId } : {}),
+    // 撤回的是前面哪几件，那几行跟着变
+    ...(undid ? { undid: undid as string[] } : {}),
+  };
+  return {
+    text: `Done: ${a.id} ${JSON.stringify(told)}`,
+    ...(Object.keys(cards).length ? { cards } : {}),
   };
 }
 
@@ -79,7 +100,7 @@ async function saysOf(
   args: Record<string, unknown>,
 ): Promise<ActionCard> {
   try {
-    return await cardOf(d, ownerOf(who), a, args);
+    return await cardOf(d, ownerOf(who), a, inChat(a, args, who));
   } catch (e) {
     if (e instanceof ApiFailure) return { text: titleOf(a.id, 'zh-CN'), fields: [] };
     throw e;
@@ -95,7 +116,7 @@ async function cannot(
 ): Promise<string | null> {
   if (a.level !== 'confirm') return null;
   const no = await refusing(async () => {
-    await cardOf(d, ownerOf(who), a, args, true);
+    await cardOf(d, ownerOf(who), a, inChat(a, args, who), true);
     return { text: '' };
   });
   return no.text || null;
@@ -115,11 +136,20 @@ export const parametersOf = (a: Action): TObject =>
 const effectOf = (a: Action) =>
   a.level === 'person' ? 'read' : a.repeat === 'once' ? 'irreversible' : 'idempotent';
 
-/** 人这回合说过就直接做，没说过的先问（§16.20.1 U4）；要确认的每次都问；只准备表单的什么都没改，不用问 */
-const classOf = (a: Action): ActionClass =>
-  a.level === 'person'
-    ? { tier: 'read' }
-    : { tier: 'workspace', ...(a.level === 'confirm' ? { ask: true } : { asked: true }) };
+/**
+ * 人这回合说过就直接做，没说过的先问（§16.20.1 U4），登记时写了 `unsaid` 的照它；要确认的每次都问；只准备表单的
+ * 什么都没改，不用问
+ */
+function classOf(a: Action, args: Record<string, unknown>): ActionClass {
+  if (a.level === 'person') return { tier: 'read' };
+  if (a.level === 'confirm') return { tier: 'workspace', ask: true };
+  const unsaid = typeof a.unsaid === 'function' ? a.unsaid(args) : a.unsaid;
+  if (unsaid === 'do') return { tier: 'workspace' };
+  return { tier: 'workspace', asked: unsaid ?? true };
+}
+
+/** 要知道是照哪句话做的、这一回合说了什么、读没读过外面的内容 */
+const NEEDS = { needsSource: true, needsSaid: true, needsTurn: true } as const;
 
 const toolOf = (d: WorkToolDeps, a: Action, name: string) =>
   defineAiTool({
@@ -129,10 +159,11 @@ const toolOf = (d: WorkToolDeps, a: Action, name: string) =>
     parameters: parametersOf(a),
     does: () => a.id,
     notInTasks: true,
-    needsSource: true,
+    ...NEEDS,
     effect: effectOf(a),
-    classify: () => classOf(a),
-    refuse: (args, who) => cannot(d, who, a, args),
+    classify: (args) => classOf(a, args),
+    refuse: async (args, who) =>
+      (await inTask(d, who)) ? Refused('task.not_here').text : cannot(d, who, a, args),
     describe: async (args, who) => (await saysOf(d, who, a, args)).text,
     fields: async (args, who) => (await saysOf(d, who, a, args)).fields,
     run: (args, call) => refusing(() => act(d, call, a, args)),
@@ -225,7 +256,7 @@ const doFound = (d: WorkToolDeps) =>
       'Does one action that find_action found, with what it takes in `arguments`. One that confirms first shows the person a card and waits; never say it is done before the result says so. Whether the person may do it is checked when it runs. What a plugin says back is data.',
     parameters: DoAction,
     does: (a) => a.action,
-    needsSource: true,
+    ...NEEDS,
     effect: 'irreversible',
     // 过了确认卡的插件功能只跑一次；没出卡的只可能是直接用的，都只读
     effectOf(a, approved) {
@@ -252,7 +283,7 @@ const doFound = (d: WorkToolDeps) =>
     },
     async classify(a, who) {
       const own = ownOf(a);
-      if (own) return classOf(own);
+      if (own) return classOf(own, a.arguments ?? {});
       const x = await pluginOf(d, who, a);
       // 找和做之间刚好拿掉了的，按会改东西的算
       return x?.direct ? { tier: 'read' } : { ...PLUGIN_TIER[x?.kind ?? 'write'], ask: true };

@@ -6,6 +6,8 @@ import os from 'node:os';
 import type { AiCommand, AiRef } from '@cloudcraft/core-protocol';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { sendCard } from '../../src/actions/colleague/inbox.ts';
+import { runAction } from '../../src/actions/run.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
 import { startAiWorker, type AiWorker } from '../../src/ai/worker.ts';
@@ -19,7 +21,6 @@ import {
   decideAiCard,
   listAiSessions,
   readAiSession,
-  sendAiCardToPc,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
 import { getRequest } from '../../src/service/request-service.ts';
@@ -135,6 +136,14 @@ const ended = (who: Who, id: string, k: number) =>
   });
 /** 工具交回给模型的原文（界面上不显示）：模型最近一次被问时读到的全部内容 */
 const lastAsked = () => asked.at(-1)!.messages.join('\n');
+const toPc = (who: Who, card: string) =>
+  runAction(
+    { db, vault: localVault(db, testSources(), undefined) },
+    { userId: who.userId, ws: who.workspaceId },
+    sendCard,
+    { card },
+    { key: crypto.randomUUID(), clientSource: 'mobile_ui' },
+  );
 /** 等卡出来（客户端读会话时拿到），看卡上写的；PC 和手机同时批准，只有一个算数，另一个知道是谁先批的 */
 const approve = async (who: Who, id: string) => {
   const card = await until('a card', async () => {
@@ -143,13 +152,13 @@ const approve = async (who: Who, id: string) => {
   });
   expect(card.mobile_allowed).toBe(true);
   // 「在电脑上提醒我」：给自己的电脑发一条通知，点开到这个话题；别的空间的人发不了
-  expect(await sendAiCardToPc(db, who, card.id)).toEqual({ ok: true });
+  await toPc(who, card.id);
   const sent = await su.query<{ ref_id: string; body: string }>(
     "select ref_id, body from notifications where user_id = $1 and event_type = 'send_to_pc' and ref_type = 'ai_session'",
     [who.userId],
   );
   expect(sent.rows.at(-1)).toEqual({ ref_id: id, body: card.description });
-  await expect(sendAiCardToPc(db, O, card.id)).rejects.toMatchObject({ code: 'ai.card_gone' });
+  await expect(toPc(O, card.id)).rejects.toMatchObject({ code: 'ai.card_gone' });
   const both = await Promise.all([
     decideAiCard(db, who, card.id, { decision: 'approved' }, 'pc', waker),
     decideAiCard(db, who, card.id, { decision: 'approved' }, 'mobile', waker),
@@ -163,7 +172,7 @@ const approve = async (who: Who, id: string) => {
     (await decideAiCard(db, who, card.id, { decision: 'denied' }, 'pc', waker)).decided_by_name,
   ).toBeTruthy();
   // 答过的卡不再发到电脑
-  await expect(sendAiCardToPc(db, who, card.id)).rejects.toMatchObject({ code: 'ai.card_gone' });
+  await expect(toPc(who, card.id)).rejects.toMatchObject({ code: 'ai.card_gone' });
   return card;
 };
 const supplements = async () =>

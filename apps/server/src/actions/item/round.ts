@@ -18,6 +18,7 @@ const Item = Type.Object({ item: ItemRef }, { additionalProperties: false });
 
 export const retry = defineAction({
   id: 'item.retry',
+  fix: 'ticket',
   page: 'tickets',
   description: '修到一半停下来需要协助的单，补一句说明后从停下的那一步接着修。',
   use_when: '工单停在「需要协助」，人让它再试一次。',
@@ -56,6 +57,7 @@ export const retry = defineAction({
 
 export const reopen = defineAction({
   id: 'item.reopen',
+  fix: 'ticket',
   page: 'tickets',
   description:
     '审核通过、还没开始交付的单重新开一轮：keep 改动不变，按项目现在的流程重新检查、重新审；redo 让 AI 按意见重修。',
@@ -106,6 +108,7 @@ export const reopen = defineAction({
 
 export const stop = defineAction({
   id: 'item.stop',
+  fix: 'ticket',
   page: 'tickets',
   description: '让修单的 AI 马上停下这一轮，工单留着，等人重新开始或者接手。',
   use_when: 'AI 正在修，人让它先停、别修了。',
@@ -129,6 +132,7 @@ export const stop = defineAction({
 
 export const restart = defineAction({
   id: 'item.restart',
+  fix: 'ticket',
   page: 'tickets',
   description: '人停下的单重新开始，新开一轮从头修，接着用上次的分支。',
   use_when: '这一轮是人点了停止停下来的，现在要它重新修。',
@@ -156,6 +160,7 @@ export const restart = defineAction({
 
 export const sendToPc = defineAction({
   id: 'item.send_to_pc',
+  fix: 'none',
   page: 'tickets',
   description: '在本人的电脑上弹一条提醒，点开就是这张单的改动。',
   use_when: '人在手机上，想回电脑前再看这张单。',

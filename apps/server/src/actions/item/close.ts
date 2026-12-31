@@ -23,6 +23,7 @@ const lacking = (l: Lacks) =>
 
 export const complete = defineAction({
   id: 'item.complete',
+  fix: 'ticket',
   page: 'tickets',
   description: '审核通过的单标成修复完成，工单结束；还在等人点的发布一起取消。',
   use_when: '人说这张单做完了、可以关了。',
@@ -71,6 +72,7 @@ export const complete = defineAction({
 
 export const platformDone = defineAction({
   id: 'item.platform_done',
+  fix: 'outside',
   page: 'tickets',
   description: '记下本人已经在原平台把原单处理好了。只在云匠里记，不会替人去改原平台。',
   use_when: '工单在等人回原平台确认，人说原单已经改好状态了。',
@@ -120,6 +122,7 @@ export const platformDone = defineAction({
 
 export const recallDecide = defineAction({
   id: 'item.recall_decide',
+  fix: 'ticket',
   page: 'tickets',
   description: '原单被撤回或关闭以后，定这张单怎么办：仍然继续修，或者取消。',
   use_when: '工单上提示原单被撤回了，人说还修或者不修了。',

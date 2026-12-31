@@ -6,6 +6,7 @@ import type {
   EnvironmentRow,
   Member,
   OrgUnitRow,
+  PersonalAccountRow,
   PluginInfo,
   RoleRow,
   RunnerConnectInfo,
@@ -16,9 +17,17 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { InviteDialog, ResetLinkDialog } from './org-dialogs.tsx';
 import type { OrgCalls } from './org-parts.tsx';
+import {
+  pickMyComputer,
+  RegisterComputerDialog,
+  type ComputerCalls,
+  type ThisComputer,
+} from './ai-computer.tsx';
 import { ConnectorDrawer } from './onboarding-drawers.tsx';
 import { AccountDrawer, type AccountStart } from './onboarding-env.tsx';
 import { errText, type OnboardingCalls } from './onboarding-parts.tsx';
+import { PasswordDialog, type PasswordCalls } from './password-dialog.tsx';
+import { AccountDialog } from './release-view.tsx';
 import { ConnectDialog } from './runner-connect.tsx';
 import { ModelServiceDialog } from './settings-ai.tsx';
 import type { PlatformCalls } from './settings-parts.tsx';
@@ -27,8 +36,13 @@ export interface FormWorld {
   calls: OnboardingCalls;
   platform: PlatformCalls;
   org: OrgCalls;
+  password: PasswordCalls;
+  /** 本人登录用的邮箱 */
+  email: string;
   /** 浏览器打开云匠用的地址 */
   browserUrl: string;
+  /** 正在用的这台电脑；网页版没有，登记本机要到桌面端去点 */
+  computer?: { tc: ThisComputer; calls: ComputerCalls };
 }
 
 interface Opened {
@@ -40,9 +54,12 @@ interface Opened {
 type Values = Record<string, never>;
 
 const RUNNERS_EVERY_MS = 5000;
+const CONNECT_COMPUTER = 'colleague.connect_computer';
 
 /** 每种表单打开前先读什么、怎么摆 */
 const FORMS: Record<string, (p: Opened) => ReactNode> = {
+  [CONNECT_COMPUTER]: ({ w, ...p }) =>
+    w.computer ? <ComputerForm {...p} computer={w.computer} /> : null,
   'settings.add_account': (p) => <AccountForm {...p} />,
   'settings.account_password': (p) => <AccountForm {...p} />,
   'settings.connect': (p) => <PlatformForm {...p} />,
@@ -50,6 +67,16 @@ const FORMS: Record<string, (p: Opened) => ReactNode> = {
   'settings.model_service': (p) => <ModelForm {...p} />,
   'members.invite': (p) => <InviteForm {...p} />,
   'members.reset_link': (p) => <ResetForm {...p} />,
+  'me.save_account': (p) => <MyAccountForm {...p} />,
+  'me.password': ({ w, card, onClose, onDone }) => (
+    <PasswordDialog
+      calls={w.password}
+      email={w.email}
+      start={{ key: card.id }}
+      onClose={onClose}
+      onDone={onDone}
+    />
+  ),
 };
 
 /** 打开前要读的；读不到就说原因，在读的时候先盖一层 */
@@ -165,6 +192,29 @@ function RunnerForm({ w, card, onClose, onDone }: Opened) {
   );
 }
 
+function ComputerForm({
+  computer,
+  card,
+  onDone,
+}: Omit<Opened, 'w'> & { computer: NonNullable<FormWorld['computer']> }) {
+  const { tc, calls } = computer;
+  const { data, error } = useRead(async () => ({
+    status: await tc.status(),
+    pc: pickMyComputer((await calls.computers()).items),
+  }));
+  if (!data) return <Opening error={error} onClose={onDone} />;
+  return (
+    <RegisterComputerDialog
+      tc={tc}
+      calls={calls}
+      status={data.status}
+      pc={data.pc}
+      cardId={card.id}
+      onClose={onDone}
+    />
+  );
+}
+
 function ModelForm({ w, card, onClose, onDone }: Opened) {
   const { data, error } = useRead<AiSettingsView>(() => w.platform.ai());
   if (!data) return <Opening error={error} onClose={onClose} />;
@@ -221,6 +271,26 @@ function ResetForm({ w, card, onClose, onDone }: Opened) {
   );
 }
 
+function MyAccountForm({ w, card, onClose, onDone }: Opened) {
+  const t = useT();
+  const { connector_id: id } = card.values as { connector_id: string };
+  const { data, error } = useRead<PersonalAccountRow[]>(() => w.platform.accounts());
+  const account = data?.find((a) => a.connector_id === id);
+  if (!account)
+    return <Opening error={error ?? (data && t('error.connector.not_found'))} onClose={onClose} />;
+  return (
+    <AccountDialog
+      account={account}
+      purpose={account.category === 'release' ? 'release' : 'merge'}
+      onClose={onClose}
+      onSave={async (credential) => {
+        await w.platform.saveAccount(id, credential, undefined, card.id);
+        onDone();
+      }}
+    />
+  );
+}
+
 /** 对话里的那张卡 */
 export function FormCard(p: {
   card: AiFormCard;
@@ -232,7 +302,9 @@ export function FormCard(p: {
   const t = useT();
   const { card } = p;
   const [open, setOpen] = useState(false);
-  const form = FORMS[card.action];
+  // 登记本机只有桌面端能做
+  const here = card.action !== CONNECT_COMPUTER || !!p.world?.computer;
+  const form = here ? FORMS[card.action] : undefined;
   return (
     <section className="cc-card cc-uis">
       <div className="cc-uis-hd">

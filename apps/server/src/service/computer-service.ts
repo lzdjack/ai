@@ -112,12 +112,14 @@ export function proofHolds(
   }
 }
 
-export async function deviceCode(db: Db, masterKey: Buffer, who: Who): Promise<ComputerDeviceCode> {
-  // 进得了空间才发：不是成员的拿不到
-  await inWorkspace(db, who.userId, who.workspaceId, async () => {});
+/** 是不是这个空间的人由调用的地方先看 */
+export function deviceCode(
+  masterKey: Buffer,
+  who: { userId: string; ws: string },
+): ComputerDeviceCode {
   const iat = Date.now();
   const code = signClaims<CodeClaims>(masterKey, CODE_LABEL, {
-    ws: who.workspaceId,
+    ws: who.ws,
     u: who.userId,
     iat,
     exp: iat + CODE_MS,
@@ -192,13 +194,12 @@ export const computerSummary = (r: ComputerRow): ComputerSummary => ({
   last_active_at: r.lastActiveAt?.toISOString() ?? null,
 });
 
-export async function removeMyComputer(db: Db, who: Who, envId: string): Promise<void> {
-  await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
-    if (!(await removeComputer(tx, envId, who.userId)))
-      throw new ApiFailure(404, 'computer.not_found');
-    // 提交时网关断开它的执行器（computer-routes.ts）
-    await tx.execute(sql`select pg_notify(${COMPUTER_CHANGED}, ${envId})`);
-  });
+/** 移除本人的一台；已经不在的返回 false */
+export async function removeMyComputer(tx: Tx, userId: string, envId: string): Promise<boolean> {
+  if (!(await removeComputer(tx, envId, userId))) return false;
+  // 提交时网关断开它的执行器（computer-routes.ts）
+  await tx.execute(sql`select pg_notify(${COMPUTER_CHANGED}, ${envId})`);
+  return true;
 }
 
 /** 以这台电脑的身份进库：钥匙指纹认出电脑，进它的空间、以它主人的身份；认不出抛 401 */

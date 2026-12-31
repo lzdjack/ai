@@ -93,6 +93,7 @@ export const addRole = defineAction({
     const r = await createRole(tx, ctx, userId, { name: a.name, from_role_id: from.id });
     return { name: r.name, from: from.name, role_id: r.id };
   },
+  fix: 'remove',
   card: async (tx, _userId, _w, a) => ({
     text: tr('ai.card.role.add', { name: a.name.trim() }),
     fields: [row('copied', (await ROLE.find(tx, a.from, false)).name)],
@@ -147,6 +148,7 @@ export const editRole = defineAction({
     });
     return { name: a.name?.trim() ?? r.name };
   },
+  fix: 'change_back',
   async card(tx, userId, r, a) {
     const after = (await permsAfter(tx, r.perms, a)) ?? r.perms;
     const added = after.filter((k) => !r.perms.includes(k));
@@ -186,6 +188,7 @@ export const deleteRoleAction = defineAction({
     await deleteRole(tx, ctx, r.id, a.rev);
     return { name: r.name };
   },
+  fix: 'again',
   card: async (tx, _userId, r) => ({
     text: tr('ai.card.role.delete', { name: r.name }),
     fields: [row('people', tr('ai.card.unit.people', { n: await holdersOf(tx, r.id) }))],

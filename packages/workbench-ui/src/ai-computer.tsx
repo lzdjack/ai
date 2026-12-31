@@ -123,6 +123,12 @@ export function lookOf(pc: ComputerSummary, aiUsing: boolean, t: Translate): Loo
   return { tone: 'gray', title: t('aic.pc.asleep'), sub: t('aic.pc.asleep_sub') };
 }
 
+/** 登记、移除本机用到的几个接口 */
+export type ComputerCalls = Pick<
+  AiCalls,
+  'computers' | 'deviceCode' | 'removeComputer' | 'aiGuard'
+>;
+
 /** 登记本机（AC5-4b）：桌面端给的这台电脑，已经绑在这个空间上；网页版没有 */
 export interface ThisComputer {
   /** 说「这台 Mac」还是「这台电脑」 */
@@ -281,10 +287,12 @@ export function MyComputerCard(p: {
  */
 export function RegisterComputerDialog(p: {
   tc: ThisComputer;
-  calls: AiCalls;
+  calls: ComputerCalls;
   status: LocalComputerStatus;
   /** 登记过的这台电脑在服务端的那一行（移除用） */
   pc: ComputerSummary | null;
+  /** 从对话里的卡打开的：登记时用卡的编号，卡就算做完 */
+  cardId?: string;
   onClose: () => void;
 }) {
   const t = useT();
@@ -327,7 +335,7 @@ export function RegisterComputerDialog(p: {
     try {
       const s = registered
         ? await p.tc.setMode(mode)
-        : await p.tc.register(mode, (await p.calls.deviceCode()).code);
+        : await p.tc.register(mode, (await p.calls.deviceCode(p.cardId)).code);
       if (s.state === 'online') return p.onClose();
       setFailed(s.detail ?? t('aic.reg.not_connected'));
     } catch (e) {

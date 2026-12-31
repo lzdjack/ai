@@ -1,5 +1,26 @@
 // 总清单（docs/10 §3.2）：每个操作在这里列一行。谁能用谁：routes、ai → actions → service，service 不能反过来用这里
 // 的（`cc/boundaries` 管着）。
+import { connectComputer, removeComputer } from './colleague/computers.ts';
+import { newTopic, readFeed, sendCard } from './colleague/inbox.ts';
+import {
+  agreeLesson,
+  dropLesson,
+  editLesson,
+  refuseLesson,
+  shareAll,
+  teach,
+} from './colleague/lessons.ts';
+import { confirmed, editMemory, forget, remember } from './colleague/memory.ts';
+import { checkNow, proactive } from './colleague/proactive.ts';
+import { dropRoutine, editRoutine, newRoutine } from './colleague/routines.ts';
+import { addRule, deleteRule, editRule } from './colleague/rules.ts';
+import { undoDone } from './colleague/undo.ts';
+import { defaultLayout, revertLayout, saveLayout } from './layout/layouts.ts';
+import { aiReach, changeMyPassword, changePreferences } from './me/account.ts';
+import { notifySettings, readNotice, testNotice } from './me/notify.ts';
+import { checkAccount, removeAccount, saveAccount } from './me/platform-accounts.ts';
+import { acceptInvite, createSpace, joinSpace, withdrawJoin } from './me/spaces.ts';
+import { restoreRecord } from './oplog/restore.ts';
 import { checkActions } from './define.ts';
 import { answer, resendQuestion, sendQuestion, skipQuestion } from './item/ask.ts';
 import { addAttachment } from './item/attachment.ts';
@@ -96,7 +117,7 @@ const CAN_UNDO = [addAttachment, adopt, change, moveProject, takeOver];
 /** 撤回一张单上刚做的事 */
 export const undo = undoItem(CAN_UNDO);
 
-export const ACTIONS = checkActions([
+const DOES = [
   sendBack,
   approve,
   retry,
@@ -224,4 +245,54 @@ export const ACTIONS = checkActions([
   linkIdentity,
   unlinkIdentity,
   unknownPerson,
-]);
+  // 通知
+  readNotice,
+  testNotice,
+  notifySettings,
+  // 我的账号
+  changePreferences,
+  aiReach,
+  saveAccount,
+  checkAccount,
+  removeAccount,
+  joinSpace,
+  withdrawJoin,
+  acceptInvite,
+  createSpace,
+  changeMyPassword,
+  // 操作记录
+  restoreRecord,
+  // AI 同事
+  remember,
+  editMemory,
+  confirmed,
+  forget,
+  addRule,
+  editRule,
+  deleteRule,
+  readFeed,
+  sendCard,
+  newTopic,
+  newRoutine,
+  editRoutine,
+  dropRoutine,
+  proactive,
+  checkNow,
+  teach,
+  editLesson,
+  dropLesson,
+  agreeLesson,
+  refuseLesson,
+  shareAll,
+  connectComputer,
+  removeComputer,
+  // 页面布局
+  saveLayout,
+  defaultLayout,
+  revertLayout,
+];
+
+/** 撤回做过的事：一件，或者一次对话、一把钥匙做的一起 */
+export const { undoOne, undoAll, didOf } = undoDone(DOES);
+
+export const ACTIONS = checkActions([...DOES, undoOne, undoAll]);

@@ -1,8 +1,8 @@
 // /v1 routes of accounts, workspaces, invitations, notifications and the WebSocket (docs/06 §2.3,
 // §3.7, §10.1). Clients authenticate with `Authorization: Bearer <access token>`.
 import {
-  AcceptInvitationRequest,
   ActionHeaders,
+  AcceptInvitationRequest,
   ChangePasswordRequest,
   CreateInvitationRequest,
   CreateOrgUnitRequest,
@@ -58,7 +58,10 @@ import {
 } from '../actions/members/people.ts';
 import { addRole, deleteRoleAction, editRole } from '../actions/members/roles.ts';
 import { addUnit, deleteUnit, editUnit, unitProjects } from '../actions/members/units.ts';
+import { changeMyPassword, changePreferences } from '../actions/me/account.ts';
+import { acceptInvite, createSpace, joinSpace, withdrawJoin } from '../actions/me/spaces.ts';
 import { runAction } from '../actions/run.ts';
+import type { Tx } from '../db/client.ts';
 import { RECENT_MAX_MS, startHub, type From, type Hub } from '../realtime/hub.ts';
 import type { Notifications } from '../realtime/notifications.ts';
 import * as accounts from '../service/account-service.ts';
@@ -72,6 +75,7 @@ import { ApiFailure } from '../service/errors.ts';
 import * as iam from '../service/iam-service.ts';
 import * as members from '../service/member-service.ts';
 import * as org from '../service/org-service.ts';
+import { uiSource } from '../service/request-source.ts';
 import * as rbac from '../service/role-service.ts';
 import { pressed } from './action-routes.ts';
 import { adminAuth } from './admin-routes.ts';
@@ -123,6 +127,20 @@ export function accountRoutes(
       pressed(req),
     );
 
+  /** 不属于哪个空间的事，记在本人自己的空间里；一个空间都没有的人没地方记，照样能做 */
+  const own = async (
+    req: FastifyRequest,
+    action: Action,
+    args: object,
+    noSpace: (tx: Tx, userId: string) => Promise<Record<string, unknown>>,
+  ): Promise<{ result: Record<string, unknown>; again: boolean }> => {
+    const userId = user(req);
+    const ws = await accounts.homeOf(db, userId);
+    return ws
+      ? runAction(host, { userId, ws }, action, { ...args }, pressed(req))
+      : { result: await db.orm.transaction((tx) => noSpace(tx, userId)), again: false };
+  };
+
   // every route but signing in: a token from before the user's sessions ended is refused
   let hub: Hub | null = null;
   app.addHook('onRequest', async (req) => {
@@ -159,8 +177,11 @@ export function accountRoutes(
         s,
         req.body as Static<typeof RegisterRequest>,
         req.ip,
-        (uid, inv) => iam.acceptInvitation(db, s, uid, inv, req.ip),
-        (uid) => domainJoins.joinByDomain(db, s, uid),
+        async (uid, inv) => {
+          await accounts.limit(db, s, 'invite', [`ip:${req.ip}`, `user:${uid}`]);
+          return db.orm.transaction((tx) => iam.acceptInvitation(tx, uid, inv, uiSource()));
+        },
+        (uid) => db.orm.transaction((tx) => domainJoins.joinByDomain(tx, s, uid, uiSource())),
       );
       return reply.code(201).send(r);
     },
@@ -213,8 +234,15 @@ export function accountRoutes(
   );
   app.patch(
     '/v1/me/preferences',
-    { schema: { body: UpdatePreferencesRequest, response: { 200: Me } } },
-    async (req) => accounts.setPreferences(db, user(req), req.body as UpdatePreferencesRequest),
+    { schema: { headers: ActionHeaders, body: UpdatePreferencesRequest, response: { 200: Me } } },
+    async (req) => {
+      const b = req.body as UpdatePreferencesRequest;
+      await own(req, changePreferences, b, async (tx, userId) => {
+        await accounts.setPreferences(tx, null, userId, b);
+        return {};
+      });
+      return accounts.me(db, user(req));
+    },
   );
   app.get('/v1/me/sessions', async (req) => accounts.mySessions(db, user(req)));
   // 同域同事自动加入 (M3o): the latest join or request (or the one a notice names), withdraw, ask again
@@ -226,14 +254,21 @@ export function accountRoutes(
         response: { 200: MyDomainJoin },
       },
     },
-    async (req) => domainJoins.myJoin(db, s, user(req), (req.query as { id?: string }).id),
+    async (req) => domainJoins.myJoin(db.orm, s, user(req), (req.query as { id?: string }).id),
   );
-  app.delete('/v1/me/domain-join', { schema: { response: { 200: DomainJoin } } }, async (req) =>
-    domainJoins.withdraw(db, s, user(req)),
-  );
-  app.post('/v1/me/domain-join', { schema: { response: { 200: DomainJoin } } }, async (req) =>
-    domainJoins.askAgain(db, s, user(req)),
-  );
+  const Join = { headers: ActionHeaders, response: { 200: DomainJoin } };
+  app.delete('/v1/me/domain-join', { schema: Join }, async (req) => {
+    const { result } = await own(req, withdrawJoin, {}, async (tx, userId) => ({
+      join: await domainJoins.withdraw(tx, s, userId, uiSource()),
+    }));
+    return result.join;
+  });
+  app.post('/v1/me/domain-join', { schema: Join }, async (req) => {
+    const { result } = await own(req, joinSpace, {}, async (tx, userId) => ({
+      join: await domainJoins.askAgain(tx, s, userId, uiSource()),
+    }));
+    return result.join;
+  });
   // the phone signs itself up for lock-screen pushes (06 §2.8 devices, §13.6 item 4; M3e)
   app.put(
     '/v1/me/devices/:id',
@@ -259,30 +294,38 @@ export function accountRoutes(
   );
   app.post(
     '/v1/me/password',
-    { schema: { body: ChangePasswordRequest, response: { 200: TokenPair } } },
-    async (req) =>
-      accounts.changePassword(
-        db,
-        s,
-        user(req),
-        req.body as Static<typeof ChangePasswordRequest>,
-        req.ip,
-      ),
+    {
+      schema: { headers: ActionHeaders, body: ChangePasswordRequest, response: { 200: TokenPair } },
+    },
+    async (req) => {
+      await accounts.limit(db, s, 'password_change', [`ip:${req.ip}`]);
+      const b = req.body as ChangePasswordRequest;
+      const { again } = await own(req, changeMyPassword, b, async (tx, userId) => {
+        await accounts.setPassword(tx, userId, await accounts.provePassword(db, s, userId, b));
+        return {};
+      });
+      // 重送的不凭它再发一次登录
+      if (again) throw new ApiFailure(401, 'auth.session_expired');
+      return accounts.issueTokens(db, s, user(req));
+    },
   );
 
   app.post(
     '/v1/workspaces',
-    { schema: { body: CreateWorkspaceRequest, response: { 201: CreatedWorkspace } } },
-    async (req, reply) =>
-      reply
-        .code(201)
-        .send(
-          await iam.createOrgWorkspace(
-            db,
-            user(req),
-            req.body as Static<typeof CreateWorkspaceRequest>,
-          ),
-        ),
+    {
+      schema: {
+        headers: ActionHeaders,
+        body: CreateWorkspaceRequest,
+        response: { 201: CreatedWorkspace },
+      },
+    },
+    async (req, reply) => {
+      const b = req.body as Static<typeof CreateWorkspaceRequest>;
+      const { result } = await own(req, createSpace, b, async (tx, userId) => ({
+        workspace_id: (await iam.createOrgWorkspace(tx, userId, b, uiSource())).id,
+      }));
+      return reply.code(201).send({ id: result.workspace_id });
+    },
   );
   // 企业管理后台 ↗: a 60-second one-time code for /admin/#token=… (06 §10.1)
   app.post(
@@ -530,16 +573,22 @@ export function accountRoutes(
   );
   app.post(
     '/v1/invitations/accept',
-    { schema: { body: AcceptInvitationRequest, response: { 200: AcceptedInvitation } } },
-    async (req) => ({
-      workspace_id: await iam.acceptInvitation(
-        db,
-        s,
-        user(req),
-        (req.body as Static<typeof AcceptInvitationRequest>).invitation,
-        req.ip,
-      ),
-    }),
+    {
+      schema: {
+        headers: ActionHeaders,
+        body: AcceptInvitationRequest,
+        response: { 200: AcceptedInvitation },
+      },
+    },
+    async (req) => {
+      await accounts.limit(db, s, 'invite', [`ip:${req.ip}`]);
+      const { invitation } = req.body as Static<typeof AcceptInvitationRequest>;
+      const { result } = await own(req, acceptInvite, { invitation }, async (tx, userId) => {
+        await accounts.limit(db, s, 'invite', [`user:${userId}`]);
+        return { workspace_id: await iam.acceptInvitation(tx, userId, invitation, uiSource()) };
+      });
+      return { workspace_id: result.workspace_id };
+    },
   );
 
   // the WebSocket and its tickets share the hub, started with the server

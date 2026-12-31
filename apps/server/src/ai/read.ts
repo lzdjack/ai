@@ -1,4 +1,3 @@
-import { tr as label } from '../service/i18n.ts';
 import type { AiFormCard, LayoutDraftCard } from '@cloudcraft/core-protocol';
 // 以用户身份读 AI 会话的记录（docs/06 §16.9）：接口和实时推送用。走 pi-durable 的同一个存储适配包，只是事务是
 // 只读的、以这个用户的身份进空间，所以别人的会话在这里根本读不到（RLS 按写入单位的主人判断）。
@@ -259,6 +258,10 @@ export interface ToolCards {
   request_id?: string;
   /** 教一次：哪张单从哪到哪、记了哪一条；显示什么由读的一方按本人此刻的权限补 */
   taught?: TaughtRecord;
+  /** 做完能撤回的：是哪一次；撤没撤过由读的一方补 */
+  run?: string;
+  /** 撤回了前面哪几件 */
+  undid?: string[];
   /** 查了一次服务器日志：只有是哪一次和找到几条，日志里写的不在这里（§16.23.1 第 23 条） */
   log_lookup?: { id: string; found: number };
 }
@@ -286,6 +289,8 @@ export async function transcript(
   taught: Map<number, TaughtRecord>;
   /** 哪条是查日志、查的是哪一次 */
   lookups: Map<number, string>;
+  /** 哪条能撤回、是哪一次 */
+  runs: Map<number, string>;
 }> {
   const storage = await readStorage(r, o.workspaceId, o.durableSessionId);
   const head = await r.client.query<{ seq: string }>(
@@ -301,7 +306,8 @@ export async function transcript(
   );
   const taught = new Map<number, TaughtRecord>();
   const lookups = new Map<number, string>();
-  if (!known.rowCount) return { items: [], hasMore: false, headSeq, taught, lookups };
+  const runs = new Map<number, string>();
+  if (!known.rowCount) return { items: [], hasMore: false, headSeq, taught, lookups, runs };
   let all: EntryRecord[];
   let shown: EntryRecord[];
   let hasMore: boolean;
@@ -311,7 +317,7 @@ export async function transcript(
       [o.durableSessionId, o.afterSeq],
     );
     const first = rows[0]?.id ? Number(rows[0].id) : undefined;
-    if (first === undefined) return { items: [], hasMore: false, headSeq, taught, lookups };
+    if (first === undefined) return { items: [], hasMore: false, headSeq, taught, lookups, runs };
     const page = await storage.scanEntries(
       { conversationId, minEntryId: first as never, order: 'ascending' },
       o.limit,
@@ -464,7 +470,7 @@ export async function transcript(
       }
       if (tr.details?.taught) taught.set(base.id, tr.details.taught);
       if (tr.details?.log_lookup) lookups.set(base.id, tr.details.log_lookup.id);
-      const stale = tr.toolName === 'save_layout' && textOf(m) === label('ly.draft_stale');
+      if (tr.details?.run) runs.set(base.id, tr.details.run);
       if (lastUser && e.byTaskId !== undefined && writes.has(String(e.byTaskId)))
         lastUser.read_only = false;
       // 改满了没做的那一步不单列，停下的那句话说了后面的还没做
@@ -472,10 +478,10 @@ export async function transcript(
       items.push({
         ...base,
         kind: 'tool',
-        text: stale ? label('ly.draft_stale') : '',
+        text: '',
         tool: {
           name: tr.toolName ?? '',
-          failed: stale || tr.isError === true || tr.details?.refused === true,
+          failed: tr.isError === true || tr.details?.refused === true,
           ...(tr.details?.about ? { about: tr.details.about } : {}),
           ...(tr.details?.did ? { did: tr.details.did } : {}),
         },
@@ -490,6 +496,7 @@ export async function transcript(
           'step',
           'task_session_id',
           'request_id',
+          'undid',
         ]),
       });
     } else if (e.kind === AI_TURN_END_ENTRY) {
@@ -515,5 +522,5 @@ export async function transcript(
       });
     }
   }
-  return { items, hasMore, headSeq, taught, lookups };
+  return { items, hasMore, headSeq, taught, lookups, runs };
 }

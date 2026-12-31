@@ -254,6 +254,7 @@ export const unitProjects = defineAction({
     });
     return { name: u.name };
   },
+  fix: 'change_back',
   async card(tx, userId, u, a) {
     const levels = (g: Grants) => new Map(g.map((p) => [p.project_id, p.access]));
     const now = levels(packageProjects(u.defaultPackage));
@@ -303,6 +304,7 @@ export const deleteUnit = defineAction({
     await deleteOrgUnit(tx, ctx, u.id, a.rev);
     return { name: u.name };
   },
+  fix: 'restore',
   card: async (tx, _userId, u) => ({
     text: tr('ai.card.unit.delete', { name: u.path }),
     fields: [

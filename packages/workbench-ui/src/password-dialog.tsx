@@ -8,7 +8,7 @@ import { errText } from './onboarding-parts.tsx';
 export interface PasswordCalls {
   /** how many other sign-ins of mine are live */
   otherSessions(): Promise<number>;
-  changePassword(body: ChangePasswordRequest): Promise<void>;
+  changePassword(body: ChangePasswordRequest, key?: string): Promise<void>;
   /** leaves the app for the e-mail code reset */
   onForgot(): void;
 }
@@ -61,6 +61,8 @@ function Field(p: {
 export function PasswordDialog(p: {
   calls: PasswordCalls;
   email: string;
+  /** 从对话里的卡打开：存的时候带上这张卡 */
+  start?: { key: string };
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -85,7 +87,8 @@ export function PasswordDialog(p: {
     if (busy || !now || weak || differs) return;
     setBusy(true);
     setError(null);
-    calls.changePassword({ current_password: now, password: next }).then(p.onDone, (x: unknown) => {
+    const body = { current_password: now, password: next };
+    calls.changePassword(body, p.start?.key).then(p.onDone, (x: unknown) => {
       setBusy(false);
       setError({ code: String((x as { code?: string }).code ?? ''), text: errText(x) });
     });

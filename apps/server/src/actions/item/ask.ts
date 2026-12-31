@@ -28,6 +28,7 @@ const names = (keys: string[]) =>
 
 export const answer = defineAction({
   id: 'item.answer',
+  fix: 'ticket',
   page: 'tickets',
   description: '提单人回答 AI 同事问的补充信息，写进工单，修复接着往下走。',
   use_when: '工单在等提单人补充信息，他把答案说出来了。',
@@ -75,6 +76,7 @@ export const answer = defineAction({
 
 export const sendQuestion = defineAction({
   id: 'item.send_question',
+  fix: 'outside',
   page: 'tickets',
   description: '把 AI 同事拟好的补充信息请求发到原单的评论里。',
   use_when: '补充信息的问题拟好了还没发，人说发出去。',
@@ -104,6 +106,7 @@ export const sendQuestion = defineAction({
 
 export const skipQuestion = defineAction({
   id: 'item.skip_question',
+  fix: 'ticket',
   page: 'tickets',
   description: '提单人不补充信息了，AI 按已有的内容接着修。',
   use_when: '工单在等提单人补充信息，他说没有了、不补了、先修着。',
@@ -131,6 +134,7 @@ export const skipQuestion = defineAction({
 
 export const resendQuestion = defineAction({
   id: 'item.resend_question',
+  fix: 'outside',
   page: 'tickets',
   description: '补充信息请求没发成功，再往原单的评论里发一次。',
   use_when: '补充信息请求显示发送失败，人要重发。',

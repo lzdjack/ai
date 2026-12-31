@@ -1,12 +1,13 @@
-// 测试里改「AI 能访问的网址」、看图的模型、放行被拦下的一次：和页面上点按钮走同一个操作。
+// 测试里改「AI 能访问的网址」、看图的模型、AI 替本人能做的事，放行被拦下的一次：和页面上点按钮走同一个操作。
 import crypto from 'node:crypto';
 import type { SetAiVisionRequest, UpdateAiEgressRequest } from '@cloudcraft/core-protocol';
 import type { Action } from '../src/actions/define.ts';
 import { runAction } from '../src/actions/run.ts';
+import { aiReach } from '../src/actions/me/account.ts';
 import { aiSites, aiVision, releaseAiAction, sitesArgs } from '../src/actions/settings/ai-reach.ts';
 import type { Db } from '../src/db/client.ts';
 import { getAiEgress } from '../src/service/ai-egress-service.ts';
-import { aiBlockedItem } from '../src/service/ai-guard-service.ts';
+import { aiBlockedItem, getAiGuard } from '../src/service/ai-guard-service.ts';
 import type { ModelProxy } from '../src/service/model-proxy.ts';
 import { localVault } from '../src/service/vault.ts';
 import { testSources } from './fixtures.ts';
@@ -60,3 +61,14 @@ export const setAiVision = (
   ws: string,
   req: SetAiVisionRequest,
 ) => press(db, userId, ws, aiVision, { ...req }, { proxy });
+
+/** 我的账号里「AI 能替我做什么」的开关 */
+export async function setMyAiReach(
+  db: Db,
+  userId: string,
+  ws: string,
+  on: Record<string, boolean>,
+) {
+  await press(db, userId, ws, aiReach, on);
+  return getAiGuard(db, userId, ws);
+}

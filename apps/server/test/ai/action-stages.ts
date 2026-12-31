@@ -36,6 +36,8 @@ import { stopIn, takeOverIn } from '../../src/service/takeover-service.ts';
 import type { Plan, PlanNode } from '../../src/orchestrator/advance.ts';
 import type { Space } from '../fixtures.ts';
 import { MEMBER_STAGES } from './members-bench.ts';
+import { COLLEAGUE_STAGES } from './colleague-bench.ts';
+import { ME_STAGES } from './me-bench.ts';
 import { SETTINGS_STAGES } from './settings-bench.ts';
 
 export type Args = Record<string, unknown>;
@@ -43,6 +45,8 @@ export type Args = Record<string, unknown>;
 /** 演示空间准备好了，单子也建好了，还没到这个操作能做的那一步 */
 export interface Ready {
   s: Space;
+  /** 这个空间的短名字；从它起的名字，两个演示空间比的时候算一样 */
+  slug: string;
   db: Db;
   su: pg.Pool;
   /** 例子里的单号 → 编号 */
@@ -53,6 +57,8 @@ export interface Ready {
   person(name: string): Promise<string>;
   /** 空间的主人先在页面上做一件别的事 */
   press(action: string, args: Args): Promise<void>;
+  /** 在页面上做一件不是操作的事；`as`：谁，不写就是空间的主人 */
+  send<T>(method: 'GET' | Press['method'], url: string, body?: object, as?: string): Promise<T>;
 }
 /** 页面打开着，准备点按钮 */
 export interface PageAt {
@@ -66,6 +72,7 @@ export interface PageAt {
 }
 export interface Press {
   method?: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  /** 不属于哪个空间的从 /v1 写起 */
   url: string;
   body?: object;
   file?: { name: string; bytes: Buffer };
@@ -78,9 +85,13 @@ export interface Stage {
   more?(picked: Map<string, string>): Args;
   /** 页面上的按钮；这个例子页面上没有对应的按钮就是 null */
   press(x: PageAt): Promise<Press | null>;
+  /** 页面上没有这个按钮，只能说 */
+  no_button?: true;
   /** 看得见单子的人都能做：只有看不见的人做不了 */
   anyone?: true;
-  /** 只改本人的标记或者排队的活，没有要记进操作记录的数据 */
+  /** 本人自己的事：空间里的人都能做，只动自己的；不在这个空间的人做不了 */
+  own?: true;
+  /** 只改本人的标记或者排队的活，没有要记进操作记录的数据；或者记在了别的空间里 */
   unlogged?: true;
   /** 要有一个答得上话的日志服务 */
   log_service?: true;
@@ -88,6 +99,8 @@ export interface Stage {
   asks?: true;
   /** 做成的回答只给一次的：同一个编号再来，说的是哪个原因 */
   once?: string;
+  /** 只认这次对话里先做过的事：不能单独拿出来一个个试，有自己的测试 */
+  after_others?: true;
   /** 「AI 只能看」打开时，页面上的按钮也做不了 */
   held?: true;
   /** 做完能撤回的：查它改的东西现在是什么样，$1 是空间；不写就看各项设置 */
@@ -136,7 +149,7 @@ async function approved(x: Ready) {
 }
 
 /** 分诊给过建议；`suggest`：每张单建议了什么 */
-const sorted =
+export const sorted =
   (suggest?: (no: string, x: Ready) => StoredTriageSuggestion[]) =>
   async (x: Ready): Promise<void> => {
     x.picked.set('王敏', await x.person('王敏'));
@@ -504,6 +517,8 @@ const mergeReview = (decision: string) =>
 export const STAGES: Record<string, Stage> = {
   ...SETTINGS_STAGES,
   ...MEMBER_STAGES,
+  ...ME_STAGES,
+  ...COLLEAGUE_STAGES,
   'item.send_back': {
     press: onTicket(
       page('review', (t, args) => ({

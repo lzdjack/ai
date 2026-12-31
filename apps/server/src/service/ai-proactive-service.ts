@@ -77,7 +77,7 @@ const ruleOf = (
 const intervalOf = (r: AiRoutineRule): AiProactiveInterval =>
   r.kind === 'daily' ? 'daily' : (`${r.every_hours ?? 2}h` as AiProactiveInterval);
 
-async function findMine(tx: Tx, who: Who, lock = false): Promise<Mine | null> {
+async function findMine(tx: Tx, who: Pick<Who, 'userId'>, lock = false): Promise<Mine | null> {
   const q = tx
     .select({ s: schedules, c: aiProactiveConfigs })
     .from(aiProactiveConfigs)
@@ -157,8 +157,13 @@ function toDto(
   };
 }
 
-async function dtoOf(tx: Tx, who: Who, m: Mine | null, settings: RoutineSettings) {
-  const [canOps, prefs] = await Promise.all([
+export async function readProactiveConfigTx(
+  tx: Tx,
+  who: Pick<Who, 'userId'>,
+  settings: RoutineSettings,
+): Promise<AiProactiveConfig> {
+  const [m, canOps, prefs] = await Promise.all([
+    findMine(tx, who),
     canOpsHealth(tx, who.userId),
     prefsOf(tx, who.userId),
   ]);
@@ -171,14 +176,6 @@ async function dtoOf(tx: Tx, who: Who, m: Mine | null, settings: RoutineSettings
   return toDto(m, canOps, dnd, settings);
 }
 
-export async function readProactiveConfigTx(
-  tx: Tx,
-  who: Who,
-  settings: RoutineSettings,
-): Promise<AiProactiveConfig> {
-  return dtoOf(tx, who, await findMine(tx, who), settings);
-}
-
 export async function readProactiveConfig(
   db: Db,
   who: Who,
@@ -189,60 +186,65 @@ export async function readProactiveConfig(
   );
 }
 
-export async function updateProactiveConfig(
-  db: Db,
-  who: Who,
+/** 超时判定只有固定的几档；采集与执行器异常只给管理员查 */
+export async function proactiveAllowed(
+  tx: Tx,
+  userId: string,
   patch: UpdateAiProactiveConfigRequest,
-  settings: RoutineSettings,
-): Promise<AiProactiveConfig> {
+): Promise<void> {
   if (patch.stale_hours !== undefined && !VALID_STALE_HOURS.has(patch.stale_hours))
     throw new ApiFailure(400, 'ai.proactive.invalid_stale_hours');
-  return inWorkspace(db, who.userId, who.workspaceId, async (tx, ctx) => {
-    const m = await ensureMine(tx, ctx, who);
-    const [canOps, { timezone }, skill] = await Promise.all([
-      canOpsHealth(tx, who.userId),
-      prefsOf(tx, who.userId),
-      cardSkill(tx, ctx, PROACTIVE_CHECK),
-    ]);
-    const was = m.s.rule as AiRoutineRule;
-    const rule = ruleOf(
-      patch.interval_kind ?? intervalOf(was),
-      patch.daily_time ?? (was.kind === 'daily' && was.time ? was.time : '10:00'),
-      timezone,
-    );
-    const enabled = patch.enabled ?? m.s.status === 'active';
-    const nextAt = enabled ? nextRun(rule, new Date()) : null;
-    const [s] = await tx
-      .update(schedules)
-      .set({
-        rule,
-        status: enabled ? 'active' : 'paused',
-        pauseReason: enabled
-          ? null
-          : patch.enabled === false
-            ? 'by_user'
-            : (m.s.pauseReason ?? 'by_user'),
-        nextAt,
-        // 打开时清零没看的次数；Skill 跟到最新版
-        ...(enabled && m.s.status !== 'active' ? { unseenRuns: 0 } : {}),
-        ...(skill.skill ? { skillId: skill.skill.id, skillVersion: skill.skill.version } : {}),
-        updatedAt: sql`now()`,
-      })
-      .where(eq(schedules.id, m.s.id))
-      .returning();
-    const [c] = await tx
-      .update(aiProactiveConfigs)
-      .set({
-        ...(patch.checks !== undefined ? { checks: sanitizeChecks(patch.checks, canOps) } : {}),
-        ...(patch.stale_hours !== undefined ? { staleHours: patch.stale_hours } : {}),
-        updatedAt: sql`now()`,
-      })
-      .where(eq(aiProactiveConfigs.id, m.c.id))
-      .returning();
-    if (nextAt) await queueFire(tx, ctx, s!.id, who.userId, nextAt);
-    await changedFeed(tx, who, null);
-    return dtoOf(tx, who, { s: s!, c: c! }, settings);
-  });
+  if (patch.checks?.includes('ops_health') && !(await canOpsHealth(tx, userId)))
+    throw new ApiFailure(403, 'ai.proactive.admin_only');
+}
+
+export async function updateProactive(
+  tx: Tx,
+  ctx: ActorCtx,
+  who: Who,
+  patch: UpdateAiProactiveConfigRequest,
+): Promise<void> {
+  const m = await ensureMine(tx, ctx, who);
+  const [canOps, { timezone }, skill] = await Promise.all([
+    canOpsHealth(tx, who.userId),
+    prefsOf(tx, who.userId),
+    cardSkill(tx, ctx, PROACTIVE_CHECK),
+  ]);
+  const was = m.s.rule as AiRoutineRule;
+  const rule = ruleOf(
+    patch.interval_kind ?? intervalOf(was),
+    patch.daily_time ?? (was.kind === 'daily' && was.time ? was.time : '10:00'),
+    timezone,
+  );
+  const enabled = patch.enabled ?? m.s.status === 'active';
+  const nextAt = enabled ? nextRun(rule, new Date()) : null;
+  await tx
+    .update(schedules)
+    .set({
+      rule,
+      status: enabled ? 'active' : 'paused',
+      pauseReason: enabled
+        ? null
+        : patch.enabled === false
+          ? 'by_user'
+          : (m.s.pauseReason ?? 'by_user'),
+      nextAt,
+      // 打开时清零没看的次数；Skill 跟到最新版
+      ...(enabled && m.s.status !== 'active' ? { unseenRuns: 0 } : {}),
+      ...(skill.skill ? { skillId: skill.skill.id, skillVersion: skill.skill.version } : {}),
+      updatedAt: sql`now()`,
+    })
+    .where(eq(schedules.id, m.s.id));
+  await tx
+    .update(aiProactiveConfigs)
+    .set({
+      ...(patch.checks !== undefined ? { checks: sanitizeChecks(patch.checks, canOps) } : {}),
+      ...(patch.stale_hours !== undefined ? { staleHours: patch.stale_hours } : {}),
+      updatedAt: sql`now()`,
+    })
+    .where(eq(aiProactiveConfigs.id, m.c.id));
+  if (nextAt) await queueFire(tx, ctx, m.s.id, who.userId, nextAt);
+  await changedFeed(tx, who, null);
 }
 
 /** 这个问题 24 小时内这条检查已经报过（这一次没失败），或者本人在「动态」里暂时忽略了 */
@@ -323,31 +325,33 @@ export async function proactivePlan(
   return plan.digests.length ? plan : null;
 }
 
+const cooled = (m: Mine | null, now: Date) => {
+  const at = m?.c.manualCheckedAt;
+  const elapsed = at ? now.getTime() - at.getTime() : Infinity;
+  if (elapsed < MANUAL_COOLDOWN_MS)
+    throw new ApiFailure(429, 'ai.proactive.cooldown', {
+      retry_after_sec: Math.max(1, Math.ceil((MANUAL_COOLDOWN_MS - elapsed) / 1000)),
+    });
+};
+/** 刚检查过的要等一会儿 */
+export const mayCheckNow = async (tx: Tx, who: Pick<Who, 'userId'>) =>
+  cooled(await findMine(tx, who), new Date());
+
 /** 手动「立即检查一次」（60 秒冷却）：关着也能查；有新发现照样叫 AI 出卡 */
 export async function runProactiveNow(
-  db: Db,
+  tx: Tx,
+  ctx: ActorCtx,
   who: Who,
-  settings: RoutineSettings,
-): Promise<RunAiProactiveResponse> {
-  return inWorkspace(db, who.userId, who.workspaceId, async (tx, ctx) => {
-    const m = await ensureMine(tx, ctx, who);
-    const now = new Date();
-    const elapsed = m.c.manualCheckedAt ? now.getTime() - m.c.manualCheckedAt.getTime() : Infinity;
-    if (elapsed < MANUAL_COOLDOWN_MS)
-      throw new ApiFailure(429, 'ai.proactive.cooldown', {
-        retry_after_sec: Math.max(1, Math.ceil((MANUAL_COOLDOWN_MS - elapsed) / 1000)),
-      });
-    await tx
-      .update(aiProactiveConfigs)
-      .set({ manualCheckedAt: now })
-      .where(eq(aiProactiveConfigs.id, m.c.id));
-    const plan = await planOf(tx, who, m, now, settings.attention);
-    if (plan.digests.length) await startRun(tx, ctx, m.s, now, plan);
-    return {
-      checked_at: now.toISOString(),
-      findings: plan.found,
-      created: plan.digests.length,
-      config: await readProactiveConfigTx(tx, who, settings),
-    };
-  });
+  settings: AttentionSettings,
+): Promise<Omit<RunAiProactiveResponse, 'config'>> {
+  const m = await ensureMine(tx, ctx, who);
+  const now = new Date();
+  cooled(m, now);
+  await tx
+    .update(aiProactiveConfigs)
+    .set({ manualCheckedAt: now })
+    .where(eq(aiProactiveConfigs.id, m.c.id));
+  const plan = await planOf(tx, who, m, now, settings);
+  if (plan.digests.length) await startRun(tx, ctx, m.s, now, plan);
+  return { checked_at: now.toISOString(), findings: plan.found, created: plan.digests.length };
 }

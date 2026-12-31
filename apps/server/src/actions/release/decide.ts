@@ -9,6 +9,7 @@ import { Reason, RestartFrom, said } from './shared.ts';
 
 export const retest = defineAction({
   id: 'release.retest',
+  fix: 'ticket',
   page: 'releases',
   description: '填测试环境的复测结果：通过就接着往下发，不通过就停下发布、让 AI 再修一轮。',
   use_when: '发到测试以后，负责复测的人说测过了、好了，或者说还有问题。',
@@ -59,6 +60,7 @@ export const retest = defineAction({
 
 export const letGo = defineAction({
   id: 'release.approve',
+  fix: 'ticket',
   page: 'releases',
   description: '流程里要负责人放行的那一步：同意就接着往下走，不同意就停下发布、让 AI 再修一轮。',
   use_when: '发布停在人工确认，流程指定的人说同意放行或者不同意。',

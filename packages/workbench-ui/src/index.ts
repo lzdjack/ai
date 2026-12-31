@@ -51,6 +51,7 @@ export * from './sealed.tsx';
 export * from './settings-ai.tsx';
 export * from './ai-data.ts';
 export * from './ai-colleague.tsx';
+export * from './did-list.tsx';
 export type { ThisComputer } from './ai-computer.tsx';
 export * from './ai-cards.tsx';
 export type { FormWorld } from './ai-form.tsx';

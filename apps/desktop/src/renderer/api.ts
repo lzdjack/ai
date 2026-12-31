@@ -10,6 +10,7 @@ import type {
   CreatedAccessKey,
   ActionList,
   CardPressResult,
+  DidList,
   AiTaskDetail,
   LogCheck,
   LogLookupEntries,
@@ -187,6 +188,7 @@ import type {
 } from '@cloudcraft/core-protocol';
 import type {
   AiCalls,
+  DidCalls,
   IntakeCalls,
   InviteCalls,
   NotifyCalls,
@@ -360,6 +362,13 @@ export async function call<T>(
   return json as T;
 }
 
+/** 做过的事：看清单、撤回（docs/10 §6.8） */
+const didCalls = (ws: string): DidCalls => ({
+  didList: (of) =>
+    call<DidList>('GET', `/v1/workspaces/${ws}/action-runs?${new URLSearchParams(of)}`),
+  undoRuns: (runs) => call<DidList>('POST', `/v1/workspaces/${ws}/action-runs/undo`, { runs }),
+});
+
 /** 这次操作的编号；没有就由服务端自己起 */
 const withKey = (key?: string) => (key ? { [ACTION_KEY_HEADER]: key } : undefined);
 
@@ -454,12 +463,12 @@ export const api = {
   // 同域同事自动加入: withdraw the request waiting for an admin
   withdrawDomainJoin: () => call<DomainJoin>('DELETE', '/v1/me/domain-join'),
   otherSessions: () => call<MySessions>('GET', '/v1/me/sessions').then((r) => r.others),
-  async changePassword(body: ChangePasswordRequest) {
+  async changePassword(body: ChangePasswordRequest, key?: string) {
     // a token about to expire is renewed first: no refresh may overlap the change
     await call('GET', '/v1/me');
     await refreshing;
     const run = async () => {
-      const r = await raw('POST', '/v1/me/password', body);
+      const r = await raw('POST', '/v1/me/password', body, true, withKey(key));
       if (!r.ok) return failure(r, await r.text());
       const t = (await r.json()) as TokenPair;
       save(
@@ -806,10 +815,13 @@ export function platformCalls(ws: string): PlatformCalls {
       call<{ items: RunnerStep[] }>('GET', `${w}/runners/${id}/steps`).then((r) => r.items),
     opsMetrics: () => call<OpsMetrics>('GET', `${w}/ops/metrics`),
     accounts: () => call<Page<PersonalAccountRow>>('GET', `${w}/me/accounts`).then((r) => r.items),
-    saveAccount: async (id, credential, keyIds) =>
-      call<unknown>('PUT', `${w}/me/accounts/${id}`, {
-        credential: await sealedPersonal(ws, id, credential, keyIds),
-      }),
+    saveAccount: async (id, credential, keyIds, key) =>
+      call<unknown>(
+        'PUT',
+        `${w}/me/accounts/${id}`,
+        { credential: await sealedPersonal(ws, id, credential, keyIds) },
+        withKey(key),
+      ),
     accountRunners: (id) =>
       call<ReleaseRunnerKeyList>('GET', `${w}/encryption/release-runners?connector_id=${id}`).then(
         (r) => r.items,
@@ -845,6 +857,7 @@ export function platformCalls(ws: string): PlatformCalls {
       call<AiBlockedItem>('POST', `${w}/ai-guard/blocked/${id}/release`, {
         ...(strongAuth ? { strong_auth: true } : {}),
       }),
+    ...didCalls(ws),
     accessKeys: () => call<AccessKeyList>('GET', `${w}/access-keys`),
     createAccessKey: (body) => call<CreatedAccessKey>('POST', `${w}/access-keys`, body),
     endAccessKey: (id) => call('DELETE', `${w}/access-keys/${id}`),
@@ -1144,6 +1157,7 @@ export function aiCalls(ws: string): AiCalls {
       return call<AiSessionDetail>('GET', `${a}/sessions/${id}${qs ? `?${qs}` : ''}`);
     },
     command: (c) => call<AiReceipt>('POST', `${a}/commands`, c),
+    ...didCalls(ws),
     press: (ref, key) =>
       call<CardPressResult>(
         'POST',
@@ -1172,7 +1186,8 @@ export function aiCalls(ws: string): AiCalls {
     takeOver: (id) => call<ComputerView>('POST', `${a}/computers/${id}/takeover`),
     computerInput: (id, input) => call<unknown>('POST', `${a}/computers/${id}/input`, input),
     handBack: (id) => call<unknown>('POST', `${a}/computers/${id}/handback`),
-    deviceCode: () => call<ComputerDeviceCode>('POST', `${a}/computers/device-code`),
+    deviceCode: (key) =>
+      call<ComputerDeviceCode>('POST', `${a}/computers/device-code`, undefined, withKey(key)),
     removeComputer: (id) => call<unknown>('DELETE', `${a}/computers/${id}`),
     aiGuard: () => call<AiGuardView>('GET', `/v1/workspaces/${ws}/ai-guard`),
     task: (id) => call<AiTaskDetail>('GET', `${a}/sessions/${id}/task`),

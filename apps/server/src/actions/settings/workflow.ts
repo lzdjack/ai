@@ -140,6 +140,7 @@ export const editFlow = defineAction({
 export const usePreset = defineAction({
   ...same,
   id: 'settings.flow_preset',
+  fix: 'change_back',
   description:
     '把流程草稿换成一套现成的模板。草稿里原来没启用的改动会没有；现在在用的流程不变，要再启用才生效。',
   use_when: '人说流程想换成某一套现成的模板。',
@@ -190,6 +191,7 @@ export const usePreset = defineAction({
 export const publishFlow = defineAction({
   ...same,
   id: 'settings.publish_flow',
+  fix: 'change_back',
   description:
     '启用新流程：流程草稿变成正在用的版本，每张单从下一轮开始照它走。旧版本留着，能换回去。',
   use_when: '人说流程改好了、要启用或者发布流程。',
@@ -230,6 +232,7 @@ export const publishFlow = defineAction({
 export const activateFlow = defineAction({
   ...same,
   id: 'settings.old_flow',
+  fix: 'change_back',
   description: '换回以前用过的一版流程，每张单从下一轮开始照它走。流程草稿不动。',
   use_when: '人说新流程不好用，要换回第几版。',
   not_for: '撤回没启用的改动；换成现成的模板；回滚发布的代码。',

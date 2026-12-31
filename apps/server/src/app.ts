@@ -10,6 +10,7 @@ import websocket from '@fastify/websocket';
 import Fastify, { type FastifyError, type RouteOptions } from 'fastify';
 import type { Db } from './db/client.ts';
 import { notifications } from './realtime/notifications.ts';
+import { deviceCode } from './service/computer-service.ts';
 import { relayAcross } from './service/runner-relay.ts';
 import { apiErrorOf } from './routes/api-error.ts';
 import { actionRoutes } from './routes/action-routes.ts';
@@ -187,6 +188,11 @@ export function buildApp(o: {
     accounts: o.accounts,
     vault: localVault(o.db, o.sources, o.plugins),
     connectors: o.sources.connectors,
+    plugins: o.plugins,
+    joining: o.accounts,
+    oplog: o.oplog,
+    attention: o.routines?.attention,
+    deviceCode: (who) => deviceCode(o.sources.masterKey, who),
     ...(o.modelProxy ? { proxy: o.modelProxy } : {}),
     ...(o.same ? { find: { same: o.same } } : {}),
   };
@@ -234,16 +240,16 @@ export function buildApp(o: {
   };
   layoutRoutes(app, o.accounts, layoutDeps);
   actionRoutes(app, o.accounts, layoutDeps);
-  oplogRoutes(app, o.db, o.accounts, o.oplog);
+  oplogRoutes(app, host, o.accounts, o.oplog);
   opsRoutes(app, o.db, o.accounts, o.ops ?? { ...OPS_DEFAULTS, dataDir: evidenceDir });
-  notifyRoutes(app, o.db, o.accounts, o.sources);
+  notifyRoutes(app, host, o.accounts);
   settingsRoutes(app, host, o.accounts, o.sources, waker, o.modelProxy);
   teamAgentRoutes(app, host, o.accounts);
-  rememberedRoutes(app, o.db, o.accounts);
+  rememberedRoutes(app, host, o.accounts);
   triageRoutes(app, host, o.accounts);
 
-  aiRoutes(app, o.db, o.accounts, waker, o.sources, o.routines, layoutDeps);
-  computerRoutes(app, o.db, o.accounts, o.sources.masterKey, notes, o.egress);
+  aiRoutes(app, host, o.accounts, waker, o.sources, o.routines, layoutDeps);
+  computerRoutes(app, host, o.accounts, o.sources.masterKey, notes, o.egress);
 
   app.get('/healthz', async () => {
     await o.db.pool.query('select 1');

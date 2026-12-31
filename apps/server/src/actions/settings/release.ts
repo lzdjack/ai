@@ -199,6 +199,7 @@ async function namesOf(tx: Tx, all: ActorPolicy[]) {
 
 export const releaseSetup = defineAction({
   id: 'settings.release',
+  fix: 'change_back',
   page: 'projects',
   description:
     '改一个项目的发布配置：发布到哪里、各环境的部署命令或对应的平台环境、测试分支，以及合入、发布、复测这几步各由谁来做（包括谁审核代码）。',

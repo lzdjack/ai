@@ -161,6 +161,7 @@ export const logSettings = defineAction({
 export const openLogs = defineAction({
   ...same,
   id: 'settings.open_logs',
+  fix: 'change_back',
   description: '让 AI 看到更多服务器日志：打开一份日志给它看，或者去掉某些字段的打码。',
   use_when: '人说可以让 AI 看某份日志，或者某个字段不用再打码。',
   not_for: '加一份新日志；不让 AI 看日志；密码、令牌、手机号这些一直打码，去不掉。',
@@ -194,6 +195,7 @@ export const openLogs = defineAction({
 
 export const deleteLog = defineAction({
   id: 'settings.delete_log',
+  fix: 'restore',
   page: 'projects',
   description:
     '把一份服务器日志从项目里移掉，AI 不能再查它。服务器上的文件不动，能在「操作记录」里恢复。',
@@ -302,6 +304,7 @@ const tryPlace = async (
 export const checkLog = defineAction({
   ...same,
   id: 'settings.check_log',
+  fix: 'none',
   description:
     '试一次，看服务器日志现在读不读得到：项目里已经有的一份，或者还没加的一个位置。什么都不改，也看不到日志里写了什么。',
   use_when: '人问某份日志还读不读得到，或者加之前想先试试一个位置。',
@@ -502,6 +505,7 @@ export const editLog = defineAction({
 
 export const moveLog = defineAction({
   id: 'settings.move_log',
+  fix: 'change_back',
   page: 'projects',
   description:
     '换一份服务器日志的位置：别的文件，或者日志服务里的另一份。先试一次，读得到才换。原来给 AI 看的，换完 AI 就看新位置的内容。',

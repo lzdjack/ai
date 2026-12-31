@@ -313,7 +313,7 @@ describe('通知防轰炸（P10c）', () => {
     ).toMatchObject({ status: 409, body: { code: 'notify.kind_locked' } });
     expect(
       await call('PUT', '/notify-settings', { kinds: [{ key: 'ext:nobody:x', desktop: false }] }),
-    ).toMatchObject({ status: 400, body: { code: 'notify.unknown_kind' } });
+    ).toMatchObject({ status: 404, body: { code: 'notify.kind_not_found' } });
     expect(await call('PUT', '/notify-settings', { timezone: 'Mars/Base' })).toMatchObject({
       status: 400,
       body: { code: 'notify.bad_timezone' },

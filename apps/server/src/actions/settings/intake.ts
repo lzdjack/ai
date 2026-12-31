@@ -172,6 +172,7 @@ type Planned = Awaited<ReturnType<typeof plannedRule>>;
 
 export const trialCollect = defineAction({
   id: 'settings.trial_collect',
+  fix: 'none',
   page: 'sources',
   description:
     '照一条采集规则去平台上查一次，看能收到几张、是哪些。只看，不建单也不改规则；可以带上想试的新条件。',
@@ -326,6 +327,7 @@ async function ruleOf(tx: Tx, host: ActionHost, c: Source, a: RuleAsked): Promis
 
 export const saveRule = defineAction({
   id: 'settings.collect_rule',
+  fix: 'change_back',
   page: 'sources',
   description:
     '改一个项目从某个平台自动收哪些单：条件、按字段挑、隔多久收一次、优先级怎么对、默认在哪个环境复现。没有这条规则就新建一条。只收保存以后才进到这个状态的单，存完马上收一次。',

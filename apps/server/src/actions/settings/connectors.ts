@@ -55,6 +55,7 @@ const Reason = Type.Optional(
 
 export const collectNowAction = defineAction({
   id: 'settings.collect_now',
+  fix: 'none',
   page: 'sources',
   description:
     '让一个收单的连接器现在就去平台上收一次新单，不等下一次定时。只是排上队，收到几张要过一会儿看「来源采集」。',
@@ -83,6 +84,7 @@ export const collectNowAction = defineAction({
 
 export const deleteTriggerAction = defineAction({
   id: 'settings.delete_trigger',
+  fix: 'restore',
   page: 'sources',
   description:
     '删掉一条采集规则，以后不再按它收单。已经收进来的工单不动；能在「操作记录」里恢复，恢复后从那时开始收，中间漏的不补。',
@@ -117,6 +119,7 @@ const accountsUnder = (tx: Tx, id: string) => removableConnector(tx, id).then((x
 
 export const deleteConnectorAction = defineAction({
   id: 'settings.delete_connector',
+  fix: 'restore',
   page: 'connectors',
   description:
     '删掉一个共用的连接器，各人接在它下面的个人账号也一起删。还有仓库或发布配置在用就删不了。能在「操作记录」里恢复；人说密钥泄露了，就同时把存着的密钥销毁，这个恢复不了。',
@@ -168,6 +171,7 @@ type Connector = Awaited<ReturnType<typeof CONNECTOR.find>>;
 
 export const testConnector = defineAction({
   id: 'settings.test_connector',
+  fix: 'none',
   page: 'connectors',
   description:
     '用存着的地址和令牌去平台上连一次，看通不通、是哪个账号、要多久。什么都不改，也不能拿来试一个新地址。',
@@ -251,6 +255,7 @@ async function editsOf(tx: Tx, host: ActionHost, c: Connector, a: Edit): Promise
 const Edits = UpdateConnectorRequest.properties;
 export const editConnector = defineAction({
   id: 'settings.edit_connector',
+  fix: 'change_back',
   page: 'connectors',
   description:
     '改一个连接器：名字、地址这类设置、停用或启用。改了设置会先照新的连一次，连不上就不保存。停用后收单、建分支这些都停，还有仓库或发布配置在用就停不了。',
@@ -358,6 +363,7 @@ async function platformOf(tx: Tx, host: ActionHost, a: Connect) {
 const Create = CreateConnectorRequest.properties;
 export const connectPlatform = defineAction({
   id: 'settings.connect',
+  fix: 'remove',
   page: 'connectors',
   description:
     '接一个新平台进来：代码平台、工单平台或者发布平台。你把哪种平台、地址填好，令牌或密码由人在打开的表单里自己填；连得上才会存。',
@@ -451,6 +457,7 @@ async function accessPlan(tx: Tx, host: ActionHost, c: Connector, a: AiAccessCha
 
 export const aiCode = defineAction({
   id: 'settings.ai_code',
+  fix: 'change_back',
   page: 'connectors',
   description:
     '改 AI 在一个代码平台上能看哪些代码：只看接进来的仓库，或者再加上某几个分组里的全部仓库，每个分组可以只看、也可以能改。',

@@ -8,7 +8,14 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Action } from '../../src/actions/define.ts';
 import { parametersOf } from '../../src/ai/action-tools.ts';
 import { tr } from '../../src/service/i18n.ts';
-import { actionBench, besidesCard, differences, type ActionBench } from './action-bench.ts';
+import {
+  actionBench,
+  besidesCard,
+  differences,
+  type ActionBench,
+  type DemoSpace,
+  type Outcome,
+} from './action-bench.ts';
 import { asked } from './model.ts';
 import { SECRET } from './settings-bench.ts';
 
@@ -62,7 +69,7 @@ const checkDone = (actions: readonly Action[]) =>
       const shown = Object.keys(parametersOf(a).properties);
       expect(shown.filter((k) => (mine as readonly string[]).includes(k))).toEqual([]);
       expect(a.examples.filter((x) => mine.some((k) => k in args(x)))).toEqual([]);
-      expect(b.waysToPress(a).length).toBeGreaterThan(0);
+      expect(b.waysToPress(a).length + b.waysToTalk(a).length).toBeGreaterThan(0);
       // 「同一个编号、内容换了」要用第二个例子
       expect(a.examples.length).toBeGreaterThan(1);
     });
@@ -161,29 +168,37 @@ const checkDone = (actions: readonly Action[]) =>
       expect(nothing).toEqual({ refused: 'action.bad_args', changes: {} });
     }, 60_000);
 
-    it('没说过的先出确认卡，点了才做；改的一样，记着是谁点的', async () => {
-      const [s, plain] = [await b.demoSpace(a), await b.demoSpace(a)];
-      const asked = await b.watching(s, () =>
-        b.talk(s, s.userId, a, b.argsOf(s, a, e), {
-          unasked: {
-            by: 'mobile',
-            card: async (said) => {
-              expect(await b.runs(s)).toEqual([]);
-              expect(said).toEqual(await b.cardFor(s, a, b.argsOf(s, a, e)));
+    if (a.unsaid)
+      it('没说过的也不出卡，照登记时写的办', async () => {
+        const s = await b.demoSpace(a);
+        const unasked = { by: 'pc', card: () => Promise.resolve() } as const;
+        expect(await b.talk(s, s.userId, a, b.argsOf(s, a, e), { unasked })).toBeNull();
+        expect(await b.runs(s)).toMatchObject([{ client_source: 'ai', confirmed: false }]);
+      }, 60_000);
+    else
+      it('没说过的先出确认卡，点了才做；改的一样，记着是谁点的', async () => {
+        const [s, plain] = [await b.demoSpace(a), await b.demoSpace(a)];
+        const asked = await b.watching(s, () =>
+          b.talk(s, s.userId, a, b.argsOf(s, a, e), {
+            unasked: {
+              by: 'mobile',
+              card: async (said) => {
+                expect(await b.runs(s)).toEqual([]);
+                expect(said).toEqual(await b.cardFor(s, a, b.argsOf(s, a, e)));
+              },
             },
-          },
-        }),
-      );
-      expect(asked.refused).toBeNull();
-      expect(await b.runs(s)).toMatchObject([
-        { client_source: 'ai', said_via: 'pc', confirmed: true, confirmed_via: 'mobile' },
-      ]);
-      const direct = await b.watching(plain, () =>
-        b.talk(plain, plain.userId, a, b.argsOf(plain, a, e)),
-      );
-      expect(direct.refused).toBeNull();
-      expect(besidesCard(differences(asked.changes, direct.changes))).toEqual([]);
-    }, 60_000);
+          }),
+        );
+        expect(asked.refused).toBeNull();
+        expect(await b.runs(s)).toMatchObject([
+          { client_source: 'ai', said_via: 'pc', confirmed: true, confirmed_via: 'mobile' },
+        ]);
+        const direct = await b.watching(plain, () =>
+          b.talk(plain, plain.userId, a, b.argsOf(plain, a, e)),
+        );
+        expect(direct.refused).toBeNull();
+        expect(besidesCard(differences(asked.changes, direct.changes))).toEqual([]);
+      }, 60_000);
 
     if (a.level === 'confirm')
       it('AI 不能自己确认：没有人点过的卡，或者点过以后内容变了，都不做', async () => {
@@ -204,16 +219,21 @@ const checkDone = (actions: readonly Action[]) =>
 
     it('管理员打开「AI 只能看、不能改」：说话做不了，点按钮照常；等确认的时候打开的，点了也不做', async () => {
       const s = await b.demoSpace(a);
-      const late = await b.watching(s, () =>
-        b.talk(s, s.userId, a, b.argsOf(s, a, e), {
-          unasked: { by: 'pc', card: () => b.lookOnly(s, true) },
-        }),
-      );
-      expect(late.refused).toBe('ai.read_only');
+      if (a.unsaid) await b.lookOnly(s, true);
+      else {
+        const late = await b.watching(s, () =>
+          b.talk(s, s.userId, a, b.argsOf(s, a, e), {
+            unasked: { by: 'pc', card: () => b.lookOnly(s, true) },
+          }),
+        );
+        expect(late.refused).toBe('ai.read_only');
+      }
       for (const as of b.waysToTalk(a))
         expect(await b.talk(s, s.userId, a, b.argsOf(s, a, e), { as }), as).toBe('ai.read_only');
       expect(await b.runs(s)).toEqual([]);
-      const { press } = b.waysToPress(a)[0]!;
+      const [button] = b.waysToPress(a);
+      if (!button) return;
+      const { press } = button;
       const held = b.held(a);
       expect(b.refusal(await press(s, s.userId, a, b.argsOf(s, a, e)))).toBe(
         held ? 'ai.read_only' : null,
@@ -246,6 +266,17 @@ const checkDone = (actions: readonly Action[]) =>
 
     it('没权限的、看不见的，按钮、说话、SDK 都做不了，原因一样，数据没变', async () => {
       const s = await b.demoSpace(a);
+      if (b.own(a)) {
+        const stranger = (await b.demoSpace(a)).userId;
+        for (const { name, press } of b.waysToPress(a)) {
+          const tried = await b.watching(s, async () =>
+            b.refusal(await press(s, stranger, a, b.argsOf(s, a, e))),
+          );
+          await onlyOwn(s, a, tried, name);
+        }
+        expect(await b.runs(s)).toEqual([]);
+        return;
+      }
       for (const who of b.anyone(a) ? [s.outsider] : [s.viewer, s.outsider]) {
         const talked = await b.watching(s, () => b.talk(s, who, a, b.argsOf(s, a, e)));
         expect(talked).toEqual({ refused: expect.any(String), changes: {} });
@@ -319,6 +350,13 @@ const checkDone = (actions: readonly Action[]) =>
     }, 60_000);
   });
 
+/** 别的空间的人去点本人自己的事：在这个空间里的做不了；不在哪个空间下面的，点了也是改点的人自己的，碰不到本人的 */
+async function onlyOwn(s: DemoSpace, a: Action, tried: Outcome, name?: string) {
+  if (await b.anywhere(s, a, b.argsOf(s, a, a.examples[0]!)))
+    expect(JSON.stringify(tried.changes), name).not.toContain('<本人>');
+  else expect(tried, name).toEqual({ refused: expect.any(String), changes: {} });
+}
+
 /** 差一步要人填的：AI 只准备好表单，什么都不改；人在页面上填完，照常存、照常留记录 */
 const checkForms = (actions: readonly Action[]) =>
   describe.each(named(actions))('%s', (_id, a) => {
@@ -336,6 +374,7 @@ const checkForms = (actions: readonly Action[]) =>
       '说话、SDK 只出表单，什么都没改；人填完用这张卡存，卡就算做完：%s',
       async (_say, x) => {
         const s = await b.demoSpace(a);
+        const logs = !b.unlogged(a);
         const told = b.argsOf(s, a, x);
         for (const as of b.waysToTalk(a)) {
           const talked = await b.watching(s, () => b.talk(s, s.userId, a, told, { as }));
@@ -360,11 +399,16 @@ const checkForms = (actions: readonly Action[]) =>
         );
         expect(saved.refused).toBeNull();
         expect(Object.keys(saved.changes)).toEqual(
-          expect.arrayContaining(['action_runs', 'events']),
+          expect.arrayContaining(['action_runs', ...(logs ? ['events'] : [])]),
         );
         expect(JSON.stringify(saved.changes)).not.toContain(SECRET);
         expect(await b.runs(s)).toMatchObject([
-          { action: a.id, client_source: 'pc_ui', confirmed: false, logged: ['pc_ui'] },
+          {
+            action: a.id,
+            client_source: 'pc_ui',
+            confirmed: false,
+            logged: logs ? ['pc_ui'] : null,
+          },
         ]);
         expect((await b.forms(s)).map((f) => f.done)).toEqual([true, ...rest.map(() => false)]);
       },
@@ -393,6 +437,14 @@ const checkForms = (actions: readonly Action[]) =>
     it('没权限的、看不见的，按钮、说话、SDK 都做不了，原因一样，数据没变', async () => {
       const s = await b.demoSpace(a);
       const { press } = b.waysToPress(a)[0]!;
+      if (b.own(a)) {
+        const stranger = (await b.demoSpace(a)).userId;
+        const tried = await b.watching(s, async () =>
+          b.refusal(await press(s, stranger, a, b.argsOf(s, a, e))),
+        );
+        await onlyOwn(s, a, tried);
+        return;
+      }
       for (const who of [s.viewer, s.outsider]) {
         const { key } = await b.newKey(s, who);
         const nothing = await b.watching(s, async () => {
@@ -421,6 +473,7 @@ const checkForms = (actions: readonly Action[]) =>
       expect(both.sort()).toEqual([null, again].sort());
       expect(await b.watching(s, () => save(e))).toEqual({ refused: again, changes: {} });
       expect(await b.runs(s)).toHaveLength(1);
-      expect(await save(a.examples[1]!)).toBe('action.key_reused');
+      if (JSON.stringify(a.examples[1]!.args) !== JSON.stringify(e.args))
+        expect(await save(a.examples[1]!)).toBe('action.key_reused');
     }, 60_000);
   });

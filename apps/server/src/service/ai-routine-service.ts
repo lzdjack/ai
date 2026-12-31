@@ -191,13 +191,19 @@ const changed = (tx: Tx, who: Who, refId: string) =>
     .insert(userChanges)
     .values({ workspaceId: who.workspaceId, userId: who.userId, kind: 'routine_updated', refId });
 
-/** 在本人的事务里建；返回定时和第一次什么时候跑 */
-export async function createRoutine(tx: Tx, ctx: ActorCtx, who: Who, r: NewRoutine) {
+/** 几点跑按本人的时区算；写得不对、按它不会再跑的不收 */
+export async function firstRun(tx: Tx, who: Pick<Who, 'userId'>, r: NewRoutine['rule']) {
   const { timezone } = await prefsOf(tx, who.userId);
-  const rule: AiRoutineRule = { ...r.rule, timezone };
+  const rule: AiRoutineRule = { ...r, timezone };
   if (rule.kind === 'once' ? !rule.at : !rule.time) throw new ApiFailure(400, 'routine.bad_rule');
   const nextAt = nextRun(rule, new Date());
-  if (!nextAt) throw new ApiFailure(400, 'routine.never');
+  if (!nextAt) throw new ApiFailure(409, 'routine.never');
+  return { rule, nextAt };
+}
+
+/** 在本人的事务里建；返回定时和第一次什么时候跑 */
+export async function createRoutine(tx: Tx, ctx: ActorCtx, who: Who, r: NewRoutine) {
+  const { rule, nextAt } = await firstRun(tx, who, r.rule);
   const row = await addSchedule(tx, who, { ...r, kind: 'routine', rule, nextAt });
   await queueFire(tx, ctx, row.id, who.userId, nextAt);
   await changed(tx, who, row.id);
@@ -344,7 +350,7 @@ function dto(
 }
 
 /** 定时页面只管本人建的定时；主动检查那条由「动态」页的设置管 */
-const mine = (who: Who) =>
+const mine = (who: Pick<Who, 'userId'>) =>
   and(
     eq(schedules.ownerUserId, who.userId),
     eq(schedules.kind, 'routine'),
@@ -353,11 +359,7 @@ const mine = (who: Who) =>
 
 export async function listRoutines(db: Db, who: Who): Promise<AiRoutineList> {
   return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
-    const rows = await tx
-      .select()
-      .from(schedules)
-      .where(mine(who))
-      .orderBy(asc(schedules.createdAt));
+    const rows = await routinesOf(tx, who.userId);
     const last = rows.length
       ? await tx
           .selectDistinctOn([scheduleFires.scheduleId], {
@@ -418,54 +420,90 @@ export async function readRoutine(db: Db, who: Who, id: string): Promise<AiRouti
   });
 }
 
-/** 暂停、继续。继续时清零没看的次数，从现在起算下一次 */
-export async function setRoutineStatus(
-  db: Db,
+/** 本人的定时，先建的在前 */
+export const routinesOf = (tx: Tx, userId: string) =>
+  tx.select().from(schedules).where(mine({ userId })).orderBy(asc(schedules.createdAt));
+
+/** 改哪几样；能用的工具和照的 Skill 建的时候就冻结了，要换就重新建 */
+export interface RoutinePatch {
+  title?: string | undefined;
+  prompt?: string | undefined;
+  rule?: Partial<NewRoutine['rule']> | undefined;
+  deliver?: AiRoutineDelivery | undefined;
+  status?: AiRoutine['status'] | undefined;
+}
+
+/** 改完以后几点跑、下一次是什么时候；改了时间或者说了继续，从现在起重新算 */
+export async function plannedRoutine(tx: Tx, who: Pick<Who, 'userId'>, r: Row, p: RoutinePatch) {
+  const status = p.status ?? (r.status as AiRoutine['status']);
+  const was = r.rule as AiRoutineRule;
+  const { rule, nextAt } =
+    p.rule || p.status === 'active'
+      ? await firstRun(tx, who, { ...was, ...p.rule })
+      : { rule: was, nextAt: r.nextAt };
+  return { status, rule, nextAt: status === 'paused' ? null : nextAt };
+}
+
+/** 改名字、时间、内容、发到哪，暂停、继续；继续时清零没看的次数。返回下一次什么时候跑 */
+export async function updateRoutine(
+  tx: Tx,
+  ctx: ActorCtx,
   who: Who,
   id: string,
-  status: AiRoutine['status'],
-): Promise<AiRoutine> {
-  return inWorkspace(db, who.userId, who.workspaceId, async (tx, ctx) => {
-    const [r] = await tx
-      .select()
-      .from(schedules)
-      .where(and(eq(schedules.id, id), mine(who)))
-      .for('update');
-    if (!r) throw new ApiFailure(404, 'routine.not_found');
-    const nextAt = status === 'active' ? nextRun(r.rule as AiRoutineRule, new Date()) : null;
-    if (status === 'active' && !nextAt) throw new ApiFailure(409, 'routine.never');
-    const [row] = await tx
-      .update(schedules)
-      .set({
-        status,
-        pauseReason: status === 'paused' ? 'by_user' : null,
-        nextAt,
-        ...(status === 'active' ? { unseenRuns: 0 } : {}),
-        updatedAt: sql`now()`,
-      })
-      .where(eq(schedules.id, id))
-      .returning();
-    if (nextAt) await queueFire(tx, ctx, id, who.userId, nextAt);
-    await changed(tx, who, id);
-    return dto(row!, undefined, await skillNames(tx, [row!]));
-  });
+  p: RoutinePatch,
+): Promise<Date | null> {
+  // 正好到点的那一刻也会改下一次：锁住再算
+  const [r] = await tx
+    .select()
+    .from(schedules)
+    .where(and(eq(schedules.id, id), mine(who)))
+    .for('update');
+  if (!r) throw new ApiFailure(404, 'routine.not_found');
+  const { status, rule, nextAt } = await plannedRoutine(tx, who, r, p);
+  await tx
+    .update(schedules)
+    .set({
+      title: p.title,
+      prompt: p.prompt,
+      deliver: p.deliver,
+      rule,
+      status,
+      nextAt,
+      ...(p.status ? { pauseReason: status === 'paused' ? 'by_user' : null } : {}),
+      ...(p.status === 'active' ? { unseenRuns: 0 } : {}),
+      updatedAt: sql`now()`,
+    })
+    .where(eq(schedules.id, id));
+  if (nextAt && nextAt.getTime() !== r.nextAt?.getTime())
+    await queueFire(tx, ctx, id, who.userId, nextAt);
+  await changed(tx, who, id);
+  return nextAt;
+}
+
+/** 撤回了改动以后：下一次照改回来的时间从现在起重新算 */
+export async function requeueRoutine(tx: Tx, ctx: ActorCtx, who: Who, id: string): Promise<void> {
+  const [r] = await tx
+    .select()
+    .from(schedules)
+    .where(and(eq(schedules.id, id), mine(who)));
+  if (!r) return;
+  const nextAt = r.status === 'active' ? nextRun(r.rule as AiRoutineRule, new Date()) : null;
+  await tx.update(schedules).set({ nextAt }).where(eq(schedules.id, id));
+  if (nextAt) await queueFire(tx, ctx, id, who.userId, nextAt);
+  await changed(tx, who, id);
 }
 
 /** 删掉：定时和它的会话一起收起（软删）；排着的到点自己落空 */
-export async function deleteRoutine(db: Db, who: Who, id: string): Promise<void> {
-  await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
-    const [r] = await tx
-      .update(schedules)
-      .set({ status: 'paused', nextAt: null, deletedAt: sql`now()`, updatedAt: sql`now()` })
-      .where(and(eq(schedules.id, id), mine(who)))
-      .returning({ sessionId: schedules.sessionId });
-    if (!r) throw new ApiFailure(404, 'routine.not_found');
-    await tx
-      .update(aiSessions)
-      .set({ deletedAt: sql`now()`, updatedAt: sql`now()` })
-      .where(eq(aiSessions.id, r.sessionId));
-    await changed(tx, who, id);
-  });
+export async function deleteRoutine(tx: Tx, who: Who, r: Row): Promise<void> {
+  await tx
+    .update(schedules)
+    .set({ status: 'paused', nextAt: null, deletedAt: sql`now()`, updatedAt: sql`now()` })
+    .where(eq(schedules.id, r.id));
+  await tx
+    .update(aiSessions)
+    .set({ deletedAt: sql`now()`, updatedAt: sql`now()` })
+    .where(eq(aiSessions.id, r.sessionId));
+  await changed(tx, who, r.id);
 }
 
 /** 本人打开定时看过了：没看的次数清零，并同步标该定时的动态为已读 */

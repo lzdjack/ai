@@ -25,6 +25,8 @@ import 'ai_offers.dart';
 import 'ai_routine_page.dart' show AicRoutineResultBlock;
 import 'ai_task_parts.dart';
 import 'ai_teach.dart';
+import 'card_press.dart';
+import 'did_list.dart';
 import 'log_parts.dart';
 import 'night_parts.dart';
 import 'onboarding_envs_page.dart' show openAccountForm;
@@ -60,6 +62,87 @@ class AicMark extends StatelessWidget {
         gradient: LinearGradient(colors: [c.blue, c.purple], begin: Alignment.topLeft, end: Alignment.bottomRight),
       ),
       child: Icon(CupertinoIcons.sparkles, size: size * .55, color: _white),
+    );
+  }
+}
+
+/// 做过的一步：叫什么、怎么样了；能撤回的后面跟「撤回」（docs/10 §4.6）
+class AicToolRow extends StatefulWidget {
+  const AicToolRow(this.tool, {super.key, this.undo, required this.onUndo});
+  final Tool? tool;
+
+  /// 空的是没有撤回这回事
+  final DidItemState? undo;
+  final Future<void> Function() onUndo;
+
+  @override
+  State<AicToolRow> createState() => _AicToolRowState();
+}
+
+class _AicToolRowState extends State<AicToolRow> {
+  var _busy = false;
+
+  Future<void> _undo() async {
+    setState(() => _busy = true);
+    await widget.onUndo();
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    final tool = widget.tool;
+    final undo = widget.undo;
+    final failed = tool?.failed ?? false;
+    final did = tool?.did != null && !failed;
+    final stands = did && (undo == null || undo == DidItemState.can);
+    return Row(
+      children: [
+        Icon(
+          failed ? CupertinoIcons.exclamationmark_triangle : CupertinoIcons.checkmark_alt,
+          size: 12,
+          color: failed
+              ? c.inkOrange
+              : stands
+              ? c.inkGreen
+              : c.text3,
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          // what it changed shows as soon as it is done, before the AI has written its answer
+          child: Text(
+            [
+              aicToolLabel(l, tool?.name ?? '', about: tool?.about, did: tool?.did),
+              if (failed)
+                l.aicToolFailed
+              else if (did)
+                switch (undo) {
+                  DidItemState.undone => l.didUndone,
+                  DidItemState.changed => l.didChanged,
+                  _ => l.aicToolDone,
+                },
+            ].join(' · '),
+            style: TextStyle(fontSize: 12, color: stands ? c.text : c.text3),
+          ),
+        ),
+        if (did && undo == DidItemState.can)
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _busy ? null : () => unawaited(_undo()),
+            child: Container(
+              height: CcSize.mTouch,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              alignment: Alignment.center,
+              child: _busy
+                  ? const CupertinoActivityIndicator(radius: 8)
+                  : Text(
+                      l.didUndo,
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: c.text2),
+                    ),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -862,6 +945,9 @@ class _AicFeedState extends ConsumerState<AicFeed> {
     final now = DateTime.now();
     final running = v.running;
     final small = TextStyle(fontSize: 12, color: c.text3);
+    // 说一句「撤回」撤掉的，写在它自己那一条上
+    final undid = {for (final x in items) ...?x.undid};
+    final taken = ref.watch(takenBackProvider(widget.sessionId));
     Widget act(IconData icon, String label, VoidCallback? onTap) => GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
@@ -1006,29 +1092,14 @@ class _AicFeedState extends ConsumerState<AicFeed> {
         ],
       ),
       AiItemKind.tool when x.logLookup != null => LookupRow(x.logLookup!, goesOn: widget.task != null),
-      AiItemKind.tool => Row(
-        children: [
-          Icon(
-            x.tool?.failed ?? false ? CupertinoIcons.exclamationmark_triangle : CupertinoIcons.checkmark_alt,
-            size: 12,
-            color: x.tool?.failed ?? false
-                ? c.inkOrange
-                : x.tool?.did != null
-                ? c.inkGreen
-                : c.text3,
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            // what it changed shows as soon as it is done, before the AI has written its answer
-            child: Text(
-              [
-                aicToolLabel(l, x.tool?.name ?? '', about: x.tool?.about, did: x.tool?.did),
-                if (x.tool?.failed ?? false) l.aicToolFailed else if (x.tool?.did != null) l.aicToolDone,
-              ].join(' · '),
-              style: x.tool?.did != null && !(x.tool?.failed ?? false) ? small.copyWith(color: c.text) : small,
-            ),
-          ),
-        ],
+      AiItemKind.tool => AicToolRow(
+        x.tool,
+        undo: x.undo == null
+            ? null
+            : x.undo!.done || undid.contains(x.undo!.run)
+            ? DidItemState.undone
+            : taken[x.undo!.run] ?? DidItemState.can,
+        onUndo: () => _run(() => ref.read(takenBackProvider(widget.sessionId).notifier).undo([x.undo!.run])),
       ),
       AiItemKind.turnEnd
           when x.end?.reason == AiTurnEndReason.tooManyChanges || x.end?.reason == AiTurnEndReason.readOnly =>
@@ -1201,9 +1272,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
       }
       flush();
       final draft = x.layoutDraft;
-      if (x.tool?.name == 'save_layout' && x.text.isNotEmpty) {
-        body.add(Text(x.text, style: TextStyle(color: c.inkOrange)));
-      } else if (draft != null) {
+      if (draft != null) {
         body.add(
           CcGlass(
             padding: const EdgeInsets.all(14),
@@ -1221,6 +1290,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                       UiLayout(view: draft.view),
                       Text(l.lyDraftSource, style: small),
                       if (!draft.canSave) Text(l.errorLayoutForbidden, style: small),
+                      if (draft.savedNo case final no?) Text(l.lyDraftSavedAs(no), style: small),
                       Row(
                         children: [
                           Expanded(
@@ -1244,15 +1314,19 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                           ),
                           Expanded(
                             child: CupertinoButton.filled(
-                              onPressed: !draft.canSave || running
+                              onPressed: !draft.canSave || draft.savedNo != null
                                   ? null
                                   : () => unawaited(
-                                      _run(
-                                        () => _n.send(
-                                          l.lySave,
-                                          refs: [AiRef(kind: AiRefKind.cardAction, draftId: draft.draftId)],
-                                        ),
-                                      ),
+                                      _run(() async {
+                                        await pressCard(
+                                          context,
+                                          ref,
+                                          AiRef(kind: AiRefKind.cardAction, draftId: draft.draftId),
+                                          ask: () async {},
+                                          onUnbuilt: widget.onUnbuilt ?? () {},
+                                        );
+                                        await _n.refresh(x.id);
+                                      }),
                                     ),
                               child: Text(l.lySave),
                             ),

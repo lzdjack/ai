@@ -1,6 +1,7 @@
 // 登记一个操作（docs/10 §3.1）：做什么、什么时候用、要什么权限、现在能不能做、怎么做，写在一处，按钮和 AI 都从这里走。
 // 说明文字就是发给 AI 的提示词，也原样显示在「能做的操作」里。
 import type {
+  ComputerDeviceCode,
   ActionLevel,
   ActionRepeat,
   AiCardField,
@@ -8,13 +9,16 @@ import type {
 } from '@cloudcraft/core-protocol';
 import type { Static, TObject } from 'typebox';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
-import type { LoginClient } from '../db/events.ts';
-import type { AccountSettings } from '../service/account-service.ts';
+import type { LoginClient, SpokenVia } from '../db/events.ts';
+import type { AttentionSettings } from '../service/attention-settings.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { hasText } from '../service/i18n.ts';
+import type { AccountSettings, Joining } from '../service/account-service.ts';
+import type { OplogSettings } from '../service/oplog-service.ts';
 import type { ConnectorRegistry } from '../service/plugins.ts';
 import type { ModelProxy } from '../service/model-proxy.ts';
 import type { SameSettings } from '../service/same-settings.ts';
+import type { PluginSettings } from '../service/plugin-event-service.ts';
 import type { Vault } from '../service/vault.ts';
 
 /** 操作的对象：库里的一行，属于哪个项目（整个空间的没有） */
@@ -42,13 +46,44 @@ export interface ActionHost {
   vault: Vault;
   /** 装了哪些连接器；不传只有自带的几种 */
   connectors?: ConnectorRegistry;
+  /** 插件服务的设置；没有就查不了插件的数据 */
+  plugins?: PluginSettings | undefined;
   /** 模型代理；没有就试不了模型 */
   proxy?: ModelProxy;
   /** 合到一起的几个上限（CC_AI_SAME_*）；不传用推荐默认值 */
   find?: { same: SameSettings };
   /** 账号这一套的设置；只有页面接口给，AI 那边没有，生成重置密码的链接要用 */
   accounts?: AccountSettings;
+  /** 换空间、改密码要用的限流和邮件设置；没有就做不了 */
+  joining?: Joining | undefined;
+  /** 登记电脑用的码：要主密钥，只有页面接口给得出 */
+  deviceCode?: (who: { userId: string; ws: string }) => ComputerDeviceCode;
+  /** 操作记录留多久、删掉的多久以内能恢复；不传用推荐默认值 */
+  oplog?: OplogSettings | undefined;
+  /** 主动检查查什么算要关注（CC_AI_ATTENTION_*）；不传用推荐默认值 */
+  attention?: AttentionSettings | undefined;
 }
+
+/** 换空间、改密码要用的设置 */
+export function joiningOf(host: ActionHost): Joining {
+  if (!host.joining) throw new Error('account settings are not given to actions');
+  return host.joining;
+}
+
+/** AI 替人说的这一次；人在页面上点的没有 */
+export interface SpokenTurn {
+  sessionId: string;
+  /** 照哪句话做的；认不出是哪句的为空 */
+  entryId: number | null;
+  /** 这一回合人说的话 */
+  said: string;
+  /** 认定了是人这一回合要做的，或者他点过确认卡 */
+  sure: boolean;
+  /** 这一回合读过外面来的内容 */
+  outside: boolean;
+}
+
+type Unsaid = 'do' | 'submit';
 
 /** 做的时候另外给的 */
 export interface RunWith<P = unknown> {
@@ -57,6 +92,9 @@ export interface RunWith<P = unknown> {
   prepared: P;
   /** 人是在哪里点的、说的 */
   client: LoginClient;
+  /** 出了确认卡的，人是在哪里点的 */
+  confirmedVia: SpokenVia | null;
+  spoken: SpokenTurn | null;
 }
 
 export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown> {
@@ -75,9 +113,16 @@ export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown>
   input: I;
   /** 只有页面会带的几项，不给 AI 看 */
   page_only?: readonly (keyof Static<I> & string)[];
+  /** 哪一项填「是哪次对话」：AI 做的时候自动带上，不给 AI 看，也要写进 page_only */
+  chat?: keyof Static<I> & string;
   /** 要人自己填的几项（密码）：不给 AI 看有这几项，操作记录里只写「填了」 */
   by_person?: readonly (keyof Static<I> & string)[];
   level: ActionLevel;
+  /**
+   * 认不定是人这一回合说的时候怎么办；不写就先出卡问他。`do`：AI 自己可以做，不问（记一件事）；`submit`：不出卡，
+   * 照样来做，由 run 看 `spoken.sure` 只算提交。看给了哪几项才知道的写成函数
+   */
+  unsaid?: Unsaid | ((args: Static<I>) => Unsaid | undefined);
   /** 会动到云匠外面时必填 */
   repeat?: ActionRepeat;
   /** 要哪项权限；不看权限项的写 null，在 check 里判断 */
@@ -110,6 +155,8 @@ export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown>
   ): Promise<Record<string, unknown>>;
   /** level 为 undoable 时必填；多数用 service 里的 undoWrites：照这次留下的操作记录写回去 */
   undo?(tx: Tx, ctx: ActorCtx, run: ActionRun): Promise<void>;
+  /** 没有 undo 的必填：撤不回时告诉人怎么补救，写在词条 `action.fix.<fix>`。none 是没改掉什么，「做过的事」里不列 */
+  fix?: Fix;
   /**
    * level 为 person 时必填：页面上那张表单先填好什么，对象换成编号，没有密码。AI 做到这里为止，真正去做的是人在表单上
    * 点的保存；还差哪一步写在词条 `action.<id>.left`
@@ -124,6 +171,24 @@ export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown>
   /** 要问人时确认卡上写的话：做什么、对谁做、现在和做完各是什么样；没说的写明用了哪个默认 */
   card(tx: Tx, userId: string, target: T, args: Static<I>, host: ActionHost): Promise<ActionCard>;
 }
+/** 撤不回的事怎么补救（docs/10 §6.8） */
+export const FIXES = [
+  'ticket',
+  'release',
+  'code',
+  'outside',
+  'change_back',
+  'restore',
+  'remove',
+  'again',
+  'allowed',
+  'invite',
+  'leave',
+  'idle',
+  'none',
+] as const;
+export type Fix = (typeof FIXES)[number];
+
 /** 做过的一次操作 */
 export interface ActionRun {
   id: string;
@@ -178,6 +243,10 @@ export function checkActions(list: readonly Action[]): readonly Action[] {
       if (!a[k].trim()) throw bad(`${k} is empty`);
     if (!a.examples.length) throw bad('needs at least one example');
     if (a.level === 'undoable' && !a.undo) throw bad('undoable needs undo');
+    if (!a.undo === !a.fix) throw bad('needs either undo or fix');
+    if (a.chat && !a.page_only?.includes(a.chat)) throw bad('chat is for page_only');
+    if (a.unsaid && (a.level === 'confirm' || a.level === 'person'))
+      throw bad('unsaid is for what is done without a card');
     if ((a.level === 'person') !== !!a.form) throw bad('person and form go together');
     for (const k of [...(a.ref ? [a.ref] : []), ...(a.page_only ?? []), ...(a.by_person ?? [])])
       if (!(k in a.input.properties)) throw bad(`${k} is not in input`);
@@ -186,6 +255,7 @@ export function checkActions(list: readonly Action[]): readonly Action[] {
         (x) => `action.${a.id}.${x}`,
       ),
       `action.page.${a.page}`,
+      ...(a.fix ? [`action.fix.${a.fix}`] : []),
     ])
       if (!hasText(k)) throw bad(`no text ${k}`);
   }

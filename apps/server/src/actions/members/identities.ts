@@ -71,6 +71,7 @@ export const linkIdentity = defineAction({
     });
     return { name: m.name, account: a.external_id, identity_id: bound.id };
   },
+  fix: 'remove',
   card: async (tx, _userId, m, a) => ({
     text: tr('ai.card.identity.bind', { name: m.name }),
     fields: [
@@ -102,6 +103,7 @@ export const unlinkIdentity = defineAction({
     await unbindIdentity(tx, ctx, i.id);
     return { name: i.name };
   },
+  fix: 'again',
   card: async (_tx, _userId, i) => ({
     text: tr('ai.card.identity.unbind', { name: i.name }),
     fields: [],
@@ -173,6 +175,7 @@ export const unknownPerson = defineAction({
     await resolveIdentityIssue(tx, ctx, userId, i, await wayOut(tx, a));
     return { name: i.name, how: tr(`ai.card.identity.way.${a.do}`) };
   },
+  fix: 'change_back',
   card: async (tx, _userId, i, a) => ({
     text: tr('ai.card.identity.issue', { name: i.name }),
     fields: [

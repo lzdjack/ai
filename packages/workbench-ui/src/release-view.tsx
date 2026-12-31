@@ -1013,7 +1013,7 @@ export function AccountDialog(p: {
   account: PersonalAccountRow;
   /** 发布 or 合入: what the account is for, and the button that continues */
   purpose: 'release' | 'merge';
-  /** the action that continues after saving; none when the account is only changed */
+  /** the action that continues after saving; none when the account is only filled in or changed */
   action?: string;
   footnote?: string;
   onClose: () => void;
@@ -1055,9 +1055,14 @@ export function AccountDialog(p: {
           <div className="col grow" style={{ minWidth: 0 }}>
             <div className="row g8" style={{ minWidth: 0 }}>
               <span className="f18 w7 ell">
-                {t(p.purpose === 'release' ? 'rel.acct.title_release' : 'rel.acct.title_merge', {
-                  connector: p.account.connector_name,
-                })}
+                {t(
+                  !p.action
+                    ? 'rel.acct.title_own'
+                    : p.purpose === 'release'
+                      ? 'rel.acct.title_release'
+                      : 'rel.acct.title_merge',
+                  { connector: p.account.connector_name },
+                )}
               </span>
               <Tag tone="blue">
                 {t(p.purpose === 'release' ? 'rel.acct.kind_release' : 'rel.acct.kind_code')}

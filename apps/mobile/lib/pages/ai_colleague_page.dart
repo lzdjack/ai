@@ -26,6 +26,7 @@ import 'ai_feed_page.dart' show AiFeedEntry;
 import 'ai_memory_page.dart' show AiMemoryEntry;
 import 'ai_routine_page.dart';
 import 'ai_teach.dart' show TeamTaughtRow;
+import 'did_list.dart' show showDidSheet;
 import 'review_dock.dart' show showFailure;
 import 'ticket_page.dart';
 
@@ -149,6 +150,16 @@ class AiColleagueTab extends ConsumerWidget {
                   ],
                 ),
               ),
+              if (main != null && !first) ...[
+                Semantics(
+                  label: l.didTitle,
+                  child: CcNavButton(
+                    icon: CupertinoIcons.arrow_counterclockwise,
+                    onTap: () => unawaited(showDidSheet(context, main.id)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
               Semantics(
                 label: l.mAicListTitle,
                 child: Stack(
@@ -747,9 +758,19 @@ class AiTopicPage extends ConsumerWidget {
           CcNavBar(
             back: l.mAicListTitle,
             title: l.aicGroupTopics,
-            trailing: ticket == null
-                ? null
-                : Semantics(
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Semantics(
+                  label: l.didTitle,
+                  child: CcNavButton(
+                    icon: CupertinoIcons.arrow_counterclockwise,
+                    onTap: () => unawaited(showDidSheet(context, id)),
+                  ),
+                ),
+                if (ticket != null) ...[
+                  const SizedBox(width: 8),
+                  Semantics(
                     label: l.aicTopicOpenTicket,
                     child: CcNavButton(
                       icon: CupertinoIcons.doc_text,
@@ -760,6 +781,9 @@ class AiTopicPage extends ConsumerWidget {
                       ),
                     ),
                   ),
+                ],
+              ],
+            ),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(18, 2, 18, 0),

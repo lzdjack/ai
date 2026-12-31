@@ -1,18 +1,13 @@
 // 教一次（docs/06 §16.20.1 第 21～25 条）：对话里说一句，把这张单换到该去的地方，和「以后都这样」记一句，两项在一个
 // 事务里各用一个保存点，一项没成不影响另一项。结果卡在会话里只存编号，每次读按本人此刻的权限补上现在什么样。
-import {
-  grants,
-  type AiItem,
-  type AiTaught,
-  type ChangedTicketProject,
-} from '@cloudcraft/core-protocol';
+import { grants, type AiItem, type AiTaught, type CreatedLesson } from '@cloudcraft/core-protocol';
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
-import type { ActorCtx, Db, Orm, Tx } from '../db/client.ts';
+import type { ActorCtx, Orm, Tx } from '../db/client.ts';
 import { projects, sharedLessons, ticketRequests, tickets, users } from '../db/schema/index.ts';
 import { placeLessonsOf } from '../repo/lessons-repo.ts';
 import { ApiFailure } from './errors.ts';
-import { inWorkspace, permissionsOf } from './iam-service.ts';
-import { canDecide, createLessonTx, decidersOf, tellsReplaced } from './lesson-service.ts';
+import { permissionsOf } from './iam-service.ts';
+import { canDecide, createLessonTx, decidersOf, rowOf, tellsReplaced } from './lesson-service.ts';
 import { mayCreateIn } from './request-places.ts';
 import { notHereTx } from './request-service.ts';
 import { ticketName } from './ticket-action.ts';
@@ -78,21 +73,7 @@ async function putTicketIn(
   return { ticketId: now.ticket!.id, requestId: r!.id };
 }
 
-/** 结果卡上撤销「改到哪」：换回原来的地方，权限在这里再查一遍（第 22 条） */
-export function changeTicketProject(
-  db: Db,
-  userId: string,
-  ws: string,
-  ticketId: string,
-  projectId: string,
-): Promise<ChangedTicketProject> {
-  return inWorkspace(db, userId, ws, async (tx, ctx) => ({
-    ticket_id: (await putTicketIn(tx, ctx, userId, ticketId, projectId)).ticketId,
-    project_id: projectId,
-  }));
-}
-
-/** 人嘴里的地方是哪个：名字一样的，没有就找唯一一个包含它的；只在他看得到的里面找 */
+/** 人嘴里的地方是哪个（页面给的是编号）：名字一样的，没有就找唯一一个包含它的；只在他看得到的里面找 */
 export async function placeNamed(tx: Tx, userId: string, name: string) {
   const rows = await tx
     .select({ id: projects.id, name: projects.name })
@@ -101,6 +82,8 @@ export async function placeNamed(tx: Tx, userId: string, name: string) {
     .orderBy(asc(projects.createdAt));
   const seen = [];
   for (const p of rows) if (await canSeeProject(tx, userId, p.id)) seen.push(p);
+  const picked = seen.find((p) => p.id === name.toLowerCase());
+  if (picked) return picked;
   const key = (s: string) => s.replace(/\s+/g, '').toLowerCase();
   const want = key(name);
   const same = seen.find((p) => key(p.name) === want);
@@ -112,7 +95,7 @@ export async function placeNamed(tx: Tx, userId: string, name: string) {
 /** 没有这个地方；`seen` 是他看得到的，好让 AI 换个名字再来 */
 export class NoSuchPlace extends ApiFailure {
   constructor(readonly seen: string[]) {
-    super(404, 'request.place_unavailable');
+    super(404, 'request.place_unavailable', { problems: seen.slice(0, 20) });
   }
 }
 
@@ -126,17 +109,22 @@ export interface TeachRequest {
     text: string;
     match?: string;
     replaces?: string;
+    /** 页面上点着选的：换掉哪一条，null 是两条都留 */
+    replaces_id?: string | null;
+    /** 页面上：打回时勾了「以后都这样」 */
+    source?: 'review';
   };
-  /** 话题挂着的那张单 */
+  /** 说的是哪张单：话题挂着的，页面上点着的 */
   aboutTicketId: string | null;
-  /** 同一次调用重来时记的还是这一条 */
-  lessonId: string;
-  /** 人这一回合说的话 */
-  said: string;
-  /** 自动审查认定是人这一回合亲口说的 */
-  trusted: boolean;
-  /** 这一回合读过外面来的内容 */
-  outside: boolean;
+  /** 对话里教的；页面上写的没有 */
+  spoken: {
+    /** 人这一回合说的话 */
+    said: string;
+    /** 自动审查认定是人这一回合亲口说的 */
+    sure: boolean;
+    /** 这一回合读过外面来的内容 */
+    outside: boolean;
+  } | null;
 }
 
 /** 一项一个保存点：业务上的拒绝只退这一项 */
@@ -153,8 +141,11 @@ export interface Taught {
   record: TaughtRecord;
   /** 没成的那几项为什么，给 AI 看 */
   failures: ApiFailure[];
+  /** 现在是哪张单；已经开修的换过地方是一张新单 */
+  ticketId: string | null;
   /** 单子本来就在那儿，没有动它 */
   already: boolean;
+  lesson: CreatedLesson | null;
 }
 
 export async function teachTx(
@@ -167,6 +158,8 @@ export async function teachTx(
   const failures: ApiFailure[] = [];
   let about = req.aboutTicketId;
   let already = false;
+  let moved: string | null = null;
+  let lesson: CreatedLesson | null = null;
   if (req.ticket) {
     const { id, project } = req.ticket;
     const [t] = await tx.select().from(tickets).where(eq(tickets.id, id));
@@ -180,7 +173,7 @@ export async function teachTx(
       failures.push(done);
       record.ticket = { no, ticket_id: id, refused: done.code };
     } else {
-      about = done.ticketId;
+      about = moved = done.ticketId;
       already = t!.projectId === done.to;
       // 本来就在那儿：只说明这句话讲的是哪张单，没有什么可撤销
       if (!already)
@@ -201,9 +194,16 @@ export async function teachTx(
       // 像密码的不再写一遍
       const secret = (done.data as { reason?: string } | undefined)?.reason === 'secret';
       record.lesson = { text: secret ? '' : l.text, refused: done.code };
-    } else record.lesson = done;
+    } else {
+      lesson = done.made;
+      record.lesson = {
+        id: done.made.id,
+        ...(done.known ? { known: true } : {}),
+        ...(!done.known && req.spoken?.outside && !req.spoken.sure ? { outside: true } : {}),
+      };
+    }
   }
-  return { record, failures, already };
+  return { record, failures, ticketId: moved, already, lesson };
 }
 
 async function learn(
@@ -213,26 +213,21 @@ async function learn(
   req: TeachRequest,
   l: NonNullable<TeachRequest['lesson']>,
   ticketId: string | null,
-) {
-  const outside = !req.trusted && req.outside ? { outside: true } : {};
-  // 上一次已经写进去、只是没来得及报完成
-  const [before] = await tx
-    .select({ id: sharedLessons.id })
-    .from(sharedLessons)
-    .where(eq(sharedLessons.id, req.lessonId));
-  if (before) return { id: before.id, ...outside };
+): Promise<{ made: CreatedLesson; known?: true }> {
   const [t] = ticketId
     ? await tx
         .select()
         .from(tickets)
         .where(and(eq(tickets.id, ticketId), isNull(tickets.deletedAt)))
     : [];
-  const by = { id: req.lessonId, said: req.said, trusted: req.trusted };
+  const by = req.spoken ? { said: req.spoken.said, trusted: req.spoken.sure } : undefined;
+  const from = { source: l.source, ...('replaces_id' in l ? { replaces_id: l.replaces_id } : {}) };
   const said = l.project ? (await placeNamed(tx, userId, l.project)).id : (t?.projectId ?? null);
   if (l.to === 'triage' && l.match !== undefined) {
     if (!said) throw new ApiFailure(422, 'lesson.text_invalid', { reason: 'match' });
     const same = (await placeLessonsOf(tx, l.match)).find((x) => x.projectId === said);
-    if (same) return { id: same.id, known: true };
+    if (same)
+      return { made: { ...(await rowOf(tx, same)), similar: [], deciders: [] }, known: true };
     // 那段话出自单子的记上单号；出自人的话就没有
     const inTicket = !!t && `${t.title}\n${t.body}`.includes(l.match);
     const made = await createLessonTx(
@@ -240,6 +235,7 @@ async function learn(
       ctx,
       userId,
       {
+        ...from,
         used_for: 'triage',
         project_id: said,
         match: l.match,
@@ -247,7 +243,7 @@ async function learn(
       },
       by,
     );
-    return { id: made.id, ...outside };
+    return { made };
   }
   if (l.to === 'project' && !said) throw new ApiFailure(404, 'request.place_unavailable');
   const projectId = l.to === 'project' ? said : null;
@@ -257,6 +253,7 @@ async function learn(
     ctx,
     userId,
     {
+      ...from,
       text: l.text,
       used_for: usedFor,
       project_id: projectId,
@@ -265,7 +262,19 @@ async function learn(
     },
     by,
   );
-  return { id: made.id, ...outside };
+  return { made };
+}
+
+/** 撤回「改到哪」：换回原来的地方，权限在这里再查一遍（第 22 条）；后来又去了别处的不动 */
+export async function untaughtTicket(
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  r: Extract<NonNullable<TaughtRecord['ticket']>, { from: string }>,
+) {
+  const t = await ticketNow(tx, r);
+  if (!t || t.projectId !== r.to) throw new ApiFailure(409, 'action.changed_since', { name: r.no });
+  await putTicketIn(tx, ctx, userId, t.id, r.from);
 }
 
 /** AI 说换掉哪句：它看到的是那句话本身，不是编号；对不上就按最像的 */
@@ -308,12 +317,8 @@ const seenPlace = async (tx: Tx, userId: string, id: string) => {
   return p ?? null;
 };
 
-async function ticketView(
-  tx: Tx,
-  userId: string,
-  r: NonNullable<TaughtRecord['ticket']>,
-): Promise<AiTaught['ticket']> {
-  // 开修以后又换过地方的是一张新单，跟着收单那一行找到现在这张
+/** 开修以后又换过地方的是一张新单，跟着收单那一行找到现在这张 */
+async function ticketNow(tx: Tx, r: NonNullable<TaughtRecord['ticket']>) {
   const [q] =
     'request_id' in r && r.request_id
       ? await tx
@@ -328,6 +333,15 @@ async function ticketView(
     .select()
     .from(tickets)
     .where(and(eq(tickets.id, q?.ticketId ?? r.ticket_id), isNull(tickets.deletedAt)));
+  return t;
+}
+
+async function ticketView(
+  tx: Tx,
+  userId: string,
+  r: NonNullable<TaughtRecord['ticket']>,
+): Promise<AiTaught['ticket']> {
+  const t = await ticketNow(tx, r);
   const seen = t && (await canSeeProject(tx, userId, t.projectId)) ? t : undefined;
   const base = { no: r.no, ticket_id: seen?.id ?? null };
   if ('refused' in r)

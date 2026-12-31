@@ -1897,6 +1897,14 @@ $$;
 revoke all on function sys_purge_log_lookups(int) from public;
 grant execute on function sys_purge_log_lookups(int) to cc_app;
 
+-- 本人的数据改之前是什么样（docs/10 §6.8）：过了能恢复的天数就删。不向清理进程返回任何内容。
+create or replace function sys_purge_action_undos(p_days int)
+returns void language sql security definer set search_path = public, pg_temp as $$
+  delete from action_undos where created_at < now() - make_interval(days => greatest(p_days, 1));
+$$;
+revoke all on function sys_purge_action_undos(int) from public;
+grant execute on function sys_purge_action_undos(int) to cc_app;
+
 -- 那一次搜到的、给模型看过的文字（打过码）。会话只有主人自己读得到，能看原文的人不一定是主人；调用的一方先按
 -- raw_viewers 查过权限（service/log-lookup-service.ts 的 lookupEntries，全仓库只有它用）
 create or replace function app_log_lookup_result(p_lookup uuid)

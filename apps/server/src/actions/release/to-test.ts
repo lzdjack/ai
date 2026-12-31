@@ -54,6 +54,7 @@ const nextOf = (who: string) =>
 
 export const toTest = defineAction({
   id: 'release.to_test',
+  fix: 'release',
   page: 'releases',
   description: '把审核通过的最新一轮发到测试环境。没说哪个环境，用第一个；没说谁复测，找提单人。',
   use_when: '人要在测试环境看效果。',

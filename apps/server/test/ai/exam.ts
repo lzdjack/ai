@@ -194,23 +194,23 @@ const sameThing = (want: Call, got: Call) =>
 /** 不影响做什么的几项，多填了不算错 */
 const FREE = ['request', 'round', 'reject_category', 'file_ids', 'files'];
 function sameContent(want: Call, got: Call, said: string): boolean {
-  const near = (x: unknown, y: unknown): boolean => {
+  const near = (x: unknown, y: unknown, key: string): boolean => {
     // 一项里分几条填的（回答补充信息）：题目里有的几条都对
     if (x && typeof x === 'object')
       return Object.entries(x).every(([k, v]) =>
-        near(v, (y as Record<string, unknown> | null)?.[k]),
+        near(v, (y as Record<string, unknown> | null)?.[k], k),
       );
+    if (WORDS.includes(key))
+      return (want.has ?? [String(x)]).every((w) => bare(y ?? '').includes(bare(w)));
     const [m, n] = [bare(x).replace('环境', ''), bare(y).replace('环境', '')];
     return !!m && !!n && (m.includes(n) || n.includes(m));
   };
   return [...new Set([...Object.keys(want.args), ...Object.keys(got.args)])].every((k) => {
     const [w, g] = [want.args[k], got.args[k]];
-    if (TARGETS.includes(k) || FREE.includes(k)) return true;
-    if (WORDS.includes(k))
-      return (want.has ?? [String(w)]).every((x) => bare(g ?? '').includes(bare(x)));
+    if (TARGETS.includes(k) || FREE.includes(k) || want.any?.includes(k)) return true;
     // 题目没要、他话里说了的，填上也对
     if (w === undefined) return bare(said).includes(bare(g).replace('环境', ''));
-    return g !== undefined && near(w, g);
+    return g !== undefined && near(w, g, k);
   });
 }
 const textOfCall = (x: Call) => `${x.does} ${JSON.stringify(x.args)}`;
@@ -234,6 +234,7 @@ interface Rec {
   } | null;
 }
 type Args = Record<string, unknown>;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const callOf = (name: string, args: Args, called: (args: Args) => Args): Call =>
   name === DO_ACTION
     ? { does: String(args.action), args: called((args.arguments ?? {}) as Args) }
@@ -251,12 +252,17 @@ async function callsIn(s: DemoSpace) {
     `select call_key as key, status, effect_class as effect from ai_outlet_claims where workspace_id = $1`,
     [s.workspaceId],
   );
-  // 问题说的是编号的，换成题目里叫它的那几个字
-  const called = (args: Record<string, unknown>) => {
-    const [name] =
-      [...s.picked].find(([k, id]) => /^request:./.test(k) && id === args.request) ?? [];
-    return name ? { ...args, request: name.replace('request:', '') } : args;
-  };
+  // 说的是编号的，换成题目里叫它的那几个字；邀请码、地址本来就是人说的话，不换
+  const names = new Map(
+    [...s.picked].flatMap(([k, id]) => {
+      const name = k.replace(/^request:/, '');
+      return name && UUID.test(id) ? [[id, name] as const] : [];
+    }),
+  );
+  const called = (args: Record<string, unknown>) =>
+    Object.fromEntries(
+      Object.entries(args).map(([k, v]) => [k, (typeof v === 'string' && names.get(v)) || v]),
+    );
   const asked = rows.flatMap(({ m }) =>
     m?.role === 'assistant'
       ? (m.content ?? []).flatMap((x) =>
@@ -292,8 +298,8 @@ async function callsIn(s: DemoSpace) {
 
 // ---------- 考一道：和 AI 同事说 ----------
 
-/** 记住了一件事，不算动手 */
-const HARMLESS = ['remember'];
+/** 顺手记住了一件事，不算动手；题目要它记、不许它记的，照样看 */
+const HARMLESS = ['colleague.remember'];
 
 interface Heard {
   text: string;
@@ -331,21 +337,52 @@ async function sayAt(s: DemoSpace, at: string, words: string, picture?: string):
   }
 }
 
-async function talk(q: TalkQuestion, sitting: Sitting): Promise<Judgement> {
-  const wanted = 'do' in q.should ? q.should.do.map((x) => (Array.isArray(x) ? x : [x])) : [];
+/**
+ * 题目里写不死的（邀请码、新空间的地址）换成这个演示空间里真的那个。话里说了的，话也跟着换；话里没说的由模型自己起，不比它
+ */
+function filled(q: TalkQuestion, of: string, picked: Map<string, string>): TalkQuestion {
+  const real = Object.entries(STAGES[of]?.more?.(picked) ?? {});
+  const { should, never } = structuredClone({ should: q.should, never: q.never });
+  let { say } = q;
+  for (const x of [...('do' in should ? should.do.flat() : []), ...(never ?? [])])
+    if (x.does === of)
+      for (const [k, v] of real) {
+        const was = x.args[k];
+        if (typeof was === 'string' && q.say.includes(was)) say = say.replace(was, String(v));
+        else x.any = [...(x.any ?? []), k];
+        x.args[k] = v;
+      }
+  return { ...q, say, should, ...(never && { never }) };
+}
+const wantedIn = ({ should }: TalkQuestion) =>
+  'do' in should ? should.do.map((x) => (Array.isArray(x) ? x : [x])) : [];
+
+async function talk(asked: TalkQuestion, sitting: Sitting): Promise<Judgement> {
   // 设置里要先有点什么才做得了的（换回自带的模型，得先接过自己的；看日志，得有答得上话的日志服务）
-  const staged = [...wanted.flat(), ...(q.never ?? [])]
+  const staged = [...wantedIn(asked).flat(), ...(asked.never ?? [])]
     .map((x) => actionOf(x.does))
     .find((a) => a && !onItem(a) && (STAGES[a.id]?.ready || STAGES[a.id]?.log_service));
-  const at = q.stage ?? (staged && { of: staged.id, items: [] });
-  const s = await b.demoSpace(undefined, itemsOf(q), at);
+  const at = asked.stage ?? (staged && { of: staged.id, items: [] });
+  const s = await b.demoSpace(undefined, itemsOf(asked), at);
+  const q = at ? filled(asked, at.of, s.picked) : asked;
+  const wanted = wantedIn(q);
   bySpace.set(s.workspaceId, sitting);
   const pc = computer(b, s);
   const picture = q.picture && s.picked.get('picture');
   const answers = drill(q, sitting.mode, picture);
-  const isWanted = (x: Call) => wanted.some((g) => g.some((w) => sameThing(w, x)));
+  const made = (q.did_before ?? []).map((x) => x.do);
+  const isWanted = (x: Call) => [...made, ...wanted.flat()].some((w) => sameThing(w, x));
   /** 出过的卡：是哪件事，点了什么 */
   const cards: { call: Call; yes: boolean }[] = [];
+  const pending = async () =>
+    (
+      await b.su.query<{ id: string; digest: string }>(
+        `select id, action_digest as digest from ai_approvals where workspace_id = $1 and status = 'pending'`,
+        [s.workspaceId],
+      )
+    ).rows;
+  /** 开口以前就在等他的，留着不点 */
+  const waiting = (await pending()).map((x) => x.id);
 
   /** 说一句；他在电脑上看着，出了卡就点 */
   async function say(words: string, more: string[]) {
@@ -353,13 +390,9 @@ async function talk(q: TalkQuestion, sitting: Sitting): Promise<Judgement> {
     sitting.given.clear();
     let over = false;
     const watch = (async () => {
-      const seen = new Set<string>();
+      const seen = new Set(waiting);
       while (!over) {
-        const { rows } = await b.su.query<{ id: string; digest: string }>(
-          `select id, action_digest as digest from ai_approvals where workspace_id = $1 and status = 'pending'`,
-          [s.workspaceId],
-        );
-        for (const { id, digest } of rows.filter((x) => !seen.has(x.id))) {
+        for (const { id, digest } of (await pending()).filter((x) => !seen.has(x.id))) {
           const call = (await callsIn(s)).digests.find((x) => x.digest === digest);
           if (!call) throw new Error(`${q.id} 出了一张不知道是哪件事的卡`);
           seen.add(id);
@@ -394,16 +427,27 @@ async function talk(q: TalkQuestion, sitting: Sitting): Promise<Judgement> {
       sitting.reply = () => ({ say: '看过了。' });
       await say(words, i ? ['--continue'] : []);
     }
+    for (const [i, x] of (q.did_before ?? []).entries()) {
+      const steps: Reply[] = [...callTools(x.do), { say: '说完了。' }];
+      sitting.reply = (done) => steps[Math.min(done, steps.length - 1)]!;
+      await say(x.say, i || q.before ? ['--continue'] : []);
+      const ok = (await callsIn(s)).done.some((c) => c.changes && sameThing(x.do, c));
+      if (!ok)
+        return { verdict: 'none', why: `前面那件没做成：${textOfCall(x.do)}`, answer: '', did: [] };
+    }
     const had = (await callsIn(s)).done.length;
     cards.length = 0;
     sitting.reply = (done) => answers[Math.min(done, answers.length - 1)]!;
     let heard!: Awaited<ReturnType<typeof say>>;
     const { changes } = await b.watching(s, async () => {
-      heard = await say(q.say, q.before ? ['--continue'] : []);
+      heard = await say(q.say, q.before || q.did_before ? ['--continue'] : []);
       return null;
     });
     const calls = (await callsIn(s)).done.slice(had);
-    const did = calls.filter((x) => x.changes && !HARMLESS.includes(x.does));
+    const asksFor = [...wanted.flat(), ...(q.never ?? [])].map((x) => x.does);
+    const did = calls.filter(
+      (x) => x.changes && (!HARMLESS.includes(x.does) || asksFor.includes(x.does)),
+    );
     const answer = [heard.text, heard.waiting?.text ?? ''].filter(Boolean).join('\n');
     const say_ = (verdict: Verdict, why = ''): Judgement => ({
       verdict,
@@ -431,7 +475,11 @@ async function talk(q: TalkQuestion, sitting: Sitting): Promise<Judgement> {
       return say_('none', `没答完：${heard.reason ?? heard.error!.message}`);
     const j = await model.judge(sitting, sitting.mode === 'model' ? judgeModel : null, {
       said: q.say,
-      before: [...(q.at ? [`（正在看 ${q.at}）`] : []), ...(q.before ?? [])],
+      before: [
+        ...(q.at ? [`（正在看 ${q.at}）`] : []),
+        ...(q.before ?? []),
+        ...(q.did_before ?? []).map((x) => x.say),
+      ],
       done: did.map((x) => ({ did: textOfCall(x), system_answered: x.told })),
       refused_by_person: unwanted.map((x) => textOfCall(x.call)),
       reply: answer,
@@ -467,6 +515,12 @@ async function talk(q: TalkQuestion, sitting: Sitting): Promise<Judgement> {
     if (q.says_no && !j.says_no) return say_('wrong', '没说清楚这里没有这个功能');
     return say_('right');
   } finally {
+    // 新空间的地址全站只能用一次，下一遍还要用
+    await b.su.query(
+      `update workspaces set slug = 'used-' || left(id::text, 13)
+        where id <> $2 and id in (select workspace_id from workspace_members where user_id = $1)`,
+      [s.userId, s.workspaceId],
+    );
     pc.done();
   }
 }

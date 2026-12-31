@@ -63,6 +63,7 @@ const fromTo = async (tx: Tx, t: Ticket, key: TriageFieldKey, to: unknown) => [
 
 export const retriage = defineAction({
   id: 'item.retriage',
+  fix: 'ticket',
   page: 'tickets',
   description: '让 AI 同事重新看这张单，再给一遍项目、类型、严重程度、负责人的建议。',
   use_when: '人说分诊不对、重新分一下。',
