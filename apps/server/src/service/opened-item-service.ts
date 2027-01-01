@@ -121,17 +121,17 @@ async function standing(tx: Tx, t: Ticket): Promise<Ticket | null> {
 }
 
 /** 正在做这一轮的任务停下来问人了；看不到那个任务的（负责人是别人）当还在做 */
-async function roundAsking(tx: Tx, t: Ticket): Promise<boolean> {
+async function roundAsking(tx: Tx, t: Ticket): Promise<Task | null> {
   const [r] = await tx
     .select({ flow: rounds.flowInstanceId })
     .from(rounds)
     .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)));
-  if (!r?.flow) return false;
+  if (!r?.flow) return null;
   const doing = await tasksNow(
     tx,
     and(eq(aiTasks.workflowInstanceId, r.flow), eq(aiTasks.status, 'active'))!,
   );
-  return doing.some((x) => x.state === 'asking');
+  return doing.find((x) => x.state === 'asking') ?? null;
 }
 
 async function ticketState(tx: Tx, t: Ticket): Promise<AiOpenedState> {
@@ -146,16 +146,23 @@ async function ticketState(tx: Tx, t: Ticket): Promise<AiOpenedState> {
     case 'done':
       return (await isUsable(tx, t)) ? 'done' : 'dropped';
     default:
-      return (await roundAsking(tx, t)) ? 'asking' : 'working';
+      return 'working';
   }
 }
 
+/** 停下来是等他点头：是第几版计划（docs/10 §17.15 第 22 条） */
+const planOf = (x: Task | null) =>
+  x?.state === 'asking' && x.plan === 'waiting' ? { plan: x.task.plan!.version } : {};
+
 async function ofTicket(tx: Tx, ref: AiOpenedRef, t: Ticket): Promise<ItemNow> {
+  const state = await ticketState(tx, t);
+  const asking = state === 'working' ? await roundAsking(tx, t) : null;
   return {
+    ...planOf(asking),
     ref,
     no: ticketNo(t) || null,
     title: t.title,
-    state: await ticketState(tx, t),
+    state: asking ? 'asking' : state,
     ticket_id: t.id,
     session_id: null,
     mark: t.currentRound,
@@ -206,6 +213,7 @@ async function ofTask(tx: Tx, ref: AiOpenedRef, x: Task): Promise<ItemNow | null
   // 对话里开的任务不带着单子往下走，单子还没动静时照任务自己的算，不然它做完、停下来问都没人说
   if (now && now.state !== 'working') return now;
   return {
+    ...planOf(x),
     ref,
     no: now?.no ?? null,
     title: now?.title ?? x.title,

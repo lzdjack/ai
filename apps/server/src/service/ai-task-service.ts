@@ -33,6 +33,7 @@ import {
 import { NotFoundError } from '../db/write.ts';
 import { primaryOf, type RequestRow } from '../repo/request-repo.ts';
 import { openAsks, stepsSql, taskBriefOf, taskFileChanges } from '../repo/ai-task-repo.ts';
+import { needPlanAgreed, planLocked, planLockedSql } from '../repo/plan-repo.ts';
 import { shownSteps, type StepNote } from '../ai/task-steps.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { taskResult } from './ai-result.ts';
@@ -74,6 +75,8 @@ export interface NewTask {
    * 「写验收测试」这一步（§16.12 第 2 步）：在自己的分支上只写测试，分支从这一轮的分支（还没改过）开；默认改代码
    */
   kind?: 'code' | 'acceptance';
+  /** 说了先看计划（docs/10 §17.15）；带着单子的看那张单 */
+  planFirst?: boolean;
   /** 工作流材料：和任务单一起进第一个回合（drive.ts），另起一个回合时 AI 会没看到材料就先做完 */
   material?: { clientMsgId: string; text: string; round_no: number };
 }
@@ -171,6 +174,7 @@ export async function createTask(
     ? await tx.select().from(aiTasks).where(eq(aiTasks.id, n.parentTaskId))
     : [];
   if (n.parentTaskId && !parent) throw new NotFoundError();
+  if (parent) await needPlanAgreed(tx, parent.id);
   const rs = await reposOf(tx, who.userId, n, parent ?? null);
   // 子任务的任务单也写上来源工作项
   const [t = null] = n.ticket
@@ -195,6 +199,7 @@ export async function createTask(
           workItemId,
           parentTaskId: parent?.id ?? null,
           kind: n.kind ?? 'code',
+          planFirst: !workItemId && n.planFirst === true,
           repos: rs.map((r) => r.id),
           // 任务自己的分支：AI 只能推这一条（Git 代理，§16.13）。AI 节点的任务跟着这一轮的分支起名，团队在 GitLab
           // 上限了分支名（如只许推 fix/*）也推得上去：改代码的就用这一轮的分支，盲写验收检查的加后缀另开一条
@@ -260,6 +265,7 @@ export async function createTask(
     parent_task_id: parent?.id ?? null,
     ...(n.node && n.kind !== 'acceptance' ? { workflow_round: n.node.roundNo } : {}),
     ...(n.kind === 'acceptance' ? { writes_acceptance: true as const } : {}),
+    ...((await planLocked(tx, taskId)) ? { plan_first: true as const } : {}),
     at: new Date().toISOString(),
   };
   await postAiInbox(tx, {
@@ -310,6 +316,8 @@ interface TaskFacts {
   viewAt: Date | null;
   /** AI 现列的步骤：从会话记录里现取 */
   steps: StepNote[] | null;
+  /** 先看计划，还没点头 */
+  planFirst: boolean;
   /** 收件箱里有没人接的消息 */
   inboxQueued: boolean;
   /** 断了，正等着自己接上（§16.20.1 U11） */
@@ -369,6 +377,7 @@ async function factsOf(tx: AnyTx, where: SQL): Promise<TaskFacts[]> {
       view: aiSessionViews.view,
       viewAt: aiSessionViews.updatedAt,
       steps: stepsSql(aiSessions.durableSessionId),
+      planFirst: planLockedSql(aiTasks.id),
       inboxQueued,
       resuming: resumePending,
       outOfCredit: creditPending,
@@ -389,6 +398,10 @@ async function factsOf(tx: AnyTx, where: SQL): Promise<TaskFacts[]> {
   return rows.map((r) => ({ ...r, view: r.view as AiSessionView | null }));
 }
 
+/** 先看计划到哪了：还在写，写好了等人点头；不用看、点过头的为空 */
+const planOf = (f: Pick<TaskFacts, 'planFirst' | 'task'>) =>
+  f.planFirst && f.task.status === 'active' ? (f.task.plan ? 'waiting' : 'writing') : null;
+
 async function summaryOf(
   tx: AnyTx,
   f: TaskFacts,
@@ -400,6 +413,7 @@ async function summaryOf(
     id: f.task.id,
     state,
     steps: shownSteps(f.steps),
+    plan: planOf(f),
     owner_name: f.ownerName,
     work_item_id: f.task.workItemId,
     parent_task_id: f.task.parentTaskId,
@@ -462,6 +476,7 @@ export async function roundTasks(
         session_id: f.sessionId,
         state: states.get(f.sessionId)!,
         steps: shownSteps(f.steps),
+        plan: planOf(f),
         asked: asks.get(f.durableSessionId) ?? null,
       },
     ]),
@@ -490,6 +505,7 @@ export async function tasksNow(tx: AnyTx, where: SQL) {
       task: f.task,
       sessionId: f.sessionId,
       title: f.title ?? '',
+      plan: planOf(f),
       state: leaving ? ('running' as const) : state,
     };
   });
@@ -530,6 +546,7 @@ export async function readAiTask(db: Db, who: Who, sessionId: string): Promise<A
     return {
       task: await summaryOf(r.orm, f, stuck, now),
       brief: await taskBriefOf(r.orm, f.durableSessionId),
+      plan: f.task.plan,
       changes: [...byRepo.values()],
       checks_run: !!result,
       result,
@@ -613,4 +630,15 @@ export async function pushedThisRound(tx: Tx, t: typeof aiTasks.$inferSelect): P
       and g.created_at >= coalesce((select r.created_at from rounds r
         where r.flow_instance_id = ${t.workflowInstanceId}), '-infinity') limit 1`);
   return rows.length > 0;
+}
+
+/** 一个任务叫什么；看不到、没有的说没有这个任务 */
+export async function taskTitle(tx: Tx, taskId: string): Promise<string> {
+  const [x] = await tx
+    .select({ title: aiSessions.title })
+    .from(aiSessions)
+    .where(eq(aiSessions.taskId, taskId))
+    .limit(1);
+  if (!x) throw new ApiFailure(404, 'task.not_found');
+  return x.title ?? '';
 }

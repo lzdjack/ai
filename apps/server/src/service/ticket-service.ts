@@ -167,6 +167,7 @@ import {
   tellRoundStopped,
   type NoticeTicket,
 } from './round-notice.ts';
+import { planIfSaid } from './plan-service.ts';
 import { activeFallbackOwner, canSeeProject } from './ticket-owner.ts';
 import {
   enqueueTriageTx,
@@ -2381,6 +2382,7 @@ export async function sendBackIn(
     location,
   });
   await noteCorrection(tx, ctx, 'review', t.projectId, category);
+  await planIfSaid(tx, ctx, t.id, comment);
   return round.roundNo;
 }
 
@@ -2971,6 +2973,7 @@ export async function retryIn(
   await settleTicketNotices(tx, ctx, t.id, { events: ['round_needs_help'] });
   await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'rework', toNodeKey: to });
   if (req.already_done) await settleStep(tx, flow.id, to, userId);
+  await planIfSaid(tx, ctx, t.id, note);
   await publish(tx, ctx, {
     entity: 'ticket',
     entityId: fresh.id,

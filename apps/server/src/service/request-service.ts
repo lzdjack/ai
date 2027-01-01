@@ -124,6 +124,8 @@ export async function createRequestTx(
   req: CreateRequest,
   origin: 'manual' | 'chat',
   gate?: SameGate,
+  /** 说了先看计划（docs/10 §17.15）：变成单时带过去 */
+  planFirst = false,
 ): Promise<RequestView> {
   const id = req.id ?? crypto.randomUUID();
   if (req.id) {
@@ -157,6 +159,7 @@ export async function createRequestTx(
     scopeUserId: userId,
     status: 'finding',
     decidedBy: asked ? userId : null,
+    planFirst,
   });
   for (const f of files)
     await updateRow(tx, ctx, requestFiles, f.id, { requestId: row.id } as never);

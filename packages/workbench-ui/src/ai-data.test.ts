@@ -73,6 +73,7 @@ describe('任务会话头和改动说明', () => {
     id: 't',
     state: 'running',
     steps: [],
+    plan: null,
     owner_name: '小刘',
     work_item_id: null,
     parent_task_id: null,

@@ -4807,6 +4807,83 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai/sessions/{id}/plan/agree": {
+      "post": {
+        "operationId": "postWorkspacesAiSessionsByIdPlanAgree",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "version"
+                ],
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiTaskDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/ai/sessions/{id}/task": {
       "get": {
         "operationId": "getWorkspacesAiSessionsByIdTask",
@@ -22854,6 +22931,25 @@
         ],
         "type": "string"
       },
+      "AiPlanTouch": {
+        "type": "object",
+        "required": [
+          "where",
+          "what"
+        ],
+        "properties": {
+          "where": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "what": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      },
       "AiProactiveConfig": {
         "type": "object",
         "required": [
@@ -23314,7 +23410,8 @@
             }
           },
           "plan": {
-            "type": "boolean"
+            "type": "integer",
+            "minimum": 1
           }
         }
       },
@@ -24630,6 +24727,9 @@
           "writes_acceptance": {
             "type": "boolean"
           },
+          "plan_first": {
+            "type": "boolean"
+          },
           "at": {
             "type": "string"
           }
@@ -24640,6 +24740,7 @@
         "required": [
           "task",
           "brief",
+          "plan",
           "changes",
           "checks_run",
           "result",
@@ -24654,6 +24755,14 @@
             "allOf": [
               {
                 "$ref": "#/components/schemas/AiTaskBrief"
+              }
+            ],
+            "nullable": true
+          },
+          "plan": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiTaskPlan"
               }
             ],
             "nullable": true
@@ -24705,6 +24814,50 @@
                   "$ref": "#/components/schemas/AiTaskStateT"
                 }
               }
+            }
+          }
+        }
+      },
+      "AiTaskPlan": {
+        "type": "object",
+        "required": [
+          "version",
+          "at",
+          "steps",
+          "not_doing",
+          "done_when",
+          "touches"
+        ],
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "at": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "not_doing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "done_when": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "touches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiPlanTouch"
             }
           }
         }
@@ -24928,6 +25081,7 @@
           "id",
           "state",
           "steps",
+          "plan",
           "owner_name",
           "work_item_id",
           "parent_task_id",
@@ -24951,6 +25105,14 @@
             "items": {
               "$ref": "#/components/schemas/AiTaskStep"
             }
+          },
+          "plan": {
+            "enum": [
+              "writing",
+              "waiting"
+            ],
+            "type": "string",
+            "nullable": true
           },
           "owner_name": {
             "type": "string"
@@ -38154,6 +38316,7 @@
           "session_id",
           "state",
           "steps",
+          "plan",
           "asked"
         ],
         "properties": {
@@ -38168,6 +38331,14 @@
             "items": {
               "$ref": "#/components/schemas/AiTaskStep"
             }
+          },
+          "plan": {
+            "enum": [
+              "writing",
+              "waiting"
+            ],
+            "type": "string",
+            "nullable": true
           },
           "asked": {
             "allOf": [

@@ -9,6 +9,7 @@ const task = (x: Partial<AiTaskSummary>): AiTaskSummary => ({
   id: 't1',
   state: 'running',
   steps: [],
+  plan: null,
   owner_name: '林某',
   work_item_id: null,
   parent_task_id: null,

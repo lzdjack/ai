@@ -7,6 +7,7 @@ import {
 import { Type } from 'typebox';
 import { sameGate } from '../../service/same-judge.ts';
 import { createRequestTx, requestable, seenNow } from '../../service/request-service.ts';
+import { wantsPlan } from '../../service/plan-words.ts';
 import { tr } from '../../service/i18n.ts';
 import { noteOpened } from '../../service/opened-item-service.ts';
 import { defineAction, refusalFrom } from '../define.ts';
@@ -44,6 +45,9 @@ export const newRequest = defineAction({
           description: '人给这个问题附的截图、录屏的 file_id',
         }),
       ),
+      plan_first: Type.Optional(
+        Type.Boolean({ description: '人说了先看计划、先出方案再动手时填 true' }),
+      ),
       id,
       fields,
     },
@@ -59,7 +63,9 @@ export const newRequest = defineAction({
   prepare: (host) => sameGate(host.find?.same, host.proxy),
   async run(tx, ctx, userId, _t, a, { prepared, spoken }) {
     const origin = ctx.clientSource === 'ai' ? 'chat' : 'manual';
-    const made = await createRequestTx(tx, ctx, userId, a, origin, prepared);
+    const { plan_first: asked, ...req } = a;
+    const planFirst = asked === true || wantsPlan(a.text ?? '') || wantsPlan(spoken?.said ?? '');
+    const made = await createRequestTx(tx, ctx, userId, req, origin, prepared, planFirst);
     // 在对话里说的，到哪了回那段对话说；页面上点的自己看得到
     if (spoken)
       await noteOpened(tx, ctx.workspaceId, spoken.sessionId, { type: 'request', id: made.id });
@@ -71,6 +77,7 @@ export const newRequest = defineAction({
       fields: [
         ...(a.text ? [field('said', a.text)] : []),
         ...(a.file_ids?.length ? [field('files', String(a.file_ids.length))] : []),
+        ...(a.plan_first ? [field('plan_first', tr('ai.card.f.plan_first_yes'))] : []),
       ],
     }),
 });

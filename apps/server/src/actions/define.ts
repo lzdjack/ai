@@ -211,6 +211,7 @@ export const FIXES = [
   'invite',
   'leave',
   'idle',
+  'plan',
   'none',
 ] as const;
 export type Fix = (typeof FIXES)[number];

@@ -2,6 +2,7 @@
 // 人说过要开就直接开（没说过的先出确认卡），拆子任务直接拆；状态由系统推算，这里没有改状态的工具。
 import {
   AI_BLOCKED_ON,
+  AI_PLAN_LINES_MAX,
   AI_CLAIM_CITES,
   AI_STEP_STATES,
   AI_STEPS_MAX,
@@ -9,7 +10,7 @@ import {
   DIAGNOSIS_CATEGORIES,
   TaskPageReproArgs,
 } from '@cloudcraft/core-protocol';
-import { arr, int, obj, oneOf, opt, str, unsafe } from '@cloudcraft/durable-session';
+import { arr, bool, int, obj, oneOf, opt, str, unsafe } from '@cloudcraft/durable-session';
 import { eq } from 'drizzle-orm';
 import { aiTasks, tickets } from '../db/schema/index.ts';
 import { roundAsks, stepsOf } from '../repo/ai-task-repo.ts';
@@ -18,6 +19,8 @@ import { requestCheck, submitAcceptance } from '../service/ai-node-service.ts';
 import { createTask, pushedThisRound } from '../service/ai-task-service.ts';
 import { DEFAULT_FIND_SETTINGS, moveByAi } from '../service/find-code-service.ts';
 import { tr } from '../service/i18n.ts';
+import { planFirstOn, writePlan } from '../service/plan-service.ts';
+import { wantsPlan } from '../service/plan-words.ts';
 import { noteOpened } from '../service/opened-item-service.ts';
 import { tellRoundStopped } from '../service/round-notice.ts';
 import {
@@ -30,8 +33,12 @@ import {
   sessionOf,
   type WorkToolDeps,
 } from './as-owner.ts';
+import { agreePlan as agreePlanAction } from '../actions/colleague/plans.ts';
+import { runAction } from '../actions/run.ts';
+import { viaOf } from './action-tools.ts';
 import type { ActionClass } from './guard.ts';
 import {
+  AGREE_PLAN_TOOL,
   ASK_PERSON_TOOL,
   NOT_HERE_TOOL,
   SAME_AS_TOOL,
@@ -40,6 +47,7 @@ import {
   START_TASK_TOOL,
   SUBMIT_ACCEPTANCE_TOOL,
   TASK_STEPS_TOOL,
+  WRITE_PLAN_TOOL,
 } from './task-brief.ts';
 import { timed } from './task-steps.ts';
 import { defineAiTool, type AiTool, type AiToolCall } from './tools.ts';
@@ -75,7 +83,13 @@ const startTask = (d: WorkToolDeps) =>
       acceptance: lines({ maxItems: 10 }),
       constraints: lines({ maxItems: 10 }),
       notes: opt(str({ maxLength: 2000 })),
+      plan_first: opt(
+        bool({
+          description: 'true when the person wants to see a plan before anything is changed',
+        }),
+      ),
     }),
+    needsSaid: true,
     effect: 'idempotent',
     async classify(_a, who) {
       const s = await sessionOf(d, who);
@@ -93,7 +107,9 @@ const startTask = (d: WorkToolDeps) =>
         if (!s || s.kind === 'task') return Refused('task.not_here');
         const ticket = a.ticket ? await oneTicket(d, call, a.ticket) : null;
         const { userId, ws } = ownerOf(call);
-        const { sessionId, taskId } = await acting(d, call, async (tx) => {
+        const { sessionId, taskId } = await acting(d, call, async (tx, ctx) => {
+          if (ticket && (a.plan_first === true || wantsPlan(call.said ?? '')))
+            await planFirstOn(tx, ctx, ticket.id, true);
           const made = await createTask(
             tx,
             { userId, workspaceId: ws },
@@ -107,6 +123,7 @@ const startTask = (d: WorkToolDeps) =>
               paths: [],
               aiNotes: a.notes ?? null,
               parentTaskId: null,
+              planFirst: a.plan_first === true || wantsPlan(call.said ?? ''),
             },
           );
           await noteOpened(tx, ws, call.sessionId, { type: 'task', id: made.taskId });
@@ -549,9 +566,75 @@ const sameAsTool = (d: WorkToolDeps) =>
       }),
   });
 
+const planLines = (minItems = 0) =>
+  arr(str({ minLength: 1, maxLength: 300 }), { minItems, maxItems: AI_PLAN_LINES_MAX });
+const planText = () => str({ minLength: 1, maxLength: 200 });
+
+/** 先看计划（docs/10 §17.15 第 16、17 条）：AI 写一版，改了再写一版 */
+const writePlanTool = (d: WorkToolDeps) =>
+  defineAiTool({
+    name: WRITE_PLAN_TOOL,
+    inOrder: true,
+    version: '1',
+    description:
+      'In a task, when they want a plan first: what you will do, leave out, how to tell it is done, what changes where. Replaces the last one. In plain words. Then end your turn.',
+    parameters: obj({
+      steps: planLines(1),
+      not_doing: planLines(),
+      done_when: planLines(1),
+      touches: arr(obj({ where: planText(), what: planText() }), { maxItems: AI_PLAN_LINES_MAX }),
+    }),
+    effect: 'idempotent',
+    classify: () => NOTHING,
+    describe: (a) => a.steps[0] ?? '',
+    run: (a, call) =>
+      refusing(async () => {
+        const s = await sessionOf(d, call);
+        if (s?.kind !== 'task' || !s.taskId) return Refused('task.not_here');
+        const taskId = s.taskId;
+        const plan = await acting(d, call, (tx, ctx) => writePlan(tx, ctx, taskId, a));
+        return {
+          text: `The person sees the plan now, as version ${plan.version}. Nothing can be changed until they agree. End your turn; do not ask them again in words.`,
+        };
+      }),
+  });
+
+/** 人在任务里说了「就按这个做」：和页面按钮是同一个操作；AI 自己不能替他点，审查要认得出是他说的 */
+const agreePlanTool = (d: WorkToolDeps) =>
+  defineAiTool({
+    name: AGREE_PLAN_TOOL,
+    version: '1',
+    description:
+      'In a task: the person just said to go ahead with your plan; a question is not that.',
+    parameters: obj({
+      version: int({ minimum: 1 }),
+    }),
+    does: () => agreePlanAction.id,
+    needsSaid: true,
+    needsSource: true,
+    needsTurn: true,
+    effect: 'idempotent',
+    classify: () => ({ tier: 'workspace', asked: true }),
+    describe: () => tr('action.task.agree_plan.title'),
+    run: (a, call) =>
+      refusing(async () => {
+        const s = await sessionOf(d, call);
+        if (s?.kind !== 'task' || !s.taskId) return Refused('task.not_here');
+        const args = { task: s.taskId, version: a.version };
+        const { result } = await runAction(d, ownerOf(call), agreePlanAction, args, viaOf(call));
+        return result.next === 'tests_first'
+          ? {
+              text: 'Agreed. The acceptance tests are written first, in a task of their own; you are told when to go on. End your turn.',
+            }
+          : { text: 'Agreed. Do the work now, following the plan.' };
+      }),
+  });
+
 export const taskTools = (d: WorkToolDeps): AiTool[] => [
   startTask(d),
   taskSteps(d),
+  writePlanTool(d),
+  agreePlanTool(d),
   askPerson(d),
   splitTask(d),
   requestCheckTool(d),

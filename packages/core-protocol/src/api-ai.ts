@@ -261,8 +261,8 @@ export const AiReportItem = Type.Object({
     Type.Array(Type.Object({ question: Type.String(), chose: Type.String() })),
   ),
   not_done: Type.Optional(Type.Array(Type.String())),
-  /** asking：计划写好了，等人点头 */
-  plan: Type.Optional(Type.Literal(true)),
+  /** asking：计划写好了，等人点头；是第几版 */
+  plan: Type.Optional(Type.Integer({ minimum: 1 })),
 });
 export type AiReportItem = Static<typeof AiReportItem>;
 export const AiWaitResultT = Type.Enum([...AI_WAIT_RESULTS]);

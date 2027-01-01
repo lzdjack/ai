@@ -11,7 +11,13 @@ import { Nullable, Page } from './schema-kit.ts';
 import { SUPPLEMENT_STATUSES, type IsolationTier } from './runner-transport.ts';
 import { UsedSkill } from './skills.ts';
 import { AI_TASK_STATES } from './ai-colleague.ts';
-import { AcceptanceCheckView, AiClaim, AiQuestion, AiTaskStep } from './api-ai-task.ts';
+import {
+  AcceptanceCheckView,
+  AI_PLAN_WAITS,
+  AiClaim,
+  AiQuestion,
+  AiTaskStep,
+} from './api-ai-task.ts';
 import { DeliveryStages } from './workflow.ts';
 
 /** What a release waits for a person to do, wherever it is told: the ticket list, 等你决定, find_tickets. */
@@ -646,6 +652,8 @@ export const RoundTaskView = Type.Object({
   state: Type.Enum(AI_TASK_STATES),
   /** the steps it listed, in order; empty until it has (10 §17.15) */
   steps: Type.Array(AiTaskStep),
+  /** the person wants to see a plan first (10 §17.15): being written, or waiting for the nod */
+  plan: Nullable(Type.Enum([...AI_PLAN_WAITS])),
   /** what it stopped to ask and nobody answered yet (06 §16.20.1 U2) */
   asked: Nullable(AiQuestion),
 });

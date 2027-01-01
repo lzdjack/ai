@@ -60,6 +60,7 @@ import {
 } from '../db/schema/index.ts';
 import { insertRow } from '../db/write.ts';
 import type { Plan } from '../orchestrator/advance.ts';
+import { planLocked } from '../repo/plan-repo.ts';
 import { getNodeRunWithFlow, lockHeldLease } from '../repo/runner-repo.ts';
 import { codeMoved } from './code-fetch-queue.ts';
 import { accessOf, bindingOf, slotServiceOf } from './code-slots.ts';
@@ -259,7 +260,8 @@ async function taskRepoOf(tx: Tx, taskId: string, repoId: string) {
     : [];
   const row = rows.find((r) => r.projectId === item?.projectId) ?? rows[0]!;
   const policy: GitPushPolicy = {
-    branches: [task.branch],
+    // 说了先看计划、还没点头：只能拉（docs/10 §17.15 第 13 条）。并到别处去的，系统要先把以前写的推上去
+    branches: !task.mergeInto && (await planLocked(tx, task.id)) ? [] : [task.branch],
     ci_paths: await ciPathsOf(tx, row.projectId),
   };
   return { task, row, policy };

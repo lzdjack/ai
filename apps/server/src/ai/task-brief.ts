@@ -14,6 +14,16 @@ export const SAME_AS_TOOL = 'same_as';
 /** 查服务器日志（§16.23.1） */
 export const SEARCH_LOGS = 'search_logs';
 export const SUBMIT_ACCEPTANCE_TOOL = 'submit_acceptance_check';
+/** 先看计划（docs/10 §17.15） */
+export const WRITE_PLAN_TOOL = 'write_plan';
+export const AGREE_PLAN_TOOL = 'agree_plan';
+
+/** 点头以前怎么做；任务单、材料、被拦下时说的都是这一段 */
+export const PLAN_FIRST = `The person wants to see a plan before anything is changed. Until they agree, the system refuses everything that changes something: commands, files, pushes, sub-tasks, handing in. Read the code with the tools that only read, call ${WRITE_PLAN_TOOL}, then end your turn and wait. When they want something in it changed, write it again. When they say to go ahead with it, call ${AGREE_PLAN_TOOL}.`;
+export const PLAN_AGREED =
+  'The person agreed to your latest plan. Do the work now, following it; what you leave out or do another way, say so with ask_person and default.';
+export const PLAN_OFF =
+  'The person does not need to see a plan any more. Nothing is held back now: do the work.';
 
 const list = (title: string, xs: string[]) =>
   xs.length ? [`${title}:`, ...xs.map((x) => `- ${x}`)] : [];
@@ -33,6 +43,7 @@ export function briefText(b: AiTaskBrief): string {
       ? `This task writes the acceptance tests for the ticket before anyone changes the code; it does not fix it. How to write them, and when to say it cannot be tested, is in the workflow step's instructions, given to you after this brief. The system itself checks only this: the tests are new files on this task's own branch and no other file is changed; they fail on the code as it is now, pass on the change and fail again without it. Commit, push, then call ${SUBMIT_ACCEPTANCE_TOOL} with the tests, or with cannot and why.`
       : '',
     `Goal: ${b.goal}`,
+    b.plan_first ? PLAN_FIRST : '',
     ...(b.how ? ['How to work, from the team:', b.how] : []),
     ...(b.repro ? ['Steps to reproduce, from the ticket:', b.repro] : []),
     ...list('Acceptance criteria', b.acceptance),

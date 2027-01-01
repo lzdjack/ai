@@ -13,7 +13,7 @@ import { eq, sql, type SQLWrapper } from 'drizzle-orm';
 import { ASK_PERSON_TOOL, TASK_STEPS_TOOL } from '../ai/task-brief.ts';
 import type { StepNote } from '../ai/task-steps.ts';
 import type { Orm, Tx } from '../db/client.ts';
-import { aiSessions } from '../db/schema/index.ts';
+import { aiDurableSessions, aiSessions } from '../db/schema/index.ts';
 
 /** 这个写入单位里的任务单；子任务、重开都只有第一份算数 */
 export async function taskBriefOf(tx: Tx | Orm, durableSessionId: string) {
@@ -187,3 +187,15 @@ export async function workedSince(
         and coalesce(record->'model'->0->>'isError', 'false') <> 'true') as ok`);
   return r.rows[0]?.ok === true;
 }
+
+/**
+ * 改任务以前先锁住它的会话，和 AI 工作进程一个顺序：那边拿着会话去记任务的「最后活动」，这边先改任务再往会话里投，
+ * 两边就互相等死了
+ */
+export const lockSessionOf = (tx: Tx, sessionId: string) =>
+  tx
+    .select({ id: aiDurableSessions.id })
+    .from(aiDurableSessions)
+    .innerJoin(aiSessions, eq(aiSessions.durableSessionId, aiDurableSessions.id))
+    .where(eq(aiSessions.id, sessionId))
+    .for('update', { of: aiDurableSessions });
