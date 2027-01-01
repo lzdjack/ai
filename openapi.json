@@ -30202,6 +30202,12 @@
           },
           "text": {
             "type": "string"
+          },
+          "gone": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SourceFieldOption"
+            }
           }
         }
       },

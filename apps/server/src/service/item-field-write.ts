@@ -37,7 +37,7 @@ export async function toSet(tx: Tx, userId: string, t: Ticket, a: FieldGiven) {
       value: now,
       text: await valueText(tx, f, now),
     } satisfies ItemFieldChanged);
-  const to = await checked(tx, { userId, projectId: t.projectId }, f, a.value);
+  const to = await checked(tx, { userId, projectId: t.projectId }, f, a.value, now);
   if (alike(to, now)) throw new ApiFailure(409, 'item_field.same', { name: f.name });
   return { f, now, to };
 }

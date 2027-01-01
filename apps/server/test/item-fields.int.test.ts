@@ -340,10 +340,17 @@ it('字段是哪一种不能改，编号不能自己编；名字不重；满了�
   expect((await put(sec, { ...pages, options: [home] })).status).toBe(200);
   expect(await texts(one.id)).toMatchObject({ 影响的页面: '首页、列表页' });
   const now = [home!.id, rows!.id];
-  expect(await set(one.id, pages.key, ['列表页'], now)).toMatchObject(
+  expect(await nos(`${pages.key}:is:${rows!.id}`)).toEqual(['P-1']);
+  // 原来选着的能留着、能取消；取消了就和别的单一样，不能再选
+  for (const [to, was] of [
+    [['列表页'], now],
+    [now, [rows!.id]],
+    [[home!.id], now],
+  ] as const)
+    expect((await set(one.id, pages.key, [...to], [...was])).status).toBe(200);
+  expect(await set(one.id, pages.key, now, [home!.id])).toMatchObject(
     no(404, 'item_field.option_not_found'),
   );
-  expect(await nos(`${pages.key}:is:${rows!.id}`)).toEqual(['P-1']);
 }, 60_000);
 
 it('换回旧版：后来加的字段收起来，不丢填过的；再换回来就又有了；撤回也一样', async () => {

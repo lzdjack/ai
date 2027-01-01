@@ -9,6 +9,7 @@ import {
   grants,
   isPickable,
   optionsOn,
+  type ItemFieldOption,
   type ItemField,
   type ItemFieldFilter,
   type ItemFieldFilters,
@@ -55,14 +56,23 @@ function textOf(f: ItemField, v: ItemFieldGiven | undefined, people: Map<string,
 export const valueText = async (tx: Tx, f: ItemField, v: ItemFieldGiven) =>
   textOf(f, v, f.type === 'person' && v ? await peopleNamed(tx, [String(v)]) : new Map());
 
-const shownOf = (f: ItemField, r: Filled, people: Map<string, string>): ItemFieldShown => ({
-  key: f.key,
-  name: f.name,
-  type: f.type,
-  required: f.required,
-  value: r.itemFields[f.key] ?? null,
-  text: textOf(f, r.itemFields[f.key], people),
-});
+/** 这张单上选着、后来去掉了的选项 */
+const goneOf = (f: ItemField, v: ItemFieldGiven | undefined) =>
+  (f.options ?? []).filter((o) => o.off && [v].flat().includes(o.id));
+
+const shownOf = (f: ItemField, r: Filled, people: Map<string, string>): ItemFieldShown => {
+  const value = r.itemFields[f.key] ?? null;
+  const gone = goneOf(f, value).map(({ id, text }) => ({ id, text }));
+  return {
+    key: f.key,
+    name: f.name,
+    type: f.type,
+    required: f.required,
+    value,
+    text: textOf(f, value, people),
+    ...(gone.length ? { gone } : {}),
+  };
+};
 
 const fieldsOf = async (tx: Tx | Orm, kind: string) =>
   fieldsOn((await kindsNow(tx)).find((k) => k.kind === kind)?.item_fields ?? []);
@@ -167,19 +177,23 @@ const asLink = (v: unknown) => {
   }
 };
 
-const optionIn = (f: ItemField, said: string) =>
+const optionIn = (f: ItemField, said: string, kept: ItemFieldOption[] = []) =>
   namedIn(
-    optionsOn(f).map((o) => ({ id: o.id, name: o.text })),
+    [...optionsOn(f), ...kept].map((o) => ({ id: o.id, name: o.text })),
     said,
     'item_field.option',
   ).id;
 
-/** 照字段是哪一种查一遍，换成存的样子；空的是清掉。人只能是看得见这个项目的成员 */
+/**
+ * 照字段是哪一种查一遍，换成存的样子；空的是清掉。人只能是看得见这个项目的成员。
+ * `now` 是现在填着的：选几个时，原来选着、后来去掉了的选项可以留着
+ */
 export async function checked(
   tx: Tx,
   who: { userId: string; projectId: string },
   f: ItemField,
   given: ItemFieldGiven,
+  now?: ItemFieldGiven,
 ): Promise<ItemFieldValue | null> {
   const bad = (why: string, more: object = {}) =>
     new ApiFailure(422, `item_field.${why}`, { name: f.name, ...more });
@@ -192,8 +206,9 @@ export async function checked(
     return null;
   }
   if (many) {
-    const ids = [given].flat().map((x) => optionIn(f, String(x)));
-    return optionsOn(f).flatMap((o) => (ids.includes(o.id) ? [o.id] : []));
+    const kept = goneOf(f, now);
+    const ids = [given].flat().map((x) => optionIn(f, String(x), kept));
+    return (f.options ?? []).flatMap((o) => (ids.includes(o.id) ? [o.id] : []));
   }
   switch (f.type) {
     case 'number': {

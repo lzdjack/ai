@@ -151,10 +151,11 @@ function FieldEdit(p: {
 
   const choices: [string, string][] = person
     ? (people ?? []).map((x) => [x.id, x.name])
-    : optionsOn(p.def ?? {}).map((o) => [o.id, o.text]);
-  /** 选着的那个已经去掉了、人已经不在了：照样写得出 */
-  const nameOf = (id: string) =>
-    choices.find(([x]) => x === id)?.[1] ?? p.def?.options?.find((o) => o.id === id)?.text;
+    : [...optionsOn(p.def ?? {}), ...(f.type === 'many' ? (f.gone ?? []) : [])].map((o) => [
+        o.id,
+        o.text,
+      ]);
+  const nameOf = (id: string) => choices.find(([x]) => x === id)?.[1];
   const picked = Array.isArray(draft) ? draft : [];
   const keys = {
     onKeyDown: (e: React.KeyboardEvent) => {
@@ -174,6 +175,7 @@ function FieldEdit(p: {
       face={
         <span className={`cc-sel-val ell${draft.length ? '' : ' cc-placeholder'}`}>
           {(Array.isArray(draft) ? draft : draft ? [draft] : [])
+            // 选着的那个已经去掉了、人已经不在了：照样写得出
             .map((id) => nameOf(id) ?? f.text)
             .join(t('ob.list_sep')) || t('ifd.not_filled')}
         </span>

@@ -100,6 +100,8 @@ export const ItemFieldShown = Type.Object({
   value: ItemFieldGiven,
   /** 没填是空的 */
   text: Type.String(),
+  /** 选着的里面后来去掉了的选项：能留着、能取消，别的单不能再选 */
+  gone: Type.Optional(Type.Array(Type.Object({ id: Type.String(), text: Type.String() }))),
 });
 export type ItemFieldShown = Static<typeof ItemFieldShown>;
 

@@ -108,7 +108,10 @@ async function teamField(
   const of = async (): Promise<Option[]> =>
     f.type === 'person'
       ? (await membersSeeing(tx, t.projectId)).map((x) => ({ value: x.id, text: x.name }))
-      : optionsOn(await fieldOn(tx, t.kind, f.key)).map((o) => ({ value: o.id, text: o.text }));
+      : [...optionsOn(await fieldOn(tx, t.kind, f.key)), ...(f.gone ?? [])].map((o) => ({
+          value: o.id,
+          text: o.text,
+        }));
   return {
     key: f.key,
     name: name ?? f.name,
