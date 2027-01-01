@@ -97,8 +97,6 @@ function valueFor(table: CatalogTable, col: Column, space: Space): string | null
     ) ?? table.checks.find((d) => d.includes(`(${col.name} = '`))
   )?.match(/'([^']+)'/)?.[1];
   if (allowed) return allowed;
-  const shaped = SHAPED[`${table.name}.${col.name}`];
-  if (shaped) return shaped;
   if (col.type === 'uuid') return crypto.randomUUID();
   if (col.type.startsWith('timestamp')) return new Date().toISOString();
   if (col.type.endsWith('[]')) return `{x-${crypto.randomUUID().slice(0, 8)}}`;
@@ -108,9 +106,6 @@ function valueFor(table: CatalogTable, col: Column, space: Space): string | null
   // unique per row: some text columns are globally unique (token hashes)
   return `x-${crypto.randomUUID().slice(0, 8)}`;
 }
-
-/** columns whose check is a pattern, not a list */
-const SHAPED: Record<string, string> = { 'item_kinds.prefix': 'X' };
 
 /** nullable columns a table's checks still ask for on an ordinary row (an evidence not uploaded by a person has its step) */
 const PAIRED: Record<string, string[]> = {

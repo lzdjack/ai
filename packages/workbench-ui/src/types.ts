@@ -19,10 +19,6 @@ export type TicketGroupKey = ItemGroup;
 export interface TicketRowVM {
   id: string;
   title: string;
-  /** 哪一种、几号、这一种自己的字段填了什么；还没变成工单的没有 */
-  kind?: string;
-  no?: string;
-  item_fields?: { key: string; name: string; text: string }[];
   /** tone: fixed avatar colour (0–5), otherwise picked from the name */
   reporter: { name: string; label: string; system?: boolean; tone?: number };
   status: StatusTone;

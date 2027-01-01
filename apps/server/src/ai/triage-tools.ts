@@ -44,7 +44,6 @@ import {
   failTriageTx,
   type TriageSettings,
 } from '../service/triage-service.ts';
-import { itemFieldsText } from '../service/item-field-service.ts';
 import { sourceFieldsText } from '../service/source-fields.ts';
 import { AI_LEASE_DEFAULTS, withAiSessionTx, type AiLeaseSettings } from './sessions.ts';
 import { defineAiTool, type AiTool, type AiToolCall } from './tools.ts';
@@ -210,8 +209,6 @@ const readTicketTool = (d: TriageToolDeps) =>
             unmatched_fixers: openIssues.map((x) => x.externalDisplay ?? x.externalId ?? null),
             // the custom fields of its source, 「name: values」 a line (06 §4.8)
             source_fields: (await sourceFieldsText(tx, target)) || null,
-            // what people filled in the team's own fields of this kind, the same way
-            item_fields: (await itemFieldsText(tx, target)) || null,
             attachments: triageFiles(target),
             comments: (snap?.comments ?? []).slice(-READ_COMMENTS_MAX).map((c) => ({
               author: c.author,

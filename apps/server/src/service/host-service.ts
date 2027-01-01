@@ -317,8 +317,6 @@ export function hostRework(
   req: TriggerReworkRequest,
 ): Promise<{ ok: true }> {
   return asPlugin(c, 'tickets.triggerRework', async (tx, ctx, m) => {
-    if (req.reason_code === 'contract_updated')
-      throw new ApiFailure(400, 'host.rework_reason_reserved');
     const note = maskSecrets(req.note.trim()).text;
     if (!note) throw new ApiFailure(400, 'review.comment_required');
     const t = await lockedTicket(tx, ticketId);

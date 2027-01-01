@@ -11,6 +11,12 @@ def tabbar(sel,i):
     h=''.join(f'<span class="tb{" on" if k==sel else ""}"><span class="ap ap-{k}">{svg}</span>{bd}</span>' for k,svg,bd in items)
     return f'<div class="tabbar glass">{h}</div>'
 
+def tabbar_pj(sel, i, n=5):
+    """新菜单（10 §17）：第一个是「全局 AI」，「项目」接替「工单」，其余照旧。目前只有 gen-mobile-projects.py 用，开工时换掉 tabbar()。"""
+    pj = f'<svg width="28" height="28" viewBox="0 0 24 24"><defs><linearGradient id="pj{i}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6CC4FF"/><stop offset="1" stop-color="#1673FF"/></linearGradient></defs><path d="M2.6 7.3C2.6 6 3.6 5 4.9 5h4c.6 0 1.2.3 1.6.7l1.3 1.3h7.3c1.3 0 2.3 1 2.3 2.3v2.2H2.6z" fill="#B9DBFF"/><rect x="2.6" y="9" width="18.8" height="10.8" rx="2.6" fill="url(#pj{i})"/></svg>'
+    h = "".join(f'<span class="tb{" on" if k == sel else ""}"><span class="ap ap-{k}">{v}</span>{bd}</span>' for k, v, bd in (("ai", ai, ""), ("chat", pj, f"<b>{n}</b>"), ("pub", pub, "<b>1</b>"), ("rb", rb, ""), ("sk", sk, "")))
+    return f'<div class="tabbar glass">{h}</div>'
+
 status='''<div class="sbar"><span>9:41</span><span class="sbi"><svg width="18" height="12" viewBox="0 0 18 12" fill="currentColor"><rect x="0" y="8" width="3" height="4" rx="1"/><rect x="5" y="5.5" width="3" height="6.5" rx="1"/><rect x="10" y="3" width="3" height="9" rx="1"/><rect x="15" y="0" width="3" height="12" rx="1"/></svg><svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><path d="M8 2.2c2.4 0 4.6.9 6.2 2.5l1.2-1.2A10.4 10.4 0 0 0 8 .5 10.4 10.4 0 0 0 .6 3.5l1.2 1.2A8.7 8.7 0 0 1 8 2.2zm0 3.4c1.5 0 2.8.6 3.8 1.5L13 5.9a7 7 0 0 0-10 0l1.2 1.2c1-.9 2.3-1.5 3.8-1.5zM8 9l2-2a2.9 2.9 0 0 0-4 0z"/></svg><svg width="26" height="12" viewBox="0 0 26 12"><rect x=".5" y=".5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity=".4"/><rect x="2" y="2" width="17" height="8" rx="2" fill="currentColor"/><rect x="23.5" y="4" width="1.5" height="4" rx=".75" fill="currentColor" opacity=".4"/></svg></span></div>'''
 
 def av(nm,gr,st,size=40):

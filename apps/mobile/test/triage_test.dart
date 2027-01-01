@@ -375,7 +375,6 @@ class _TriageServer implements HttpClientAdapter {
           'priority': severityAdopted ? 'P1' : 'P2',
           'kind': 'bug',
           'labels': ['前端', '数据刷新'],
-          'item_fields': <Object>[],
           'status': 'pending',
           'phase': 'todo',
           'close_reason': null,
@@ -628,7 +627,7 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    expect(find.text('要能分派工单，并且能改这一种事项'), findsOneWidget);
+    expect(find.text('要有分派工单的权限'), findsOneWidget);
   });
 
   testWidgets('分诊失败卡显示不卡单说明并支持重新分诊', (t) async {
@@ -822,7 +821,6 @@ void main() {
         'priority': 'P2',
         'kind': 'bug',
         'labels': <Object>[],
-        'item_fields': <Object>[],
         'current_round': 1,
         'executor': 'bot',
         'reporter_name': '林某',
@@ -853,7 +851,6 @@ void main() {
         'priority': 'P1',
         'kind': 'bug',
         'labels': ['前端'],
-        'item_fields': <Object>[],
         'current_round': 1,
         'executor': 'bot',
         'reporter_name': '王芳',
@@ -902,7 +899,6 @@ void main() {
             'priority': 'P2',
             'kind': 'bug',
             'labels': <Object>[],
-            'item_fields': <Object>[],
             'current_round': 1,
             'executor': 'bot',
             'reporter_name': '林某',

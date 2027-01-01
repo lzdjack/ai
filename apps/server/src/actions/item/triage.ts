@@ -62,7 +62,6 @@ const fromTo = async (tx: Tx, t: Ticket, key: TriageFieldKey, to: unknown) => [
 
 export const retriage = defineAction({
   id: 'item.retriage',
-  edits_item: true,
   fix: 'ticket',
   page: 'tickets',
   description: '让 AI 同事重新看这张单，再给一遍项目、类型、严重程度、负责人的建议。',
@@ -99,7 +98,6 @@ export const retriage = defineAction({
 
 export const adopt = defineAction({
   id: 'item.adopt',
-  edits_item: true,
   page: 'tickets',
   description: '采纳 AI 同事分诊给的一项建议，写到工单上。',
   use_when: '分诊给了建议还没写上，人说按建议来、就这样。',
@@ -141,7 +139,6 @@ export const adopt = defineAction({
 
 export const change = defineAction({
   id: 'item.change',
-  edits_item: true,
   page: 'tickets',
   description: '改工单的类型、严重程度、负责人或标签。',
   use_when: '人说要把其中一项改成什么。',
@@ -191,7 +188,6 @@ export const change = defineAction({
 
 export const moveProject = defineAction({
   id: 'item.move_project',
-  edits_item: true,
   page: 'tickets',
   description: '还没开修的单换到另一个项目，负责人和附件一起过去。',
   use_when: '人说这张单分错项目了，应该在哪个项目。',

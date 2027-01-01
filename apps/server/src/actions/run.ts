@@ -15,7 +15,6 @@ import { inWorkspace } from '../service/iam-service.ts';
 import { ACTIONS } from './index.ts';
 import { mayDo } from './undo.ts';
 import {
-  refusalFrom,
   saidOf,
   type Action,
   type ActionCard,
@@ -24,7 +23,6 @@ import {
   type SpokenTurn,
   type TargetRow,
 } from './define.ts';
-import { assertEdits } from '../service/item-kind-service.ts';
 
 export interface ActionWho {
   userId: string;
@@ -68,8 +66,7 @@ async function refusalOf(
 ): Promise<Refusal | null> {
   if (!(await mayDo(tx, userId, a, target.projectId)))
     return { status: 403, code: 'auth.forbidden' };
-  const no = a.edits_item && (await refusalFrom(() => assertEdits(tx, userId, target as never)));
-  return no || a.check(tx, userId, target, args);
+  return a.check(tx, userId, target, args);
 }
 
 const badArgs = (a: Action, args: Record<string, unknown>) =>

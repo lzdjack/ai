@@ -313,18 +313,6 @@ create trigger cc_append_only before update or delete on ai_usage for each row e
 drop trigger if exists cc_visible_to_creator on ai_usage;
 drop trigger if exists cc_audit_probe on ai_usage;
 
--- audit_log (workspace, append-only)
-alter table audit_log enable row level security;
-alter table audit_log force row level security;
-drop policy if exists cc_tenant on audit_log;
-create policy cc_tenant on audit_log using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
-drop policy if exists cc_definer on audit_log;
-drop trigger if exists cc_append_only on audit_log;
-revoke update, delete, truncate on audit_log from cc_app;
-create trigger cc_append_only before update or delete on audit_log for each row execute function cc_reject_change();
-drop trigger if exists cc_visible_to_creator on audit_log;
-drop trigger if exists cc_audit_probe on audit_log;
-
 -- audit_probe (workspace, append-only, definer)
 alter table audit_probe enable row level security;
 alter table audit_probe force row level security;
@@ -605,29 +593,6 @@ drop trigger if exists cc_append_only on info_requests;
 drop trigger if exists cc_visible_to_creator on info_requests;
 drop trigger if exists cc_audit_probe on info_requests;
 create trigger cc_audit_probe after insert or update or delete on info_requests for each row execute function cc_audit_probe('workspace_id');
-
--- item_kind_versions (workspace, append-only)
-alter table item_kind_versions enable row level security;
-alter table item_kind_versions force row level security;
-drop policy if exists cc_tenant on item_kind_versions;
-create policy cc_tenant on item_kind_versions using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
-drop policy if exists cc_definer on item_kind_versions;
-drop trigger if exists cc_append_only on item_kind_versions;
-revoke update, delete, truncate on item_kind_versions from cc_app;
-create trigger cc_append_only before update or delete on item_kind_versions for each row execute function cc_reject_change();
-drop trigger if exists cc_visible_to_creator on item_kind_versions;
-drop trigger if exists cc_audit_probe on item_kind_versions;
-
--- item_kinds (workspace, audit)
-alter table item_kinds enable row level security;
-alter table item_kinds force row level security;
-drop policy if exists cc_tenant on item_kinds;
-create policy cc_tenant on item_kinds using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
-drop policy if exists cc_definer on item_kinds;
-drop trigger if exists cc_append_only on item_kinds;
-drop trigger if exists cc_visible_to_creator on item_kinds;
-drop trigger if exists cc_audit_probe on item_kinds;
-create trigger cc_audit_probe after insert or update or delete on item_kinds for each row execute function cc_audit_probe('workspace_id');
 
 -- log_lookups (project, append-only, definer)
 alter table log_lookups enable row level security;
@@ -1057,18 +1022,6 @@ drop trigger if exists cc_visible_to_creator on scoped_configs;
 drop trigger if exists cc_audit_probe on scoped_configs;
 create trigger cc_audit_probe after insert or update or delete on scoped_configs for each row execute function cc_audit_probe('workspace_id');
 
--- scratch_exports (workspace, append-only)
-alter table scratch_exports enable row level security;
-alter table scratch_exports force row level security;
-drop policy if exists cc_tenant on scratch_exports;
-create policy cc_tenant on scratch_exports using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and exists (select 1 from ai_sessions p where p.id = scratch_exports.session_id)) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and exists (select 1 from ai_sessions p where p.id = scratch_exports.session_id));
-drop policy if exists cc_definer on scratch_exports;
-drop trigger if exists cc_append_only on scratch_exports;
-revoke update, delete, truncate on scratch_exports from cc_app;
-create trigger cc_append_only before update or delete on scratch_exports for each row execute function cc_reject_change();
-drop trigger if exists cc_visible_to_creator on scratch_exports;
-drop trigger if exists cc_audit_probe on scratch_exports;
-
 -- secret_deliveries (workspace)
 alter table secret_deliveries enable row level security;
 alter table secret_deliveries force row level security;
@@ -1133,16 +1086,6 @@ drop trigger if exists cc_append_only on skills;
 drop trigger if exists cc_visible_to_creator on skills;
 drop trigger if exists cc_audit_probe on skills;
 create trigger cc_audit_probe after insert or update or delete on skills for each row execute function cc_audit_probe('workspace_id');
-
--- tenant_shards (workspace)
-alter table tenant_shards enable row level security;
-alter table tenant_shards force row level security;
-drop policy if exists cc_tenant on tenant_shards;
-create policy cc_tenant on tenant_shards using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
-drop policy if exists cc_definer on tenant_shards;
-drop trigger if exists cc_append_only on tenant_shards;
-drop trigger if exists cc_visible_to_creator on tenant_shards;
-drop trigger if exists cc_audit_probe on tenant_shards;
 
 -- test_records (project, audit)
 alter table test_records enable row level security;

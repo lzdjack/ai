@@ -4,18 +4,10 @@ import { UiSpec, LAYOUT_PARTS } from '@cloudcraft/ui-spec';
 import { ITEM_PHASES, RELEASE_ASKS, TICKET_STATUSES } from './api-tickets.ts';
 import { ItemPage } from './item-page.ts';
 import { Nullable, Page } from './schema-kit.ts';
-/** `item_page` 存的是整个事项页（item-page.ts），所有种类共用；哪一种单独改过的存在 `item_page:<哪一种>`。别的存一份界面 */
+/** `item_page` 存的是整个事项页（item-page.ts），别的存一份界面 */
 export const UI_SLOTS = ['board', 'ticket_side', 'ai_side', 'item_page'] as const;
 export const ITEM_PAGE_SLOT = 'item_page';
-export type PageSlot = typeof ITEM_PAGE_SLOT | `${typeof ITEM_PAGE_SLOT}:${string}`;
-/** 存的是事项页的：共用的，或者某一种自己的 */
-export const isPageSlot = (slot: string): slot is PageSlot =>
-  slot === ITEM_PAGE_SLOT || slot.startsWith(`${ITEM_PAGE_SLOT}:`);
-export const pageSlotOf = (kind: string): PageSlot => `${ITEM_PAGE_SLOT}:${kind}`;
-/** 哪一种自己的那份；共用的、别的都是空的 */
-export const kindOfPage = (slot: string) =>
-  slot.startsWith(`${ITEM_PAGE_SLOT}:`) ? slot.slice(ITEM_PAGE_SLOT.length + 1) : null;
-export type UiSlot = (typeof UI_SLOTS)[number] | PageSlot;
+export type UiSlot = (typeof UI_SLOTS)[number];
 export const LAYOUT_BUTTON_TOOLS = [
   'find_tickets',
   'ticket_stats',
@@ -71,26 +63,15 @@ export const FindTickets = Type.Object({
       minLength: 1,
       maxLength: 100,
       description:
-        'a field of the ticket, by its name: one the team added to this kind of item (for example the target seconds), or one it has on its source platform (for example the customer); goes with value, or from and to',
+        'a field the ticket has on its source platform, by its name there (for example the customer); goes with value',
     }),
   ),
   value: Type.Optional(
     Type.String({
       minLength: 1,
       maxLength: 200,
-      description:
-        'only tickets whose field has this value, in the words people see; leave out: any value',
+      description: 'only tickets whose field has exactly this value; leave out: any value',
     }),
-  ),
-  from: Type.Optional(
-    Type.String({
-      maxLength: 30,
-      description:
-        'the field is a number or a date the team added: this much, or this day, or later',
-    }),
-  ),
-  to: Type.Optional(
-    Type.String({ maxLength: 30, description: 'the same, up to this number or day' }),
   ),
 });
 export const ListReleases = Type.Object({
@@ -104,14 +85,7 @@ export const ListReleases = Type.Object({
 });
 export const TicketStats = Type.Object({
   ...FindTickets.properties,
-  group_by: Type.Enum(['project', 'kind', 'phase', 'status', 'priority', 'field']),
-  group_field: Type.Optional(
-    Type.String({
-      maxLength: 100,
-      description:
-        'only with group_by field: which field the team added, by its name; one that picks from a list or a person',
-    }),
-  ),
+  group_by: Type.Enum(['project', 'kind', 'phase', 'status', 'priority']),
   within_days: Type.Integer({ minimum: 1, maximum: 90 }),
 });
 const fields = (names: string) =>
@@ -235,20 +209,12 @@ export const LayoutDraft = Type.Object({
 });
 export type LayoutDraft = Static<typeof LayoutDraft>;
 /** 现在用的事项页。自己搭的标签只给名字，里面放什么打开时按这个人的权限另外查 */
-const SavedPage = {
-  layout: Nullable(Type.Object({ version_no: no, saved_by: Type.String(), saved_at: at })),
-  page: ItemPage,
-};
 export const ItemPageView = Type.Object({
-  ...SavedPage,
+  layout: Nullable(Type.Object({ version_no: no, saved_by: Type.String(), saved_at: at })),
   can_edit: Type.Boolean(),
-  /** 单独改过的那几种；列表怎么分组、打开时怎么筛是整个列表的，都看共用的那份 */
-  kinds: Type.Array(Type.Object({ kind: Type.String(), ...SavedPage })),
+  page: ItemPage,
 });
 export type ItemPageView = Static<typeof ItemPageView>;
-/** 这一种现在用哪份 */
-export const pageForKind = (v: Pick<ItemPageView, 'page' | 'kinds'>, kind: string): ItemPage =>
-  v.kinds.find((x) => x.kind === kind)?.page ?? v.page;
 export {
   checkLayout,
   LAYOUT_CHILDREN,

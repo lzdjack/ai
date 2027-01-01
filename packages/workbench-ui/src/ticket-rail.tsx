@@ -49,7 +49,6 @@ export function TicketRail({
   cards,
   team,
   same,
-  fields,
 }: {
   /** 事项的页面配置：放哪几块、怎么排 */
   page: ItemPage;
@@ -58,8 +57,6 @@ export function TicketRail({
   cards?: Placed[];
   /** the team's own block */
   team?: ReactNode;
-  /** 这一种自己的字段（ItemFieldsCard） */
-  fields?: ReactNode;
   /** 几个人都遇到了, on top of the others (06 §16.22) */
   same?: ReactNode;
   /** the other tickets that wait for the caller: how many, and the next one */
@@ -153,7 +150,6 @@ export function TicketRail({
           ) : null}
         </Card>
       ) : null,
-    item_fields: fields,
     source_fields: rail.sourceFields ? (
       <Card style={{ padding: '12px 14px' }}>
         <div className="row g8">

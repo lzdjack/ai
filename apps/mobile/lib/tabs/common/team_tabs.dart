@@ -37,12 +37,8 @@ class _Built extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final d = ref.watch(ticketProvider(at.id).select((d) => (no: d.value?.no, kind: d.value?.kind)));
-    // 每种事项的页面可以单独改过：里面搭了什么从它自己的那份读
-    final slot = ref.watch(itemPageSlotOf(d.kind));
-    return d.no == null
-        ? const SizedBox.shrink()
-        : TeamLayout(key: ValueKey(slot), ticket: d.no, tab: tab, page: slot, onUnbuilt: at.onUnbuilt);
+    final no = ref.watch(ticketProvider(at.id).select((d) => d.value?.no));
+    return no == null ? const SizedBox.shrink() : TeamLayout(ticket: no, tab: tab, onUnbuilt: at.onUnbuilt);
   }
 }
 
@@ -162,7 +158,7 @@ class _DrawnState extends ConsumerState<_Drawn> {
           ),
           if (x == null) Text(l.plEmpty, style: TextStyle(fontSize: 14, color: c.text3)),
           if (x?.text case final text?) Text(text, style: TextStyle(fontSize: 14, color: c.text2, height: 1.55)),
-          for (final f in x?.fields ?? const <RenderViewResultContentFields>[])
+          for (final f in x?.fields ?? const <Fields2>[])
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

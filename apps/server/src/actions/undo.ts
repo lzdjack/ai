@@ -10,7 +10,6 @@ import { keptBy, putBack } from '../repo/own-repo.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { permissionsOf } from '../service/iam-service.ts';
 import { tr } from '../service/i18n.ts';
-import { assertEdits } from '../service/item-kind-service.ts';
 import type { Action, ActionRun } from './define.ts';
 
 export const mayDo = async (tx: Tx, userId: string, a: Action, projectId: string | null) =>
@@ -27,8 +26,6 @@ export async function takeBack(tx: Tx, ctx: ActorCtx, a: Action, run: ActionRun)
     .from(actionRuns)
     .where(and(eq(actionRuns.id, run.id), undone));
   if (done) throw new ApiFailure(409, 'action.undone');
-  if (a.edits_item)
-    await assertEdits(tx, ctx.actorUserId!, (await a.on.find(tx, run.targetId, false)) as never);
   await a.undo!(tx, ctx, run);
 }
 

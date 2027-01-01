@@ -6,11 +6,9 @@ export interface UiItemWorld {
   /** 存一项；不行的抛出一句说明，写在那一项下面 */
   save: (to: {
     ticket_id: string;
-    result_id: string | null;
+    result_id: string;
     key: string;
-    value: string | string[] | null;
-    /** 团队自己加的字段：填之前是什么，别人刚改过就不盖掉 */
-    was?: string | number | string[] | null;
+    value: string | string[];
   }) => Promise<void>;
   image: (id: string) => Promise<string>;
   /** 点开一张图 */
@@ -23,17 +21,12 @@ export interface UiItemField {
   value: string | string[] | null;
   text: string;
   options: { value: string; text: string }[];
-  /** 团队自己加的字段是哪一种；自带的没有 */
-  type?: string;
-  required?: boolean;
   can_change: boolean;
   why?: string;
 }
 type Value = UiItemField['value'];
 const without = <T,>(all: Record<string, T>, key: string): Record<string, T> =>
   Object.fromEntries(Object.entries(all).filter(([k]) => k !== key));
-/** 要自己写的那几种 */
-const TYPED: Record<string, string> = { text: 'text', number: 'text', date: 'date', link: 'url' };
 const same = (a: Value, b: Value) => JSON.stringify(a ?? '') === JSON.stringify(b ?? '');
 
 export function FieldsPart(p: {
@@ -57,23 +50,15 @@ export function FieldsPart(p: {
     setErrors({});
   };
   const save = async () => {
-    if (!p.world) return;
+    if (!p.world || !result_id) return;
     setBusy(true);
     const failed: Record<string, string> = {};
     let done = 0;
     for (const f of changed) {
       const value = now(f);
-      // 自带的不能清空，也要跟着分诊结果走
-      if (!f.type && (value === null || !result_id)) continue;
+      if (value === null) continue;
       try {
-        const old = was(f);
-        await p.world.save({
-          ticket_id,
-          result_id,
-          key: f.key,
-          value: value?.length ? value : null,
-          ...(f.type ? { was: f.type === 'number' && old ? Number(old) : (old ?? null) } : {}),
-        });
+        await p.world.save({ ticket_id, result_id, key: f.key, value });
         done++;
         setSaved((x) => ({ ...x, [f.key]: value }));
         setDraft((x) => without(x, f.key));
@@ -93,19 +78,6 @@ export function FieldsPart(p: {
   const control = (f: UiItemField) => {
     if (!f.can_change) return <span className="f13">{f.text || t('uis.none')}</span>;
     const v = now(f);
-    const typed = f.type && TYPED[f.type];
-    if (typed)
-      return (
-        <input
-          className={`cc-input cc-input-sm${errors[f.key] ? ' is-error' : ''}`}
-          type={typed}
-          inputMode={f.type === 'number' ? 'decimal' : undefined}
-          aria-label={f.name}
-          value={String(v ?? '')}
-          disabled={busy || !p.world}
-          onChange={(e) => put(f, e.target.value || null)}
-        />
-      );
     if (!f.many)
       return (
         <select
@@ -115,9 +87,7 @@ export function FieldsPart(p: {
           disabled={busy || !p.world}
           onChange={(e) => put(f, e.target.value || null)}
         >
-          {v === null || v === '' || (f.type && !f.required) ? (
-            <option value="">{t('uis.none')}</option>
-          ) : null}
+          {v === null || v === '' ? <option value="">{t('uis.none')}</option> : null}
           {typeof v === 'string' && v && !f.options.some((o) => o.value === v) ? (
             <option value={v}>{f.text || v}</option>
           ) : null}

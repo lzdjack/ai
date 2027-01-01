@@ -507,7 +507,6 @@ describe('Host API 的边界', () => {
     const { token, lease } = await claimed(PROBE);
     const rework = (reason_code: string, id = tk.id) =>
       host(token, 'POST', `/tickets/${id}/rework`, { reason_code, note: '缺少空值判断' });
-    expect((await rework('contract_updated')).body.code).toBe('host.rework_reason_reserved');
     expect((await rework('status_done')).status).toBe(400);
     expect((await rework('test_rejected')).body.code).toBe('host.rework_not_here');
     expect((await rework('code_rejected', other.id)).body.code).toBe('host.rework_not_here');

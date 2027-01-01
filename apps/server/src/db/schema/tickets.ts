@@ -24,14 +24,15 @@ import {
   ENV_LOGIN_STATES,
   ROUND_QUEUE_REASONS,
   ROUND_STATUSES,
-  type ItemFieldValues,
   type ReproEnv,
   type RoundLesson,
   type SecondReview,
   type SourceFieldValue,
+  TICKET_KINDS,
   TICKET_STATUSES,
   type SupplementStatus,
   type TicketFile,
+  type TicketKind,
 } from '@cloudcraft/core-protocol';
 
 export const environments = projectTable(
@@ -129,14 +130,10 @@ export const tickets = projectTable(
      * the connector still has them picked */
     sourceFields: jsonb().$type<SourceFieldValue[]>().notNull().default([]),
     sourceFieldsAt: timestamp({ withTimezone: true }),
-    /** 团队自己加的字段填了什么，按字段的编号（core-protocol/item-fields.ts）；别的种类的、去掉了的也留着 */
-    itemFields: jsonb().$type<ItemFieldValues>().notNull().default({}),
     /** 全空间连着排的数字，来自 workspace_counters */
     seqNo: integer(),
-    /** 建单时那种事项的编号开头字母；以后种类换了、字母改了，这张的编号都不变 */
-    noPrefix: text().notNull().default('M'),
     /** 给人看的编号，例如 M-12；找一张单也按它找 */
-    no: text().generatedAlwaysAs(sql`no_prefix || '-' || seq_no::text`),
+    no: text().generatedAlwaysAs(sql`'M-' || seq_no::text`),
     title: text().notNull(),
     body: text().notNull().default(''),
     priority: text().notNull().default('P2'),
@@ -159,10 +156,9 @@ export const tickets = projectTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
-    kind: text().notNull().default('bug'),
+    /** 只当标记用，走的是同一条路（docs/10 §17.7） */
+    kind: text().$type<TicketKind>().notNull().default('bug'),
     contextMeta: jsonb().notNull().default({}),
-    parentRefType: varchar({ length: 32 }),
-    parentRefId: uuid(),
   },
   (t) => [
     uniqueIndex('tickets_seq_key')
@@ -173,13 +169,9 @@ export const tickets = projectTable(
       .on(t.workspaceId, t.connectorId, t.externalId, t.deliveryKey)
       .where(sql`external_id is not null`),
     index('tickets_source_fields_idx').using('gin', t.sourceFields.op('jsonb_path_ops')),
-    index('tickets_item_fields_idx').using('gin', t.itemFields.op('jsonb_path_ops')),
-    index('tickets_kind_idx').on(t.workspaceId, t.kind, t.updatedAt),
-    index('tickets_parent_idx')
-      .on(t.workspaceId, t.parentRefType, t.parentRefId)
-      .where(sql`parent_ref_id is not null`),
     enumCheck('tickets_source_check', 'source_type', ['connector', 'manual', 'system']),
     enumCheck('tickets_status_check', 'status', TICKET_STATUSES),
+    enumCheck('tickets_kind_check', 'kind', TICKET_KINDS),
     enumCheck('tickets_recall_kind_check', 'source_recall_kind', ['recalled', 'closed']),
     check('tickets_repro_env_check', sql`not (repro_without_env and repro_env_code is not null)`),
   ],
@@ -267,12 +259,8 @@ export const rounds = projectTable(
     deliveryDigest: text(),
     riskLevel: text(),
     reviewRev: integer().notNull().default(0),
-    /** why an older delivery can no longer be reviewed (contract_updated, phase 2; 06 §14.2) */
-    staleReason: text(),
     /** the language the Bot wrote this round's cards in (06 §9.3, from projects.default_locale; M2n) */
     sourceLang: varchar({ length: 16 }),
-    /** the contracts this round was built against (06 §14.6 item 2, M4) */
-    contractSnapshot: jsonb(),
   },
   (t) => [
     foreignKey({
@@ -294,7 +282,6 @@ export const rounds = projectTable(
       'mr_rejected',
       'main_conflict',
       'manual_restart',
-      'contract_updated',
     ]),
     enumCheck('rounds_executor_check', 'executor_type', ['bot', 'human']),
     enumCheck('rounds_origin_check', 'origin', ['auto', 'human_takeover']),
@@ -368,7 +355,6 @@ export const reviews = projectTable(
     reviewerId: uuid()
       .notNull()
       .references(() => users.id),
-    selfDelivery: boolean().notNull().default(false),
     comment: text(),
     rejectCategory: text(),
     riskLevel: text(),
@@ -409,7 +395,6 @@ export const evidences = projectTable(
     contentType: text().notNull(),
     sizeBytes: integer().notNull(),
     storageState: text().notNull().default('active'),
-    visibilityScope: text().notNull().default('project_only'),
   },
   (t) => [
     unique('evidences_run_name_key').on(t.nodeRunId, t.name),

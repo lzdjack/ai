@@ -218,7 +218,7 @@ class NotifySettingsNotifier extends AsyncNotifier<NotifySettingsView> {
 
   Future<void> setPhone(NotifyKindSetting k, bool on) => save(
     UpdateNotifySettings(
-      kinds: [Kinds2(key: k.key, mobile: on)],
+      kinds: [Kinds(key: k.key, mobile: on)],
     ),
   );
 

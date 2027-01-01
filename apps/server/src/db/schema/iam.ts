@@ -429,7 +429,6 @@ export const orgUnits = workspaceTable(
     name: text().notNull(),
     leadUserId: uuid().references(() => users.id),
     source: text().notNull().default('manual'),
-    externalDeptId: text(),
     sortOrder: integer().notNull().default(0),
     defaultPackage: jsonb().notNull().default({}),
   },

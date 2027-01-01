@@ -1,12 +1,6 @@
 import { DraftCard } from './ai-cards.tsx';
 import { FormCard, type FormWorld } from './ai-form.tsx';
-import {
-  checksOf,
-  isPageSlot,
-  TICKET_FILE_TYPES,
-  UI_SLOTS,
-  type UiSlot,
-} from '@cloudcraft/core-protocol';
+import { checksOf, TICKET_FILE_TYPES, UI_SLOTS, type UiSlot } from '@cloudcraft/core-protocol';
 // AI 同事页（01 §4；定稿图 PC-AI同事、PC-AI同事-话题、PC-空状态-2 第 1 格）：左栏主对话和话题，中间是会话，
 // 右栏是等你决定、来源工作项和记住的要求。会话的读写都在 ai-data.ts，这里只管怎么显示。
 import type {
@@ -1647,7 +1641,7 @@ export function AiColleaguePage(p: {
   /** 结果卡上点了什么：单号打开那张单，站内地址跳到对应模块，外面的地址用浏览器开；按钮登记过的直接做，别的用 ask 发给 AI */
   const cards = (ask?: (text: string, ref: AiRef) => Promise<void>): AiCardHandlers => ({
     onDraft: (slot, id) => {
-      const key = isPageSlot(slot) ? slot : UI_SLOTS.find((x) => x === slot);
+      const key = UI_SLOTS.find((x) => x === slot);
       if (key) p.onDraft?.(key, id);
     },
     onRef: (ref) => {

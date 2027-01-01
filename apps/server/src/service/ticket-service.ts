@@ -127,13 +127,6 @@ import { tr } from './i18n.ts';
 import { inWorkspace, permissionsOf, projectMembersWith } from './iam-service.ts';
 import { notify, settleTicketNotices } from './notify-service.ts';
 import { fieldFilters } from './source-field-service.ts';
-import {
-  itemFieldFilters,
-  itemFieldsText,
-  listedFields,
-  shownFields,
-  whyNotChange,
-} from './item-field-service.ts';
 import { sourceFieldsOf } from './source-fields.ts';
 import { sourceRecallOf } from './source-recall-service.ts';
 import { noteCorrection } from './learning-service.ts';
@@ -188,9 +181,7 @@ import {
   triageResults,
   type StoredTriageSuggestion,
 } from '../db/schema/index.ts';
-import { pageFields, pagesNow } from './item-page-service.ts';
-import { holdKinds, kindLives, kindToMake, mayEdit } from './item-kind-service.ts';
-import { grants, RELEASE_UNFINISHED, type ItemFieldValues } from '@cloudcraft/core-protocol';
+import { grants, RELEASE_UNFINISHED } from '@cloudcraft/core-protocol';
 
 export const ROUND_DELIVER = 'round_deliver';
 export const deliverKey = (roundId: string) => `round_deliver:${roundId}`;
@@ -411,9 +402,7 @@ export async function startRound(
     fresh: o.fresh ?? o.cause === 'new',
     material: {
       title: o.ticket.title,
-      body: [reportOf(o.ticket), await itemFieldsText(tx, o.ticket), await alsoSaid(tx, o.ticket)]
-        .filter(Boolean)
-        .join('\n\n'),
+      body: [reportOf(o.ticket), await alsoSaid(tx, o.ticket)].filter(Boolean).join('\n\n'),
       ...(o.review ? { review: o.review } : {}),
       ...(o.merge ? { merge: o.merge } : {}),
     },
@@ -584,13 +573,7 @@ export interface TicketExtras {
   /** it was sorted while its code was looked for: the caller hands in the result, which lets round 1 go */
   sorted?: boolean;
   /** 「不是这里」: the number and kind of the ticket it replaces (already taken off that one), and that ticket's id */
-  replaces?: {
-    ticketId: string;
-    seqNo: number | null;
-    noPrefix: string;
-    kind: string;
-    itemFields: ItemFieldValues;
-  };
+  replaces?: { ticketId: string; seqNo: number | null; kind: TicketKind };
 }
 
 /** What a person asked for, once its place is known (06 §16.20.1 第 32、42 条). */
@@ -612,21 +595,6 @@ export interface NewTicket extends TicketExtras {
   files?: (typeof requestFiles.$inferSelect)[];
   /** the place was found later: an assignee or environment that does not fit it gives way to the default */
   lenient?: boolean;
-}
-
-/** 是哪一种、编号用哪个字母。换到别处重建的，照原来那张，停用了、改过字母也不变 */
-async function kindOfNew(
-  tx: Tx,
-  ws: string,
-  n: TicketExtras & { projectId: string; kind?: TicketKind },
-  userId: string | null,
-): Promise<{ kind: string; noPrefix: string }> {
-  await holdKinds(tx, ws);
-  const was = n.replaces;
-  // 合走、挪走以后那一种删掉了的，编号照旧，种类换成还在的
-  if (was && (await kindLives(tx, was.kind))) return { kind: was.kind, noPrefix: was.noPrefix };
-  const k = await kindToMake(tx, was ? undefined : n.kind, userId, n.projectId);
-  return { kind: k.kind, noPrefix: was?.noPrefix ?? k.prefix };
 }
 
 /** The ticket with its first round, in the caller's transaction, who has checked that it may be made. */
@@ -678,12 +646,11 @@ export async function createTicket(tx: Tx, ctx: ActorCtx, n: NewTicket) {
       ? null
       : 'waiting_owner';
   const seq = n.replaces?.seqNo ?? (await nextTicketNo(tx, ctx.workspaceId));
-  const kind = await kindOfNew(tx, ctx.workspaceId, n, createdBy);
   const ticket = await insertRow(tx, ctx, tickets, {
     id,
     projectId,
     seqNo: seq,
-    ...kind,
+    kind: n.replaces?.kind ?? n.kind ?? 'bug',
     title: n.title,
     body: n.body,
     priority: n.priority ?? 'P2',
@@ -697,7 +664,6 @@ export async function createTicket(tx: Tx, ctx: ActorCtx, n: NewTicket) {
       content_type: f.contentType,
       size_bytes: f.sizeBytes,
     })),
-    itemFields: n.replaces?.itemFields ?? {},
     status: queueReason ? 'pending' : 'fixing',
     currentRound: 1,
     createdBy,
@@ -815,7 +781,6 @@ export async function createCollectedTicket(tx: Tx, ctx: ActorCtx, c: CollectedT
         ? 'waiting_owner'
         : null;
   const seq = c.replaces?.seqNo ?? (await nextTicketNo(tx, ctx.workspaceId));
-  const kind = await kindOfNew(tx, ctx.workspaceId, c, null);
   const ticket = await insertRow(tx, ctx, tickets, {
     projectId: project.id,
     sourceType: 'connector',
@@ -832,12 +797,11 @@ export async function createCollectedTicket(tx: Tx, ctx: ActorCtx, c: CollectedT
     sourceFieldsAt: c.item.fields?.length ? new Date() : null,
     reproEnvCode: c.envCode,
     seqNo: seq,
-    ...kind,
+    kind: c.replaces?.kind ?? c.kind ?? 'bug',
     title: c.item.title.slice(0, 120),
     body: c.item.snapshot.body,
     priority: c.priority,
     labels: c.labels ?? [],
-    itemFields: c.replaces?.itemFields ?? {},
     status: queueReason ? 'pending' : 'fixing',
     currentRound: 1,
     createdBy: c.reporterId,
@@ -1707,7 +1671,6 @@ export async function ticketRows(tx: Tx, userId: string, query?: TicketListQuery
   if (query?.phase) filters.push(eq(phaseSql, query.phase));
   if (query?.label) filters.push(sql`${query.label} = any(${tickets.labels})`);
   filters.push(...(await fieldFilters(tx, query?.field)));
-  filters.push(...(await itemFieldFilters(tx, query?.item_field)));
   const rows = await tx
     .select({
       t: tickets,
@@ -1869,16 +1832,9 @@ export async function ticketRows(tx: Tx, userId: string, query?: TicketListQuery
       }
     }
   }
-  const pages = await pagesNow(tx);
-  const listed = await listedFields(
-    tx,
-    rows.map((r) => r.t),
-    (kind) => pageFields(pages, kind),
-  );
   return {
     items: rows.map((r) => ({
       ...ticketSummary(r.t),
-      item_fields: listed.get(r.t.id) ?? [],
       phase: r.phase,
       // collected: who reported it on the platform (created_by is the fixer found, 06 §4.4)
       reporter_name: r.t.connectorId
@@ -1941,7 +1897,6 @@ async function maybeSameOf(
   tx: Tx,
   t: typeof tickets.$inferSelect,
   first: RequestRow | undefined,
-  userId: string,
 ): Promise<TicketDetail['maybe_same']> {
   const maybe = first?.same?.maybe ?? [];
   if (!maybe.length || t.status === 'approved' || t.status === 'done') return [];
@@ -1962,8 +1917,7 @@ async function maybeSameOf(
   for (const m of maybe) {
     const o = rows.find((x) => x.id === m.ticket_id);
     if (!o) continue;
-    const can_merge = await mayEdit(tx, userId, o);
-    out.push({ ticket_id: o.id, no: ticketNo(o), title: o.title, why: m.why, can_merge });
+    out.push({ ticket_id: o.id, no: ticketNo(o), title: o.title, why: m.why });
   }
   return out;
 }
@@ -2187,8 +2141,6 @@ export function ticketDetail(
         mobile_l2_approve: await mobileL2Approve(tx, t.projectId),
         source: sourceOf(t),
         source_fields: await sourceFieldsOf(tx, t),
-        item_fields: await shownFields(tx, t),
-        item_fields_why: await whyNotChange(tx, userId, t),
         missing_fixer: missing.has(id),
         assignees: assignees.map((a) => ({ user_id: a.user_id, display_name: a.display_name })),
         completion:
@@ -2205,15 +2157,14 @@ export function ticketDetail(
             ? await afterApprove(tx, userId, t, latest)
             : null,
         platform_confirms: confirms,
-        maybe_same: await maybeSameOf(tx, t, reports[0], userId),
+        maybe_same: await maybeSameOf(tx, t, reports[0]),
         late_reports: t.status === 'in_review' ? lateReports(latest, reports) : [],
         cancelled: await cancelledOf(tx, t),
         can: {
           merge:
             !!reports.length &&
             !['approved', 'done'].includes(t.status) &&
-            grants(await permissionsOf(tx, userId, t.projectId), 'core:tickets:cancel') &&
-            (await mayEdit(tx, userId, t)),
+            grants(await permissionsOf(tx, userId, t.projectId), 'core:tickets:cancel'),
         },
         source_recall: await sourceRecallOf(tx, t),
         ...working,

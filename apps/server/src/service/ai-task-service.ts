@@ -47,7 +47,7 @@ import type { Plan } from '../orchestrator/advance.ts';
 import { tr } from './i18n.ts';
 import { newSession, settled, type Who } from './ai-colleague-service.ts';
 import { joinsSame } from './ai-settings-service.ts';
-import { kindName } from './item-kind-service.ts';
+import { kindName } from './ticket-kind.ts';
 
 type AnyTx = Tx | Orm;
 type Ticket = typeof tickets.$inferSelect;
@@ -241,7 +241,7 @@ export async function createTask(
           no: ticketName(t),
           title: t.title,
           kind: t.kind,
-          kind_name: await kindName(tx, t.kind),
+          kind_name: kindName(t.kind),
         }
       : null,
     repro: t?.reproSteps.length ? t.reproSteps.map((s, i) => `${i + 1}. ${s}`).join('\n') : null,

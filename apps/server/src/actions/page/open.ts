@@ -1,7 +1,6 @@
 // 页面上的动作也是操作（docs/10 §3.6）：打开一页、打开一张事项并停在某个标签、事项列表换一种筛法。都不改东西；做完交出「打开哪里」
 // （OpenAt），界面照它真的打开，没有界面的由 AI 那一层换成一个能打开的地址。
 import {
-  fieldFilterText,
   isMine,
   ITEM_TABS,
   ITEM_PHASES,
@@ -15,9 +14,6 @@ import { Type } from 'typebox';
 import type { Tx } from '../../db/client.ts';
 import { tickets } from '../../db/schema/index.ts';
 import { tr } from '../../service/i18n.ts';
-import { ApiFailure } from '../../service/errors.ts';
-import { fieldsNamed, filtersSaid } from '../../service/item-field-service.ts';
-import { kindIn, kindsNow } from '../../service/item-kind-service.ts';
 import { namedIn, projectNamed } from '../../service/named.ts';
 import { fieldsToFilterBy } from '../../service/source-field-service.ts';
 import { ticketNo, ticketRows } from '../../service/ticket-service.ts';
@@ -25,6 +21,7 @@ import { defineAction, refusalFrom, type ActionCard } from '../define.ts';
 import { itemCard, ItemRef, TICKET_AS_IS } from '../item/ticket.ts';
 import { list, said } from '../settings/targets.ts';
 import { SPACE } from '../space.ts';
+import { kindIn, kindName } from '../../service/ticket-kind.ts';
 
 const closed = { additionalProperties: false };
 const looks = {
@@ -134,46 +131,11 @@ interface FilterSaid {
   kind?: string | undefined;
   phase?: ItemFilterAt['phase'] | undefined;
   label?: string | undefined;
-  fields?:
-    | {
-        field: string;
-        values?: string[] | undefined;
-        from?: string | undefined;
-        to?: string | undefined;
-      }[]
-    | undefined;
-}
-
-async function kindOf(tx: Tx, said: string) {
-  const k = kindIn(await kindsNow(tx), said, true);
-  return { kind: k.kind, kind_name: k.name };
-}
-
-type SaidField = NonNullable<FilterSaid['fields']>[number];
-/** 说的哪几个是团队自己加的字段（只有一种有的，就连种类一起筛），剩下的是原单带来的 */
-async function teamFields(tx: Tx, all: SaidField[], kind: string | undefined) {
-  const source: SaidField[] = [];
-  const filters: NonNullable<ItemFilterAt['item_fields']> = [];
-  let of = kind;
-  for (const x of all) {
-    const found = await fieldsNamed(tx, x.field, of);
-    if (!found.length && !x.from && !x.to) source.push(x);
-    else if (found.length !== 1)
-      throw new ApiFailure(422, `item_field.${found.length ? 'which_kind' : 'filter_odd'}`, {
-        name: x.field,
-      });
-    else {
-      of = found[0]!.kind;
-      filters.push(...(await filtersSaid(tx, of, found[0]!.f, x)));
-    }
-  }
-  return { own: { filters, kind: filters.length ? await kindOf(tx, of!) : undefined }, source };
+  fields?: { field: string; values: string[] }[] | undefined;
 }
 
 /** 人说的名字换成是哪个字段、哪几个值；找不到的说出有哪些 */
 async function filterOf(tx: Tx, a: FilterSaid): Promise<ItemFilterAt> {
-  const kind = a.kind ? await kindOf(tx, a.kind) : undefined;
-  const { own, source } = await teamFields(tx, a.fields ?? [], kind?.kind);
   const labels = a.label
     ? (
         await tx.execute<{ name: string }>(
@@ -181,16 +143,15 @@ async function filterOf(tx: Tx, a: FilterSaid): Promise<ItemFilterAt> {
         )
       ).rows.map(({ name }) => ({ id: name, name }))
     : [];
-  const all = source.length
+  const all = a.fields?.length
     ? (await fieldsToFilterBy(tx)).items.map((f) => ({ ...f, id: `${f.connector_id}:${f.key}` }))
     : [];
   return {
     scope: a.scope ?? 'all',
-    ...(kind ?? own.kind ?? { kind: null }),
+    kind: a.kind ? kindIn(a.kind) : null,
     phase: a.phase ?? null,
     label: a.label ? namedIn(labels, a.label, 'page.label').name : null,
-    ...(own.filters.length ? { item_fields: own.filters } : {}),
-    fields: source.map(({ field, values = [] }) => {
+    fields: (a.fields ?? []).map(({ field, values }) => {
       const f = namedIn(all, field, 'page.field');
       const options = f.options.map((o) => ({ ...o, name: o.text || tr('page.field_empty') }));
       return {
@@ -209,10 +170,9 @@ async function filterOf(tx: Tx, a: FilterSaid): Promise<ItemFilterAt> {
 const filterName = (f: ItemFilterAt) =>
   list([
     tr(`page.scope.${f.scope}`),
-    ...(f.kind ? [f.kind_name ?? f.kind] : []),
+    ...(f.kind ? [kindName(f.kind)] : []),
     ...(f.phase ? [tr(`phase.${f.phase}`)] : []),
     ...(f.label ? [f.label] : []),
-    ...(f.item_fields ?? []).map((x) => `${x.name} ${x.text}`),
     ...f.fields.map(
       (x) => `${x.name} ${x.values.map((v) => v.text || tr('page.field_empty')).join('/')}`,
     ),
@@ -225,7 +185,7 @@ export const filterItems = defineAction({
   ...looks,
   id: 'page.filter',
   description:
-    '把人屏幕上的事项列表换成只看某些：只看我的或全部、种类（Bug、需求和团队自己加的）、状态（没开始、进行中、等人、做完了）、标签、团队自己加的字段（数字和日期能说从几到几）、原单带来的字段。每次都是整个换掉，没写的那几项就不筛；什么都不写就是看全部。',
+    '把人屏幕上的事项列表换成只看某些：只看我的或全部、种类（Bug、需求、其他）、状态（没开始、进行中、等人、做完了）、标签、原单带来的字段。每次都是整个换掉，没写的那几项就不筛；什么都不写就是看全部。',
   use_when: '人说列表里只看某些单、按什么筛一下，或者把筛选去掉。',
   not_for: '人只是问有几张、是哪几张，直接查了回答；打开某一张。',
   examples: [
@@ -233,10 +193,6 @@ export const filterItems = defineAction({
     { say: '把筛选去掉，看全部', args: {} },
     { say: '列表里只留需求', args: { kind: '需求' } },
     { say: '只看还没开始的', args: { phase: 'todo' } },
-    {
-      say: '性能优化里只看现在 5 秒以上的',
-      args: { kind: '性能优化', fields: [{ field: '现在几秒', from: '5' }] },
-    },
   ],
   input: Type.Object(
     {
@@ -254,15 +210,8 @@ export const filterItems = defineAction({
         Type.Array(
           Type.Object(
             {
-              field: said('哪个字段：团队自己加的，例如「现在几秒」，或者原单上的，例如「模块」'),
-              values: Type.Optional(
-                Type.Array(said('要看的值，几个是「或」；没填的写「没填」'), {
-                  minItems: 1,
-                  maxItems: 20,
-                }),
-              ),
-              from: Type.Optional(said('团队自己加的数字、日期：从多少，日期写 2026-10-01 这样')),
-              to: Type.Optional(said('到多少')),
+              field: said('原单上的哪个字段，例如「模块」'),
+              values: Type.Array(said('要看的值，几个是「或」'), { minItems: 1, maxItems: 20 }),
             },
             closed,
           ),
@@ -281,7 +230,6 @@ export const filterItems = defineAction({
       ...(filter.kind ? { kind: filter.kind } : {}),
       ...(filter.phase ? { phase: filter.phase } : {}),
       ...(filter.label ? { label: filter.label } : {}),
-      item_field: (filter.item_fields ?? []).map(fieldFilterText),
       field: filter.fields.flatMap((f) =>
         f.values.map((v) => [f.connector_id, f.key, v.id].map(encodeURIComponent).join(':')),
       ),

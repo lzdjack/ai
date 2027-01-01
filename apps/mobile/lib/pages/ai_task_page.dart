@@ -8,7 +8,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ai_colleague.dart';
-import '../core/item_kinds.dart';
 import '../core/session.dart' show ApiFailure;
 import '../core/theme.dart';
 import '../gen/tokens.dart';
@@ -81,7 +80,7 @@ class _AiTaskPageState extends ConsumerState<AiTaskPage> {
     final detail = ref.watch(aiTaskProvider(widget.id)).value;
     final task = detail?.task ?? s?.task;
     final r = detail?.result;
-    final bug = reproFirst(detail?.brief?.workItem?.kind);
+    final bug = detail?.brief?.workItem?.kind == TicketKind.bug;
     final pad = MediaQuery.paddingOf(context).bottom;
     final dock = r != null && r.stage == AiTaskResultStage.review;
     final pc = detail?.computer;

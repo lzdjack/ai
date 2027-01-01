@@ -41,8 +41,7 @@ export const LAYOUT_CHILDREN: Record<string, string[]> = {
   card: ['stats', 'text', 'fields', 'image', 'longtext', 'list', 'table', 'link', 'button'],
 };
 /** 跟着一件事走的地方：能用「这件事」的编号、项目和字段 */
-export const onItem = (slot: string) =>
-  slot === 'ticket_side' || slot === 'item_page' || slot.startsWith('item_page:');
+export const onItem = (slot: string) => slot === 'ticket_side' || slot === 'item_page';
 const ITEM_VARIABLES = ['$ticket.ref', '$ticket.project', '$ticket.value'];
 
 function cleaned(value: unknown): unknown {

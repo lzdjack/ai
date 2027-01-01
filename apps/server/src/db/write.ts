@@ -168,7 +168,6 @@ export async function insertRow<T extends TenantTable>(
   ctx: ActorCtx,
   table: T,
   values: Omit<PgInsertValue<T>, 'workspaceId'>,
-  o: Displayed = {},
 ): Promise<InferSelectModel<T>> {
   const rows = (await tx
     .insert(table)
@@ -178,19 +177,12 @@ export async function insertRow<T extends TenantTable>(
   await recordEvent(tx, ctx, {
     action: 'create',
     ...eventFor(table, row),
-    ...shownAs(o),
     after: snapshot(table, row),
   });
   return row as InferSelectModel<T>;
 }
 
-/** 名字不在这一行里的（种类的名字在它的版本里），操作记录上写什么 */
-interface Displayed {
-  display?: string | null | undefined;
-}
-const shownAs = (o: Displayed) => (o.display === undefined ? {} : { display: o.display });
-
-export interface UpdateOptions extends Displayed {
+export interface UpdateOptions {
   /** optimistic concurrency: fail with RevConflictError if the row moved on */
   expectedRev?: number;
   /**
@@ -316,7 +308,6 @@ export async function updateRow<T extends TenantTable>(
   await recordEvent(tx, ctx, {
     action: opts.action ?? 'update',
     ...eventFor(table, after),
-    ...shownAs(opts),
     before: b,
     after: a,
     revertMode: opts.revertMode ?? updateRevertMode(getTableName(table), changedFields(b, a)),
@@ -326,7 +317,7 @@ export async function updateRow<T extends TenantTable>(
   return after as InferSelectModel<T>;
 }
 
-export interface DeleteOptions extends Displayed {
+export interface DeleteOptions {
   expectedRev?: number;
   reason?: string | null;
   /** shared by a parent's delete and its live children (06 §2.11 track A) */
@@ -360,7 +351,6 @@ export function softDelete<T extends TenantTable>(
     revertMode: 'soft_undelete',
     revertOf: o.revertOf,
     batchOpId: o.batchId,
-    display: o.display,
   });
 }
 
@@ -369,7 +359,7 @@ export function restore<T extends TenantTable>(
   ctx: ActorCtx,
   table: T,
   id: string,
-  o: { revertOf?: string; batchId?: string | null; patch?: Row } & Displayed = {},
+  o: { revertOf?: string; batchId?: string | null; patch?: Row } = {},
 ) {
   const who = tracksDeletion(table)
     ? { deletedBy: null, deleteReason: null, deleteBatchId: null }
@@ -379,7 +369,6 @@ export function restore<T extends TenantTable>(
     revertMode: 'non_revertible',
     revertOf: o.revertOf,
     batchOpId: o.batchId,
-    display: o.display,
   });
 }
 

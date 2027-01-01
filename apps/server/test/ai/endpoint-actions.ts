@@ -102,7 +102,6 @@ export const ENDPOINTS: Record<string, For> = {
   'POST ~/tickets/:id/triage/retriage': 'item.retriage',
   'POST ~/tickets/:id/triage/:resultId/fields/:key/adopt': 'item.adopt',
   'POST ~/tickets/:id/triage/:resultId/fields/:key/change': ['item.change', 'item.move_project'],
-  'POST ~/tickets/:id/item-fields/:key': 'item.set_field',
   'POST ~/tickets/:id/triage/:resultId/fields/:key/undo': 'item.undo',
 
   // 提一个问题
@@ -165,11 +164,6 @@ export const ENDPOINTS: Record<string, For> = {
   'PUT ~/layouts/:slot': 'layout.save',
   'DELETE ~/layouts/:slot': 'layout.default',
   'POST ~/layouts/:slot/revert': 'layout.revert',
-  'POST ~/item-kinds': 'kind.add',
-  'PUT ~/item-kinds/:kind': 'kind.edit',
-  'PUT ~/item-kinds/:kind/on': 'kind.switch',
-  'DELETE ~/item-kinds/:kind': 'kind.delete',
-  'POST ~/item-kinds/:kind/revert': 'kind.revert',
   'POST ~/layouts/:slot/preview': no('只是先看看样子，什么都不改'),
 
   // 设置 → 项目

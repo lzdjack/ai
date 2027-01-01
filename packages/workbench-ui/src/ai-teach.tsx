@@ -87,9 +87,7 @@ function ticketText(
       sub:
         x.refused === 'ticket.project_locked'
           ? t(kept ? 'teach.ticket.releasing_kept' : 'teach.ticket.releasing')
-          : x.refused === 'item_kind.no_edit'
-            ? t('teach.ticket.no_edit')
-            : tOr(t, `error.${x.refused}`, 'teach.failed'),
+          : tOr(t, `error.${x.refused}`, 'teach.failed'),
     };
   }
   return {

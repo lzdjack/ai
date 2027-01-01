@@ -60,12 +60,9 @@ export async function planUse(
     if (!tool) return no('capability.not_found');
     let at: { ticket: string | null; project: string };
     if (a.ticket) {
-      const { found, meant } = await ticketsNamed(tx, [a.ticket]);
+      const { found } = await ticketsNamed(tx, [a.ticket]);
       const t = found[0];
-      if (!t)
-        return no(
-          `no such ticket: ${a.ticket}${meant[0] ? `; number ${meant[0].n} is ${meant[0].no}, ask the person if that is the one` : ''}`,
-        );
+      if (!t) return no(`no such ticket: ${a.ticket}`);
       at = { ticket: t.id, project: t.projectId };
     } else {
       const named = a.project?.trim().toLowerCase();

@@ -360,7 +360,6 @@ class CcPrimaryButton extends StatelessWidget {
     this.icon,
     this.trailing,
     this.danger = false,
-    this.tinted = false,
     this.secondary = false,
     this.leading,
   });
@@ -368,9 +367,6 @@ class CcPrimaryButton extends StatelessWidget {
 
   /// red, for what cannot be taken back (停用并交接); red words on grey when [secondary] (删掉)
   final bool danger;
-
-  /// with [danger]: red words on a light red fill, for what can be brought back (`.cc-m-btn-red`)
-  final bool tinted;
 
   /// the quieter one under a primary button: grey fill, dark words (用单点登录, 重新打开)
   final bool secondary;
@@ -389,8 +385,7 @@ class CcPrimaryButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.cc;
-    final quiet = secondary || tinted;
-    final ink = !quiet
+    final ink = !secondary
         ? const Color(0xFFFFFFFF)
         : danger
         ? c.inkRed
@@ -405,14 +400,10 @@ class CcPrimaryButton extends StatelessWidget {
           height: CcSize.mBtnH,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: tinted
-                ? tint(c.red, context.ccDark ? .18 : .13)
-                : secondary
-                ? c.fill
-                : (danger ? c.btnDangerBg : c.btnPriBg),
+            color: secondary ? c.fill : (danger ? c.btnDangerBg : c.btnPriBg),
             borderRadius: BorderRadius.circular(16),
             boxShadow: [
-              if (!quiet)
+              if (!secondary)
                 BoxShadow(
                   color: tint(danger ? c.btnDangerBg : c.btnPriBg, .85),
                   offset: const Offset(0, 8),
@@ -422,7 +413,7 @@ class CcPrimaryButton extends StatelessWidget {
             ],
           ),
           child: busy
-              ? CupertinoActivityIndicator(color: quiet ? c.text2 : const Color(0xFFFFFFFF))
+              ? CupertinoActivityIndicator(color: secondary ? c.text2 : const Color(0xFFFFFFFF))
               : Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -628,21 +619,13 @@ class CcPill extends StatelessWidget {
 
 /// `.cc-m-toast`: a raised line over the content (已联网 · 有 1 条没发出去, or an action error).
 class CcToast extends StatelessWidget {
-  const CcToast({
-    super.key,
-    required this.icon,
-    required this.iconColor,
-    required this.text,
-    this.danger = false,
-    this.action,
-  });
+  const CcToast({super.key, required this.icon, required this.iconColor, required this.text, this.danger = false});
   final IconData icon;
   final Color iconColor;
   final String text;
 
   /// red border and tint for failed actions (01 §10.18)
   final bool danger;
-  final (String, VoidCallback)? action;
 
   @override
   Widget build(BuildContext context) {
@@ -665,21 +648,6 @@ class CcToast extends StatelessWidget {
               style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: danger ? c.inkRed : c.text),
             ),
           ),
-          if (action case (final label, final onTap)?)
-            Semantics(
-              button: true,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: onTap,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 6, 0, 6),
-                  child: Text(
-                    label,
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.inkBlue),
-                  ),
-                ),
-              ),
-            ),
         ],
       ),
     );

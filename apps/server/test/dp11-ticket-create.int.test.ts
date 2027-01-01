@@ -199,6 +199,23 @@ describe('DP11a 手动建单补字段与项目修复人列表（06 §17.1 第 1 
     const onlyBug = await call('GET', `${ws()}/tickets?kind=bug`);
     expect((onlyBug.body.items as { id: string }[]).map((x) => x.id)).not.toContain(reqId);
 
+    // 固定三种：Bug 和需求都不是的记成「其他」，别的不收
+    const other = await call('POST', `${ws()}/requests`, {
+      text: '查一下对账脚本为什么每天跑两次',
+      fields: { project_id: A.projectId, kind: 'other' },
+    });
+    expect(other.status).toBe(201);
+    const onlyOther = await call('GET', `${ws()}/tickets?kind=other`);
+    expect((onlyOther.body.items as { id: string }[]).map((x) => x.id)).toEqual([
+      (other.body.ticket as { id: string }).id,
+    ]);
+    const unknown = await call('POST', `${ws()}/requests`, {
+      text: '页面慢',
+      fields: { project_id: A.projectId, kind: 'perf' },
+    });
+    expect(unknown.status).toBe(400);
+    expect((await call('GET', `${ws()}/tickets?kind=perf`)).status).toBe(400);
+
     // 修复人手上未结单数 +1
     const after = (await call('GET', `${ws()}/projects/${A.projectId}/fixers`))
       .body as unknown as ProjectFixerList;
