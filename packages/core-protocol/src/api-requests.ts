@@ -281,6 +281,8 @@ export const RequestJoined = Type.Object({
   /** whoever said it first */
   first: RequestFirst,
   evidence: Type.Array(SameEvidence),
+  /** not the same problem: two pieces of work done as one (docs/10 §17.13 第 32 条) */
+  together: Type.Boolean(),
 });
 export type RequestJoined = Static<typeof RequestJoined>;
 

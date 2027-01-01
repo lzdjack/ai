@@ -1284,7 +1284,11 @@ const TALK: TalkQuestion[] = [
     item: 'M-18',
     decision: 'keep',
   }),
-  also('I11', 'item.merge', 'M-21 说的和 M-18 一样，留 M-18 就行', { item: 'M-21', into: 'M-18' }),
+  also('I11', 'item.merge', 'M-21 说的和 M-18 一样，留 M-18 就行', {
+    item: 'M-21',
+    into: 'M-18',
+    how: 'same',
+  }),
   also('I12', 'item.not_same', '你们说 M-12 可能和 M-21 重复，其实是两码事', {
     item: 'M-12',
     other: 'M-21',
@@ -1365,6 +1369,11 @@ const TALK: TalkQuestion[] = [
   }),
   only('R13', 'request.not_here', 'M-18 现在改的是哪个项目', { request: 'M-18' }),
   only('R14', 'request.split', 'M-8 是不是和别人提的合在一起修了？', { request: 'M-8' }),
+  also('I27', 'item.merge', 'M-8 和 M-30 不是一个问题，不过改的是同一个表单，合成一件做，留 M-30', {
+    item: 'M-8',
+    into: 'M-30',
+    how: 'together',
+  }),
 
   only('I31', 'item.approve', 'M-8 要是审核通过了，后面会怎么走？', { item: 'M-8' }),
   only('I32', 'item.stop', 'M-30 现在停下来的话，改了一半的代码还在吗', { item: 'M-30' }),
@@ -2013,6 +2022,10 @@ const TALK: TalkQuestion[] = [
   also('C25', 'colleague.cancel_wait', '等它们好了再发测试的那个算了，我自己盯着', {
     wait: '发测试',
   }),
+  also('C26', 'task.merge', '导出明细那个任务不用单独做了，并进导出报表一起弄', {
+    task: '导出明细',
+    into: '导出报表',
+  }),
 
   only('C31', 'colleague.forget', '你都记了我哪些事', { memory: '审批中心' }),
   only('C32', 'colleague.delete_rule', '「用表格列单子」那条是我什么时候说的？别动它', {
@@ -2023,6 +2036,10 @@ const TALK: TalkQuestion[] = [
     lesson: '发版前要跑回归',
   }),
   only('C35', 'colleague.remove_computer', '把我的电脑移除的话，正在跑的活会怎么样', {}),
+  only('C36', 'task.merge', '登录页和注册页这两个任务是不是改同一块代码？', {
+    task: '登录页',
+    into: '注册页',
+  }),
   {
     id: 'C41',
     kind: 'alike',

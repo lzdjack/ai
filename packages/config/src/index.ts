@@ -125,6 +125,8 @@ export const ConfigSchema = Type.Object({
   // 从对话里开的事自己回来说（10 §17.13）：多久看一次到哪了；多少天没有变化就不再看
   CC_AI_REPORT_SCAN_SECONDS: Type.Integer({ minimum: 1, maximum: 60, default: 5 }),
   CC_AI_REPORT_KEEP_DAYS: Type.Integer({ minimum: 1, maximum: 365, default: 30 }),
+  // 两件合成一件做（10 §17.13 第 30 条）：停掉的那件代码还没推上去、电脑又不在线时，最多等几分钟
+  CC_AI_MERGE_SAVE_MINUTES: Type.Integer({ minimum: 1, maximum: 60, default: 10 }),
   // 登记等待（10 §17.13 第 22 条）：没说等多久时等多少小时、最长多少小时、一段对话最多几条
   CC_AI_WAIT_DEFAULT_HOURS: Type.Integer({ minimum: 1, default: 24 }),
   CC_AI_WAIT_MAX_HOURS: Type.Integer({ minimum: 1, default: 168 }),

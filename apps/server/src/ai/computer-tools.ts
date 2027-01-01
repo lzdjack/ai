@@ -37,8 +37,8 @@ import { tr } from '../service/i18n.ts';
 import { relayFrame } from '../service/runner-relay.ts';
 import { COMPUTER_SERVER } from '@cloudcraft/docker-sandbox';
 import type { Vault } from '../service/vault.ts';
-import { folderPushPolicy, recordFolderPush } from '../service/git-proxy.ts';
-import { checkoutNote, checkoutScript, depsNote, depsScript, holdingOf } from './task-workspace.ts';
+import { pushFolders } from '../service/folder-push.ts';
+import { checkoutNote, checkoutScript, depsNote, depsScript } from './task-workspace.ts';
 import { ownerOf, Refused } from './as-owner.ts';
 import type { ActionClass } from './guard.ts';
 import { defineAiTool, type AiTool, type AiToolCall, type AiToolWho } from './tools.ts';
@@ -157,7 +157,7 @@ export function computerLink(
   const ready = new Map<string, Promise<void>>();
 
   /**
-   * 任务的电脑第一次被用、或任务换了分支（试合并冲突时切到 port/ 分支，06 §6.5）：先经 Git 代理检出任务的仓库、切到
+   * 任务的电脑第一次被用、任务换了分支（试合并冲突时切到 port/ 分支，06 §6.5）或多了仓库（并进来一件，10 §17.13）：先经 Git 代理检出任务的仓库、切到
    * 任务分支（task-workspace.ts）。失败了不记下，下次再来。
    */
   async function readyFor(call: AiToolCall): Promise<void> {
@@ -165,13 +165,13 @@ export function computerLink(
     const { userId, ws } = ownerOf(call);
     const [task] = await withWorkspaceTx(db, { userId, workspaceId: ws }, (tx) =>
       tx
-        .select({ id: aiTasks.id, branch: aiTasks.branch })
+        .select({ id: aiTasks.id, branch: aiTasks.branch, repos: aiTasks.repos })
         .from(aiTasks)
         .where(eq(aiTasks.sessionId, call.sessionId)),
     );
     if (!task) return;
     // 成员自己的电脑上几个任务共用一台（AC6-7f）：按任务记
-    const key = `${call.envId!}\0${task.id}\0${task.branch ?? ''}`;
+    const key = [call.envId!, task.id, task.branch ?? '', ...task.repos].join('\0');
     let p = ready.get(key);
     if (!p) {
       p = checkout(call, task.id).catch((e: unknown) => {
@@ -715,36 +715,16 @@ export function computerLink(
     const { userId, ws } = ownerOf(call);
     const g = await vault.taskGit(ws, userId, taskId);
     if (!g) return [];
-    const refused: string[] = [];
-    for (const r of g.repos) {
-      if (!('local_path' in r)) continue;
-      const policy = await withWorkspaceTx(db, { userId, workspaceId: ws }, (tx) =>
-        folderPushPolicy(tx, taskId, r.repo_id),
-      );
-      if (!policy) continue;
-      const out = await send<GitPushResult>(call, 'git.push', {
-        call_id: `hand-in:${call.idempotencyKey}:${r.repo_id}`,
-        from: holdingOf(g, r.repo_id),
-        to: r.local_path,
-        branch: g.branch,
-        policy: { branches: policy.branches, ci_paths: policy.ci_paths },
-      });
-      if (!out.update) continue;
-      const update = out.update;
-      await withWorkspaceTx(db, { userId, workspaceId: ws }, (tx, ctx) =>
-        recordFolderPush(tx, ctx, {
-          taskId,
-          repoId: r.repo_id,
-          update,
-          ...(out.refused ? { refused: out.refused } : {}),
-        }),
-      );
-      if (out.refused)
-        refused.push(
-          `${r.path}: ${PUSH_REFUSED[out.refused.reason]}${out.refused.paths ? ` (${out.refused.paths.join(', ')})` : ''}`,
-        );
-    }
-    return refused;
+    const refused = await pushFolders(db, { userId, workspaceId: ws }, taskId, g, (key, push) =>
+      send<GitPushResult>(call, 'git.push', {
+        call_id: `hand-in:${call.idempotencyKey}:${key}`,
+        ...push,
+      }),
+    );
+    return refused.map(
+      (r) =>
+        `${r.path}: ${PUSH_REFUSED[r.refused.reason]}${r.refused.paths ? ` (${r.refused.paths.join(', ')})` : ''}`,
+    );
   }
 
   return {

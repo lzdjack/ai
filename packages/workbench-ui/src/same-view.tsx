@@ -209,7 +209,9 @@ export function SameTop(
           key="joined"
           tone="blue"
           icon={j.by === 'fix' ? SearchIcon : UsersIcon}
-          title={t(j.by === 'fix' ? 'same.fix' : 'same.merged', { no })}
+          title={t(j.by === 'fix' ? 'same.fix' : j.together ? 'same.together' : 'same.merged', {
+            no,
+          })}
           sub={
             j.by === 'fix'
               ? t('same.fix.sub', { at })
@@ -255,6 +257,10 @@ export function whySame(r: RequestView, me: string, no: string, t: Translate): s
       ? t('same.you')
       : (r.said_by ?? t('same.someone'));
   const b = j.first.me ? t('same.you') : (j.first.name ?? t('same.someone'));
+  if (j.together)
+    return t(j.by_name ? 'same.why.together' : 'same.why.together_nobody', {
+      name: j.by_name ?? '',
+    });
   const said = j.evidence.map((e) => t(`same.why.${e.kind}`, { text: e.text ?? '', no }));
   if (said.length)
     return t(a === b ? 'same.why.self' : 'same.why', { a, b, why: said.join(t('same.why.sep')) });
@@ -392,7 +398,9 @@ export function SameCards(
       </Card>
       {why ? (
         <Card style={{ padding: '12px 14px' }}>
-          <div className="wb-mini">{t('same.rail.why')}</div>
+          <div className="wb-mini">
+            {t(shown?.joined!.together ? 'same.rail.why_together' : 'same.rail.why')}
+          </div>
           <div className="f13" style={{ lineHeight: 1.6 }}>
             {why}
           </div>

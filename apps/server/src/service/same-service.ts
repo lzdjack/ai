@@ -4,6 +4,7 @@
 import {
   grants,
   TICKET_PRIORITIES,
+  type AiMergeLeft,
   type IntakeItem,
   type SameEvidence,
 } from '@cloudcraft/core-protocol';
@@ -54,6 +55,10 @@ export interface JoinHow {
   by: NonNullable<StoredSame['by']>;
   userId?: string;
   evidence: SameEvidence[];
+  /** not the same problem, done as one (docs/10 §17.13 第 32 条): the AI is told by merge-service.ts */
+  together?: true;
+  /** … and what was not pushed is still on one of the computers */
+  left?: AiMergeLeft;
   /** how urgent whoever said it now finds it */
   priority?: string | null;
   /** how often the round that runs may hear of others (CC_AI_SAME_TELL_MAX) */
@@ -95,6 +100,7 @@ export async function joinTo(
       at,
       ...(how.userId ? { user_id: how.userId } : {}),
       evidence: how.evidence,
+      ...(how.together ? { together: true as const } : {}),
       // a person who puts them together takes 「不是」 back
       ...(not_same ? { not_same: not_same.filter((x) => x !== primary.id) } : {}),
       ...(recalled_at ? { recalled_at } : {}),
@@ -104,7 +110,11 @@ export async function joinTo(
     await publishRequest(
       tx,
       ctx,
-      await updateRow(tx, ctx, ticketRequests, q.id, { joinedTo: primary.id } as never),
+      await updateRow(tx, ctx, ticketRequests, q.id, {
+        joinedTo: primary.id,
+        // they said the same as this one, not as the one it goes to
+        ...(how.together ? { same: { ...q.same, together: true } } : {}),
+      } as never),
     );
   if (primary.same?.not_same?.includes(r.id))
     await updateRow(tx, ctx, ticketRequests, primary.id, {
@@ -127,7 +137,7 @@ export async function joinTo(
         } as never)
       : (await tx.select().from(tickets).where(eq(tickets.id, t.id)))[0]!;
     await publishTicket(tx, ctx, now);
-    await tellJoined(tx, ctx, now, row, how.tellMax);
+    if (!how.together) await tellJoined(tx, ctx, now, row, how.tellMax);
   });
   return row;
 }
@@ -156,7 +166,7 @@ async function moreUrgent(tx: Tx, primary: RequestRow, t: Ticket, priority?: str
 // ---------- 人点「合到一起 / 不是」 ----------
 
 /** Both tickets held, in one order for everyone. One that is not seen is not there. */
-async function heldTickets(tx: Tx, id: string, other: string) {
+export async function heldTickets(tx: Tx, id: string, other: string) {
   const rows = await tx
     .select()
     .from(tickets)
@@ -227,7 +237,12 @@ export async function mergeTx(
   await withAllProjects(tx, async () => {
     const [gone] = await tx.select().from(tickets).where(eq(tickets.id, t.id));
     await updateRow(tx, ctx, tickets, t.id, {
-      contextMeta: { ...(gone!.contextMeta as object), merged_into: into.ticketId },
+      contextMeta: {
+        ...(gone!.contextMeta as object),
+        merged_into: into.ticketId,
+        ...(how.together ? { together: true } : {}),
+        ...(how.left ? { merge_left: how.left } : {}),
+      },
     } as never);
   });
   const row = await joinTo(tx, ctx, mine, into, { ...how, priority: t.priority, patch });

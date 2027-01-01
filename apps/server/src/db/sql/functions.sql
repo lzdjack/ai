@@ -1970,6 +1970,48 @@ $$;
 revoke all on function sys_flow_task(uuid) from public;
 grant execute on function sys_flow_task(uuid) to cc_app;
 
+-- 两件合成一件做（docs/10 §17.13 第 29 条）：一件事名下的任务，连同它们拆出来的。任务只有负责人自己看得见，停它、
+-- 交接它要先找到是谁的，再以负责人的身份去做。给单子编号就是这张单的，给任务编号就是那个任务的
+create or replace function sys_merge_tasks(p_ticket uuid, p_task uuid)
+returns table (task_id uuid, parent_id uuid, owner_user_id uuid, session_id uuid, status text, merging boolean)
+language sql stable security definer set search_path = public, pg_temp as $$
+  with recursive tree as (
+    select t.* from ai_tasks t
+    where t.workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid
+      and t.deleted_at is null
+      and case when p_ticket is null then t.id = p_task
+        else t.work_item_id = p_ticket and t.parent_task_id is null end
+    union all
+    select c.* from ai_tasks c join tree p on c.parent_task_id = p.id and c.workspace_id = p.workspace_id
+    where c.deleted_at is null
+  )
+  select t.id, t.parent_task_id, t.owner_user_id, t.session_id, t.status,
+    t.status = 'active' and t.merge_into is not null
+  from tree t order by t.created_at, t.id
+$$;
+revoke all on function sys_merge_tasks(uuid, uuid) from public;
+grant execute on function sys_merge_tasks(uuid, uuid) to cc_app;
+
+-- 合之前替停掉的任务把代码推上去（docs/10 §17.13 第 30 条）：只有正领着这份活的才能在那台电脑上跑，任务还开着、
+-- 正要并走，它的负责人就是电脑的主人
+create or replace function sys_computer_merge_ok(
+  p_workspace uuid, p_env uuid, p_work_item uuid, p_token uuid
+) returns boolean
+language sql stable security definer set search_path = public, pg_temp as $$
+  select exists (
+    select 1 from work_items w
+    join ai_tasks t on t.workspace_id = w.workspace_id
+      and w.payload->'tasks' @> jsonb_build_array(jsonb_build_object('id', t.id))
+    join ai_environments e on e.id = t.env_id and e.workspace_id = t.workspace_id
+    where w.id = p_work_item and w.workspace_id = p_workspace and w.kind = 'ai_merge'
+      and w.status = 'leased' and w.lease_token = p_token and w.lease_expires_at > now()
+      and t.env_id = p_env and t.status = 'active' and t.merge_into is not null
+      and e.state <> 'removed' and e.deleted_at is null and e.owner_user_id = t.owner_user_id
+  )
+$$;
+revoke all on function sys_computer_merge_ok(uuid, uuid, uuid, uuid) from public;
+grant execute on function sys_computer_merge_ok(uuid, uuid, uuid, uuid) to cc_app;
+
 -- AI 起草的个人界面仅保留到期日；不向清理进程返回任何草稿内容。
 create or replace function sys_purge_layout_drafts(p_days int)
 returns void language sql security definer set search_path = public, pg_temp as $$

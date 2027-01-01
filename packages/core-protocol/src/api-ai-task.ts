@@ -7,6 +7,7 @@ import {
   AI_BLOCKED_ON,
   AI_CLAIM_CITES,
   AI_CLAIM_UNVERIFIED,
+  AI_MERGE_LEFT,
   AI_TASK_STATES,
   AI_TASK_STEPS,
   GATE_LEVELS,
@@ -75,6 +76,15 @@ export const AiTaskBrief = Type.Object({
 });
 export type AiTaskBrief = Static<typeof AiTaskBrief>;
 
+/** 并到了哪件里：单号、标题，点了打开它；看不到的没有 */
+export const AiMergedInto = Type.Object({
+  no: Nullable(Type.String()),
+  title: Type.String(),
+  ticket_id: Nullable(uuid),
+  session_id: Nullable(uuid),
+});
+export type AiMergedInto = Static<typeof AiMergedInto>;
+
 /** 任务卡、左栏、右栏共用的一份：同一个任务各处显示的状态一样 */
 export const AiTaskSummary = Type.Object({
   id: uuid,
@@ -91,6 +101,10 @@ export const AiTaskSummary = Type.Object({
   last_activity_at: Nullable(Type.String()),
   /** 已停止：几点停的 */
   stopped_at: Nullable(Type.String()),
+  /** 并到了哪件里（docs/10 §17.13 第 32 条）：停掉以后留着；还没停的是正在保存代码，保存好就并过去 */
+  merged: Nullable(AiMergedInto),
+  /** 停掉时可能还有没推上去的改动，留在哪台电脑上 */
+  merge_left: Nullable(Type.Enum([...AI_MERGE_LEFT])),
 });
 export type AiTaskSummary = Static<typeof AiTaskSummary>;
 

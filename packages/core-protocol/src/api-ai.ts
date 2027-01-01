@@ -15,6 +15,7 @@ import {
   AI_CONSTRAINT_SCOPES,
   AI_FEED_KINDS,
   AI_FEED_TONES,
+  AI_MERGE_LEFT,
   AI_OPENED_STATES,
   AI_WAITED_KINDS,
   AI_WAIT_RESULTS,
@@ -40,6 +41,7 @@ import { ATTACHMENTS_PER_REQUEST } from './api-attachments.ts';
 import {
   AiCommandRun,
   AiFileChange,
+  AiMergedInto,
   AiQuestion,
   AiTaskBrief,
   AiTaskStepT,
@@ -248,6 +250,12 @@ export const AiReportItem = Type.Object({
   /** 点了打开哪张单、哪个任务 */
   ticket_id: Nullable(uuid),
   session_id: Nullable(uuid),
+  /** dropped：不是不做了，是并到了这一件里 */
+  merged: Type.Optional(AiMergedInto),
+  /** 并过去时可能有没推上去的改动，留在哪台电脑上 */
+  left: Type.Optional(Type.Enum([...AI_MERGE_LEFT])),
+  /** 没合成，它接着做：为什么（错误码） */
+  not_merged: Type.Optional(Type.String()),
 });
 export type AiReportItem = Static<typeof AiReportItem>;
 export const AiWaitResultT = Type.Enum([...AI_WAIT_RESULTS]);
@@ -313,7 +321,13 @@ export const AiItem = Type.Object({
   /** brief：任务单 */
   brief: Type.Optional(AiTaskBrief),
   /** material：工作流节点投给任务的材料（第几轮） */
-  material: Type.Optional(Type.Object({ round_no: Type.Integer({ minimum: 1 }) })),
+  material: Type.Optional(
+    Type.Object({
+      round_no: Type.Integer({ minimum: 1 }),
+      /** 不是工作流的：另一件停掉、并到这里来做，交过来的东西 */
+      merged: Type.Optional(Type.Literal(true)),
+    }),
+  ),
   /** report：从这段对话开的事到哪了 */
   report: Type.Optional(AiReport),
   /** tool：在电脑上改了一个文件，前后差几行 */

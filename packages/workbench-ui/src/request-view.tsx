@@ -822,7 +822,11 @@ export function RequestCard(p: { id: string; world: RequestWorld }) {
       ) : joined ? (
         <Row
           icon={<UsersIcon className="is-on" width={14} height={14} strokeWidth={2.4} />}
-          title={saidBefore(t, joined, state.text)}
+          title={
+            joined.together
+              ? t('same.together', { no: r.ticket?.no ?? '' })
+              : saidBefore(t, joined, state.text)
+          }
           sub={t(r.files.length ? 'same.said.sub_files' : 'same.said.sub')}
           end={
             r.can.split ? (
@@ -926,7 +930,9 @@ export function RequestRail(p: { id: string; world: RequestWorld }) {
       ? {
           dot: 'done',
           title: t('same.rail.step'),
-          sub: t('same.rail.step.sub', { no: r.ticket.no }),
+          sub: t(r.joined.together ? 'same.together' : 'same.rail.step.sub', {
+            no: r.ticket.no,
+          }),
         }
       : r.ticket
         ? {

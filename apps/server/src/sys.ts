@@ -30,6 +30,7 @@ import { startAiNodes } from './service/ai-node-service.ts';
 import { startPluginSteps } from './service/plugin-call-service.ts';
 import { startOutboxDeliveries, type PluginSettings } from './service/plugin-event-service.ts';
 import { runReports, type ReportSettings } from './service/opened-item-service.ts';
+import { runMerges, type MergeSettings } from './service/merge-service.ts';
 import { runNotifyDigests } from './service/notify-service.ts';
 import { runRoutines, type RoutineSettings } from './service/ai-routine-service.ts';
 import {
@@ -118,6 +119,8 @@ export function startSysLoop(
     models?: ModelHealthSettings;
     /** 从对话里开的事到哪了，回那段对话说（10 §17.13）；没有就不看 */
     reports?: ReportSettings & { everyMs: number };
+    /** 两件合成一件做，先保住停掉那件的代码（10 §17.13 第 30 条）；没有就不做 */
+    merges?: MergeSettings;
     /** 收来的先看有没有人提过（06 §16.22 第 35 条）；没有就直接建单 */
     sameGate?: () => Promise<SameGate>;
     /** how often cc-sys looks for triage work items */
@@ -343,6 +346,16 @@ export function startSysLoop(
         );
       }, reports.everyMs)
     : null;
+  // 两件合成一件做（10 §17.13 第 30 条）：要等电脑，自己一条线
+  let merging: Promise<unknown> = Promise.resolve();
+  const { merges } = o;
+  const merge = merges
+    ? setInterval(() => {
+        merging = merging.then(() =>
+          runMerges(db, merges, owner, o.onError).catch((e: unknown) => o.onError?.(e)),
+        );
+      }, stepIntervalMs)
+    : null;
   // the deployment's market (06 §12.5): after start, then every CC_MARKET_SYNC_HOURS; unreachable,
   // again a minute later — the core runs meanwhile, only its plugins are missing
   let presetting: Promise<unknown> = Promise.resolve();
@@ -432,6 +445,7 @@ export function startSysLoop(
       if (connect) clearInterval(connect);
       if (health) clearInterval(health);
       if (report) clearInterval(report);
+      if (merge) clearInterval(merge);
       stopped = true;
       if (preset) clearTimeout(preset);
       await presetting;
@@ -445,6 +459,7 @@ export function startSysLoop(
       await connecting;
       await trying;
       await reporting;
+      await merging;
       await handing;
       await Promise.all(handling);
       await running;

@@ -52,7 +52,7 @@ export const COMPUTER_WANTED = 'cc_computer_wanted';
 
 /**
  * 到一台电脑的连接上，命令转过来时带的：调什么、参数，和据以核对的身份——AI 的调用带出口认领，人看画面、接手
- * 时的操作带这个人（AC5-4）
+ * 时的操作带这个人（AC5-4），合并前保存代码带那份活（docs/10 §17.13 第 30 条）
  */
 export type ComputerFrameHead = {
   method: ComputerMethod;
@@ -60,7 +60,16 @@ export type ComputerFrameHead = {
 } & (
   | { claim: { workspaceId: string; durableSessionId: string; token: number; callKey: string } }
   | { viewer: { workspaceId: string; userId: string } }
+  | { merge: MergeClaim }
 );
+/** 系统自己来把没推的代码推上去的那份活（merge-save.ts），领着它的才算 */
+export interface MergeClaim {
+  workspaceId: string;
+  workItemId: string;
+  leaseToken: string;
+}
+/** 那份活只能调这几样：跑一段保存代码的脚本、等它结束、把代码目录的推回目录 */
+const MERGE_METHODS: readonly ComputerMethod[] = ['process.start', 'process.read', 'git.push'];
 
 /** 网关里到这台电脑的连接叫这个名字（runner-relay） */
 export const computerTarget = (envId: string) => `computer:${envId}`;
@@ -248,6 +257,21 @@ export async function computerCallAllowed(
   const r = await db.pool.query<{ ok: boolean }>(
     'select sys_computer_call_ok($1, $2, $3, $4, $5) as ok',
     [c.workspaceId, envId, c.durableSessionId, c.token, c.callKey],
+  );
+  return r.rows[0]?.ok === true;
+}
+
+/** 合并前保存代码的一条命令：正领着那份活，活里有这台电脑上正要并走的任务 */
+export async function computerMergeAllowed(
+  db: Db,
+  envId: string,
+  m: MergeClaim,
+  method: ComputerMethod,
+): Promise<boolean> {
+  if (!MERGE_METHODS.includes(method)) return false;
+  const r = await db.pool.query<{ ok: boolean }>(
+    'select sys_computer_merge_ok($1, $2, $3, $4) as ok',
+    [m.workspaceId, envId, m.workItemId, m.leaseToken],
   );
   return r.rows[0]?.ok === true;
 }

@@ -42,6 +42,7 @@ import { verifyEgressRelayToken } from '../service/egress-proxy.ts';
 import {
   COMPUTER_CHANGED,
   computerCallAllowed,
+  computerMergeAllowed,
   computerTarget,
   type ComputerFrameHead,
   computerSeen,
@@ -236,8 +237,10 @@ export function computerRoutes(
         const allowed =
           'viewer' in head
             ? await computerViewAllowed(db, env!.id, head.viewer, head.method)
-            : !head.method.startsWith('view.') &&
-              (await computerCallAllowed(db, env!.id, head.claim));
+            : 'merge' in head
+              ? await computerMergeAllowed(db, env!.id, head.merge, head.method)
+              : !head.method.startsWith('view.') &&
+                (await computerCallAllowed(db, env!.id, head.claim));
         if (!allowed)
           return {
             head: { error: { code: 'denied', message: 'this call may not use the computer' } },

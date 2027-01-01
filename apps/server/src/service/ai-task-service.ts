@@ -38,6 +38,7 @@ import { TASK_STEP_TOOL } from '../ai/task-brief.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { taskResult } from './ai-result.ts';
 import { creditPending, resumePending } from './ai-task-resume.ts';
+import { taskMerged } from './merged-into.ts';
 import { ticketName } from './ticket-action.ts';
 import { computerSummary } from './computer-service.ts';
 import { readInWorkspace } from './iam-service.ts';
@@ -275,6 +276,29 @@ export async function createTask(
   return { taskId, sessionId: session.id };
 }
 
+/** 会话里正在跑的回合停下；没在跑的什么都不做。以负责人的身份。停了答 true */
+export async function stopTurn(
+  tx: Tx,
+  sessionId: string | null,
+  clientMsgId: string,
+): Promise<boolean> {
+  const [v] = sessionId
+    ? await tx
+        .select({ view: aiSessionViews.view })
+        .from(aiSessionViews)
+        .where(eq(aiSessionViews.sessionId, sessionId))
+    : [];
+  const turn = (v?.view as AiSessionView | undefined)?.turn;
+  if (!turn) return false;
+  await postAiInbox(tx, {
+    sessionId: sessionId!,
+    kind: 'stop',
+    clientMsgId,
+    expectedTurnId: turn.id,
+  });
+  return true;
+}
+
 // ---------- 状态推算（D6） ----------
 
 /** 推算要用的一份记录：任务行、会话投影、写入单位的租约和待办、电脑、判定 */
@@ -372,7 +396,12 @@ async function factsOf(tx: AnyTx, where: SQL): Promise<TaskFacts[]> {
   return rows.map((r) => ({ ...r, view: r.view as AiSessionView | null }));
 }
 
-function summaryOf(f: TaskFacts, stuck: number, now: Date): AiTaskSummary {
+async function summaryOf(
+  tx: AnyTx,
+  f: TaskFacts,
+  stuck: number,
+  now: Date,
+): Promise<AiTaskSummary> {
   const state = taskState(f, stuck, now);
   return {
     id: f.task.id,
@@ -385,6 +414,8 @@ function summaryOf(f: TaskFacts, stuck: number, now: Date): AiTaskSummary {
     started_at: f.task.createdAt.toISOString(),
     last_activity_at: f.task.lastActivityAt?.toISOString() ?? null,
     stopped_at: state === 'stopped' ? (f.viewAt?.toISOString() ?? null) : null,
+    merged: f.task.mergeInto ? ((await taskMerged(tx, f.task))?.into ?? null) : null,
+    merge_left: f.task.mergeLeft,
   };
 }
 
@@ -401,12 +432,13 @@ export async function taskSummaries(
   if (!facts.length) return new Map();
   const stuck = await stuckMinutes(tx);
   const now = new Date();
-  return new Map(
-    facts.map((f) => [
+  const out = new Map<string, AiTaskSummary>();
+  for (const f of facts)
+    out.set(
       f.sessionId,
-      summaryOf({ ...f, view: views.get(f.sessionId) ?? null }, stuck, now),
-    ]),
-  );
+      await summaryOf(tx, { ...f, view: views.get(f.sessionId) ?? null }, stuck, now),
+    );
+  return out;
 }
 
 /**
@@ -503,7 +535,7 @@ export async function readAiTask(db: Db, who: Who, sessionId: string): Promise<A
     const result = await taskResult(r.orm, f.task, files);
     const kids = await factsOf(r.orm, eq(aiTasks.parentTaskId, f.task.id));
     return {
-      task: summaryOf(f, stuck, now),
+      task: await summaryOf(r.orm, f, stuck, now),
       brief: await taskBriefOf(r.orm, f.durableSessionId),
       changes: [...byRepo.values()],
       checks_run: !!result,

@@ -1001,7 +1001,7 @@ class _RequestCardState extends ConsumerState<RequestCard> with _Run {
           ] else if (r.joined case final joined?) ...[
             const SizedBox(height: 10),
             Text(
-              saidBefore(l, joined, state.text),
+              joined.together ? l.sameTogether(ticket.no) : saidBefore(l, joined, state.text),
               style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.text, height: 1.5),
             ),
             const SizedBox(height: 3),

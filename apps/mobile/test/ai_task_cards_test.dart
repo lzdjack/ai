@@ -2,11 +2,13 @@
 // tapped; voided after a stop, it says nothing will come of it; answered, it folds into one line. The stop card
 // sorts what got done, what never started and what may have half-run from the record, not from the AI's words.
 import 'package:cloudcraft/api/models/ai_item.dart';
+import 'package:cloudcraft/api/models/ai_report.dart';
 import 'package:cloudcraft/api/models/ai_session_detail.dart';
 import 'package:cloudcraft/api/models/ai_task_summary.dart';
 import 'package:cloudcraft/core/ai_colleague.dart';
 import 'package:cloudcraft/core/theme.dart';
 import 'package:cloudcraft/l10n/app_localizations.dart';
+import 'package:cloudcraft/pages/ai_colleague_parts.dart' show AicReportCard;
 import 'package:cloudcraft/pages/ai_task_parts.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_localizations/flutter_localizations.dart' show GlobalWidgetsLocalizations;
@@ -26,7 +28,7 @@ final _question = _item(3, 'tool', {
   },
 });
 
-final _task = AiTaskSummary.fromJson({
+final _taskJson = <String, Object?>{
   'id': 't1',
   'state': 'stopped',
   'step': 'code',
@@ -37,7 +39,8 @@ final _task = AiTaskSummary.fromJson({
   'started_at': _at,
   'last_activity_at': _at,
   'stopped_at': _at,
-});
+};
+final _task = AiTaskSummary.fromJson(_taskJson);
 
 Future<L> _pump(WidgetTester tester, Widget child, {bool dark = false}) async {
   tester.view.physicalSize = const Size(1179, 2556);
@@ -123,6 +126,68 @@ void main() {
       expect(find.text(l.aicTaskStepCheck), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets('merged into another (PJ1c): the head says where, leads there, and has nothing to stop', (tester) async {
+    const into = {'no': 'M-12', 'title': '导出报表慢', 'ticket_id': 'k1', 'session_id': null};
+    AiTaskSummary task(String state, [String? left]) => AiTaskSummary.fromJson({
+      ..._taskJson,
+      'state': state,
+      'stopped_at': null,
+      'merged': into,
+      'merge_left': left,
+    });
+    var opened = 0;
+    Widget head(AiTaskSummary x) => AicTaskHead(
+      title: '按钮点不动',
+      task: x,
+      detail: null,
+      busy: false,
+      onView: null,
+      onStop: () {},
+      onGoOn: () {},
+      onInfo: () {},
+      onInto: () => opened++,
+    );
+    final l = await _pump(tester, head(task('running')));
+    expect(find.text(l.aicTaskMerging('M-12')), findsOneWidget);
+    expect(find.text(l.aicTaskStopBtn), findsNothing);
+    await _pump(tester, head(task('cancelled', 'own')));
+    expect(find.text(l.aicTaskMerged('M-12')), findsOneWidget);
+    expect(find.text(l.mergeLeftOwn), findsOneWidget);
+    await tester.tap(find.text(l.aicTaskMergedOpen('M-12')));
+    expect(opened, 1);
+  });
+
+  testWidgets('the report says where it was merged, or why it was not (PJ1c)', (tester) async {
+    Map<String, Object?> item(String id, String state, Map<String, Object?> more) => {
+      'ref': {'type': 'task', 'id': id},
+      'no': null,
+      'title': '任务 $id',
+      'state': state,
+      'ticket_id': null,
+      'session_id': null,
+      ...more,
+    };
+    final l = await _pump(
+      tester,
+      AicReportCard(
+        AiReport.fromJson({
+          'items': [
+            item('a', 'dropped', {
+              'merged': {'no': null, 'title': '导出报表', 'ticket_id': null, 'session_id': 's1'},
+              'left': 'task',
+            }),
+            item('b', 'working', {'not_merged': 'task.merge_closed'}),
+          ],
+          'wait': null,
+        }),
+        onUnbuilt: () {},
+      ),
+    );
+    expect(find.text('${l.aiReportMerged('导出报表')} · ${l.aiReportLeftTask}'), findsOneWidget);
+    expect(find.text(l.aiReportNotMerged(l.errorTaskMergeClosed)), findsOneWidget);
+    expect(find.text(l.aiReportDropped), findsNothing);
   });
 
   test('mobile topicFlow ignores workflow material items (DP11c)', () {

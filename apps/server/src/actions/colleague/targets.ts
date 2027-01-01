@@ -1,13 +1,20 @@
 // 「AI 同事」里操作的对象：本人的记忆、要求、定时、电脑，和全队共用的经验。页面给编号，人和 AI 说的是里面的几个字；本人的只在
 // 自己的里面找，全队的只找他看得到的。
-import { sql } from 'drizzle-orm';
-import type { aiEnvironments, constraints, memoryItems } from '../../db/schema/index.ts';
+import { eq, sql } from 'drizzle-orm';
+import {
+  aiTasks,
+  type aiEnvironments,
+  type constraints,
+  type memoryItems,
+} from '../../db/schema/index.ts';
 import { lockLessons, type Lesson } from '../../repo/lessons-repo.ts';
 import { myComputers } from '../../repo/computer-repo.ts';
 import { lessonSeen, lessonsSeen } from '../../service/lesson-service.ts';
 import { constraintsOf } from '../../service/ai-colleague-service.ts';
 import { memoriesOf } from '../../service/ai-memory-service.ts';
 import { routinesOf } from '../../service/ai-routine-service.ts';
+import { tasksNow } from '../../service/ai-task-service.ts';
+import { ofTask, type Piece } from '../../service/merge-service.ts';
 import { waitsOf } from '../../service/wait-service.ts';
 import type { Tx } from '../../db/client.ts';
 import { ApiFailure } from '../../service/errors.ts';
@@ -82,5 +89,30 @@ export const COMPUTER: TargetKind<Computer & { projectId: null }> = {
     const c = all.find((x) => (ref ? x.id === ref.toLowerCase() : x.kind === 'device'));
     if (!c) throw new ApiFailure(404, 'computer.not_found');
     return { ...c, projectId: null };
+  },
+};
+
+/** 本人的一个任务：按编号什么样的都找得到，好说清楚是哪种情况；按标题里的几个字只在还在做的里面找 */
+export async function taskPiece(tx: Tx, ref: string): Promise<Piece> {
+  if (ID.test(ref)) return ofTask(tx, ref.toLowerCase());
+  const open = await tasksNow(tx, eq(aiTasks.status, 'active'));
+  return ofTask(
+    tx,
+    namedIn(
+      open.map((x) => ({ id: x.task.id, name: x.title })),
+      ref,
+      'task.named',
+    ).id,
+  );
+}
+export const TASK: TargetKind<{ id: string; projectId: null; piece: Piece }> = {
+  type: 'task',
+  async find(tx, ref) {
+    const piece = await taskPiece(tx, ref);
+    return {
+      id: piece.type === 'task' ? piece.task.id : piece.ticket.id,
+      projectId: null,
+      piece,
+    };
   },
 };

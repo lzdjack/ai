@@ -306,7 +306,7 @@ class _SameSectionState extends ConsumerState<SameSection> {
             tone: blue,
             title: switch (j.by) {
               SameBy.fix => l.sameFix(_no),
-              SameBy.person => l.sameMerged(_no),
+              SameBy.person => j.together ? l.sameTogether(_no) : l.sameMerged(_no),
               _ => saidBefore(l, j, _stateOf(l, d)),
             },
             sub: switch (j.by) {

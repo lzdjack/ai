@@ -1,0 +1,74 @@
+// 两件合成一件做以后，停掉的那件怎么说（docs/10 §17.13 第 32、35 条）：并到了哪、没合成为什么，不说「不做了」
+import type { AiReport, AiReportItem, AiTaskSummary } from '@cloudcraft/core-protocol';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { expect, it } from 'vitest';
+import { ReportCard, TaskHead, taskSub } from './ai-task.tsx';
+
+const into = { no: 'M-12', title: '导出报表慢', ticket_id: 'k1', session_id: null };
+const task = (x: Partial<AiTaskSummary>): AiTaskSummary => ({
+  id: 't1',
+  state: 'running',
+  step: 'code',
+  owner_name: '林某',
+  work_item_id: null,
+  parent_task_id: null,
+  children: 0,
+  started_at: '2027-01-01T00:00:00Z',
+  last_activity_at: null,
+  stopped_at: null,
+  merged: null,
+  merge_left: null,
+  ...x,
+});
+const head = (x: AiTaskSummary) =>
+  renderToStaticMarkup(
+    <TaskHead
+      title="按钮点不动"
+      task={x}
+      busy={false}
+      onStop={() => {}}
+      onGoOn={() => {}}
+      onInto={() => {}}
+    />,
+  );
+
+it('任务页：在保存代码时、并过去以后，说并到哪，没有停止和接着做', () => {
+  for (const [state, word] of [
+    ['running', 'aic.task.merging'],
+    ['stopped', 'aic.task.merging'],
+    ['cancelled', 'aic.task.merged'],
+  ] as const) {
+    const html = head(task({ state, merged: into, merge_left: 'own' }));
+    for (const x of [word, 'aic.task.merged.open', 'merge.left.own']) expect(html).toContain(x);
+    for (const x of ['aic.task.stop_btn', 'aic.task.go_on', `aic.task.state.${state}`])
+      expect(html).not.toContain(x);
+  }
+  expect(taskSub(task({ state: 'cancelled', merged: into }), (k) => k)).toBe('aic.task.merged');
+  // 停掉了，不再转圈
+  expect(head(task({ state: 'cancelled', merged: into }))).not.toContain('aic-spin');
+  expect(head(task({}))).toContain('aic.task.stop_btn');
+});
+
+it('回报：并走了的能点到留下的那件，没合成的说为什么', () => {
+  const item = (x: Partial<AiReportItem>): AiReportItem => ({
+    ref: { type: 'task', id: 'a' },
+    no: null,
+    title: '导出明细',
+    state: 'dropped',
+    ticket_id: null,
+    session_id: null,
+    ...x,
+  });
+  const html = (x: Partial<AiReportItem>) => {
+    const report: AiReport = { items: [item(x)], wait: null };
+    return renderToStaticMarkup(<ReportCard report={report} onTicket={() => {}} />);
+  };
+  const merged = html({ merged: into, left: 'task' });
+  for (const x of ['<button', 'ai.report.merged', 'ai.report.left.task'])
+    expect(merged).toContain(x);
+  expect(merged).not.toContain('ai.report.dropped');
+  expect(html({ state: 'working', not_merged: 'task.merge_closed' })).toContain(
+    'ai.report.not_merged',
+  );
+  expect(html({})).toContain('ai.report.dropped');
+});

@@ -83,7 +83,7 @@ Map<String, Object?> _request([Map<String, Object?> change = const {}]) => {
 };
 
 /// What two people said, the earliest first; the second is the caller's, put with it later.
-List<Map<String, Object?>> _both({bool split = true, String by = 'ai'}) => [
+List<Map<String, Object?>> _both({bool split = true, String by = 'ai', bool together = false}) => [
   _request({
     'id': 'q0',
     'status': 'ticketed',
@@ -105,6 +105,7 @@ List<Map<String, Object?>> _both({bool split = true, String by = 'ai'}) => [
       'evidence': [
         {'kind': 'code', 'path': 'src/patch.ts', 'line': 88, 'text': 'x'},
       ],
+      'together': together,
     },
   }),
 ];
@@ -1044,6 +1045,13 @@ void main() {
       await _settle(tester);
       expect(server.done.single.$1, 'split');
       expect(tester.widget<TicketPage>(find.byType(TicketPage)).id, 't2');
+    });
+
+    testWidgets('two different problems done as one: where it went, not that they are the same', (tester) async {
+      server.reports = _both(by: 'person', together: true);
+      await ticket(tester);
+      expect(find.text(_l.sameTogether('M-105')), findsOneWidget);
+      expect(find.text(_l.sameMerged('M-105')), findsNothing);
     });
 
     testWidgets('may be the same: 合到一起 leads to the other; refused, it says why and stays', (tester) async {

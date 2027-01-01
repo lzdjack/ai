@@ -135,8 +135,35 @@ class AicReportCard extends StatelessWidget {
       AiOpenedStateT.done || AiOpenedStateT.dropped => c.text3,
       _ => c.blue,
     };
+    // why two were not put together (docs/10 §17.13 第 30 条)
+    String whyNot(String code) => switch (code) {
+      'ticket.merge_approved' => l.errorTicketMergeApproved,
+      'ticket.merge_closed' => l.errorTicketMergeClosed,
+      'ticket.merge_in_review' => l.errorTicketMergeInReview,
+      'ticket.merge_other_project' => l.errorTicketMergeOtherProject,
+      'task.merge_closed' => l.errorTaskMergeClosed,
+      'task.merge_in_review' => l.errorTaskMergeInReview,
+      'task.merge_other_parent' => l.errorTaskMergeOtherParent,
+      'task.merge_other_project' => l.errorTaskMergeOtherProject,
+      _ => l.errorTaskMergeFailed,
+    };
+    String words(AiReportItem x) => [
+      if (x.notMerged case final code?)
+        l.aiReportNotMerged(whyNot(code))
+      else if (x.merged case final to?)
+        l.aiReportMerged(aiIntoName(to))
+      else
+        state(x.state),
+      if (x.left != null) x.left == AiReportItemLeft.own ? l.aiReportLeftOwn : l.aiReportLeftTask,
+    ].join(' · ');
+    // one put into another is gone: what is kept is opened
+    (String?, String?) at(AiReportItem x) => switch (x.merged) {
+      final to? => (to.ticketId, to.sessionId),
+      null => (x.ticketId, x.sessionId),
+    };
     void go(AiReportItem x) {
-      if (x.ticketId case final id?) {
+      final (ticketId, sessionId) = at(x);
+      if (ticketId case final id?) {
         unawaited(
           Navigator.of(context).push(
             CupertinoPageRoute<void>(
@@ -144,7 +171,7 @@ class AicReportCard extends StatelessWidget {
             ),
           ),
         );
-      } else if (x.sessionId case final id?) {
+      } else if (sessionId case final id?) {
         openAiSession(context, id, kind: AiSessionSummaryKind.task, onUnbuilt: onUnbuilt);
       }
     }
@@ -163,7 +190,7 @@ class AicReportCard extends StatelessWidget {
           for (final x in items)
             GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: x.ticketId == null && x.sessionId == null ? null : () => go(x),
+              onTap: at(x) == (null, null) ? null : () => go(x),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: CcSize.mTouch),
                 child: Row(
@@ -187,7 +214,9 @@ class AicReportCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Text(state(x.state), style: TextStyle(fontSize: 12, color: c.text2)),
+                    Flexible(
+                      child: Text(words(x), style: TextStyle(fontSize: 12, color: c.text2)),
+                    ),
                   ],
                 ),
               ),

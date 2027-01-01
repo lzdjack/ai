@@ -447,7 +447,12 @@ export async function transcript(
       continue;
     }
     if (e.kind === AI_WORKFLOW_MATERIAL_ENTRY) {
-      const data = e.data as { text?: string; round_no?: number; hidden?: boolean } | null;
+      const data = e.data as {
+        text?: string;
+        round_no?: number;
+        hidden?: boolean;
+        merged?: boolean;
+      } | null;
       // 系统叫它接着做的话（断了自己接上、去做先没做的那件），给 AI 看的
       if (data?.hidden) continue;
       const roundNo =
@@ -456,7 +461,7 @@ export async function transcript(
         ...base,
         kind: 'material',
         text: typeof data?.text === 'string' ? data.text : '',
-        material: { round_no: roundNo },
+        material: { round_no: roundNo, ...(data?.merged ? { merged: true as const } : {}) },
       });
       continue;
     }

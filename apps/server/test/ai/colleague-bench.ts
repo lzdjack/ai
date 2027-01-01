@@ -5,17 +5,26 @@ import type {
   CreateAccessKeyRequest,
   CreatedAccessKey,
 } from '@cloudcraft/core-protocol';
+import { eq, inArray } from 'drizzle-orm';
 import { remember } from '../../src/actions/colleague/memory.ts';
 import type { ActionHost } from '../../src/actions/define.ts';
 import { runAction } from '../../src/actions/run.ts';
-import { aiFeedItems, memoryItems, sharedLessons } from '../../src/db/schema/index.ts';
+import {
+  aiDurableSessions,
+  aiFeedItems,
+  aiInbox,
+  aiSessions,
+  memoryItems,
+  sharedLessons,
+} from '../../src/db/schema/index.ts';
 import { enrollDevice, myComputers } from '../../src/repo/computer-repo.ts';
 import { withWorkspaceTx } from '../../src/db/client.ts';
 import { insertRow } from '../../src/db/write.ts';
+import { createTask } from '../../src/service/ai-task-service.ts';
 import { createRoutine, updateRoutine } from '../../src/service/ai-routine-service.ts';
 import { rememberTx } from '../../src/service/ai-memory-service.ts';
 import { createWait, DEFAULT_WAIT_SETTINGS, plannedWait } from '../../src/service/wait-service.ts';
-import { sorted, type Ready, type Stage } from './action-stages.ts';
+import { reported, sorted, type Ready, type Stage } from './action-stages.ts';
 import type { Script } from './model.ts';
 
 const own = { own: true, unlogged: true } as const;
@@ -120,6 +129,41 @@ const awaited = async (x: Ready) => {
       ),
     );
   }
+};
+/** 几个没有单号的任务，都停着：开工那句当已经读过，工作进程不会去动它们 */
+const jobs = async (x: Ready) => {
+  await reported(x);
+  // 审核通过了的单不能再并别的进来
+  await x.su.query(`update tickets set status = 'fixing' where id = any($1)`, [
+    [...x.items.values()],
+  ]);
+  for (const title of ['导出报表', '导出明细', '登录页', '注册页', '改按钮颜色'])
+    await withWorkspaceTx(x.db, x.s, async (tx) => {
+      const { sessionId } = await createTask(tx, x.s, {
+        title,
+        goal: title,
+        ticket: null,
+        acceptance: [],
+        constraints: [],
+        repoPaths: [],
+        paths: [],
+        aiNotes: null,
+        parentTaskId: null,
+      });
+      await tx.update(aiInbox).set({ status: 'consumed' }).where(eq(aiInbox.sessionId, sessionId));
+      await tx
+        .update(aiDurableSessions)
+        .set({ wakeAt: null })
+        .where(
+          inArray(
+            aiDurableSessions.id,
+            tx
+              .select({ id: aiSessions.durableSessionId })
+              .from(aiSessions)
+              .where(eq(aiSessions.id, sessionId)),
+          ),
+        );
+    });
 };
 /** 全队共用的几条：在用的，或者等点头的 */
 const taught =
@@ -308,6 +352,13 @@ export const COLLEAGUE_STAGES: Record<string, Stage> = {
     ...own,
     ready: awaited,
     press: async ({ args, id }) => ({ method: 'DELETE', url: `/ai/waits/${id(args.wait)}` }),
+  },
+  // 只能在对话里说；哪件停掉、代码怎么保住，merge.int.test.ts 里有
+  'task.merge': {
+    ...own,
+    ready: jobs,
+    no_button: true,
+    press: async () => null,
   },
   'colleague.proactive': {
     ...own,

@@ -53,6 +53,8 @@ import {
   AI_INBOX_KINDS,
   AI_INBOX_STATUSES,
   AI_MEMORY_SHARES,
+  AI_MERGE_INTO,
+  AI_MERGE_LEFT,
   AI_OFFER_KINDS,
   AI_MEMORY_STATUSES,
   AI_OUTLET_CLAIM_STATUSES,
@@ -74,6 +76,7 @@ import {
   GATE_LEVELS,
   GATE_RESULTS,
   USER_CHANGE_KINDS,
+  type AiMergeLeft,
   type AiQueue,
 } from '@cloudcraft/core-protocol';
 import { LOGIN_CLIENTS } from '../events.ts';
@@ -743,8 +746,22 @@ export const aiTasks = workspaceTable(
     branch: text(),
     status: text().notNull().default('active'),
     lastActivityAt: ts(),
+    /**
+     * 并到哪件里去做（docs/10 §17.13 第 29、32 条）：有单号的记那张单，没有的记那个任务。还在 active 是正在保存代码，
+     * 停掉以后留着
+     */
+    mergeInto: uuid(),
+    mergeIntoType: text().$type<(typeof AI_MERGE_INTO)[number]>(),
+    /** 停掉时可能还有没推上去的改动，留在哪种电脑上 */
+    mergeLeft: text().$type<AiMergeLeft>(),
   },
   (t): PgTableExtraConfigValue[] => [
+    enumCheck('ai_tasks_merge_into_type_check', 'merge_into_type', AI_MERGE_INTO),
+    enumCheck('ai_tasks_merge_left_check', 'merge_left', AI_MERGE_LEFT),
+    check(
+      'ai_tasks_merge_into_check',
+      sql`(merge_into is null) = (merge_into_type is null) and (merge_left is null or merge_into is not null)`,
+    ),
     enumCheck('ai_tasks_kind_check', 'kind', AI_TASK_KINDS),
     enumCheck('ai_tasks_work_item_kind_check', 'work_item_kind', AI_WORK_ITEM_KINDS),
     enumCheck('ai_tasks_status_check', 'status', AI_TASK_STATUSES),

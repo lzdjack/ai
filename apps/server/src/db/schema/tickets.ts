@@ -221,6 +221,19 @@ export interface StoredSupplement {
   name?: string;
   /** that request was taken off the ticket again */
   split?: boolean;
+  /**
+   * another piece of work that stopped and is done here now (docs/10 §17.13 第 31 条): what people read of it;
+   * `text` is what the AI is given
+   */
+  together?: string;
+}
+
+/** Work put with the ticket while no AI was fixing it: the next round is given it (docs/10 §17.13 第 31 条). */
+export interface TakenOver {
+  at: string;
+  text: string;
+  /** the request it was made of; taken apart again, it is given no more */
+  request?: string;
 }
 
 export const rounds = projectTable(

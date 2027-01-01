@@ -105,6 +105,15 @@ class _AiTaskPageState extends ConsumerState<AiTaskPage> {
                       ),
                     ),
               onStop: () => unawaited(_stop(items)),
+              onInto: switch (task.merged) {
+                AiMergedInto(:final ticketId?) => () => Navigator.of(context).push(
+                  CupertinoPageRoute<void>(
+                    builder: (_) => TicketPage(id: ticketId, onUnbuilt: widget.onUnbuilt),
+                  ),
+                ),
+                AiMergedInto(:final sessionId?) => () => widget.onOpen(sessionId),
+                _ => null,
+              },
               onGoOn: () =>
                   unawaited(_do(() => ref.read(aiSessionProvider(widget.id).notifier).send(l.aicTaskGoOnSay))),
               onInfo: () => unawaited(

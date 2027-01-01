@@ -208,6 +208,11 @@ if (role === 'sys' || role === 'all')
       everyMs: c.CC_AI_REPORT_SCAN_SECONDS * 1000,
       keepDays: c.CC_AI_REPORT_KEEP_DAYS,
     },
+    merges: {
+      saveMs: c.CC_AI_MERGE_SAVE_MINUTES * 60_000,
+      // 有主密钥的进程，直接用自己的
+      vault: localVault(db, sources!, pluginSettings(c)),
+    },
     models: {
       proxy: modelProxy(llmProxySocket(c)),
       everyMs: c.CC_AI_MODEL_CHECK_SECONDS * 1000,

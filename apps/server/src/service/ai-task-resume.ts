@@ -137,6 +137,8 @@ export async function afterTaskTurn(
     task.nodeRunId && task.workflowInstanceId
       ? { flow_instance_id: task.workflowInstanceId, node_run_id: task.nodeRunId }
       : null;
+  // 正在并到别的那件里（merge-service.ts）：保存好代码就停掉，不再自己接着做
+  if (task.mergeInto) return;
   // 人停下的；一次改满了停下的只有对话
   if (end === 'stopped' || end === 'too_many_changes') return;
   const [sent] = await tx
@@ -305,6 +307,7 @@ export async function resumeTask(tx: Tx, r: Resume): Promise<'gone' | 'wait' | '
       status: aiTasks.status,
       envId: aiTasks.envId,
       roundNo: aiTasks.roundNo,
+      mergeInto: aiTasks.mergeInto,
     })
     .from(aiTasks)
     .where(eq(aiTasks.id, r.task_id));
@@ -312,7 +315,7 @@ export async function resumeTask(tx: Tx, r: Resume): Promise<'gone' | 'wait' | '
     .select({ order: sql<number>`max(${aiInbox.orderNo})::int` })
     .from(aiInbox)
     .where(eq(aiInbox.sessionId, r.session_id));
-  if (t?.status !== 'active' || last?.order !== r.order) return 'gone';
+  if (t?.status !== 'active' || t.mergeInto || last?.order !== r.order) return 'gone';
   if (r.wait === 'computer' && !(await computerBack(tx, t.envId))) return 'wait';
   if (r.wait === 'read_only' && (await guardOf(tx)).read_only) return 'wait';
   if (r.wait === 'used_up' && (await usedUp(tx, t.workspaceId, r.owner))) return 'wait';
@@ -370,13 +373,14 @@ export async function requeue(
   key: string,
   payload: Record<string, unknown>,
   afterMs: number,
+  kind = AI_TASK_STEP,
 ) {
   await completeWork(tx, lease, 'done');
   await enqueueWork(
     tx,
     { workspaceId: lease.workspaceId, actorUserId: null, clientSource: 'system_sync' },
     {
-      kind: AI_TASK_STEP,
+      kind,
       singletonKey: key,
       payload,
       runAfter: new Date(Date.now() + afterMs),

@@ -3,6 +3,7 @@
 // 和上次看到的不一样才说。更新记录和投进对话在同一个事务，所以重启、几个进程同时扫，都不漏、不重复。登记的等待
 // （wait-service.ts）也在这一遍里看到没到。
 import type {
+  AiMergeLeft,
   AiOpenedRef,
   AiOpenedState,
   AiReport,
@@ -29,6 +30,7 @@ import {
 } from '../db/schema/index.ts';
 import { mergedInto, type RequestRow } from '../repo/request-repo.ts';
 import { tasksNow } from './ai-task-service.ts';
+import { taskMerged, ticketMerged, type Merged, type OpenedRef } from './merged-into.ts';
 import { filesOf, requestTitle } from './request-ticket.ts';
 import { isUsable } from './round-notice.ts';
 import { ticketNo } from './ticket-service.ts';
@@ -51,12 +53,7 @@ const TELLS: readonly AiOpenedState[] = ['asking', 'stuck', 'ready', 'done', 'dr
 const OVER: readonly AiOpenedState[] = ['done', 'dropped'];
 
 /** 记下这件事是哪段对话开的，和开它在同一个事务；只有主对话和话题会记 */
-export async function noteOpened(
-  tx: Tx,
-  workspaceId: string,
-  sessionId: string,
-  ref: AiOpenedRef & { type: 'task' | 'request' },
-) {
+export async function noteOpened(tx: Tx, workspaceId: string, sessionId: string, ref: OpenedRef) {
   const [s] = await tx
     .select({ kind: aiSessions.kind })
     .from(aiSessions)
@@ -73,16 +70,16 @@ export async function noteOpened(
 export interface ItemNow extends AiReportItem {
   /** 第几轮：状态一样、轮次变了，是又做了一遍 */
   mark: number;
+  /** 并到别的那件里了：留下的那件，这段对话接着看它 */
+  into?: OpenedRef | null;
 }
 /** 写进记录的那几样，轮次只自己用 */
-const lineOf = ({ ref, no, title, state, ticket_id, session_id }: ItemNow): AiReportItem => ({
-  ref,
-  no,
-  title,
-  state,
-  ticket_id,
-  session_id,
-});
+export function reportLine(x: ItemNow): AiReportItem {
+  const line: Partial<ItemNow> = { ...x };
+  delete line.mark;
+  delete line.into;
+  return line as AiReportItem;
+}
 export const refKey = (r: AiOpenedRef) => `${r.type}:${r.id}`;
 
 const OF_TASK: Record<AiTaskState, AiOpenedState> = {
@@ -168,7 +165,39 @@ async function ticketOf(tx: Tx, id: string): Promise<Ticket | null> {
   return t ? standing(tx, t) : null;
 }
 
+/** 不做了，是因为并到了别的那件里（第 35 条）；看不到那件的只说不做了 */
+const movedOn = (
+  item: Pick<ItemNow, 'ref' | 'no' | 'title' | 'mark'> & { left?: AiMergeLeft | null },
+  to: Merged | null,
+): ItemNow => {
+  const { left, ...x } = item;
+  return {
+    ...x,
+    state: 'dropped',
+    ticket_id: null,
+    session_id: null,
+    ...(to ? { merged: to.into, into: to.ref } : {}),
+    ...(left ? { left } : {}),
+  };
+};
+
+/** 这张单和别的合成一件做了（不是同一个问题）：说它并到了哪，不跟着留下的那张说 */
+async function togetherNow(tx: Tx, ticketId: string): Promise<Ticket | null> {
+  const [t] = await tx.select().from(tickets).where(eq(tickets.id, ticketId));
+  return t?.deletedAt && (t.contextMeta as { together?: boolean }).together ? t : null;
+}
+
 async function ofTask(tx: Tx, ref: AiOpenedRef, x: Task): Promise<ItemNow | null> {
+  const mark = await lastSaid(tx, x.sessionId);
+  const at = { ref, title: x.title, mark, left: x.task.mergeLeft };
+  const gone = x.task.workItemId ? await togetherNow(tx, x.task.workItemId) : null;
+  if (gone)
+    return movedOn(
+      { ...at, no: ticketNo(gone) || null, title: gone.title },
+      await ticketMerged(tx, gone.id),
+    );
+  if (x.task.mergeInto && x.task.status === 'cancelled')
+    return movedOn({ ...at, no: null }, await taskMerged(tx, x.task));
   const t = x.task.workItemId ? await ticketOf(tx, x.task.workItemId) : null;
   if (x.task.workItemId && !t) return null;
   const now = t && (await ofTicket(tx, ref, t));
@@ -181,7 +210,7 @@ async function ofTask(tx: Tx, ref: AiOpenedRef, x: Task): Promise<ItemNow | null
     state: OF_TASK[x.state],
     ticket_id: now?.ticket_id ?? null,
     session_id: x.sessionId,
-    mark: await lastSaid(tx, x.sessionId),
+    mark,
   };
 }
 
@@ -192,10 +221,31 @@ function requestState(r: RequestRow): AiOpenedState {
   return asks && (!r.askedUserId || r.askedUserId === r.createdBy) ? 'asking' : 'working';
 }
 
+/** 合走以前它是哪张单；留在哪台电脑上的改动也一起说 */
+async function wasTicket(tx: Tx, r: RequestRow) {
+  const [t] = r.movedFromTicketId
+    ? await tx.select().from(tickets).where(eq(tickets.id, r.movedFromTicketId))
+    : [];
+  return {
+    no: (t && ticketNo(t)) || null,
+    title: t?.title ?? requestTitle(r, await filesOf(tx, r.id)),
+    left: (t?.contextMeta as { merge_left?: AiMergeLeft } | undefined)?.merge_left ?? null,
+  };
+}
+
 async function ofRequest(tx: Tx, ref: AiOpenedRef, r: RequestRow): Promise<ItemNow | null> {
   const [first] = r.joinedTo
     ? await tx.select().from(ticketRequests).where(eq(ticketRequests.id, r.joinedTo))
     : [r];
+  if (!r.deletedAt && r.same?.together && first?.ticketId)
+    return movedOn(
+      {
+        ref,
+        ...(await wasTicket(tx, r)),
+        mark: r.askedCount,
+      },
+      await ticketMerged(tx, first.ticketId),
+    );
   if (!r.deletedAt && first?.ticketId) {
     const t = await ticketOf(tx, first.ticketId);
     return t && ofTicket(tx, ref, t);
@@ -250,6 +300,26 @@ const REACHED: Record<AiWaitUntil, readonly AiOpenedState[]> = {
   usable: ['done'],
 };
 
+/**
+ * 等的几件里有并走了的，换成等留下的那件（第 35 条），没换的是 null。留下的是张单时，等做完的先看对话给它开的任务，和
+ * 登记时一样；换完两个是同一件的只留一个。看不到留下的那件的不换
+ */
+function keptRefs(w: Wait, now: Map<string, ItemNow>): AiOpenedRef[] | null {
+  const refs = waitRefs(w);
+  const kept = (r: AiOpenedRef): AiOpenedRef => {
+    const x = now.get(refKey(r));
+    const ticket = r.type === 'ticket' ? x?.ticket_id : x?.merged?.ticket_id;
+    if (!ticket || ticket === r.id) return x?.into ?? r;
+    const task =
+      (w.target as WaitTarget).until === 'ready'
+        ? [...now.values()].findLast((y) => y.ref.type === 'task' && y.ticket_id === ticket)
+        : undefined;
+    return task?.ref ?? { type: 'ticket', id: ticket };
+  };
+  const next = new Map(refs.map(kept).map((r) => [refKey(r), r]));
+  return refs.every((r) => next.has(refKey(r))) ? null : [...next.values()];
+}
+
 /** 这条等待该结束了没有，是哪一种；停下来问人、卡住的接着等，那件自己会说（第 20 条） */
 function waitOver(w: Wait, now: Map<string, ItemNow>, at: Date): AiReportWait['result'] | null {
   const due = w.dueAt <= at;
@@ -302,6 +372,17 @@ async function reportOne(tx: Tx, sessionId: string): Promise<string | null> {
   if (!durable) return null;
   const refOf = (r: (typeof rows)[number]) => ({ type: r.refType, id: r.refId }) as AiOpenedRef;
   const now = await itemStates(tx, [...rows.map(refOf), ...waits.flatMap(waitRefs)]);
+  for (const w of waits) {
+    const refs = keptRefs(w, now);
+    if (!refs) continue;
+    w.target = { ...(w.target as WaitTarget), refs };
+    await tx
+      .update(commitments)
+      .set({ target: w.target, updatedAt: sql`now()` as never })
+      .where(eq(commitments.id, w.id));
+    const more = refs.filter((r) => !now.has(refKey(r)));
+    for (const [k, x] of await itemStates(tx, more)) now.set(k, x);
+  }
   // 一条里只说一条等待，几条一起到的，下一遍说下一条
   const at = new Date();
   const over = waits.flatMap((w) => {
@@ -330,6 +411,8 @@ async function reportOne(tx: Tx, sessionId: string): Promise<string | null> {
     const tell = TELLS.includes(x.state);
     if (tell && told.length >= AT_ONCE) continue;
     if (tell) told.push({ row: r.id, item: x });
+    // 它不用再看了，接着看留下的那件
+    if (tell && x.into) await noteOpened(tx, r.workspaceId, sessionId, x.into);
     await save({
       state: x.state,
       mark: x.mark,
@@ -345,7 +428,7 @@ async function reportOne(tx: Tx, sessionId: string): Promise<string | null> {
   const once = new Map(
     [...waited, ...told.map((x) => x.item)].map((x) => [
       `${x.ticket_id ?? refKey(x.ref)} ${x.state}`,
-      lineOf(x),
+      reportLine(x),
     ]),
   );
   const report: AiReport = {

@@ -685,6 +685,7 @@ function materialInput(p: {
   text?: string;
   round_no?: number;
   hidden?: boolean;
+  merged?: boolean;
   report?: AiReport;
 }) {
   if (p.report)
@@ -698,7 +699,12 @@ function materialInput(p: {
     content: text,
     entry: {
       kind: AI_WORKFLOW_MATERIAL_ENTRY,
-      data: { text, round_no, ...(p.hidden ? { hidden: true } : {}) } as never,
+      data: {
+        text,
+        round_no,
+        ...(p.hidden ? { hidden: true } : {}),
+        ...(p.merged ? { merged: true } : {}),
+      } as never,
     },
   };
 }

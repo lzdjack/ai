@@ -145,7 +145,7 @@ export async function alsoSaid(tx: Tx, t: typeof tickets.$inferSelect): Promise<
     .map((o) => {
       const names = files.filter((f) => f.request_id === o.id).map((f) => f.name);
       return [
-        tr('same.also_said', { n: o.no }),
+        tr(o.r.same?.together ? 'same.also_together' : 'same.also_said', { n: o.no }),
         cut(redact(wordsOf(o.r)) as string, REPORT_CHARS),
         ...(names.length ? [`${tr('ticket.files')} ${names.join(', ')}`] : []),
       ].join('\n');

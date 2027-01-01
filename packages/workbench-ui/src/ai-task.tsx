@@ -3,8 +3,10 @@
 // 状态和步骤都是服务端按记录推算的（AiTaskSummary），这里只管怎么显示。
 import type {
   AiItem,
+  AiMergedInto,
   AiOpenedState,
   AiReport,
+  AiReportItem,
   AiTaskDetail,
   AiTaskState,
   AiTaskStep,
@@ -79,9 +81,20 @@ export function TaskDot({ task }: { task: AiTaskSummary }) {
   );
 }
 
+/** 并到的那件：有单号写单号，没有写标题 */
+const intoName = (m: AiMergedInto) => m.no ?? m.title;
+/** 状态那个词；和别的合成一件做的写并到了哪（10 §17.13 第 32 条），还没停的是在保存代码 */
+const stateOf = (x: AiTaskSummary, t: Translate) =>
+  x.merged
+    ? t(x.state === 'cancelled' ? 'aic.task.merged' : 'aic.task.merging', {
+        into: intoName(x.merged),
+      })
+    : t(`aic.task.state.${x.state}`);
+
 /** 左栏任务行的第二行：在问你 · 停在第 3 / 6 步 */
 export function taskSub(x: AiTaskSummary, t: Translate, now = new Date()): string {
   const n = stepAt(x);
+  if (x.merged) return stateOf(x, t);
   if (x.state === 'stopped' && x.stopped_at)
     return t('aic.task.list.stopped', { at: shortTime(x.stopped_at, t) });
   if (x.state === 'stuck')
@@ -101,12 +114,15 @@ export function TaskHead(p: {
   onView?: () => void;
   onStop: () => void;
   onGoOn: () => void;
+  /** 去看并到的那件；看不了的没有 */
+  onInto?: (() => void) | undefined;
 }) {
   const t = useT();
   const x = p.task;
   const now = new Date();
   const stopped = x.state === 'stopped' || x.state === 'failed';
-  const ended = stopped || x.state === 'done' || x.state === 'cancelled';
+  // 在并过去的已经停住了，没有什么可停、可接着做的
+  const ended = !!x.merged || stopped || x.state === 'done' || x.state === 'cancelled';
   const over = taskOverAt(x);
   const sub = [
     <span key="o" className="t2 w6">
@@ -126,6 +142,7 @@ export function TaskHead(p: {
             ? t('aic.task.head.ran_total', { m: minutes(x.started_at, new Date(over)) })
             : t('aic.task.head.ran', { m: minutes(x.started_at, now) }),
         ]),
+    x.merge_left ? t(`merge.left.${x.merge_left}`) : null,
   ].filter(Boolean);
   return (
     <>
@@ -140,9 +157,7 @@ export function TaskHead(p: {
         <div className="col grow aic-head-txt">
           <span className="row g8">
             <span className="f16 w7 ell">{p.title}</span>
-            <span className={`cc-tag cc-tag-${TAG[x.state]} aic-tag`}>
-              {t(`aic.task.state.${x.state}`)}
-            </span>
+            <span className={`cc-tag cc-tag-${TAG[x.state]} aic-tag`}>{stateOf(x, t)}</span>
           </span>
           <span className="f12 t3 ell">
             {sub.map((s, i) => (
@@ -159,7 +174,12 @@ export function TaskHead(p: {
             {t('aic.task.view')}
           </button>
         ) : null}
-        {stopped ? (
+        {x.merged && p.onInto ? (
+          <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={p.onInto}>
+            {t('aic.task.merged.open', { into: intoName(x.merged) })}
+          </button>
+        ) : null}
+        {stopped && !x.merged ? (
           <button
             type="button"
             className="cc-btn cc-btn-sm cc-btn-pri"
@@ -200,7 +220,7 @@ function TaskSteps({ task }: { task: AiTaskSummary }) {
           ? 'todo'
           : task.state === 'asking' || task.state === 'review'
             ? 'ask'
-            : task.state === 'stopped' || task.state === 'failed' || task.state === 'no_credit'
+            : ['stopped', 'failed', 'no_credit', 'cancelled'].includes(task.state)
               ? 'stop'
               : 'run';
     if (i) cells.push(<span key={`b${i}`} className={`aic-step-bar${i <= at ? ' is-ok' : ''}`} />);
@@ -261,11 +281,13 @@ export function TaskBrief({ item }: { item: AiItem }) {
   );
 }
 
-/** 工作流材料（06 §17.1 第 8 条）：AI 同事任务页默认折叠成一行，点开看原文 */
+/** 工作流材料（06 §17.1 第 8 条），和并进来的那件交过来的：AI 同事任务页默认折叠成一行，点开看原文 */
 export function TaskMaterial({ item }: { item: AiItem }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const label = t('ai.item.material', { n: item.material?.round_no ?? 1 });
+  const label = item.material?.merged
+    ? t('ai.item.merged')
+    : t('ai.item.material', { n: item.material?.round_no ?? 1 });
   return (
     <div className="col g6 aic-step">
       <button
@@ -289,6 +311,19 @@ const REPORT_DOT: Partial<Record<AiOpenedState, string>> = {
   dropped: ' is-off',
 };
 
+/** 到哪了；和别的合成一件做的说并到了哪，没合成的说为什么，改动留在哪台电脑上也说 */
+const reportWords = (x: AiReportItem, t: Translate): string =>
+  [
+    x.not_merged
+      ? t('ai.report.not_merged', {
+          why: tOr(t, `error.${x.not_merged}`, 'error.task.merge_failed'),
+        })
+      : x.merged
+        ? t('ai.report.merged', { into: intoName(x.merged) })
+        : t(`ai.report.${x.state}`),
+    ...(x.left ? [t(`ai.report.left.${x.left}`)] : []),
+  ].join(t('rt.dot'));
+
 /** 从这段对话开的事到哪了（10 §17.13 第 13 条），每件一行，登记的等待结束了先写一句；点了去那张单，没有单号的去那个任务 */
 export function ReportCard(p: {
   report: AiReport;
@@ -303,17 +338,19 @@ export function ReportCard(p: {
         <span className="f12 t2">{t(`ai.wait.${wait.result}`, { next: wait.next })}</span>
       ) : null}
       {items.map((x) => {
-        const go = x.ticket_id
-          ? p.onTicket && (() => p.onTicket!(x.ticket_id!))
-          : x.session_id
-            ? p.onSession && (() => p.onSession!(x.session_id!))
+        // 并走了的那件已经没有了，去留下的那件
+        const at = x.merged ?? x;
+        const go = at.ticket_id
+          ? p.onTicket && (() => p.onTicket!(at.ticket_id!))
+          : at.session_id
+            ? p.onSession && (() => p.onSession!(at.session_id!))
             : undefined;
         const line = (
           <>
             <i className={`aic-dot${REPORT_DOT[x.state] ?? ''}`} />
             {x.no ? <span className="f12 t3">{x.no}</span> : null}
             <span className="f13 w6 grow ell">{x.title}</span>
-            <span className="f12 t2">{t(`ai.report.${x.state}`)}</span>
+            <span className="f12 t2">{reportWords(x, t)}</span>
           </>
         );
         const key = `${x.ref.type}${x.ref.id}`;
