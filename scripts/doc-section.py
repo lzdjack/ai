@@ -9,6 +9,7 @@
   python3 scripts/doc-section.py 07 9            07 的任务台账
 
 章节号匹配标题的第一个词（去掉末尾的「.」「、」）；匹配不到时退回为标题包含该文字。
+有任何一节找不到，退出码为 1；同一次要的其他章节照常输出。
 """
 import pathlib
 import re
@@ -66,10 +67,12 @@ def main():
             if lvl >= 2:
                 print(f"{i + 1:>5}  {'  ' * (lvl - 2)}{title}")
         return
+    missing = False
     for key in sys.argv[2:]:
         h = pick(heads, key)
         if not h:
             print(f"!! {path.name} 里没有章节「{key}」，先不带章节号运行看目录")
+            missing = True
             continue
         start, lvl, _ = h
         end = len(lines)
@@ -80,6 +83,8 @@ def main():
         print(f"--- {path.name} 第 {start + 1}–{end} 行 ---")
         print("\n".join(lines[start:end]).rstrip())
         print()
+    if missing:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
