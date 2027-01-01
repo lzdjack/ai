@@ -22260,6 +22260,9 @@
               "round_no": {
                 "type": "integer",
                 "minimum": 1
+              },
+              "merged": {
+                "type": "boolean"
               }
             }
           },
@@ -22471,6 +22474,34 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          }
+        }
+      },
+      "AiMergedInto": {
+        "type": "object",
+        "required": [
+          "no",
+          "title",
+          "ticket_id",
+          "session_id"
+        ],
+        "properties": {
+          "no": {
+            "type": "string",
+            "nullable": true
+          },
+          "title": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
           }
         }
       },
@@ -23130,6 +23161,19 @@
             "type": "string",
             "format": "uuid",
             "nullable": true
+          },
+          "merged": {
+            "$ref": "#/components/schemas/AiMergedInto"
+          },
+          "left": {
+            "enum": [
+              "own",
+              "task"
+            ],
+            "type": "string"
+          },
+          "not_merged": {
+            "type": "string"
           }
         }
       },
@@ -24715,7 +24759,9 @@
           "children",
           "started_at",
           "last_activity_at",
-          "stopped_at"
+          "stopped_at",
+          "merged",
+          "merge_left"
         ],
         "properties": {
           "id": {
@@ -24757,6 +24803,22 @@
             "nullable": true
           },
           "stopped_at": {
+            "type": "string",
+            "nullable": true
+          },
+          "merged": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiMergedInto"
+              }
+            ],
+            "nullable": true
+          },
+          "merge_left": {
+            "enum": [
+              "own",
+              "task"
+            ],
             "type": "string",
             "nullable": true
           }
@@ -36332,7 +36394,8 @@
           "by_name",
           "at",
           "first",
-          "evidence"
+          "evidence",
+          "together"
         ],
         "properties": {
           "by": {
@@ -36353,6 +36416,9 @@
             "items": {
               "$ref": "#/components/schemas/SameEvidence"
             }
+          },
+          "together": {
+            "type": "boolean"
           }
         }
       },

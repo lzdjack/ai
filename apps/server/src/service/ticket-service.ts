@@ -2198,10 +2198,10 @@ export function ticketDetail(
               .filter((s) => !s.split)
               .map((s) => ({
                 id: s.id,
-                text: s.text,
+                text: s.together ?? s.text,
                 by_name: s.name ?? writers.find((u) => u.id === s.by)?.name ?? '',
                 by_me: s.by === userId,
-                request_id: s.split ? null : (s.report ?? null),
+                request_id: s.split || s.together ? null : (s.report ?? null),
                 at: s.at,
                 status: s.status,
                 note: s.note,

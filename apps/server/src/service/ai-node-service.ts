@@ -28,7 +28,6 @@ import {
 import {
   acceptanceChecks,
   aiSessions,
-  aiSessionViews,
   aiTasks,
   evidences,
   flowInstances,
@@ -46,14 +45,14 @@ import type { Plan } from '../orchestrator/advance.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { getNodeRunWithFlow } from '../repo/runner-repo.ts';
 import { gatewayOf } from './ai-settings-service.ts';
-import { createTask } from './ai-task-service.ts';
+import { createTask, stopTurn } from './ai-task-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
 import { moreLessons } from './lesson-service.ts';
 import { lastRejection, preparedBranch, rejectionsOf } from './runner-service.ts';
 import { deliveryStepFinished } from './release-step-service.ts';
 import { accountText, tellAccount } from './account-added.ts';
-import { noteText } from './same-tell.ts';
+import { noteText, takenOver } from './same-tell.ts';
 import { publishTicket, supplementsFor } from './supplement-service.ts';
 import { alsoSaid, filesText } from './ticket-material.ts';
 import { roundStepFinished } from './ticket-service.ts';
@@ -68,7 +67,6 @@ import {
   type StepLimit,
 } from './ai-task-resume.ts';
 import type {
-  AiSessionView,
   EngineThinking,
   NodeSkills,
   RoundLesson,
@@ -210,15 +208,24 @@ function pageReproOf(
   return repos.length ? { repos, needs_account } : null;
 }
 
-async function materialOf(tx: Tx, flowId: string, nodeKey: string, plan: Plan) {
+async function materialOf(
+  tx: Tx,
+  t: typeof tickets.$inferSelect,
+  flowId: string,
+  nodeKey: string,
+  plan: Plan,
+) {
   const node = plan.nodes.find((n) => n.key === nodeKey);
   const config = node?.config ?? {};
+  // 没开修时并进来的（docs/10 §17.13 第 31 条）：写测试、改代码都要照顾到
+  const together = await takenOver(tx, t);
   const notes = await retryNotesFor(tx, flowId, nodeKey, plan);
   // 写验收测试的看不到改动：检查没过的原因、回放截图这些说的都是改动，不给
   if (node?.node_kind === 'acceptance_test') {
     const said = await supplementsFor(tx, flowId);
     return {
       ...guideOf(config),
+      ...(together.length ? { put_together: together } : {}),
       ...(notes.length ? { retry_notes: notes } : {}),
       ...(said.length ? { supplements: said } : {}),
     };
@@ -230,6 +237,7 @@ async function materialOf(tx: Tx, flowId: string, nodeKey: string, plan: Plan) {
   const page = pageReproOf(config, plan);
   return {
     ...guideOf(config),
+    ...(together.length ? { put_together: together } : {}),
     ...(page ? { browser_repro: page } : {}),
     ...(notes.length ? { retry_notes: notes } : {}),
     ...(check ? { check } : {}),
@@ -477,7 +485,7 @@ async function codeChanged(tx: Tx, j: Job): Promise<boolean> {
 }
 
 /** 任务单上的目标：描述（没写就是标题）、附件名、后来别人说的同一个问题；复现步骤任务单另有一栏 */
-const goalOf = async (tx: Tx, t: typeof tickets.$inferSelect) =>
+export const goalOf = async (tx: Tx, t: typeof tickets.$inferSelect) =>
   [t.body || t.title, filesText(t.attachments), await alsoSaid(tx, t)].filter(Boolean).join('\n\n');
 
 /**
@@ -637,22 +645,8 @@ async function stopTask(tx: Tx, runId: string) {
     .from(aiTasks)
     .where(and(eq(aiTasks.nodeRunId, runId), eq(aiTasks.status, 'active')));
   if (!t) return;
-  const [v] = t.sessionId
-    ? await tx
-        .select({ view: aiSessionViews.view })
-        .from(aiSessionViews)
-        .innerJoin(aiSessions, eq(aiSessions.id, aiSessionViews.sessionId))
-        .where(eq(aiSessions.id, t.sessionId))
-    : [];
-  const turn = (v?.view as AiSessionView | undefined)?.turn;
   // 先锁会话、再改任务，和 AI 工作进程的顺序一样，不然两边会互相等着
-  if (turn)
-    await postAiInbox(tx, {
-      sessionId: t.sessionId!,
-      kind: 'stop',
-      clientMsgId: `node_stop:${runId}`,
-      expectedTurnId: turn.id,
-    });
+  await stopTurn(tx, t.sessionId, `node_stop:${runId}`);
   await tx.update(aiTasks).set({ status: 'cancelled' }).where(eq(aiTasks.id, t.id));
 }
 
@@ -714,9 +708,10 @@ async function noteOf(tx: Tx, lease: Lease, p: Payload): Promise<Step> {
     roundNo: round.roundNo,
     note: {
       id: note.id,
-      text: note.report
-        ? noteText(note)
-        : `A person working on the ticket added this while you work on it:\n${note.text}`,
+      text:
+        note.report || note.together
+          ? noteText(note)
+          : `A person working on the ticket added this while you work on it:\n${note.text}`,
     },
   };
 }
@@ -824,7 +819,7 @@ async function stepOf(tx: Tx, lease: Lease): Promise<Step> {
       roundNo: round.roundNo,
       branch,
       ticket: t,
-      material: await materialOf(tx, flow.id, run.nodeKey, plan),
+      material: await materialOf(tx, t, flow.id, run.nodeKey, plan),
     },
   };
 }

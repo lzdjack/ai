@@ -106,6 +106,8 @@ export interface StoredSame {
   at?: string;
   user_id?: string;
   evidence?: SameEvidence[];
+  /** not the same problem: a person had the two done as one (docs/10 §17.13 第 32 条) */
+  together?: true;
   /** tickets that may be the same, at most two */
   maybe?: { ticket_id: string; why: string }[];
   /** the first request of tickets it is not the same as, said by a person */

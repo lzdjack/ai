@@ -315,6 +315,11 @@ export const AI_OPENED_STATES = [
   'dropped',
 ] as const;
 export type AiOpenedState = (typeof AI_OPENED_STATES)[number];
+/** 两件合成一件做，停掉的那件并到哪种东西里（docs/10 §17.13 第 29 条） */
+export const AI_MERGE_INTO = ['ticket', 'task'] as const;
+/** 停掉的那件可能还有没推上去的改动，留在哪台电脑上：人自己登记的，还是给任务开的 */
+export const AI_MERGE_LEFT = ['own', 'task'] as const;
+export type AiMergeLeft = (typeof AI_MERGE_LEFT)[number];
 /** 事情到哪了，系统投进开它的那段对话；data 是 AiReport，不是人说的话 */
 export const AI_REPORT_ENTRY = 'cc.report';
 

@@ -80,6 +80,8 @@ describe('任务会话头和改动说明', () => {
     started_at: '2026-12-24T01:00:00Z',
     last_activity_at: '2026-12-24T01:20:00Z',
     stopped_at: null,
+    merged: null,
+    merge_left: null,
     ...over,
   });
   const result = (stage: AiTaskResult['stage']) =>

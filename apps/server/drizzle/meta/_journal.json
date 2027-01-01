@@ -988,6 +988,13 @@
       "when": 1798833625818,
       "tag": "0140_icy_leopardon",
       "breakpoints": true
+    },
+    {
+      "idx": 141,
+      "version": "7",
+      "when": 1798836425163,
+      "tag": "0141_vengeful_triathlon",
+      "breakpoints": true
     }
   ]
 }

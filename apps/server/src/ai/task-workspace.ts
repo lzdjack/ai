@@ -4,7 +4,8 @@
 // 已经检出的只换令牌。检出后按锁文件装一次依赖（§16.13），装不上不拦着干活，只告诉 AI。
 import type { TaskGit } from '../service/vault.ts';
 
-const q = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+export const shellQuote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+const q = shellQuote;
 
 /** 代码目录的仓库推到哪：任务文件夹里的暂存仓库，每个仓库一个（相对任务文件夹） */
 export const HOLDING = '.cc-outbox';

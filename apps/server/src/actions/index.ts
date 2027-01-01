@@ -14,6 +14,7 @@ import { confirmed, editMemory, forget, remember } from './colleague/memory.ts';
 import { checkNow, proactive } from './colleague/proactive.ts';
 import { dropRoutine, editRoutine, newRoutine } from './colleague/routines.ts';
 import { addRule, deleteRule, editRule } from './colleague/rules.ts';
+import { mergeTask } from './colleague/tasks.ts';
 import { undoDone } from './colleague/undo.ts';
 import { arrangePage, defaultLayout, revertLayout, saveLayout } from './layout/layouts.ts';
 import { aiReach, changeMyPassword, changePreferences } from './me/account.ts';
@@ -341,6 +342,7 @@ const DOES = [
   shareAll,
   connectComputer,
   removeComputer,
+  mergeTask,
   // 打开、筛选
   openPage,
   openItem,
