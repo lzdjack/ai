@@ -4,7 +4,7 @@
 
 ## 按需阅读（不要通读文档）
 
-文档约 20 万 token，**任何对话都不通读**。用 `python3 scripts/doc-section.py <文档号> [章节号…]` 只读需要的章节（不带章节号时列目录）。
+文档约 20 万 token，**任何对话都不通读**。用 `python3 scripts/doc-section.py <文档号> [章节号…]` 只读需要的章节（不带章节号时列目录）；不知道在哪一节时用 `python3 scripts/doc-section.py [文档号] -s <关键词…>` 搜，只列命中的章节和片段。
 
 | 要做的事 | 先读 |
 |---|---|
@@ -50,7 +50,7 @@
 docs/        00 需求 · 01 设计主题 · 02 决策与禁区 · 03 出图流程 · 04 修复流转 · 05 链路流转 · 06 技术设计 · 07 工程化与实施计划 · 08 企业插件接入 · 09 插件发布 · 10 AI 主导架构
 tokens/      theme.css（全部 token）、components.css（组件库唯一样式源）
 reference/   设计定稿：src/（生成产物）、images/（定稿 PNG）
-scripts/     出图与 index.html 生成（Python）；doc-section.py 按章节读文档
+scripts/     出图与 index.html 生成（Python）；doc-section.py 按章节读文档、按关键词搜文档
 apps/ packages/ plugins/ sim/ fixtures/ infra/ tools/   代码（结构见 07 §2.2）
 index.html   唯一总览集合页（本机生成，不进仓库，不要直接改）
 ```
