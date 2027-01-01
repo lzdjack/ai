@@ -3,6 +3,7 @@ import type { ItemKindSpec } from '@cloudcraft/core-protocol';
 import { sql } from 'drizzle-orm';
 import {
   boolean,
+  check,
   foreignKey,
   integer,
   jsonb,
@@ -19,6 +20,8 @@ export const itemKinds = workspaceTable(
     ...deletion(),
     /** 事项上写的就是它：自带的是 bug、requirement，团队加的是这一行的编号 */
     kind: text().notNull(),
+    /** 现在用的开头字母，和现在这一版写的一样：不重复要靠库里的唯一索引 */
+    prefix: text().notNull(),
     /** 0：只停用过，内容没改过 */
     currentVersionNo: integer().notNull().default(0),
     off: boolean().notNull().default(false),
@@ -27,6 +30,11 @@ export const itemKinds = workspaceTable(
     uniqueIndex('item_kinds_kind_key')
       .on(t.workspaceId, t.kind)
       .where(sql`deleted_at is null`),
+    // 自带的两种共用一个
+    uniqueIndex('item_kinds_prefix_key')
+      .on(t.workspaceId, t.prefix)
+      .where(sql`deleted_at is null and kind not in ('bug', 'requirement')`),
+    check('item_kinds_prefix_check', sql`prefix ~ '^[A-Z]{1,4}$'`),
   ],
 );
 

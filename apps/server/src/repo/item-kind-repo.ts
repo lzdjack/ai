@@ -20,6 +20,10 @@ export type KindVersion = typeof itemKindVersions.$inferSelect;
 export const lockKinds = (tx: Tx, ws: string) =>
   tx.execute(sql`select pg_advisory_xact_lock(hashtext('item_kinds'), hashtext(${ws}))`);
 
+/** 建事项、换种类：到提交以前，这几种不会被停用、删掉。别的人照样能同时建 */
+export const holdKinds = (tx: Tx, ws: string) =>
+  tx.execute(sql`select pg_advisory_xact_lock_shared(hashtext('item_kinds'), hashtext(${ws}))`);
+
 /** 改过的、团队加的，删掉的也在；带上现在这一版、前一版和谁存的 */
 export function kindRows(tx: Tx | Orm) {
   const before = alias(itemKindVersions, 'before');
@@ -67,17 +71,22 @@ export async function versionSpec(tx: Tx, id: string, no: number) {
   return v?.spec;
 }
 
-/** 每一种用着几张、没做完几张：看不见的项目里的也算，只给数字 */
-export async function kindCounts(tx: Tx, kind?: string) {
+/** 还能从回收站恢复的；合到别的里、换到别处重建的不会再回来 */
+const inBin = (days: number) =>
+  sql`${tickets.deletedAt} > now() - make_interval(days => ${days}) and not ${tickets.contextMeta} ?| array['merged_into', 'moved_to']`;
+
+/** 每一种用着几张、没做完几张、回收站里没做完的几张：看不见的项目里的也算，只给数字 */
+export async function kindCounts(tx: Tx, recycleDays: number, kind?: string) {
   const rows = await withAllProjects(tx, () =>
     tx
       .select({
         kind: tickets.kind,
-        used: sql<number>`count(*)::int`,
-        open: sql<number>`(count(*) filter (where ${tickets.status} <> 'done'))::int`,
+        used: sql<number>`(count(*) filter (where ${tickets.deletedAt} is null))::int`,
+        open: sql<number>`(count(*) filter (where ${tickets.deletedAt} is null and ${tickets.status} <> 'done'))::int`,
+        binned: sql<number>`(count(*) filter (where ${inBin(recycleDays)} and ${tickets.status} <> 'done'))::int`,
       })
       .from(tickets)
-      .where(and(isNull(tickets.deletedAt), kind ? eq(tickets.kind, kind) : undefined))
+      .where(kind ? eq(tickets.kind, kind) : undefined)
       .groupBy(tickets.kind),
   );
   return new Map(rows.map((r) => [r.kind, r]));
@@ -91,6 +100,18 @@ export const openOfKind = (tx: Tx, kind: string, limit: number) =>
     .where(and(isNull(tickets.deletedAt), eq(tickets.kind, kind), ne(tickets.status, 'done')))
     .orderBy(asc(tickets.seqNo))
     .limit(limit);
+
+/** 有没有外部编号用这几个字母开头，例如 OKR-412；看不见的项目里的、删掉的也算 */
+export async function outsidePrefix(tx: Tx, prefix: string): Promise<boolean> {
+  const rows = await withAllProjects(tx, () =>
+    tx
+      .select({ id: tickets.id })
+      .from(tickets)
+      .where(sql`${tickets.externalKey} ~* ${`^${prefix}-?[0-9]`}`)
+      .limit(1),
+  );
+  return rows.length > 0;
+}
 
 /** 下一张事项的数字，只看不取 */
 export async function peekTicketNo(tx: Tx): Promise<number> {
@@ -133,10 +154,10 @@ export async function addRow(
   tx: Tx,
   ctx: ActorCtx,
   kind: string | null,
-  name: string,
+  { name, prefix }: ItemKindSpec,
 ): Promise<KindRow> {
   const id = crypto.randomUUID();
-  return insertRow(tx, ctx, itemKinds, { id, kind: kind ?? id }, { display: name });
+  return insertRow(tx, ctx, itemKinds, { id, kind: kind ?? id, prefix }, { display: name });
 }
 
 /** 存成新的一版，这一行指向它 */
@@ -159,7 +180,12 @@ export async function addVersion(
   });
   const [now] = await tx
     .update(itemKinds)
-    .set({ currentVersionNo: versionNo, rev: row.rev + 1, updatedAt: new Date() })
+    .set({
+      currentVersionNo: versionNo,
+      prefix: spec.prefix,
+      rev: row.rev + 1,
+      updatedAt: new Date(),
+    })
     .where(eq(itemKinds.id, row.id))
     .returning();
   await recordEvent(tx, ctx, {

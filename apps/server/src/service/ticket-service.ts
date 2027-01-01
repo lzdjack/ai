@@ -181,7 +181,7 @@ import {
   triageResults,
   type StoredTriageSuggestion,
 } from '../db/schema/index.ts';
-import { kindToMake } from './item-kind-service.ts';
+import { holdKinds, kindLives, kindToMake } from './item-kind-service.ts';
 import { grants, RELEASE_UNFINISHED } from '@cloudcraft/core-protocol';
 
 export const ROUND_DELIVER = 'round_deliver';
@@ -601,12 +601,16 @@ export interface NewTicket extends TicketExtras {
 /** 是哪一种、编号用哪个字母。换到别处重建的，照原来那张，停用了、改过字母也不变 */
 async function kindOfNew(
   tx: Tx,
+  ws: string,
   n: TicketExtras & { projectId: string; kind?: TicketKind },
   userId: string | null,
 ): Promise<{ kind: string; noPrefix: string }> {
-  if (n.replaces) return { kind: n.replaces.kind, noPrefix: n.replaces.noPrefix };
-  const k = await kindToMake(tx, n.kind, userId, n.projectId);
-  return { kind: k.kind, noPrefix: k.prefix };
+  await holdKinds(tx, ws);
+  const was = n.replaces;
+  // 合走、挪走以后那一种删掉了的，编号照旧，种类换成还在的
+  if (was && (await kindLives(tx, was.kind))) return { kind: was.kind, noPrefix: was.noPrefix };
+  const k = await kindToMake(tx, was ? undefined : n.kind, userId, n.projectId);
+  return { kind: k.kind, noPrefix: was?.noPrefix ?? k.prefix };
 }
 
 /** The ticket with its first round, in the caller's transaction, who has checked that it may be made. */
@@ -658,7 +662,7 @@ export async function createTicket(tx: Tx, ctx: ActorCtx, n: NewTicket) {
       ? null
       : 'waiting_owner';
   const seq = n.replaces?.seqNo ?? (await nextTicketNo(tx, ctx.workspaceId));
-  const kind = await kindOfNew(tx, n, createdBy);
+  const kind = await kindOfNew(tx, ctx.workspaceId, n, createdBy);
   const ticket = await insertRow(tx, ctx, tickets, {
     id,
     projectId,
@@ -794,7 +798,7 @@ export async function createCollectedTicket(tx: Tx, ctx: ActorCtx, c: CollectedT
         ? 'waiting_owner'
         : null;
   const seq = c.replaces?.seqNo ?? (await nextTicketNo(tx, ctx.workspaceId));
-  const kind = await kindOfNew(tx, c, null);
+  const kind = await kindOfNew(tx, ctx.workspaceId, c, null);
   const ticket = await insertRow(tx, ctx, tickets, {
     projectId: project.id,
     sourceType: 'connector',

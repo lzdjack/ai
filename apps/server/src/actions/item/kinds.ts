@@ -9,6 +9,7 @@ import {
   assertNotOwnRole,
   deleteKind,
   editKind,
+  kindUse,
   revertKind,
   rolesText,
   switchKind,
@@ -199,7 +200,10 @@ export const kindSwitch = defineAction({
     const k = await toSwitch(tx, a.kind, a.on);
     return {
       text: tr(a.on ? 'ai.card.kind_on' : 'ai.card.kind_off', { name: k.name }),
-      fields: [row('after', tr(a.on ? 'item_kind.after_on' : 'item_kind.after_off'))],
+      fields: [
+        ...(a.on ? [] : [row('kind_used', await kindUse(tx, k.kind))]),
+        row('after', tr(a.on ? 'item_kind.after_on' : 'item_kind.after_off')),
+      ],
     };
   },
 });

@@ -1,5 +1,5 @@
 {
-  "id": "b4ff8a90-335d-419a-a26e-742f7960e1e5",
+  "id": "138383a9-9386-4a00-b0f5-a436d154a028",
   "prevId": "d36358f6-96ac-4048-bd67-4d7958cfd9e4",
   "version": "7",
   "dialect": "postgresql",
@@ -7551,6 +7551,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "prefix": {
+          "name": "prefix",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "current_version_no": {
           "name": "current_version_no",
           "type": "integer",
@@ -7615,6 +7621,28 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "item_kinds_prefix_key": {
+          "name": "item_kinds_prefix_key",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "prefix",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "deleted_at is null and kind not in ('bug', 'requirement')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -7646,7 +7674,12 @@
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "item_kinds_prefix_check": {
+          "name": "item_kinds_prefix_check",
+          "value": "prefix ~ '^[A-Z]{1,4}$'"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.env_accounts": {

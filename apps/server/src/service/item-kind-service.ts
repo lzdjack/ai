@@ -29,10 +29,10 @@ const VERSIONS = 20;
 /** 没做完的点几张的名 */
 const OPEN_NAMED = 5;
 
-let max = 20;
-/** 启动时按 CC_ITEM_KINDS_MAX 定一次 */
-export function configureItemKinds(o: { max: number }) {
-  max = o.max;
+let limits = { max: 20, recycleDays: 30 };
+/** 启动时按 CC_ITEM_KINDS_MAX、CC_RECYCLE_KEEP_DAYS 定一次 */
+export function configureItemKinds(o: Partial<typeof limits>) {
+  limits = { ...limits, ...o };
 }
 
 export interface Kind extends ItemKindSpec {
@@ -105,6 +105,10 @@ export const live = (all: readonly Kind[]) => all.filter((k) => !k.deleted);
 /** 还能新建的 */
 export const usable = (all: readonly Kind[]) => all.filter((k) => !k.deleted && !k.off);
 
+/** 这一种还在，停用了的也算 */
+export const kindLives = async (tx: Tx, kind: string) =>
+  live(await kindsNow(tx)).some((k) => k.kind === kind);
+
 /** 事项上写的那一种叫什么 */
 export async function kindNames(tx: Tx | Orm): Promise<Map<string, string>> {
   return new Map((await kindsNow(tx)).map((k) => [k.kind, k.name]));
@@ -152,6 +156,9 @@ async function personIn(tx: Tx, userId: string, projectId?: string): Promise<Per
 /** 只收紧，不多给：没选角色的不另外限制；选的都删了，就只剩能管理空间的人 */
 const within = (only: readonly string[], p: Person) =>
   !only.length || p.manage || only.some((r) => p.roles.has(r));
+
+/** 这一种建了事项、换成了它，到提交以前都不会被停用、删掉：先拿住，再看 */
+export const holdKinds = repo.holdKinds;
 
 function assertOn(k: Kind) {
   if (k.deleted) throw new ApiFailure(409, 'item_kind.gone', { name: k.name });
@@ -279,7 +286,14 @@ function assertFits(all: readonly Kind[], self: string | null, s: ItemKindSpec) 
     throw new ApiFailure(409, 'item_kind.prefix_taken', { prefix: s.prefix, name: taken.name });
 }
 
+/** 新用的字母不能和外部编号的开头一样，不然说「OKR-9」分不清是哪张 */
+async function assertNotOutside(tx: Tx, prefix: string, was?: string) {
+  if (prefix !== was && prefix !== BUILTIN_PREFIX && (await repo.outsidePrefix(tx, prefix)))
+    throw new ApiFailure(409, 'item_kind.prefix_outside', { prefix });
+}
+
 const assertRoom = (all: readonly Kind[]) => {
+  const { max } = limits;
   if (live(all).length >= max) throw new ApiFailure(409, 'item_kind.full', { max });
 };
 /** 至少留一种能建的 */
@@ -297,6 +311,7 @@ export async function toAdd(tx: Tx, a: KindArgs): Promise<ItemKindSpec> {
     a,
   );
   assertFits(all, null, spec);
+  await assertNotOutside(tx, spec.prefix);
   return spec;
 }
 
@@ -314,6 +329,7 @@ export async function toEdit(tx: Tx, said: string, a: KindArgs, base?: number) {
     } satisfies ItemKindStale & { name: string });
   const spec = await wanted(tx, k, a);
   assertFits(all, k.kind, spec);
+  await assertNotOutside(tx, spec.prefix, k.prefix);
   const fields = diff(k, spec);
   if (!fields.length) throw new ApiFailure(409, 'item_kind.same', { name: k.name });
   return { k, spec, fields };
@@ -330,13 +346,38 @@ export async function toSwitch(tx: Tx, said: string, on: boolean) {
   return k;
 }
 
-/** 没做完的有几张，点前几张的名 */
-async function openOf(tx: Tx, kind: string, n: number): Promise<ItemKindOpen> {
-  const seen = n ? await repo.openOfKind(tx, kind, OPEN_NAMED) : [];
+type Counts = { used: number; open: number; binned: number };
+const countOf = async (tx: Tx, kind: string): Promise<Counts> =>
+  (await repo.kindCounts(tx, limits.recycleDays, kind)).get(kind) ?? {
+    used: 0,
+    open: 0,
+    binned: 0,
+  };
+
+/** 用着几张、几张没做完；回收站里的分开写 */
+export async function kindUse(tx: Tx, kind: string): Promise<string> {
+  const c = await countOf(tx, kind);
+  return tr(c.binned ? 'item_kind.used_binned' : 'item_kind.used', { ...c });
+}
+
+/** 没做完的有几张，点前几张的编号；回收站里的只说张数 */
+async function openOf(tx: Tx, kind: string, c: Counts): Promise<ItemKindOpen> {
+  const seen = c.open ? await repo.openOfKind(tx, kind, OPEN_NAMED) : [];
   const items = seen.map((t) => ({ id: t.id, no: t.no ?? '' }));
-  const list = items.map((t) => t.no).join(tr('ob.list_sep'));
-  const key = n > items.length ? 'item_kind.open_some' : 'item_kind.open_all';
-  return { n, items, list: list && tr(key, { list }) };
+  const nos = items.map((t) => t.no).join(tr('ob.list_sep'));
+  const list =
+    nos && tr(c.open > items.length ? 'item_kind.open_some' : 'item_kind.open_all', { list: nos });
+  const key = !c.binned
+    ? 'item_kind.left'
+    : c.open
+      ? 'item_kind.left_both'
+      : 'item_kind.left_binned';
+  return {
+    n: c.open,
+    binned: c.binned,
+    items,
+    text: c.open || c.binned ? tr(key, { n: c.open, list, binned: c.binned }) : '',
+  };
 }
 
 /** 删一种：自带的不能删，有没做完的不能删 */
@@ -344,11 +385,11 @@ export async function toDelete(tx: Tx, said: string) {
   const all = await kindsNow(tx);
   const k = kindIn(all, said);
   if (k.builtin) throw new ApiFailure(409, 'item_kind.builtin', { name: k.name });
-  const c = (await repo.kindCounts(tx, k.kind)).get(k.kind) ?? { used: 0, open: 0 };
-  if (c.open)
+  const c = await countOf(tx, k.kind);
+  if (c.open || c.binned)
     throw new ApiFailure(409, 'item_kind.has_open', {
       name: k.name,
-      ...(await openOf(tx, k.kind, c.open)),
+      ...(await openOf(tx, k.kind, c)),
     });
   assertOthersOn(all, k.kind);
   return { k, used: c.used };
@@ -367,6 +408,7 @@ export async function toRevert(tx: Tx, said: string, no: number | undefined) {
         : undefined;
   if (!spec) throw new ApiFailure(404, 'item_kind.no_version', { name: k.name });
   assertFits(all, k.kind, spec);
+  await assertNotOutside(tx, spec.prefix, k.prefix);
   const fields = diff(k, spec);
   if (!fields.length) throw new ApiFailure(409, 'item_kind.same', { name: k.name });
   return { k, to, spec, fields };
@@ -411,7 +453,7 @@ async function store(
   spec: ItemKindSpec,
   origin: repo.KindVersion['origin'],
 ): Promise<KindDone> {
-  const row = k.row ?? (await repo.addRow(tx, ctx, k.kind, k.name));
+  const row = k.row ?? (await repo.addRow(tx, ctx, k.kind, k));
   const now = await repo.addVersion(tx, ctx, row, spec, origin, specOf(k));
   await tell(tx, ctx, now);
   return { kind: k.kind, name: spec.name, version_no: now.currentVersionNo, was: k.version_no };
@@ -420,7 +462,7 @@ async function store(
 export async function addKind(tx: Tx, ctx: ActorCtx, a: KindArgs): Promise<KindDone> {
   await repo.lockKinds(tx, ctx.workspaceId);
   const spec = await toAdd(tx, a);
-  const row = await repo.addRow(tx, ctx, null, spec.name);
+  const row = await repo.addRow(tx, ctx, null, spec);
   const now = await repo.addVersion(tx, ctx, row, spec, 'edit', null);
   await tell(tx, ctx, now);
   return { kind: now.kind, name: spec.name, version_no: 1, was: 0 };
@@ -452,7 +494,7 @@ export async function revertKind(
 export async function switchKind(tx: Tx, ctx: ActorCtx, said: string, on: boolean) {
   await repo.lockKinds(tx, ctx.workspaceId);
   const k = await toSwitch(tx, said, on);
-  const row = k.row ?? (await repo.addRow(tx, ctx, k.kind, k.name));
+  const row = k.row ?? (await repo.addRow(tx, ctx, k.kind, k));
   await tell(tx, ctx, await repo.switchRow(tx, ctx, row, !on, k.name));
   return { kind: k.kind, name: k.name, on };
 }
@@ -471,8 +513,9 @@ export async function undoAdd(tx: Tx, ctx: ActorCtx, done: KindDone) {
   await repo.lockKinds(tx, ctx.workspaceId);
   const all = await kindsNow(tx);
   const k = all.find((x) => x.kind === done.kind);
-  const used = (await repo.kindCounts(tx, done.kind)).get(done.kind)?.used;
-  if (!k || k.deleted || k.version_no !== done.version_no || used) throw changedSince(done.name);
+  const c = await countOf(tx, done.kind);
+  if (!k || k.deleted || k.version_no !== done.version_no || c.used || c.binned)
+    throw changedSince(done.name);
   assertOthersOn(all, k.kind);
   await tell(tx, ctx, await repo.removeRow(tx, ctx, k.row!, k.name));
 }
@@ -516,7 +559,7 @@ export const tellKind = tell;
 export function listKinds(db: Db, userId: string, ws: string): Promise<ItemKindList> {
   return inWorkspace(db, userId, ws, async (tx) => {
     const p = await personIn(tx, userId);
-    const counts = p.manage ? await repo.kindCounts(tx) : null;
+    const counts = p.manage ? await repo.kindCounts(tx, limits.recycleDays) : null;
     return {
       items: (await kindsNow(tx)).map((k) => ({
         ...specOf(k),
@@ -533,7 +576,7 @@ export function listKinds(db: Db, userId: string, ws: string): Promise<ItemKindL
       next_cursor: null,
       has_more: false,
       can_manage: p.manage,
-      max,
+      max: limits.max,
       next_no: await repo.peekTicketNo(tx),
       roles: p.manage
         ? (await repo.liveRoles(tx)).map((r) => ({ id: r.id, name: roleName(r) }))
@@ -559,9 +602,7 @@ function managed<T>(
 
 /** 没做完的是哪几张：点「删除」先看它 */
 export const kindOpen = (db: Db, userId: string, ws: string, kind: string) =>
-  managed(db, userId, ws, kind, async (tx, k) =>
-    openOf(tx, k.kind, (await repo.kindCounts(tx, k.kind)).get(k.kind)?.open ?? 0),
-  );
+  managed(db, userId, ws, kind, async (tx, k) => openOf(tx, k.kind, await countOf(tx, k.kind)));
 
 export function kindVersions(
   db: Db,

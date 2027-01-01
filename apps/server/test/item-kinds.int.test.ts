@@ -14,6 +14,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
 import {
+  itemKinds,
+  itemKindVersions,
   repos,
   repoTargets,
   roleBindings,
@@ -24,8 +26,15 @@ import {
   workspaceMembers,
 } from '../src/db/schema/index.ts';
 import { insertRow } from '../src/db/write.ts';
+import { pgCode, type ApiFailure } from '../src/service/errors.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
-import { configureItemKinds, kindToMake } from '../src/service/item-kind-service.ts';
+import { ticketNamed } from '../src/service/assistant-tools.ts';
+import {
+  configureItemKinds,
+  deleteKind,
+  holdKinds,
+  kindToMake,
+} from '../src/service/item-kind-service.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
 
@@ -174,7 +183,7 @@ beforeEach(async () => {
     dev = await person('开发');
   });
 });
-afterEach(() => configureItemKinds({ max: 20 }));
+afterEach(() => configureItemKinds({ max: 20, recycleDays: 30 }));
 afterAll(async () => {
   await server?.close();
   await su?.end();
@@ -299,7 +308,9 @@ it('删：没做完的不能删，说出是哪几张；删了以前的照样打�
   expect(await del('bug')).toMatchObject(no(409, 'item_kind.builtin'));
   expect(await del(f)).toMatchObject({
     ...no(409, 'item_kind.has_open'),
-    body: { data: { n: 1, items: [{ id: one.id, no: 'F-1' }] } },
+    body: {
+      data: { n: 1, binned: 0, text: '还有 1 张没做完：F-1', items: [{ id: one.id, no: 'F-1' }] },
+    },
   });
   await finish(one.id);
   expect((await del(f)).status).toBe(200);
@@ -420,4 +431,152 @@ it('不能管理空间的人改不了，也看不到用量和角色；别的空�
   s = here;
   expect(await kind(f)).toMatchObject({ name: '客户反馈', version_no: 1, off: false, open: 1 });
   expect(await db.orm.select({ id: tickets.id }).from(tickets)).toEqual([]);
+}, 60_000);
+
+/** 一边做到一半还没提交，另一边开始了：等前面的提交了才往下走 */
+async function meanwhile<T>(
+  first: Parameters<typeof inSpace<unknown>>[0],
+  second: () => Promise<T>,
+): Promise<T> {
+  let other!: Promise<T>;
+  let done = false;
+  await inSpace(async (tx, ctx) => {
+    await first(tx, ctx);
+    other = second().finally(() => (done = true));
+    await new Promise((r) => setTimeout(r, 400));
+    expect(done).toBe(false);
+  });
+  return other;
+}
+
+it('一边建事项（或者换成这一种）一边删：后来的等前面的，不会留下没有种类的事项，也不会悄悄换成别的', async () => {
+  const f = await add();
+  const bug = await made('bug');
+  const del = () => call(s.userId, 'DELETE', `/item-kinds/${f}`);
+  // 先建，删的等着，然后看到还有没做完的
+  const row = (n: number, kind: string) => ({
+    projectId: s.projectId,
+    title: '导出太慢',
+    createdBy: s.userId,
+    seqNo: n,
+    kind,
+    noPrefix: 'F',
+  });
+  const late = await meanwhile(async (tx, ctx) => {
+    await holdKinds(tx, ctx.workspaceId);
+    await insertRow(tx, ctx, tickets, row(90, f) as never);
+  }, del);
+  expect(late).toMatchObject({ ...no(409, 'item_kind.has_open'), body: { data: { n: 1 } } });
+  await su.query(
+    "update tickets set status = 'done', close_reason = 'completed' where seq_no = 90",
+  );
+
+  // 先删，建的、换的都等着，然后说没有这一种了
+  const [made1, moved] = await meanwhile(
+    (tx, ctx) => deleteKind(tx, ctx, f),
+    () => Promise.all([say(f), changeOf(bug.id, 'kind', f)]),
+  );
+  expect([made1.status, moved.status]).toEqual([404, 404]);
+  expect((await seen(bug.id)).kind).toBe('bug');
+  const { rows } = await su.query(
+    "select count(*)::int as n from tickets where workspace_id = $1 and kind = $2 and status <> 'done'",
+    [s.workspaceId, f],
+  );
+  expect(rows).toEqual([{ n: 0 }]);
+}, 60_000);
+
+it('回收站里没做完的也算，分开说几张；恢复不了了的、合到别的里的不算', async () => {
+  const f = await add();
+  const [one, two] = [await made(f), await made(f)];
+  const bin = (id: string, more = '') =>
+    su.query(`update tickets set deleted_at = now() ${more} where id = $1`, [id]);
+  const del = () => call(s.userId, 'DELETE', `/item-kinds/${f}`);
+  const open = async () => (await call(s.userId, 'GET', `/item-kinds/${f}/open`)).body;
+  await bin(one.id);
+  expect(await open()).toMatchObject({
+    n: 1,
+    binned: 1,
+    text: '还有 1 张没做完：F-2，回收站里另有 1 张没做完',
+  });
+  await bin(two.id, `, context_meta = '{"merged_into":"${one.id}"}'`);
+  const no1 = await del();
+  expect(no1).toMatchObject({
+    ...no(409, 'item_kind.has_open'),
+    body: { data: { n: 0, binned: 1, items: [] } },
+  });
+  // 只写张数，不写标题
+  expect(JSON.stringify(no1.body)).not.toContain('导出太慢');
+  await su.query("update tickets set deleted_at = now() - interval '31 days' where id = $1", [
+    one.id,
+  ]);
+  expect((await del()).status).toBe(200);
+}, 60_000);
+
+it('字母不重复靠库里的唯一索引，不只靠先查；自带的两种共用 M；两张表都只看得见自己空间的', async () => {
+  const f = await add();
+  await save('Bug', { hint: '坏了的' });
+  await save('需求', { hint: '想要的' });
+  const put = (prefix: string, ws = s.workspaceId) =>
+    inSpace((tx, ctx) =>
+      insertRow(tx, { ...ctx, workspaceId: ws }, itemKinds, { kind: crypto.randomUUID(), prefix }),
+    );
+  const code = (p: Promise<unknown>) => p.then(() => null, pgCode);
+  expect(await code(put('F'))).toBe('23505');
+  expect(await code(put('f'))).toBe('23514');
+  const here = s;
+  s = await seedSpace(db, `kinds-${spaces}-rls`);
+  const mine = (x: typeof itemKinds | typeof itemKindVersions) =>
+    inSpace((tx) => tx.select({ ws: x.workspaceId }).from(x));
+  expect([await mine(itemKinds), await mine(itemKindVersions)]).toEqual([[], []]);
+  expect(await code(put('Z', here.workspaceId))).toBe('42501');
+  // 别的空间用同一个字母不碍事
+  expect(await code(put('F'))).toBeNull();
+  s = here;
+  expect((await kind(f)).prefix).toBe('F');
+}, 60_000);
+
+it('字母和外部编号的开头一样的不给用，看不见的项目里的也算；说编号时外部的整个对上先认，字母不对的说出其实是哪张', async () => {
+  const f = await add();
+  const [one, two] = [await made(f), await made('bug')];
+  await su.query("update tickets set external_key = 'OKR-412' where id = $1", [two.id]);
+  const tryAdd = (prefix: string) =>
+    call(s.userId, 'POST', '/item-kinds', { ...FEEDBACK, name: '甲', prefix });
+  expect(await tryAdd('okr')).toMatchObject(no(409, 'item_kind.prefix_outside'));
+  expect(await save('客户反馈', { prefix: 'OKR' })).toMatchObject(
+    no(409, 'item_kind.prefix_outside'),
+  );
+  expect((await tryAdd('OK')).status).toBe(200);
+  // 原来就用着的，后来收进来一样开头的：别的照样能改
+  await su.query("update tickets set external_key = 'F-1' where id = $1", [two.id]);
+  expect((await save('客户反馈', { hint: '客户说的' })).status).toBe(200);
+
+  const named = (said: string) =>
+    inSpace((tx) => ticketNamed(tx, said)).then(
+      (t) => t.id,
+      (e: ApiFailure) => [e.code, e.data],
+    );
+  expect(await named('f-1')).toBe(two.id);
+  expect(await named('M-2')).toBe(two.id);
+  await su.query('update tickets set external_key = null where id = $1', [two.id]);
+  expect(await named('F-1')).toBe(one.id);
+  expect(await named('B-1')).toMatchObject(['ticket.other_letter', { n: 1, no: 'F-1' }]);
+  expect(await named('R-1')).toMatchObject(['ticket.not_found', undefined]);
+  expect(await named('B-9')).toMatchObject(['ticket.not_found', undefined]);
+}, 60_000);
+
+it('提的时候不知道放哪：自己选项目时，那个项目里一种都不能建的建不了', async () => {
+  const only = { create_roles: [pm.role] };
+  await save('Bug', only);
+  await save('需求', only);
+  expect(await call(dev.id, 'POST', '/requests', { text: '导出太慢', fields: {} })).toMatchObject(
+    no(403, 'item_kind.none_to_create'),
+  );
+  const { rows } = await su.query<{ id: string }>(
+    `insert into ticket_requests (workspace_id, origin, text, created_by, scope_user_id, asked_user_id, status)
+     values ($1, 'manual', '导出太慢', $2, $2, $2, 'asking') returning id`,
+    [s.workspaceId, dev.id],
+  );
+  expect(
+    await call(dev.id, 'POST', `/requests/${rows[0]!.id}/answer`, { place: s.projectId, rev: 0 }),
+  ).toMatchObject(no(403, 'item_kind.none_to_create'));
 }, 60_000);

@@ -112,6 +112,7 @@ import {
 import { primaryOf } from '../repo/request-repo.ts';
 import {
   assertCreates,
+  holdKinds,
   kindIn,
   kindLines,
   kindName,
@@ -514,6 +515,7 @@ async function applyTriageFieldTx(
         if (isAuto) return false;
         throw new ApiFailure(400, 'triage.invalid_value');
       }
+      await holdKinds(tx, ctx.workspaceId);
       if (isAuto) {
         // 中间停用、删掉了，或者提的人不能建这一种的，留着原来的
         const author = ticket.sourceType === 'manual' ? ticket.createdBy : null;

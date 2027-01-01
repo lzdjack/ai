@@ -29912,14 +29912,18 @@
         "type": "object",
         "required": [
           "n",
-          "list",
+          "binned",
+          "text",
           "items"
         ],
         "properties": {
           "n": {
             "type": "integer"
           },
-          "list": {
+          "binned": {
+            "type": "integer"
+          },
+          "text": {
             "type": "string"
           },
           "items": {

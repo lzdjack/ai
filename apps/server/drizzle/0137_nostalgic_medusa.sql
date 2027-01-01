@@ -22,13 +22,15 @@ CREATE TABLE "item_kinds" (
 	"delete_reason" text,
 	"delete_batch_id" uuid,
 	"kind" text NOT NULL,
+	"prefix" text NOT NULL,
 	"current_version_no" integer DEFAULT 0 NOT NULL,
 	"off" boolean DEFAULT false NOT NULL,
 	"rev" integer DEFAULT 0 NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"deleted_at" timestamp with time zone,
-	CONSTRAINT "item_kinds_ws_id_key" UNIQUE("workspace_id","id")
+	CONSTRAINT "item_kinds_ws_id_key" UNIQUE("workspace_id","id"),
+	CONSTRAINT "item_kinds_prefix_check" CHECK (prefix ~ '^[A-Z]{1,4}$')
 );
 --> statement-breakpoint
 ALTER TABLE "tickets" DROP CONSTRAINT "tickets_kind_check";--> statement-breakpoint
@@ -41,4 +43,5 @@ ALTER TABLE "item_kind_versions" ADD CONSTRAINT "item_kind_versions_kind_fk" FOR
 ALTER TABLE "item_kinds" ADD CONSTRAINT "item_kinds_workspace_id_workspaces_id_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."workspaces"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "item_kinds" ADD CONSTRAINT "item_kinds_deleted_by_users_id_fk" FOREIGN KEY ("deleted_by") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "item_kinds_kind_key" ON "item_kinds" USING btree ("workspace_id","kind") WHERE deleted_at is null;--> statement-breakpoint
+CREATE UNIQUE INDEX "item_kinds_prefix_key" ON "item_kinds" USING btree ("workspace_id","prefix") WHERE deleted_at is null and kind not in ('bug', 'requirement');--> statement-breakpoint
 CREATE INDEX "tickets_no_idx" ON "tickets" USING btree ("workspace_id","no");

@@ -77,7 +77,7 @@ import { handOnTo, splitsFrom, splitTx } from './same-service.ts';
 import { ticketSummary } from './ticket-service.ts';
 import { canChangeProjectTx, moveTicketProjectTx } from './triage-service.ts';
 import { compareFirst, type SameGate } from './same-judge.ts';
-import { assertCreates, assertCreatesAny } from './item-kind-service.ts';
+import { assertCreates, assertCreatesAny, holdKinds } from './item-kind-service.ts';
 
 const PAGE = 50;
 const STATS_DAYS = 30;
@@ -138,6 +138,8 @@ export async function createRequestTx(
       return (await requestViews(tx, userId, [had]))[0]!;
     }
   }
+  // 他选好的那一种，提的这会儿不会被停用、删掉
+  if (req.fields?.kind) await holdKinds(tx, ctx.workspaceId);
   const text = await requestable(tx, userId, req);
   const { project_id: asked, ...rest } = req.fields ?? {};
   const fields: RequestFields = {
@@ -322,7 +324,10 @@ export async function answerable(tx: Tx, userId: string, r: Row, req: Said) {
         : 'request.not_asking',
     );
   await mustBeRev(tx, ticketRequests, r, req.rev);
-  return { text, place: req.place && (await placeIn(tx, userId, req.place)) };
+  const place = req.place && (await placeIn(tx, userId, req.place));
+  // 提的时候不知道放哪，在这个项目里不一定有能建的
+  if (place) await assertCreatesAny(tx, userId, place);
+  return { text, place };
 }
 
 /** Where its code is, said by a person: the ticket is made there at once; or a few words to look again with. */

@@ -279,7 +279,7 @@ function KindDialog(p: {
     setError(null);
     try {
       const open = await calls.open(k!.kind);
-      setView(open.n ? { at: 'open', open } : { at: 'delete' });
+      setView(open.n || open.binned ? { at: 'open', open } : { at: 'delete' });
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -355,9 +355,11 @@ function KindDialog(p: {
         footer={
           <>
             <span className="grow" />
-            <button type="button" className="cc-btn cc-btn-sec" onClick={() => p.onSee(k.kind)}>
-              {t('kinds.nodel.see', { n: view.open.n })}
-            </button>
+            {view.open.n ? (
+              <button type="button" className="cc-btn cc-btn-sec" onClick={() => p.onSee(k.kind)}>
+                {t('kinds.nodel.see', { n: view.open.n })}
+              </button>
+            ) : null}
             {k.off ? null : (
               <button
                 type="button"
@@ -372,7 +374,8 @@ function KindDialog(p: {
         }
       >
         <div className="f13 t2 kd-text">
-          {t('kinds.nodel.text', { n: view.open.n, list: view.open.list })}
+          {t('kinds.nodel.text', { text: view.open.text })}
+          {view.open.binned ? <div>{t('kinds.nodel.binned')}</div> : null}
         </div>
         {err}
       </Dialog>
@@ -571,6 +574,9 @@ function KindDialog(p: {
               </Field>
             ))}
           </div>
+          {(['create_roles', 'edit_roles'] as const).map((f) =>
+            onlyGone(list, spec[f]) ? <Warn key={f}>{t(`kinds.gone.${f}`)}</Warn> : null,
+          )}
           <div className="cc-field-help">{t('kinds.roles.help')}</div>
         </div>
         {k ? (
@@ -660,6 +666,10 @@ const Field = (p: {
     ) : null}
   </div>
 );
+
+/** 选的角色都删掉了：只剩能管理空间的人 */
+const onlyGone = (list: ItemKindList, ids: string[]) =>
+  ids.length > 0 && !ids.some((id) => list.roles.some((r) => r.id === id));
 
 /** 谁能建、谁能改：一个都不选是不另外限制 */
 function RolesPick(p: {

@@ -138,7 +138,7 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
     if (!mounted) return;
     setState(() => _busy = false);
     if (open == null) return;
-    if (open.n > 0) return _hasOpen(open);
+    if (open.n > 0 || open.binned > 0) return _hasOpen(open);
     final yes = await _sheet<bool>(
       title: l.kindsDelTitle(k.name),
       text: (k.used ?? 0) > 0 ? l.kindsDelText(k.used!) : l.kindsDelUnused,
@@ -155,9 +155,10 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
     final k = _k!;
     final see = await _sheet<bool>(
       title: l.kindsNodelTitle(k.name),
-      text: l.kindsNodelText(open.list, open.n),
+      text: [l.kindsNodelText(open.text), if (open.binned > 0) l.kindsNodelBinned].join('\n'),
       buttons: (pop) => [
-        CcPrimaryButton(label: l.kindsNodelSee(open.n), secondary: k.off != true, onPressed: () => pop(true)),
+        if (open.n > 0)
+          CcPrimaryButton(label: l.kindsNodelSee(open.n), secondary: k.off != true, onPressed: () => pop(true)),
         if (!k.off) CcPrimaryButton(label: l.kindsNodelStop, onPressed: () => pop(false)),
       ],
     );
@@ -268,6 +269,10 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
         : taken != null
         ? l.kindsPrefixTaken(taken.name, now.prefix)
         : null;
+    final gone = [
+      if (onlyGone(list, _creates)) l.kindsGoneCreateRoles,
+      if (onlyGone(list, _edits)) l.kindsGoneEditRoles,
+    ];
     final full = k == null && list.items.where((x) => !x.deleted).length >= list.max;
     final ok =
         now.name.isNotEmpty &&
@@ -353,7 +358,8 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
                 ),
                 _Group(
                   name: l.kindsRolesGroup,
-                  note: l.kindsRolesHelp,
+                  note: gone.isEmpty ? l.kindsRolesHelp : gone.join('\n'),
+                  bad: gone.isNotEmpty,
                   rows: [
                     _Row(
                       name: l.itemKindFCreateRoles,

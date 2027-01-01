@@ -144,8 +144,10 @@ export interface ItemKindStale {
 /** GET …/item-kinds/:kind/open，409 item_kind.has_open 也带：没做完的几张，和这个人看得到的那几张的编号 */
 export const ItemKindOpen = Type.Object({
   n: Type.Integer(),
-  /** 接在「还有几张没做完」后面的那一截 */
-  list: Type.String(),
+  /** 回收站里没做完、还能恢复的：也不能删 */
+  binned: Type.Integer(),
+  /** 还有几张没做完、是哪几张；回收站里的分开写。都没有是空的 */
+  text: Type.String(),
   items: Type.Array(Type.Object({ id: Uuid, no: Type.String() })),
 });
 export type ItemKindOpen = Static<typeof ItemKindOpen>;

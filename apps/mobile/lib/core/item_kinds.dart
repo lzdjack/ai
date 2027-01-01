@@ -75,6 +75,10 @@ KindSpec laidOn(KindSpec on, KindSpec from, KindSpec to) {
   );
 }
 
+/// 选的角色都删掉了：只剩能管理空间的人
+bool onlyGone(ItemKindList list, List<String> ids) =>
+    ids.isNotEmpty && !ids.any((id) => list.roles.any((r) => r.id == id));
+
 String kindFieldText(L l, Fields f) => switch (f) {
   Fields.name => l.itemKindFName,
   Fields.prefix => l.itemKindFPrefix,
