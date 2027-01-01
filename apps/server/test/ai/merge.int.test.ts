@@ -735,6 +735,55 @@ describe('先保住代码', () => {
   });
 });
 
+describe('和 AI 工作进程同时动一个任务', () => {
+  /** 工作进程拿着会话，正要记任务的「最后活动」时，合并也在动它 */
+  async function whileWorking(taskId: string, merging: () => Promise<unknown>) {
+    const c = await su.connect();
+    try {
+      await c.query('begin');
+      const { sessionId } = await row(taskId);
+      await c.query(
+        `select 1 from ai_durable_sessions d join ai_sessions s on s.durable_session_id = d.id
+         where s.id = $1 for update of d`,
+        [sessionId],
+      );
+      const merged = merging();
+      await until('the merge to wait', async () => {
+        const { rows } = await su.query(
+          `select 1 from pg_stat_activity
+           where datname = current_database() and wait_event_type = 'Lock'`,
+        );
+        return rows.length;
+      });
+      await c.query('update ai_tasks set last_activity_at = now() where id = $1', [taskId]);
+      await c.query('commit');
+      await merged;
+    } finally {
+      await c.query('rollback');
+      c.release();
+    }
+    expect(errors.splice(0)).toEqual([]);
+  }
+
+  it('留下的任务正在跑：不互相等死', async () => {
+    const [a, b] = [await task('正在跑的'), await task('并过来的')];
+    for (const x of [a, b]) await quietInbox(x.sessionId);
+    await ask(mergeTask, { task: '并过来的', into: '正在跑的' });
+    await whileWorking(a.taskId, sweep);
+    expect((await row(b.taskId)).status).toBe('cancelled');
+  });
+
+  it('没合成、停住的那件又动起来了：不互相等死', async () => {
+    const k = await ticket('马上通过', { status: 'pending' });
+    // 开工那句还排着：停之前它要做事，合不成就叫它接着做
+    const x = await task('停住的');
+    await ask(mergeTask, { task: '停住的', into: k.no });
+    await su.query(`update tickets set status = 'approved' where id = $1`, [k.id]);
+    await whileWorking(x.taskId, sweep);
+    expect(await row(x.taskId)).toMatchObject({ status: 'active', mergeInto: null });
+  });
+});
+
 describe('合不成', () => {
   it('保存代码期间留下的那张通过了：不合，正在做的那件停过以后接着做，两边都说为什么', async () => {
     const workerDb = createDb(t.appUrl, { max: 20 });

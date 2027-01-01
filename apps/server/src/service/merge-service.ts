@@ -17,6 +17,7 @@ import {
   type Tx,
 } from '../db/client.ts';
 import {
+  aiDurableSessions,
   aiInbox,
   aiSessions,
   aiTasks,
@@ -247,6 +248,18 @@ const keyOf = (r: PieceRef) => `${AI_MERGE_WORK}:${r.type}:${r.id}`;
 /** 停之前在做、在排队的，合不成时要接着做；停下来问人的、人自己停的照旧等人 */
 const ON = ['running', 'queued', 'stuck', 'no_credit'];
 
+/**
+ * 改任务以前先锁住它的会话，和 AI 工作进程一个顺序：那边拿着会话去记任务的「最后活动」，这边先改任务再往会话里投，
+ * 两边就互相等死了
+ */
+const sessionFirst = (tx: Tx, sessionId: string) =>
+  tx
+    .select({ id: aiDurableSessions.id })
+    .from(aiDurableSessions)
+    .innerJoin(aiSessions, eq(aiSessions.durableSessionId, aiDurableSessions.id))
+    .where(eq(aiSessions.id, sessionId))
+    .for('update', { of: aiDurableSessions });
+
 /** 任务留着，代码推得上去；记上并到哪，停下正在跑的回合。先碰会话、再改任务，和 AI 工作进程的顺序一样 */
 async function hold(tx: Tx, t: TreeTask, into: PieceRef, id: string): Promise<SavingTask> {
   return readAs(tx, t.owner, async () => {
@@ -466,6 +479,7 @@ async function notMerged(tx: Tx, ctx: ActorCtx, lease: Lease, job: MergeJob, cod
   const why = tr(`error.${code}`);
   for (const t of job.tasks)
     await readAs(tx, t.owner, async () => {
+      await sessionFirst(tx, t.session_id);
       const [free] = await tx
         .update(aiTasks)
         .set({ mergeInto: null, mergeIntoType: null })
@@ -519,8 +533,9 @@ async function finish(
   const about = await aboutOf(tx, gone, kept, tree, [...left.values()]);
   for (const t of tree)
     if (t.active)
-      await readAs(tx, t.owner, () =>
-        tx
+      await readAs(tx, t.owner, async () => {
+        if (t.session) await sessionFirst(tx, t.session);
+        await tx
           .update(aiTasks)
           .set({
             status: 'cancelled',
@@ -529,8 +544,8 @@ async function finish(
             mergeLeft: left.get(t.id) ?? null,
             lastActivityAt: sql`now()`,
           })
-          .where(eq(aiTasks.id, t.id)),
-      );
+          .where(eq(aiTasks.id, t.id));
+      });
   const files = await carriedFiles(tx, gone, tree);
   let request: string | undefined;
   if (gone.type === 'ticket' && kept.type === 'ticket') {
@@ -615,6 +630,7 @@ async function toTask(
   files: CarriedFile[],
 ) {
   await readAs(tx, kept.ownerUserId, async () => {
+    await sessionFirst(tx, kept.sessionId!);
     const more = gone.task.repos.filter((r) => !kept.repos.includes(r));
     const repos = [...kept.repos, ...more];
     await tx
