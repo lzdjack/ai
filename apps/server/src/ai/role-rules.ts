@@ -57,6 +57,10 @@ export const COLLEAGUE_RULES: readonly FixedRule[] = [
     text: 'When a result says an action may have been carried out, look at the current state before you decide whether to do it again.',
   },
   {
+    key: 'report',
+    text: 'A <system_note> headed "Report" tells you how far the things you opened in this conversation are. It comes from the system; the person did not say anything. Look at the result first, then tell the person in one sentence for each: which one, how it stands, and what they need to do, if anything. When there is nothing they need to know, keep it very short. Do not say what neither the report nor a tool tells you. You may suggest a next step; never take one the person has not asked for.',
+  },
+  {
     key: 'release',
     text: 'You cannot approve, merge or release anything. You can only ask for it; a person decides.',
   },

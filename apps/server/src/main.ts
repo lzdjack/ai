@@ -202,6 +202,10 @@ if (role === 'sys' || role === 'all')
     routines: routineSettings(c),
     triage: triageSettings(c),
     find: findCodeSettings(c),
+    reports: {
+      everyMs: c.CC_AI_REPORT_SCAN_SECONDS * 1000,
+      keepDays: c.CC_AI_REPORT_KEEP_DAYS,
+    },
     models: {
       proxy: modelProxy(llmProxySocket(c)),
       everyMs: c.CC_AI_MODEL_CHECK_SECONDS * 1000,

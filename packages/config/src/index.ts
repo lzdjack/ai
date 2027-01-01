@@ -122,6 +122,9 @@ export const ConfigSchema = Type.Object({
   // 改代码的任务：每张单每轮最多停下来等人几次、断了最多自己接上几次（§16.20.1 U2、U11）
   CC_AI_TASK_ASK_MAX: Type.Integer({ minimum: 0, default: 1 }),
   CC_AI_TASK_RESUME_MAX: Type.Integer({ minimum: 0, default: 3 }),
+  // 从对话里开的事自己回来说（10 §17.13）：多久看一次到哪了；多少天没有变化就不再看
+  CC_AI_REPORT_SCAN_SECONDS: Type.Integer({ minimum: 1, maximum: 60, default: 5 }),
+  CC_AI_REPORT_KEEP_DAYS: Type.Integer({ minimum: 1, maximum: 365, default: 30 }),
   // 单次模型请求、单个工具调用的超时；模型请求失败重试几次
   CC_AI_MODEL_TIMEOUT_SECONDS: Type.Integer({ minimum: 10, default: 300 }),
   CC_AI_TOOL_TIMEOUT_SECONDS: Type.Integer({ minimum: 10, default: 600 }),

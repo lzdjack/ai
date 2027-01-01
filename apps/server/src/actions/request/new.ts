@@ -8,6 +8,7 @@ import { Type } from 'typebox';
 import { sameGate } from '../../service/same-judge.ts';
 import { createRequestTx, requestable, seenNow } from '../../service/request-service.ts';
 import { tr } from '../../service/i18n.ts';
+import { noteOpened } from '../../service/opened-item-service.ts';
 import { defineAction, refusalFrom } from '../define.ts';
 import { field } from '../item/ticket.ts';
 import { SPACE } from '../space.ts';
@@ -56,9 +57,13 @@ export const newRequest = defineAction({
   check: (tx, userId, _t, a) => refusalFrom(async () => a && requestable(tx, userId, a)),
   repeat: 'safe',
   prepare: (host) => sameGate(host.find?.same, host.proxy),
-  async run(tx, ctx, userId, _t, a, { prepared }) {
+  async run(tx, ctx, userId, _t, a, { prepared, spoken }) {
     const origin = ctx.clientSource === 'ai' ? 'chat' : 'manual';
-    return seenNow(await createRequestTx(tx, ctx, userId, a, origin, prepared));
+    const made = await createRequestTx(tx, ctx, userId, a, origin, prepared);
+    // 在对话里说的，到哪了回那段对话说；页面上点的自己看得到
+    if (spoken)
+      await noteOpened(tx, ctx.workspaceId, spoken.sessionId, { type: 'request', id: made.id });
+    return seenNow(made);
   },
   card: (_tx, _userId, _t, a) =>
     Promise.resolve({

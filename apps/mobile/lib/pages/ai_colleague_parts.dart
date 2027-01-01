@@ -20,6 +20,7 @@ import '../ui/page_parts.dart' show CcSheet;
 import '../ui_spec/ui_layout.dart';
 import '../ui/widgets.dart' show CcCheckMark, CcGlass, CcPrimaryButton;
 import '../ui/tab_bar.dart' show ccAiTones;
+import 'ai_colleague_page.dart' show openAiSession;
 import 'ai_form_card.dart';
 import 'ai_offers.dart';
 import 'ai_routine_page.dart' show AicRoutineResultBlock;
@@ -99,6 +100,86 @@ class AicOpenRow extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// 从这段对话开的事到哪了，每件一行；点了去那张单，没有单号的去那个任务（ai-task.tsx ReportCard）
+class AicReportCard extends StatelessWidget {
+  const AicReportCard(this.items, {super.key, required this.onUnbuilt});
+  final List<AiReportItem> items;
+  final VoidCallback onUnbuilt;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    String state(AiOpenedStateT s) => switch (s) {
+      AiOpenedStateT.asking => l.aiReportAsking,
+      AiOpenedStateT.stuck => l.aiReportStuck,
+      AiOpenedStateT.ready => l.aiReportReady,
+      AiOpenedStateT.done => l.aiReportDone,
+      AiOpenedStateT.dropped => l.aiReportDropped,
+      _ => '',
+    };
+    Color dot(AiOpenedStateT s) => switch (s) {
+      AiOpenedStateT.asking || AiOpenedStateT.stuck => c.orange,
+      AiOpenedStateT.done || AiOpenedStateT.dropped => c.text3,
+      _ => c.blue,
+    };
+    void go(AiReportItem x) {
+      if (x.ticketId case final id?) {
+        unawaited(
+          Navigator.of(context).push(
+            CupertinoPageRoute<void>(
+              builder: (_) => TicketPage(id: id, onUnbuilt: onUnbuilt),
+            ),
+          ),
+        );
+      } else if (x.sessionId case final id?) {
+        openAiSession(context, id, kind: AiSessionSummaryKind.task, onUnbuilt: onUnbuilt);
+      }
+    }
+
+    return CcGlass(
+      raised: true,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+      child: Column(
+        children: [
+          for (final x in items)
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: x.ticketId == null && x.sessionId == null ? null : () => go(x),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: CcSize.mTouch),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(color: dot(x.state), shape: BoxShape.circle),
+                    ),
+                    const SizedBox(width: 10),
+                    if (x.no != null) ...[
+                      Text(x.no!, style: TextStyle(fontSize: 12, color: c.text3)),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: Text(
+                        x.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.text),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(state(x.state), style: TextStyle(fontSize: 12, color: c.text2)),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -1268,6 +1349,8 @@ class _AicFeedState extends ConsumerState<AicFeed> {
 
     Widget one(AiItem x) => switch (x.kind) {
       AiItemKind.material => const SizedBox.shrink(),
+      // how far the things opened here are (docs/10 §17.13 第 13 条)
+      AiItemKind.report => AicReportCard(x.report?.items ?? const [], onUnbuilt: widget.onUnbuilt ?? () {}),
       AiItemKind.segment => divider(x.text),
       AiItemKind.compaction => divider(
         l.aicCompacted(x.covered ?? 0),

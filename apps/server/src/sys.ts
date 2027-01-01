@@ -29,6 +29,7 @@ import { ensureOpsWatch, runOpsWatch, type OpsSettings } from './service/ops-ser
 import { startAiNodes } from './service/ai-node-service.ts';
 import { startPluginSteps } from './service/plugin-call-service.ts';
 import { startOutboxDeliveries, type PluginSettings } from './service/plugin-event-service.ts';
+import { runReports, type ReportSettings } from './service/opened-item-service.ts';
 import { runNotifyDigests } from './service/notify-service.ts';
 import { runRoutines, type RoutineSettings } from './service/ai-routine-service.ts';
 import {
@@ -115,6 +116,8 @@ export function startSysLoop(
     find?: FindCodeSettings;
     /** 没有回答的模型隔一会儿试一次（10 §13.5）；没有就不试 */
     models?: ModelHealthSettings;
+    /** 从对话里开的事到哪了，回那段对话说（10 §17.13）；没有就不看 */
+    reports?: ReportSettings & { everyMs: number };
     /** 收来的先看有没有人提过（06 §16.22 第 35 条）；没有就直接建单 */
     sameGate?: () => Promise<SameGate>;
     /** how often cc-sys looks for triage work items */
@@ -330,6 +333,16 @@ export function startSysLoop(
         );
       }, o.triageIntervalMs ?? 2_000)
     : null;
+  // 从对话里开的事到哪了（10 §17.13）：任务、单子、发布的代码里都不另外通知，只有这一处看
+  let reporting: Promise<unknown> = Promise.resolve();
+  const { reports } = o;
+  const report = reports
+    ? setInterval(() => {
+        reporting = reporting.then(() =>
+          runReports(db, reports, triageWaker, o.onError).catch((e: unknown) => o.onError?.(e)),
+        );
+      }, reports.everyMs)
+    : null;
   // the deployment's market (06 §12.5): after start, then every CC_MARKET_SYNC_HOURS; unreachable,
   // again a minute later — the core runs meanwhile, only its plugins are missing
   let presetting: Promise<unknown> = Promise.resolve();
@@ -418,6 +431,7 @@ export function startSysLoop(
       clearInterval(triage);
       if (connect) clearInterval(connect);
       if (health) clearInterval(health);
+      if (report) clearInterval(report);
       stopped = true;
       if (preset) clearTimeout(preset);
       await presetting;
@@ -430,6 +444,7 @@ export function startSysLoop(
       await triaging;
       await connecting;
       await trying;
+      await reporting;
       await handing;
       await Promise.all(handling);
       await running;

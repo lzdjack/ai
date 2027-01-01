@@ -7,6 +7,7 @@ import type { AiFormCard, LayoutDraftCard } from '@cloudcraft/core-protocol';
 // 是这个话题的（各个版本）、哪些是分出去的别的话题，只看会话记录就能算出来，不另存。
 import {
   AI_FORK_ENTRY,
+  AI_REPORT_ENTRY,
   AI_TASK_BRIEF_ENTRY,
   AI_TURN_END_ENTRY,
   AI_WORKFLOW_MATERIAL_ENTRY,
@@ -19,6 +20,7 @@ import {
   type AiExplanation,
   type AiItem,
   type AiOpen,
+  type AiReport,
   type AiSuggestion,
   type AiTurnEnd,
 } from '@cloudcraft/core-protocol';
@@ -456,6 +458,10 @@ export async function transcript(
         text: typeof data?.text === 'string' ? data.text : '',
         material: { round_no: roundNo },
       });
+      continue;
+    }
+    if (e.kind === AI_REPORT_ENTRY) {
+      items.push({ ...base, kind: 'report', text: '', report: e.data as unknown as AiReport });
       continue;
     }
     const asked = askOf(e);

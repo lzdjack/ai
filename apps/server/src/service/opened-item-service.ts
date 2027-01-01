@@ -1,0 +1,320 @@
+// 从对话里开的事，做完、卡住、停下来问人时自己回那段对话说一声（docs/10 §17.5、§17.13）。一件事是对话里开的一个任务，
+// 或者提的一个问题（以后变成一张单）；子任务不算。怎么样了只由 itemStates 现算，不信 AI 说的；cc-sys 定时扫一遍，
+// 和上次看到的不一样才说。更新记录和投进对话在同一个事务，所以重启、几个进程同时扫，都不漏、不重复。
+import type {
+  AiOpenedRef,
+  AiOpenedState,
+  AiReport,
+  AiReportItem,
+  AiSessionView,
+  AiTaskState,
+} from '@cloudcraft/core-protocol';
+import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { postAiInbox } from '../ai/inbox.ts';
+import type { AiWaker } from '../ai/wake.ts';
+import { withWorkspaceTx, type Db, type Tx } from '../db/client.ts';
+import {
+  aiInbox,
+  aiOpenedItems,
+  aiSessions,
+  aiSessionViews,
+  aiTasks,
+  rounds,
+  ticketRequests,
+  tickets,
+} from '../db/schema/index.ts';
+import { mergedInto, type RequestRow } from '../repo/request-repo.ts';
+import { tasksNow } from './ai-task-service.ts';
+import { filesOf, requestTitle } from './request-ticket.ts';
+import { isUsable } from './round-notice.ts';
+import { ticketNo } from './ticket-service.ts';
+
+type Ticket = typeof tickets.$inferSelect;
+type Task = Awaited<ReturnType<typeof tasksNow>>[number];
+
+export interface ReportSettings {
+  /** 这么多天没有变化就不再看 */
+  keepDays: number;
+}
+
+/** 一条里最多说几件，多的下次再说 */
+const AT_ONCE = 10;
+/** 同时看几段对话 */
+const SCANS = 4;
+/** 变成这几种才说；在做、通过了还没发的只记下 */
+const TELLS: readonly AiOpenedState[] = ['asking', 'stuck', 'ready', 'done', 'dropped'];
+/** 不会再变的 */
+const OVER: readonly AiOpenedState[] = ['done', 'dropped'];
+
+/** 记下这件事是哪段对话开的，和开它在同一个事务；只有主对话和话题会记 */
+export async function noteOpened(tx: Tx, workspaceId: string, sessionId: string, ref: AiOpenedRef) {
+  const [s] = await tx
+    .select({ kind: aiSessions.kind })
+    .from(aiSessions)
+    .where(eq(aiSessions.id, sessionId));
+  if (s?.kind !== 'main' && s?.kind !== 'topic') return;
+  await tx
+    .insert(aiOpenedItems)
+    .values({ workspaceId, sessionId, refType: ref.type, refId: ref.id })
+    .onConflictDoNothing();
+}
+
+// ---------- 现在怎么样 ----------
+
+export interface ItemNow extends AiReportItem {
+  /** 第几轮：状态一样、轮次变了，是又做了一遍 */
+  mark: number;
+}
+/** 写进记录的那几样，轮次只自己用 */
+const lineOf = ({ ref, no, title, state, ticket_id, session_id }: ItemNow): AiReportItem => ({
+  ref,
+  no,
+  title,
+  state,
+  ticket_id,
+  session_id,
+});
+export const refKey = (r: AiOpenedRef) => `${r.type}:${r.id}`;
+
+const OF_TASK: Record<AiTaskState, AiOpenedState> = {
+  queued: 'working',
+  running: 'working',
+  stopped: 'working',
+  asking: 'asking',
+  stuck: 'stuck',
+  failed: 'stuck',
+  no_credit: 'stuck',
+  review: 'ready',
+  done: 'done',
+  cancelled: 'dropped',
+};
+
+/** 人给这个任务说过几次话（消息、插话、点确认卡）：最新一条的序号 */
+async function lastSaid(tx: Tx, sessionId: string): Promise<number> {
+  const [x] = await tx
+    .select({ n: sql<number>`coalesce(max(${aiInbox.orderNo}), 0)::int` })
+    .from(aiInbox)
+    .where(
+      and(
+        eq(aiInbox.sessionId, sessionId),
+        or(
+          eq(aiInbox.kind, 'answer'),
+          and(inArray(aiInbox.kind, ['message', 'steer']), sql`${aiInbox.channel} <> 'app'`),
+        ),
+      ),
+    );
+  return x!.n;
+}
+
+/** 合到别的单里了就看那张；看不到那张的是 null */
+async function standing(tx: Tx, t: Ticket): Promise<Ticket | null> {
+  if (!t.deletedAt || !(t.contextMeta as { merged_into?: string }).merged_into) return t;
+  return mergedInto(tx, t.id);
+}
+
+/** 正在做这一轮的任务停下来问人了；看不到那个任务的（负责人是别人）当还在做 */
+async function roundAsking(tx: Tx, t: Ticket): Promise<boolean> {
+  const [r] = await tx
+    .select({ flow: rounds.flowInstanceId })
+    .from(rounds)
+    .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)));
+  if (!r?.flow) return false;
+  const doing = await tasksNow(
+    tx,
+    and(eq(aiTasks.workflowInstanceId, r.flow), eq(aiTasks.status, 'active'))!,
+  );
+  return doing.some((x) => x.state === 'asking');
+}
+
+async function ticketState(tx: Tx, t: Ticket): Promise<AiOpenedState> {
+  if (t.deletedAt) return 'dropped';
+  switch (t.status) {
+    case 'needs_help':
+      return 'stuck';
+    case 'in_review':
+      return 'ready';
+    case 'approved':
+      return (await isUsable(tx, t)) ? 'done' : 'approved';
+    case 'done':
+      return (await isUsable(tx, t)) ? 'done' : 'dropped';
+    default:
+      return (await roundAsking(tx, t)) ? 'asking' : 'working';
+  }
+}
+
+async function ofTicket(tx: Tx, ref: AiOpenedRef, t: Ticket): Promise<ItemNow> {
+  return {
+    ref,
+    no: ticketNo(t) || null,
+    title: t.title,
+    state: await ticketState(tx, t),
+    ticket_id: t.id,
+    session_id: null,
+    mark: t.currentRound,
+  };
+}
+
+async function ticketOf(tx: Tx, id: string): Promise<Ticket | null> {
+  const [t] = await tx.select().from(tickets).where(eq(tickets.id, id));
+  return t ? standing(tx, t) : null;
+}
+
+async function ofTask(tx: Tx, ref: AiOpenedRef, x: Task): Promise<ItemNow | null> {
+  const t = x.task.workItemId ? await ticketOf(tx, x.task.workItemId) : null;
+  if (x.task.workItemId && !t) return null;
+  const now = t && (await ofTicket(tx, ref, t));
+  // 对话里开的任务不带着单子往下走，单子还没动静时照任务自己的算，不然它做完、停下来问都没人说
+  if (now && now.state !== 'working') return now;
+  return {
+    ref,
+    no: now?.no ?? null,
+    title: now?.title ?? x.title,
+    state: OF_TASK[x.state],
+    ticket_id: now?.ticket_id ?? null,
+    session_id: x.sessionId,
+    mark: await lastSaid(tx, x.sessionId),
+  };
+}
+
+/** 还没有单的问题：在找代码，或者停下来问；交给别人去看的，问的不是他 */
+function requestState(r: RequestRow): AiOpenedState {
+  if (r.deletedAt || r.status === 'archived') return 'dropped';
+  const asks = r.status === 'asking' || r.status === 'waiting';
+  return asks && (!r.askedUserId || r.askedUserId === r.createdBy) ? 'asking' : 'working';
+}
+
+async function ofRequest(tx: Tx, ref: AiOpenedRef, r: RequestRow): Promise<ItemNow | null> {
+  const [first] = r.joinedTo
+    ? await tx.select().from(ticketRequests).where(eq(ticketRequests.id, r.joinedTo))
+    : [r];
+  if (!r.deletedAt && first?.ticketId) {
+    const t = await ticketOf(tx, first.ticketId);
+    return t && ofTicket(tx, ref, t);
+  }
+  return {
+    ref,
+    no: null,
+    title: requestTitle(r, await filesOf(tx, r.id)),
+    state: requestState(r),
+    ticket_id: null,
+    session_id: null,
+    mark: r.askedCount,
+  };
+}
+
+/** 这几件事现在怎么样，以这个事务的人看得到的为准；看不到的、没有了的不在结果里（第 1 条） */
+export async function itemStates(tx: Tx, refs: AiOpenedRef[]): Promise<Map<string, ItemNow>> {
+  const ids = (type: AiOpenedRef['type']) => refs.flatMap((r) => (r.type === type ? [r.id] : []));
+  const [tasks, requests] = [ids('task'), ids('request')];
+  const out: (ItemNow | null)[] = [];
+  if (tasks.length)
+    for (const x of await tasksNow(tx, inArray(aiTasks.id, tasks)))
+      out.push(await ofTask(tx, { type: 'task', id: x.task.id }, x));
+  if (requests.length)
+    for (const r of await tx
+      .select()
+      .from(ticketRequests)
+      .where(inArray(ticketRequests.id, requests)))
+      out.push(await ofRequest(tx, { type: 'request', id: r.id }, r));
+  return new Map(out.flatMap((x) => (x ? [[refKey(x.ref), x]] : [])));
+}
+
+// ---------- 定时看一遍 ----------
+
+/** 这段对话现在插不进去：正在说话、等确认，或者还有没读的输入；空着的答它的写入单位 */
+async function freeSession(tx: Tx, sessionId: string): Promise<string | null> {
+  const [s] = await tx
+    .select({
+      durable: aiSessions.durableSessionId,
+      view: aiSessionViews.view,
+      queued: sql<boolean>`exists (select 1 from ai_inbox i
+        where i.session_id = ${aiSessions.id} and i.status = 'queued')`,
+    })
+    .from(aiSessions)
+    .leftJoin(aiSessionViews, eq(aiSessionViews.sessionId, aiSessions.id))
+    .where(eq(aiSessions.id, sessionId));
+  const view = s?.view as AiSessionView | null | undefined;
+  return s && !s.queued && !view?.turn && !view?.queued.length ? s.durable : null;
+}
+
+/** 看一段对话开的事；投了一条的答要叫醒的写入单位 */
+async function reportOne(tx: Tx, sessionId: string): Promise<string | null> {
+  const rows = await tx
+    .select()
+    .from(aiOpenedItems)
+    .where(and(eq(aiOpenedItems.sessionId, sessionId), isNull(aiOpenedItems.closedAt)))
+    .orderBy(asc(aiOpenedItems.createdAt), asc(aiOpenedItems.id))
+    .for('update', { skipLocked: true });
+  const durable = rows.length ? await freeSession(tx, sessionId) : null;
+  if (!durable) return null;
+  const refOf = (r: (typeof rows)[number]) => ({ type: r.refType, id: r.refId }) as AiOpenedRef;
+  const now = await itemStates(tx, rows.map(refOf));
+  const told: { row: string; item: ItemNow }[] = [];
+  for (const r of rows) {
+    const x = now.get(refKey(refOf(r)));
+    const at = { updatedAt: sql`now()` };
+    const save = (set: Partial<typeof aiOpenedItems.$inferInsert>) =>
+      tx
+        .update(aiOpenedItems)
+        .set({ ...set, ...at })
+        .where(eq(aiOpenedItems.id, r.id));
+    if (!x) {
+      await save({ closedAt: sql`now()` as never });
+      continue;
+    }
+    if (x.state === r.state && x.mark === r.mark) continue;
+    const tell = TELLS.includes(x.state);
+    if (tell && told.length >= AT_ONCE) continue;
+    if (tell) told.push({ row: r.id, item: x });
+    await save({
+      state: x.state,
+      mark: x.mark,
+      ...(tell ? { reportedAt: sql`now()` as never } : {}),
+      ...(OVER.includes(x.state) ? { closedAt: sql`now()` as never } : {}),
+    });
+  }
+  const [first] = told;
+  if (!first) return null;
+  // 提的问题和给它的单开的任务，是同一张单：只写一行
+  const once = new Map(
+    told.map(({ item: x }) => [`${x.ticket_id ?? refKey(x.ref)} ${x.state}`, lineOf(x)]),
+  );
+  const report: AiReport = { items: [...once.values()] };
+  await postAiInbox(tx, {
+    sessionId,
+    kind: 'material',
+    clientMsgId: `report:${first.row}:${first.item.mark}:${first.item.state}`,
+    payload: { report },
+  });
+  return durable;
+}
+
+/** cc-sys 定时调用。一段对话一个事务，以对话主人的身份看；一段出错不耽误别的 */
+export async function runReports(
+  db: Db,
+  s: ReportSettings,
+  waker?: AiWaker,
+  onError?: (e: unknown) => void,
+): Promise<void> {
+  const { rows } = await db.pool.query<{
+    workspace_id: string;
+    session_id: string;
+    user_id: string;
+  }>('select * from sys_ai_opened_sessions($1)', [s.keepDays]);
+  const scan = async () => {
+    for (let x = rows.pop(); x; x = rows.pop()) {
+      const { workspace_id: workspaceId, session_id: sessionId, user_id: userId } = x;
+      try {
+        const durable = await withWorkspaceTx(
+          db,
+          { userId, workspaceId, clientSource: 'system_sync' },
+          (tx) => reportOne(tx, sessionId),
+        );
+        if (durable) waker?.wake(durable);
+      } catch (e) {
+        onError?.(e);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: SCANS }, scan));
+}

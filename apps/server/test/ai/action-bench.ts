@@ -1215,9 +1215,9 @@ export async function actionBench(o: BenchOptions = {}) {
 }
 export type ActionBench = Awaited<ReturnType<typeof actionBench>>;
 
-/** 出过确认卡的，只多出「等你确认」那条通知 */
+/** 在对话里做的只多出：出过确认卡的「等你确认」那条通知；记下是哪段对话提的，好回来说（10 §17.13 第 7 条） */
 export const besidesCard = (more: string[]) =>
-  more.filter((x) => !/^- .*("ai_card"|"table_name":"notifications")/.test(x));
+  more.filter((x) => !/^- .*("ai_card"|"table_name":"notifications")|^- ai_opened_items /.test(x));
 
 /** 两次改的数据哪里不一样；一样就是空的 */
 export function differences(a: Changes, b: Changes): string[] {
