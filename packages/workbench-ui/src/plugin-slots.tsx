@@ -885,7 +885,7 @@ export function MoreTabs(p: {
   if (!p.items.length) return null;
   const on = p.items.find((v) => v.key === p.active);
   return (
-    <span style={{ position: 'relative', marginLeft: 6 }}>
+    <span className="pl-more">
       <button
         type="button"
         className={`cc-btn cc-btn-xs cc-btn-ghost pl-moretabs${on ? ' is-on' : ''}`}
@@ -898,7 +898,7 @@ export function MoreTabs(p: {
       {open ? (
         <>
           <div className="ik-popscrim" onClick={() => setOpen(false)} />
-          <div className="cc-menu ik-pop" style={{ left: 0, minWidth: 160 }}>
+          <div className="cc-menu ik-pop">
             {p.items.map((v) => (
               <button
                 key={v.key}
