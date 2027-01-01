@@ -443,6 +443,33 @@ export async function roundTasks(
   );
 }
 
+/**
+ * 这些任务现在怎么样，给回报用（opened-item-service.ts）。回合刚停、进程还没把会话还回去的那一小会儿，看不出是停下了
+ * 还是马上自己接着做（ai-task-resume.ts），先算还在做；确认卡已经点过的也不算还在等。
+ */
+export async function tasksNow(tx: AnyTx, where: SQL) {
+  const facts = await factsOf(tx, where);
+  if (!facts.length) return [];
+  const views = await settled(
+    tx,
+    facts.map((f) => f.view),
+  );
+  const stuck = await stuckMinutes(tx);
+  const now = new Date();
+  return facts.map((f, i) => {
+    const view = views[i] ?? null;
+    const state = taskState({ ...f, view }, stuck, now);
+    const held = !!f.leaseOwner && !!f.leaseExpiresAt && f.leaseExpiresAt > now;
+    const leaving = held && f.task.status === 'active' && !view?.turn && state !== 'review';
+    return {
+      task: f.task,
+      sessionId: f.sessionId,
+      title: f.title ?? '',
+      state: leaving ? ('running' as const) : state,
+    };
+  });
+}
+
 /** 路径的第一段是仓库（电脑上每个仓库检出在工作目录下自己的目录里） */
 const repoOf = (path: string) => {
   const p = path.replace(/^\.?\//, '');

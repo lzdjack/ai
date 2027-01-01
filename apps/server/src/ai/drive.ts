@@ -22,11 +22,13 @@ import {
 } from '@cloudcraft/durable-session';
 import {
   AI_FORK_ENTRY,
+  AI_REPORT_ENTRY,
   AI_START_ENTRY,
   AI_WORKFLOW_MATERIAL_ENTRY,
   type AiCallOutcome,
   type AiFork,
   type AiRef,
+  type AiReport,
   type AiTaskBrief,
   type AiSessionKind,
   type AiTurnEndReason,
@@ -68,6 +70,7 @@ import {
 import { inWorkspace } from '../service/iam-service.ts';
 import { resolveStageSkill } from '../service/skill-stages.ts';
 import { askInput, type Ask } from './refs.ts';
+import { reportText } from './report.ts';
 import { briefInput } from './task-brief.ts';
 import { stepDoor } from './step-door.ts';
 import {
@@ -568,6 +571,8 @@ async function handleInput(m: QueuedInput, takenBack: boolean, d: InputDeps): Pr
     round_no?: number;
     /** 系统叫它接着做的话，界面不显示 */
     hidden?: boolean;
+    /** 从这段对话开的事到哪了 */
+    report?: AiReport;
     voided?: string[];
     call_key?: string;
     client_msg_id?: string;
@@ -676,7 +681,17 @@ async function handleInput(m: QueuedInput, takenBack: boolean, d: InputDeps): Pr
 }
 
 /** 系统交给 AI 的材料，不是谁发的话；`hidden` 的界面不显示 */
-function materialInput(p: { text?: string; round_no?: number; hidden?: boolean }) {
+function materialInput(p: {
+  text?: string;
+  round_no?: number;
+  hidden?: boolean;
+  report?: AiReport;
+}) {
+  if (p.report)
+    return {
+      content: reportText(p.report),
+      entry: { kind: AI_REPORT_ENTRY, data: p.report as never },
+    };
   const text = p.text ?? '';
   const round_no = typeof p.round_no === 'number' && p.round_no >= 1 ? p.round_no : 1;
   return {

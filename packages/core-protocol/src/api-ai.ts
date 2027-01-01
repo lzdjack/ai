@@ -15,6 +15,8 @@ import {
   AI_CONSTRAINT_SCOPES,
   AI_FEED_KINDS,
   AI_FEED_TONES,
+  AI_OPENED_KINDS,
+  AI_OPENED_STATES,
   AI_PROACTIVE_CHECKS,
   AI_PROACTIVE_INTERVALS,
   AI_PROACTIVE_PAUSE_REASONS,
@@ -188,6 +190,7 @@ export const AiVersions = Type.Object({ at: Type.Integer(), of: Type.Integer() }
 export const AiItemKind = Type.Enum([
   'brief',
   'material',
+  'report',
   'user',
   'assistant',
   'tool',
@@ -229,6 +232,24 @@ export const AiFormCard = Type.Object({
   done: Type.Boolean(),
 });
 export type AiFormCard = Static<typeof AiFormCard>;
+/** 从这段对话开的事到哪了（docs/10 §17.13）：给人看的卡和给 AI 看的话都照它写 */
+export const AiOpenedKindT = Type.Enum([...AI_OPENED_KINDS]);
+export const AiOpenedStateT = Type.Enum([...AI_OPENED_STATES]);
+export const AiOpenedRef = Type.Object({ type: AiOpenedKindT, id: uuid });
+export type AiOpenedRef = Static<typeof AiOpenedRef>;
+export const AiReportItem = Type.Object({
+  ref: AiOpenedRef,
+  /** 单号；还没有单的为空 */
+  no: Nullable(Type.String()),
+  title: Type.String(),
+  state: AiOpenedStateT,
+  /** 点了打开哪张单、哪个任务 */
+  ticket_id: Nullable(uuid),
+  session_id: Nullable(uuid),
+});
+export type AiReportItem = Static<typeof AiReportItem>;
+export const AiReport = Type.Object({ items: Type.Array(AiReportItem) });
+export type AiReport = Static<typeof AiReport>;
 export const AiItem = Type.Object({
   /** 条目编号；重答、分叉、换版本都指着用户那一条 */
   id: Type.Integer(),
@@ -265,6 +286,8 @@ export const AiItem = Type.Object({
   brief: Type.Optional(AiTaskBrief),
   /** material：工作流节点投给任务的材料（第几轮） */
   material: Type.Optional(Type.Object({ round_no: Type.Integer({ minimum: 1 }) })),
+  /** report：从这段对话开的事到哪了 */
+  report: Type.Optional(AiReport),
   /** tool：在电脑上改了一个文件，前后差几行 */
   change: Type.Optional(AiFileChange),
   /** tool：在电脑上跑了一条命令 */

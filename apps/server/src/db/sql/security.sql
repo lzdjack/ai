@@ -165,6 +165,17 @@ drop trigger if exists cc_append_only on ai_offer_answers;
 drop trigger if exists cc_visible_to_creator on ai_offer_answers;
 drop trigger if exists cc_audit_probe on ai_offer_answers;
 
+-- ai_opened_items (workspace, definer)
+alter table ai_opened_items enable row level security;
+alter table ai_opened_items force row level security;
+drop policy if exists cc_tenant on ai_opened_items;
+create policy cc_tenant on ai_opened_items using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and exists (select 1 from ai_sessions p where p.id = ai_opened_items.session_id)) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and exists (select 1 from ai_sessions p where p.id = ai_opened_items.session_id));
+drop policy if exists cc_definer on ai_opened_items;
+create policy cc_definer on ai_opened_items to cc_migrator using (true) with check (true);
+drop trigger if exists cc_append_only on ai_opened_items;
+drop trigger if exists cc_visible_to_creator on ai_opened_items;
+drop trigger if exists cc_audit_probe on ai_opened_items;
+
 -- ai_outlet_claims (workspace, read-only, definer)
 alter table ai_outlet_claims enable row level security;
 alter table ai_outlet_claims force row level security;

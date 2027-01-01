@@ -1,11 +1,12 @@
 // AI 的工具怎么接进 pi-durable（docs/06 §16.7）：每次调用先过 beforeTool（有没有插话、规则放不放行、要不要人
 // 确认），执行一律从出口走（outlet.ts），停止和超时时立刻返回。给模型看的文字用英文，和仓库里其他提示词一致。
-import type {
-  AiActionTier,
-  AiCardField,
-  AiEffectClass,
-  AiSessionKind,
-  AiTaintSource,
+import {
+  AI_REPORT_ENTRY,
+  type AiActionTier,
+  type AiCardField,
+  type AiEffectClass,
+  type AiSessionKind,
+  type AiTaintSource,
 } from '@cloudcraft/core-protocol';
 import {
   defineTool,
@@ -833,6 +834,8 @@ async function rule(
     });
   // 自动审查只看用户原话和要做的动作（D10 第 4 层），不给工具输出和 AI 的说明；在事务外调模型
   const review = async (g: GuardInput, chosen: string, by: ReviewModels) => {
+    // 这一回合没有人说话（系统说事情到哪了）：没有原话可对，不用审，问人
+    if (!(await said()).words) return g.cls.asked ? { allow: false, reason: '' } : null;
     // 没另外选审查模型的用快的，快的要考过（docs/10 §12.3）；它没答上来再问一次主力模型
     const fast = !chosen && by.fast;
     return (fast && (await reviewBy(g, fast, by.gateway))) || reviewBy(g, chosen, by.gateway);
@@ -943,7 +946,8 @@ async function turnSoFar(
     .orderBy(aiRecordEntries.id);
   for (const { record } of rows) {
     const m = (record as EntryRecord).model?.[0];
-    if (m?.role === 'user') said.push(textOf(m.content));
+    if (m?.role === 'user' && (record as EntryRecord).kind !== AI_REPORT_ENTRY)
+      said.push(textOf(m.content));
     if (m?.role === 'toolResult')
       calls.set(m.toolCallId, { tool: m.toolName, ok: !m.isError, text: textOf(m.content) });
   }

@@ -105,6 +105,7 @@ import { LogLookupCard } from './log-lookups.tsx';
 import { failedText, RefChips, RefIcon, RefQuote, refKey, refPlace, refsUsed } from './ai-refs.tsx';
 import {
   TaskBrief,
+  ReportCard,
   TaskMaterial,
   TaskDid,
   TaskDot,
@@ -583,6 +584,8 @@ export interface AiConversationProps {
   /** 只在主对话：输入框上面的几句 */
   suggestions?: string[];
   onForked: (id: string) => void;
+  /** 「事情到哪了」里点了没有单号的任务 */
+  onOpenSession?: (id: string) => void;
   onRemember: (entryId: number) => Promise<void>;
   /** 答卡以后（单子可能变了） */
   onDecided?: () => void;
@@ -811,6 +814,15 @@ export function AiConversation(p: AiConversationProps) {
       );
     else if (x.kind === 'brief') flow.push(<TaskBrief key={x.id} item={x} />);
     else if (x.kind === 'material') flow.push(<TaskMaterial key={x.id} item={x} />);
+    else if (x.report)
+      flow.push(
+        <ReportCard
+          key={x.id}
+          items={x.report.items}
+          onTicket={p.requests?.onOpenTicket}
+          onSession={p.onOpenSession}
+        />,
+      );
     else if (task && x.question) {
       const answered = items.slice(i + 1).some((y) => y.kind === 'user');
       flow.push(
@@ -1897,6 +1909,7 @@ export function AiColleaguePage(p: {
             void reload();
             setPicked(next);
           }}
+          onOpenSession={setPicked}
           onRemember={async (entryId) => {
             if (!id) return;
             await p.calls.remember({ session_id: id, entry_id: entryId, scope: 'session' });

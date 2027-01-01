@@ -16,6 +16,7 @@ import { requestCheck, submitAcceptance } from '../service/ai-node-service.ts';
 import { createTask, pushedThisRound } from '../service/ai-task-service.ts';
 import { DEFAULT_FIND_SETTINGS, moveByAi } from '../service/find-code-service.ts';
 import { tr } from '../service/i18n.ts';
+import { noteOpened } from '../service/opened-item-service.ts';
 import { tellRoundStopped } from '../service/round-notice.ts';
 import {
   acting,
@@ -89,8 +90,8 @@ const startTask = (d: WorkToolDeps) =>
         if (!s || s.kind === 'task') return Refused('task.not_here');
         const ticket = a.ticket ? await oneTicket(d, call, a.ticket) : null;
         const { userId, ws } = ownerOf(call);
-        const { sessionId } = await acting(d, call, (tx) =>
-          createTask(
+        const { sessionId } = await acting(d, call, async (tx) => {
+          const made = await createTask(
             tx,
             { userId, workspaceId: ws },
             {
@@ -104,10 +105,12 @@ const startTask = (d: WorkToolDeps) =>
               aiNotes: a.notes ?? null,
               parentTaskId: null,
             },
-          ),
-        );
+          );
+          await noteOpened(tx, ws, call.sessionId, { type: 'task', id: made.taskId });
+          return made;
+        });
         return {
-          text: `Opened the task "${a.title}". It works in its own session on its own computer; the person follows it there. Do not do its work here.`,
+          text: `Opened the task "${a.title}". It works in its own session on its own computer; the person follows it there. Do not do its work here. You are told in this conversation when it is finished, stuck or waiting for the person.`,
           cards: { task_session_id: sessionId },
         };
       }),

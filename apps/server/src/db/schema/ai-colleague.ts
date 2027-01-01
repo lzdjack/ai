@@ -60,6 +60,8 @@ import {
   AI_ROUTINE_OUTCOMES,
   AI_ROUTINE_DELIVERIES,
   AI_ROUTINE_PAUSE_REASONS,
+  AI_OPENED_KINDS,
+  AI_OPENED_STATES,
   AI_QUEUES,
   AI_SESSION_KINDS,
   AI_SHOWS,
@@ -995,6 +997,34 @@ export const aiOfferAnswers = workspaceTable(
     enumCheck('ai_offer_answers_kind_check', 'kind', AI_OFFER_KINDS),
   ],
   { audit: false },
+);
+
+/**
+ * 从对话里开的事（docs/10 §17.13）：哪段对话开的、上次看到它怎么样。和开那件事在同一个事务里记；cc-sys 定时比一比，
+ * 变了就往那段对话投一条。`mark` 是第几轮，状态一样、轮次变了也算变了。
+ */
+export const aiOpenedItems = workspaceTable(
+  'ai_opened_items',
+  {
+    sessionId: uuid().notNull(),
+    refType: text().notNull(),
+    refId: uuid().notNull(),
+    state: text().notNull().default('working'),
+    mark: integer().notNull().default(0),
+    reportedAt: ts(),
+    /** 不用再看了：完了、不做了、看不到了、太久没动静 */
+    closedAt: ts(),
+  },
+  (t) => [
+    enumCheck('ai_opened_items_ref_type_check', 'ref_type', AI_OPENED_KINDS),
+    enumCheck('ai_opened_items_state_check', 'state', AI_OPENED_STATES),
+    sameWs('ai_opened_items_session_fk', t.workspaceId, t.sessionId, aiSessions),
+    unique('ai_opened_items_key').on(t.workspaceId, t.sessionId, t.refType, t.refId),
+    index('ai_opened_items_open_idx')
+      .on(t.workspaceId, t.sessionId)
+      .where(sql`closed_at is null`),
+  ],
+  { audit: false, definerAccess: true, within: ofSession },
 );
 
 /** 承诺：盯着某件事、到点提醒；属于一个会话 */

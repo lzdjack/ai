@@ -1,6 +1,6 @@
 // 同一步里的几件事（docs/10 §4.7）：模型一条消息里发几个调用，改东西的照顺序一件一件做。要人点的合成一张卡：轮到
 // 第一件时把后面也要点的一起出好，先按「哪条消息的哪个调用」占位（aheadKey），轮到时换成自己的任务编号。
-import type { AiActionTier } from '@cloudcraft/core-protocol';
+import { AI_REPORT_ENTRY, type AiActionTier } from '@cloudcraft/core-protocol';
 import {
   byBackup,
   type Context,
@@ -89,7 +89,7 @@ export async function turnSaid(
   let backup = false;
   for (const e of entries) {
     const m = e.model?.[0];
-    if (m?.role === 'user') said.unshift(textOf(m.content));
+    if (m?.role === 'user' && e.kind !== AI_REPORT_ENTRY) said.unshift(textOf(m.content));
     const asked = askedIn(e, callId);
     if (asked) {
       rationale =

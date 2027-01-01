@@ -3,6 +3,8 @@
 // 状态和步骤都是服务端按记录推算的（AiTaskSummary），这里只管怎么显示。
 import type {
   AiItem,
+  AiOpenedState,
+  AiReportItem,
   AiTaskDetail,
   AiTaskState,
   AiTaskStep,
@@ -276,6 +278,51 @@ export function TaskMaterial({ item }: { item: AiItem }) {
         <span>{label}</span>
       </button>
       {open ? <pre className="f12 t2 aic-brief-txt">{item.text}</pre> : null}
+    </div>
+  );
+}
+
+const REPORT_DOT: Partial<Record<AiOpenedState, string>> = {
+  asking: ' is-ask',
+  stuck: ' is-ask',
+  done: ' is-off',
+  dropped: ' is-off',
+};
+
+/** 从这段对话开的事到哪了（10 §17.13 第 13 条），每件一行；点了去那张单，没有单号的去那个任务 */
+export function ReportCard(p: {
+  items: AiReportItem[];
+  onTicket?: (id: string) => void;
+  onSession?: (id: string) => void;
+}) {
+  const t = useT();
+  return (
+    <div className="card col g10 rq-card">
+      {p.items.map((x) => {
+        const go = x.ticket_id
+          ? p.onTicket && (() => p.onTicket!(x.ticket_id!))
+          : x.session_id
+            ? p.onSession && (() => p.onSession!(x.session_id!))
+            : undefined;
+        const line = (
+          <>
+            <i className={`aic-dot${REPORT_DOT[x.state] ?? ''}`} />
+            {x.no ? <span className="f12 t3">{x.no}</span> : null}
+            <span className="f13 w6 grow ell">{x.title}</span>
+            <span className="f12 t2">{t(`ai.report.${x.state}`)}</span>
+          </>
+        );
+        const key = `${x.ref.type}${x.ref.id}`;
+        return go ? (
+          <button key={key} type="button" className="row g8 rv-plain" onClick={go}>
+            {line}
+          </button>
+        ) : (
+          <div key={key} className="row g8">
+            {line}
+          </div>
+        );
+      })}
     </div>
   );
 }

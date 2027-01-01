@@ -299,6 +299,25 @@ export const AI_TASK_BRIEF_ENTRY = 'cc.task_brief';
 /** 工作流材料（06 §17.1 第 8 条）：工作流节点投给任务的材料，模型当输入读、界面不显示成用户消息 */
 export const AI_WORKFLOW_MATERIAL_ENTRY = 'cc.workflow_material';
 
+/** 从对话里开的一件事：任务，或者提的一个问题（以后变成一张单）；子任务不算（docs/10 §17.13） */
+export const AI_OPENED_KINDS = ['task', 'request'] as const;
+/**
+ * 那件事现在怎么样，系统现算：working 在做、asking 停下来问人、stuck 卡住了、ready 做完了等人看、approved 通过了还没
+ * 发到正式、done 完了、dropped 不做了
+ */
+export const AI_OPENED_STATES = [
+  'working',
+  'asking',
+  'stuck',
+  'ready',
+  'approved',
+  'done',
+  'dropped',
+] as const;
+export type AiOpenedState = (typeof AI_OPENED_STATES)[number];
+/** 事情到哪了，系统投进开它的那段对话；data 是 AiReport，不是人说的话 */
+export const AI_REPORT_ENTRY = 'cc.report';
+
 export const ACCEPTANCE_CHECK_KINDS = ['repro', 'acceptance'] as const;
 export const ACCEPTANCE_CHECK_AUTHORS = ['human', 'blind_session'] as const;
 export const GATE_RESULTS = ['pass', 'fail', 'needs_human'] as const;

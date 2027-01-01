@@ -22263,6 +22263,9 @@
               }
             }
           },
+          "report": {
+            "$ref": "#/components/schemas/AiReport"
+          },
           "change": {
             "$ref": "#/components/schemas/AiFileChange"
           },
@@ -22372,6 +22375,7 @@
         "enum": [
           "brief",
           "material",
+          "report",
           "user",
           "assistant",
           "tool",
@@ -22676,6 +22680,41 @@
         "enum": [
           "running",
           "waiting"
+        ],
+        "type": "string"
+      },
+      "AiOpenedKindT": {
+        "enum": [
+          "task",
+          "request"
+        ],
+        "type": "string"
+      },
+      "AiOpenedRef": {
+        "type": "object",
+        "required": [
+          "type",
+          "id"
+        ],
+        "properties": {
+          "type": {
+            "$ref": "#/components/schemas/AiOpenedKindT"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "AiOpenedStateT": {
+        "enum": [
+          "working",
+          "asking",
+          "stuck",
+          "ready",
+          "approved",
+          "done",
+          "dropped"
         ],
         "type": "string"
       },
@@ -23041,6 +23080,56 @@
           "step_title": {
             "type": "string",
             "maxLength": 200
+          }
+        }
+      },
+      "AiReport": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiReportItem"
+            }
+          }
+        }
+      },
+      "AiReportItem": {
+        "type": "object",
+        "required": [
+          "ref",
+          "no",
+          "title",
+          "state",
+          "ticket_id",
+          "session_id"
+        ],
+        "properties": {
+          "ref": {
+            "$ref": "#/components/schemas/AiOpenedRef"
+          },
+          "no": {
+            "type": "string",
+            "nullable": true
+          },
+          "title": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AiOpenedStateT"
+          },
+          "ticket_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
           }
         }
       },
