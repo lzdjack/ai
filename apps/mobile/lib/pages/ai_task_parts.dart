@@ -348,7 +348,7 @@ class _Steps extends StatelessWidget {
           ? _St.todo
           : task.state == AiTaskStateT.asking || task.state == AiTaskStateT.review
           ? _St.ask
-          : aiTaskStopped(task) || task.state == AiTaskStateT.noCredit
+          : aiTaskStopped(task) || task.state == AiTaskStateT.noCredit || task.state == AiTaskStateT.cancelled
           ? _St.stop
           : _St.run;
       final (Color? fill, Color ink) = switch (st) {

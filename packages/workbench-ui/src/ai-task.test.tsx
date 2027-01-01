@@ -44,6 +44,8 @@ it('任务页：在保存代码时、并过去以后，说并到哪，没有停�
       expect(html).not.toContain(x);
   }
   expect(taskSub(task({ state: 'cancelled', merged: into }), (k) => k)).toBe('aic.task.merged');
+  // 停掉了，不再转圈
+  expect(head(task({ state: 'cancelled', merged: into }))).not.toContain('aic-spin');
   expect(head(task({}))).toContain('aic.task.stop_btn');
 });
 

@@ -220,7 +220,7 @@ function TaskSteps({ task }: { task: AiTaskSummary }) {
           ? 'todo'
           : task.state === 'asking' || task.state === 'review'
             ? 'ask'
-            : task.state === 'stopped' || task.state === 'failed' || task.state === 'no_credit'
+            : ['stopped', 'failed', 'no_credit', 'cancelled'].includes(task.state)
               ? 'stop'
               : 'run';
     if (i) cells.push(<span key={`b${i}`} className={`aic-step-bar${i <= at ? ' is-ok' : ''}`} />);
