@@ -7,6 +7,7 @@ import {
   AI_PROACTIVE_STALE_HOURS,
   grants,
   releaseSteps,
+  RESERVED_PREFIXES,
   FindTickets,
   ListReleases,
   TicketStats,
@@ -27,6 +28,7 @@ import type { StoredTriageSuggestion } from '../db/schema/triage.ts';
 import { attentionOf, canOpsHealth } from './attention.ts';
 import { DEFAULT_ATTENTION_SETTINGS, type AttentionSettings } from './attention-settings.ts';
 import { ApiFailure } from './errors.ts';
+import { kindsNow } from './item-kind-service.ts';
 import { fieldNamedFilter } from './source-field-service.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { collectStatus, recentIntake } from './intake-service.ts';
@@ -121,6 +123,8 @@ export const inRead = <T>(c: LookupCtx, fn: (tx: Tx) => Promise<T>) =>
 export async function ticketsNamed(tx: Tx | Orm, names: string[]) {
   const out: (typeof tickets.$inferSelect)[] = [];
   const unknown: string[] = [];
+  /** 数字对、开头的字母不对：B-9 其实是 F-9。不当成那一张，由人确认 */
+  const meant: { said: string; no: string; n: number }[] = [];
   for (const raw of names) {
     const name = raw.trim();
     const [t] = await tx
@@ -135,17 +139,46 @@ export async function ticketsNamed(tx: Tx | Orm, names: string[]) {
           ),
         ),
       )
-      // 我们自己的编号先认；the same report handed over again is a newer ticket
+      // 外部编号整个一样的先认；the same report handed over again is a newer ticket
       .orderBy(
-        desc(sql`${tickets.no} is not distinct from ${name.toUpperCase()}`),
+        desc(sql`lower(${tickets.externalKey}) is not distinct from lower(${name})`),
         desc(tickets.seqNo),
       )
       .limit(1);
-    if (!t) unknown.push(name);
-    else if (!out.some((x) => x.id === t.id)) out.push(t);
+    if (!t) {
+      unknown.push(name);
+      const near = await sameNumber(tx, name);
+      if (near) meant.push({ said: name, ...near });
+    } else if (!out.some((x) => x.id === t.id)) out.push(t);
   }
-  return { found: out, unknown };
+  return { found: out, unknown, meant };
 }
+
+/** 字母不一样、数字一样的那一张；R 开头的是发布记录，不算 */
+async function sameNumber(tx: Tx | Orm, name: string) {
+  const m = /^([a-z]{1,4})-?(\d{1,9})$/i.exec(name);
+  if (!m || RESERVED_PREFIXES.includes(m[1]!.toUpperCase())) return null;
+  const n = Number(m[2]);
+  const [t] = await tx
+    .select({ no: tickets.no })
+    .from(tickets)
+    .where(and(isNull(tickets.deletedAt), eq(tickets.seqNo, n)));
+  return t?.no ? { no: t.no, n } : null;
+}
+
+/** 说的就是这一张；没有就说没找到，字母不对的说出它其实是哪张 */
+export async function ticketNamed(tx: Tx | Orm, name: string) {
+  const { found, meant } = await ticketsNamed(tx, [name]);
+  if (found[0]) return found[0];
+  throw meant[0] ? otherLetter(meant[0]) : new ApiFailure(404, 'ticket.not_found');
+}
+export const otherLetter = (x: { said: string; no: string; n: number }) =>
+  new ApiFailure(404, 'ticket.other_letter', {
+    ...x,
+    problems: [
+      `There is no ${x.said}; number ${x.n} is ${x.no}. Tell the person so, and use ${x.no} only after they say that is the one.`,
+    ],
+  });
 
 async function rowsOf(
   tx: Tx,
@@ -370,7 +403,7 @@ export async function ticketsAsked(
   const names = [...new Set(words.match(TICKET_NO) ?? [])].slice(0, NAMES_LOOKED);
   if (!names.length && !topicOf) return [];
   return inRead(c, async (tx) => {
-    const { found } = await ticketsNamed(tx, names);
+    const { found, meant } = await ticketsNamed(tx, names);
     if (topicOf && !found.some((t) => t.id === topicOf))
       found.push(
         ...(await tx
@@ -383,7 +416,7 @@ export async function ticketsAsked(
       c.userId,
       found.slice(0, most).map((t) => ({ t, project: null })),
     );
-    return rows.map((r) => {
+    const lines = rows.map((r) => {
       const typed = names.find((n) => n.toLowerCase() === r.external_key?.toLowerCase());
       return [
         `${r.no}${typed ? ` (${typed})` : ''}: status ${r.status}`,
@@ -393,6 +426,15 @@ export async function ticketsAsked(
         ...(r.waiting_on_me ? [`waits for this person: ${r.waiting_on_me}`] : []),
       ].join(', ');
     });
+    if (!meant.length) return lines;
+    // UTF-8 这样的不算：开头要是这个空间用着的字母
+    const letters = new Set((await kindsNow(tx)).map((k) => k.prefix));
+    return [
+      ...lines,
+      ...meant
+        .filter((x) => letters.has(x.said.split('-')[0]!.toUpperCase()))
+        .map((x) => `${x.said}: no such ticket, number ${x.n} is ${x.no}; ask which one is meant`),
+    ];
   });
 }
 
@@ -404,9 +446,7 @@ const readTicket = lookup<typeof ReadTicket>({
   parameters: ReadTicket,
   run: (c, a) =>
     inRead(c, async (tx) => {
-      const { found } = await ticketsNamed(tx, [a.ticket]);
-      const t = found[0];
-      if (!t) throw new ApiFailure(404, 'ticket.not_found');
+      const t = await ticketNamed(tx, a.ticket);
       const [p] = await tx
         .select({ name: projects.name })
         .from(projects)
@@ -427,8 +467,7 @@ const listReleases = query<typeof ListReleases>({
     'Lists the releases this person can see (a ticket round going to the test or production environment, or only merged into main when its workflow ends there) and where each stands.',
   parameters: ListReleases,
   async data(c, a, { tx, within }) {
-    const only = a.ticket ? ((await ticketsNamed(tx, [a.ticket])).found[0]?.id ?? null) : undefined;
-    if (only === null) throw new ApiFailure(404, 'ticket.not_found');
+    const only = a.ticket ? (await ticketNamed(tx, a.ticket)).id : undefined;
     const list = await releaseRows(tx, c.userId, within);
     const hits = list.items.filter(
       (r: ReleaseRow) =>

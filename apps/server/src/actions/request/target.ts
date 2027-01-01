@@ -5,7 +5,7 @@ import { Type } from 'typebox';
 import type { Tx } from '../../db/client.ts';
 import { ticketRequests } from '../../db/schema/index.ts';
 import type { RequestRow } from '../../repo/find-code-repo.ts';
-import { ticketsNamed } from '../../service/assistant-tools.ts';
+import { otherLetter, ticketsNamed } from '../../service/assistant-tools.ts';
 import { ApiFailure } from '../../service/errors.ts';
 import { lockRequest } from '../../service/find-code-service.ts';
 import { isId, requestNamed } from '../../service/request-service.ts';
@@ -39,7 +39,9 @@ export const request = (...statuses: RequestStatus[]): TargetKind<Asked> => ({
   type: 'request',
   async find(tx, ref, lock) {
     const said = ref.trim();
-    const [t] = said && !isId(said) ? (await ticketsNamed(tx, [said])).found : [];
+    const named = said && !isId(said) ? await ticketsNamed(tx, [said]) : null;
+    if (named?.meant[0]) throw otherLetter(named.meant[0]);
+    const t = named?.found[0];
     const id = isId(said)
       ? said
       : await requestNamed(
