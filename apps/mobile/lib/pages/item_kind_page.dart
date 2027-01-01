@@ -408,7 +408,7 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
                     name: l.mKindsFieldGone,
                     note: dropped.length == 1
                         ? l.mKindsFieldKept(_used[dropped.first.key] ?? 0)
-                        : [for (final f in dropped) l.mKindsFieldKeptOf(f.name, _used[f.key] ?? 0)].join('\n'),
+                        : [for (final f in dropped) l.mKindsFieldKeptOf(_used[f.key] ?? 0, f.name)].join('\n'),
                     rows: [
                       for (final f in dropped)
                         KindRow(

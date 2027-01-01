@@ -282,7 +282,7 @@ class _ItemFieldPageState extends State<ItemFieldPage> {
                     Padding(
                       padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
                       child: Text(
-                        l.kindsFieldAfterDrop(_old.name, widget.used[_f.key] ?? 0),
+                        l.kindsFieldAfterDrop(widget.used[_f.key] ?? 0, _old.name),
                         style: TextStyle(fontSize: 12, height: 1.5, color: c.text3),
                       ),
                     ),

@@ -713,9 +713,10 @@ void main() {
     expect(find.text(l.kindsFieldTypeNote), findsOneWidget);
     await tap(find.text(l.itemFieldTypeNumber));
     expect(find.text(l.itemFieldTypeDate), findsNothing);
+    expect(find.textContaining('「现在几秒」'), findsOneWidget);
+    expect(find.text(l.kindsFieldAfterDrop(7, '现在几秒')), findsOneWidget);
     await tap(find.text(l.kindsFieldDrop));
-    expect(find.text(l.mKindsFieldKeptOf('现在几秒', 7)), findsNothing);
-    expect(find.textContaining(l.mKindsFieldKeptOf('现在几秒', 7)), findsOneWidget);
+    expect(find.textContaining(l.mKindsFieldKeptOf(7, '现在几秒')), findsOneWidget);
 
     // 写了去掉过的名字：用回原来的那个
     await tap(find.text(l.kindsFieldAdd));
