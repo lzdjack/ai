@@ -17,6 +17,7 @@ import type { Vault } from '../service/vault.ts';
 import type { ChangedField } from '../db/same-spot.ts';
 import { RevConflictError } from '../db/write.ts';
 import type { AiTool, AiToolCall, AiToolWho } from './tools.ts';
+import type { WaitSettings } from '../service/wait-service.ts';
 import { UNSURE } from '../service/plugin-chat.ts';
 import { NEXT, whyNot, type RetrySettings, type WhyNot } from './why-not.ts';
 
@@ -42,6 +43,8 @@ export interface WorkToolDeps {
   oplog?: OplogSettings;
   /** 什么算要本人关注（CC_AI_ATTENTION_*）；不传用推荐默认值 */
   attention?: AttentionSettings;
+  /** 登记等待的上限（CC_AI_WAIT_*）；不传用推荐默认值 */
+  waits?: WaitSettings;
   /** 插件卸载后留多久、一次调用最多多久（CC_MODULE_SNAPSHOT_DAYS 等）；不传用推荐默认值 */
   modules?: ModuleSettings;
   /**

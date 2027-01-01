@@ -38,6 +38,7 @@ import { runMerges } from '../../src/service/merge-service.ts';
 import { itemStates, runReports } from '../../src/service/opened-item-service.ts';
 import { takenOver } from '../../src/service/same-tell.ts';
 import { localVault } from '../../src/service/vault.ts';
+import { createWait, DEFAULT_WAIT_SETTINGS, plannedWait } from '../../src/service/wait-service.ts';
 import { notifications } from '../../src/realtime/notifications.ts';
 import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from '../fixtures.ts';
@@ -403,6 +404,68 @@ describe('两张单合成一件做', () => {
         await ticket('f', { status: 'in_review' }),
       ),
     ).toBe('ticket.merge_in_review');
+  });
+});
+
+describe('在等的那几件里有并走了的', () => {
+  const waiting = async (items: string[], sessionId: string, until: 'ready' | 'usable' = 'ready') =>
+    inWs(async (tx) => {
+      const w = { sessionId, items, until, next: '叫我' };
+      const plan = await plannedWait(tx, w, DEFAULT_WAIT_SETTINGS);
+      return createWait(tx, S.workspaceId, { ...w, entryId: null }, plan);
+    });
+  const look = async (id: string) =>
+    (await su.query('select status, target from commitments where id = $1', [id])).rows[0];
+  const scan = () =>
+    runReports(db, { keepDays: 30 }, undefined, (e) => errors.push(e)).then(() => {
+      if (errors.length) throw errors.splice(0)[0];
+    });
+
+  it('两张都在等：换成留下的那张，只算一件，不算等不到；它好了才说', async () => {
+    const [kept, gone] = [
+      await ticket('留', { status: 'pending' }),
+      await ticket('停', { status: 'pending' }),
+    ];
+    const m = await talk();
+    const both = await waiting([gone.no, kept.no], m);
+    const one = await waiting([gone.no], m, 'usable');
+    await together(gone, kept);
+    await scan();
+    const now = { status: 'waiting', target: { refs: [{ type: 'ticket', id: kept.id }] } };
+    expect(await look(both)).toMatchObject(now);
+    expect(await look(one)).toMatchObject(now);
+    expect(await given(m)).toEqual([]);
+    await su.query(`update tickets set status = 'in_review' where id = $1`, [kept.id]);
+    await scan();
+    expect((await look(both)).status).toBe('met');
+    expect((await look(one)).status).toBe('waiting');
+    expect((await given(m)).at(-1)!.report).toMatchObject({
+      items: [{ no: kept.no, state: 'ready' }],
+      wait: { result: 'met' },
+    });
+  });
+
+  it('任务并进任务、并进单子也一样', async () => {
+    const [a, b] = [await task('等着甲'), await task('等着乙')];
+    const k = await ticket('等着丙', { status: 'pending' });
+    for (const x of [a, b]) await quietInbox(x.sessionId);
+    const m = await talk();
+    const id = await waiting([a.taskId, b.taskId], m);
+    await ask(mergeTask, { task: '等着乙', into: '等着甲' });
+    await settle();
+    await scan();
+    expect(await look(id)).toMatchObject({
+      status: 'waiting',
+      target: { refs: [{ type: 'task', id: a.taskId }] },
+    });
+    await quietInbox(a.sessionId);
+    await ask(mergeTask, { task: '等着甲', into: k.no });
+    await settle();
+    await scan();
+    expect(await look(id)).toMatchObject({
+      status: 'waiting',
+      target: { refs: [{ type: 'ticket', id: k.id }] },
+    });
   });
 });
 

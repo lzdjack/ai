@@ -369,12 +369,13 @@ drop trigger if exists cc_append_only on collect_runs;
 drop trigger if exists cc_visible_to_creator on collect_runs;
 drop trigger if exists cc_audit_probe on collect_runs;
 
--- commitments (workspace)
+-- commitments (workspace, definer)
 alter table commitments enable row level security;
 alter table commitments force row level security;
 drop policy if exists cc_tenant on commitments;
 create policy cc_tenant on commitments using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and exists (select 1 from ai_sessions p where p.id = commitments.session_id)) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and exists (select 1 from ai_sessions p where p.id = commitments.session_id));
 drop policy if exists cc_definer on commitments;
+create policy cc_definer on commitments to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on commitments;
 drop trigger if exists cc_visible_to_creator on commitments;
 drop trigger if exists cc_audit_probe on commitments;

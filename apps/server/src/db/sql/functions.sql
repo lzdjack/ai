@@ -2053,26 +2053,35 @@ $$;
 revoke all on function app_log_lookup_result(uuid) from public;
 grant execute on function app_log_lookup_result(uuid) to cc_app;
 
--- 哪些对话有还没完的事要看（docs/10 §17.13 第 8、10 条）。先关掉不用再看的：对话删了、人已经不在这个空间、太久没变化；
--- 在不在空间和 app_enter 查的一样。只答编号，里面的内容由调用的一方以那个人的身份读。
+-- 哪些对话有还没完的事、还在等的要看（docs/10 §17.13 第 8、10、20 条）。先关掉不用再看的：对话删了、人已经不在这个
+-- 空间、太久没变化；在不在空间和 app_enter 查的一样。只答编号，里面的内容由调用的一方以那个人的身份读。
 create or replace function sys_ai_opened_sessions(p_keep_days int)
 returns table (workspace_id uuid, session_id uuid, user_id uuid)
 language plpgsql security definer set search_path = public, pg_temp as $$
 #variable_conflict use_column
 begin
-  update ai_opened_items o set closed_at = now(), updated_at = now()
-  from ai_sessions s
-  where s.id = o.session_id and o.closed_at is null
-    and (s.deleted_at is not null
-      or o.updated_at < now() - make_interval(days => greatest(p_keep_days, 1))
-      or not exists (
+  with gone as materialized (
+    select s.id from ai_sessions s
+    where s.id in (
+        select session_id from ai_opened_items where closed_at is null
+        union select session_id from commitments where status = 'waiting')
+      and (s.deleted_at is not null or not exists (
         select 1 from workspace_members m
-        where m.workspace_id = o.workspace_id and m.user_id = s.owner_user_id and m.status = 'active'
-          and m.deleted_at is null and (m.expires_at is null or m.expires_at > now())));
+        where m.workspace_id = s.workspace_id and m.user_id = s.owner_user_id and m.status = 'active'
+          and m.deleted_at is null and (m.expires_at is null or m.expires_at > now())))
+  ), waits as (
+    update commitments set status = 'cancelled', ended_at = now(), updated_at = now()
+    where status = 'waiting' and session_id in (select id from gone)
+  )
+  update ai_opened_items set closed_at = now(), updated_at = now()
+  where closed_at is null
+    and (session_id in (select id from gone)
+      or updated_at < now() - make_interval(days => greatest(p_keep_days, 1)));
   return query
-    select distinct o.workspace_id, o.session_id, s.owner_user_id
-    from ai_opened_items o join ai_sessions s on s.id = o.session_id
-    where o.closed_at is null;
+    select s.workspace_id, s.id, s.owner_user_id from ai_sessions s
+    where s.id in (
+      select session_id from ai_opened_items where closed_at is null
+      union select session_id from commitments where status = 'waiting');
 end $$;
 revoke all on function sys_ai_opened_sessions(int) from public;
 grant execute on function sys_ai_opened_sessions(int) to cc_app;

@@ -106,7 +106,8 @@ export const newRoutine = defineAction({
   at_hand: 'create_routine',
   description: `建一个定时：到点在后台跑一次，做一件事，结果留着给本人看。只能用 tools 里挑的那几样查东西，建好以后换不了。早上的汇总推荐：工作日 09:00，deliver 写 main，skill 写 ${MORNING_BRIEFING}，tools 用 find_tickets，看得到收单的再加 intake_status。`,
   use_when: '人说每天、每周、隔几小时、到某个时候，替他查一遍、汇总一次。',
-  not_for: '现在就查一次；改或停掉已经有的定时；打开主动检查；到点替他改东西、发消息。',
+  not_for:
+    '现在就查一次；改或停掉已经有的定时；打开主动检查；到点替他改东西、发消息；等几件事做完，或者到点在这段对话里提醒他一句（登记等待）。',
   examples: [
     {
       say: '每个工作日早上九点给我汇总一下我的单，放到主对话',

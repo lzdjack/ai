@@ -6,10 +6,13 @@ import type { Orm, Tx } from '../db/client.ts';
 import { aiSessions, aiTasks, tickets } from '../db/schema/index.ts';
 import { mergedInto, primaryOf } from '../repo/request-repo.ts';
 
+/** 对话里开的事：一个任务，或者提的一个问题 */
+export type OpenedRef = AiOpenedRef & { type: 'task' | 'request' };
+
 export interface Merged {
   into: AiMergedInto;
   /** 留下的那件，对话接着看它 */
-  ref: AiOpenedRef | null;
+  ref: OpenedRef | null;
 }
 
 /** 并到了这张单；单子自己也并走了就是最后那张 */

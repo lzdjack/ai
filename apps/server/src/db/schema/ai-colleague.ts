@@ -39,6 +39,7 @@ import {
   AI_BLOCK_KINDS,
   AI_EGRESS_OUTCOMES,
   AI_COMMITMENT_KINDS,
+  AI_COMMITMENT_STATUSES,
   AI_CONSTRAINT_SCOPES,
   AI_EFFECT_CLASSES,
   AI_ENV_HOLDER_KINDS,
@@ -1044,20 +1045,35 @@ export const aiOpenedItems = workspaceTable(
   { audit: false, definerAccess: true, within: ofSession },
 );
 
-/** 承诺：盯着某件事、到点提醒；属于一个会话 */
+/**
+ * 一段对话登记的等待（docs/10 §17.13 第 17 条）：几件事都到了、或者到了时间，再回来接着做。到没到由 cc-sys 现算，
+ * 和自动回报同一遍看（opened-item-service.ts）
+ */
 export const commitments = workspaceTable(
   'commitments',
   {
     sessionId: uuid().notNull(),
     kind: text().notNull(),
+    /** items：{ refs, until }；time：{ at } */
     target: jsonb().notNull(),
-    dueAt: ts(),
+    /** 等到了做什么，照人的原话 */
+    next: text().notNull(),
+    /** 照哪句话登记的；认不出是哪句的为空 */
+    saidEntryId: big(),
+    dueAt: ts().notNull(),
+    status: text().notNull().default('waiting'),
+    endedAt: ts(),
   },
   (t) => [
     enumCheck('commitments_kind_check', 'kind', AI_COMMITMENT_KINDS),
+    enumCheck('commitments_status_check', 'status', AI_COMMITMENT_STATUSES),
+    check('commitments_ended_check', sql`(status = 'waiting') = (ended_at is null)`),
     sameWs('commitments_session_fk', t.workspaceId, t.sessionId, aiSessions),
+    index('commitments_waiting_idx')
+      .on(t.workspaceId, t.sessionId)
+      .where(sql`status = 'waiting'`),
   ],
-  { audit: false, within: ofSession },
+  { audit: false, definerAccess: true, within: ofSession },
 );
 
 // ---------- 「动态」收件箱与主动检查（AC7d，06 §16.2 D13） ----------

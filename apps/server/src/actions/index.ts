@@ -13,6 +13,7 @@ import {
 import { confirmed, editMemory, forget, remember } from './colleague/memory.ts';
 import { checkNow, proactive } from './colleague/proactive.ts';
 import { dropRoutine, editRoutine, newRoutine } from './colleague/routines.ts';
+import { dropWait, wait } from './colleague/waits.ts';
 import { addRule, deleteRule, editRule } from './colleague/rules.ts';
 import { mergeTask } from './colleague/tasks.ts';
 import { undoDone } from './colleague/undo.ts';
@@ -332,6 +333,8 @@ const DOES = [
   newRoutine,
   editRoutine,
   dropRoutine,
+  wait,
+  dropWait,
   proactive,
   checkNow,
   teach,

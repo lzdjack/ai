@@ -22,6 +22,7 @@ import type { ModelProxy } from '../service/model-proxy.ts';
 import type { SameSettings } from '../service/same-settings.ts';
 import type { PluginSettings } from '../service/plugin-event-service.ts';
 import type { Vault } from '../service/vault.ts';
+import type { WaitSettings } from '../service/wait-service.ts';
 
 /** 操作的对象：库里的一行，属于哪个项目（整个空间的没有） */
 export interface TargetRow {
@@ -64,6 +65,8 @@ export interface ActionHost {
   oplog?: OplogSettings | undefined;
   /** 主动检查查什么算要关注（CC_AI_ATTENTION_*）；不传用推荐默认值 */
   attention?: AttentionSettings | undefined;
+  /** 登记等待的上限（CC_AI_WAIT_*）；不传用推荐默认值 */
+  waits?: WaitSettings | undefined;
   /** 插件卸载后留多久、一次调用最多多久、外部市场多久读一次；不传用推荐默认值 */
   modules?: ModuleSettings | undefined;
 }

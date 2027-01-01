@@ -39,6 +39,7 @@ import { ApiFailure } from './errors.ts';
 import { attachIn, picturesNamed, type AttachmentFile } from './evidence-service.ts';
 import { tr } from './i18n.ts';
 import { SAVE_LEASE_SECONDS, saveTask } from './merge-save.ts';
+import type { OpenedRef } from './merged-into.ts';
 import { itemStates, noteOpened, refKey, reportLine } from './opened-item-service.ts';
 import { mayCreateIn } from './request-places.ts';
 import { filesOf, masked } from './request-ticket.ts';
@@ -265,7 +266,7 @@ async function hold(tx: Tx, t: TreeTask, into: PieceRef, id: string): Promise<Sa
 }
 
 /** 对话里怎么认这件事：单子按最早那条提的问题 */
-async function openedRef(tx: Tx, p: Piece): Promise<AiOpenedRef | null> {
+async function openedRef(tx: Tx, p: Piece): Promise<OpenedRef | null> {
   if (p.type === 'task') return p.task.parentTaskId ? null : { type: 'task', id: p.task.id };
   const first = await primaryOf(tx, p.ticket.id);
   return first ? { type: 'request', id: first.id } : null;

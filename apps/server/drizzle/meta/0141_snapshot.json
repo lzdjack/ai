@@ -1,5 +1,5 @@
 {
-  "id": "7d5d1d00-a081-4ee5-9aa5-af25666f19e2",
+  "id": "d6794594-4ebb-4a08-97be-b42fb2adaacc",
   "prevId": "af041e6c-313b-44db-a032-9d4eab4778e1",
   "version": "7",
   "dialect": "postgresql",
@@ -19939,24 +19939,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "merge_into": {
-          "name": "merge_into",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "merge_into_type": {
-          "name": "merge_into_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "merge_left": {
-          "name": "merge_left",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "rev": {
           "name": "rev",
           "type": "integer",
@@ -20060,18 +20042,6 @@
       },
       "policies": {},
       "checkConstraints": {
-        "ai_tasks_merge_into_type_check": {
-          "name": "ai_tasks_merge_into_type_check",
-          "value": "merge_into_type in ('ticket', 'task')"
-        },
-        "ai_tasks_merge_left_check": {
-          "name": "ai_tasks_merge_left_check",
-          "value": "merge_left in ('own', 'task')"
-        },
-        "ai_tasks_merge_into_check": {
-          "name": "ai_tasks_merge_into_check",
-          "value": "(merge_into is null) = (merge_into_type is null) and (merge_left is null or merge_into is not null)"
-        },
         "ai_tasks_kind_check": {
           "name": "ai_tasks_kind_check",
           "value": "kind in ('code', 'research', 'acceptance')"
@@ -20122,8 +20092,33 @@
           "primaryKey": false,
           "notNull": true
         },
+        "next": {
+          "name": "next",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "said_entry_id": {
+          "name": "said_entry_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
         "due_at": {
           "name": "due_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'waiting'"
+        },
+        "ended_at": {
+          "name": "ended_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -20156,7 +20151,30 @@
           "notNull": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "commitments_waiting_idx": {
+          "name": "commitments_waiting_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "status = 'waiting'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "commitments_workspace_id_workspaces_id_fk": {
           "name": "commitments_workspace_id_workspaces_id_fk",
@@ -20189,7 +20207,15 @@
       "checkConstraints": {
         "commitments_kind_check": {
           "name": "commitments_kind_check",
-          "value": "kind in ('watch', 'timer')"
+          "value": "kind in ('items', 'time')"
+        },
+        "commitments_status_check": {
+          "name": "commitments_status_check",
+          "value": "status in ('waiting', 'met', 'broken', 'expired', 'cancelled')"
+        },
+        "commitments_ended_check": {
+          "name": "commitments_ended_check",
+          "value": "(status = 'waiting') = (ended_at is null)"
         }
       },
       "isRLSEnabled": false

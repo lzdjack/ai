@@ -567,6 +567,9 @@
 .aic-foot {
   padding: 6px 40px 18px;
 }
+.aic-waits {
+  margin-bottom: 10px;
+}
 .aic-sugs {
   margin-bottom: 10px;
   overflow: hidden;

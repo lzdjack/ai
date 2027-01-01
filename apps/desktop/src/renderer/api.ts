@@ -177,6 +177,7 @@ import type {
   AiRoutine,
   AiRoutineDetail,
   AiRoutineResultList,
+  AiWaitList,
   AiMemory,
   ChangedTicketProject,
   CreatedLesson,
@@ -1256,6 +1257,8 @@ export function aiCalls(ws: string): AiCalls {
     deleteRoutine: (id) => call<unknown>('DELETE', `${a}/routines/${id}`),
     routineSeen: (id) => call<unknown>('POST', `${a}/routines/${id}/seen`),
     routineResults: () => call<AiRoutineResultList>('GET', `${a}/routine-results`),
+    waits: (id) => call<AiWaitList>('GET', `${a}/sessions/${id}/waits`),
+    cancelWait: (id) => call<unknown>('DELETE', `${a}/waits/${id}`),
     remembered: (q) => {
       const s = new URLSearchParams();
       if (q?.filter) s.set('filter', q.filter);

@@ -301,6 +301,8 @@ export const AI_WORKFLOW_MATERIAL_ENTRY = 'cc.workflow_material';
 
 /** 从对话里开的一件事：任务，或者提的一个问题（以后变成一张单）；子任务不算（docs/10 §17.13） */
 export const AI_OPENED_KINDS = ['task', 'request'] as const;
+/** 等的一件事：还可以直接说一张单，不一定是这段对话开的 */
+export const AI_WAITED_KINDS = [...AI_OPENED_KINDS, 'ticket'] as const;
 /**
  * 那件事现在怎么样，系统现算：working 在做、asking 停下来问人、stuck 卡住了、ready 做完了等人看、approved 通过了还没
  * 发到正式、done 完了、dropped 不做了
@@ -401,7 +403,15 @@ export const AI_ROUTINE_DELIVERIES = ['routine', 'main'] as const;
 export type AiRoutineDelivery = (typeof AI_ROUTINE_DELIVERIES)[number];
 export const AI_CONSTRAINT_SCOPES = ['session', 'user'] as const;
 export const AI_MEMORY_STATUSES = ['active', 'pending_confirm', 'deleted'] as const;
-export const AI_COMMITMENT_KINDS = ['watch', 'timer'] as const;
+/** 登记的等待（docs/10 §17.13）：等几件事，或者等到一个时间 */
+export const AI_COMMITMENT_KINDS = ['items', 'time'] as const;
+/** 几件事等到什么算到了：ready 都做完了、approved 都通过了、usable 都能用了 */
+export const AI_WAIT_UNTIL = ['ready', 'approved', 'usable'] as const;
+export type AiWaitUntil = (typeof AI_WAIT_UNTIL)[number];
+/** 为什么结束：met 等到了、broken 有一件不做了或者看不到了、expired 到期了；cancelled 人不要了，不用说 */
+export const AI_WAIT_RESULTS = ['met', 'broken', 'expired'] as const;
+export type AiWaitResult = (typeof AI_WAIT_RESULTS)[number];
+export const AI_COMMITMENT_STATUSES = ['waiting', ...AI_WAIT_RESULTS, 'cancelled'] as const;
 
 /** 动态收件箱条目种类（AC7d，06 §16.2 D13）：主动检查发现、定时跑完的结果 */
 export const AI_FEED_KINDS = ['proactive', 'routine'] as const;
