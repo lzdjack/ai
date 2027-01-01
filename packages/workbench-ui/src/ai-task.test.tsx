@@ -2,13 +2,13 @@
 import type { AiReport, AiReportItem, AiTaskSummary } from '@cloudcraft/core-protocol';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { ReportCard, TaskHead, taskSub } from './ai-task.tsx';
+import { ReportCard, TaskHead, TaskLine, TaskStepList, progressOf, taskSub } from './ai-task.tsx';
 
 const into = { no: 'M-12', title: '导出报表慢', ticket_id: 'k1', session_id: null };
 const task = (x: Partial<AiTaskSummary>): AiTaskSummary => ({
   id: 't1',
   state: 'running',
-  step: 'code',
+  steps: [],
   owner_name: '林某',
   work_item_id: null,
   parent_task_id: null,
@@ -71,4 +71,27 @@ it('回报：并走了的能点到留下的那件，没合成的说为什么', (
     'ai.report.not_merged',
   );
   expect(html({})).toContain('ai.report.dropped');
+});
+
+it('步骤：没做完一步一行，都做完收成一行；对话里只占一行', () => {
+  const t = (k: string) => k;
+  const steps = [
+    { title: '加导出按钮', state: 'done' as const, ms: 190_000 },
+    { title: '导出的列', state: 'doing' as const, ms: null },
+  ];
+  const html = renderToStaticMarkup(<TaskStepList task={task({ steps })} />);
+  for (const x of ['加导出按钮', '导出的列', 'aic.task.steps.ms', 'aic-spin'])
+    expect(html).toContain(x);
+  const done = steps.map((s) => ({ ...s, state: 'done' as const }));
+  const over = renderToStaticMarkup(<TaskStepList task={task({ steps: done })} />);
+  expect(over).toContain('aic.task.steps.done');
+  expect(over).not.toContain('加导出按钮');
+  expect(renderToStaticMarkup(<TaskStepList task={task({})} />)).toBe('');
+  expect(progressOf(task({ steps }), t)).toBe('aic.task.steps.at');
+  expect(progressOf(task({ steps: done }), t)).toBe('aic.task.steps.done');
+  expect(taskSub(task({ steps }), t)).toBe('aic.task.list.running');
+  // 还没列步骤的只写状态
+  expect(taskSub(task({}), t)).toBe('aic.task.state.running');
+  const line = renderToStaticMarkup(<TaskLine title="审批单加导出" task={task({ steps })} />);
+  for (const x of ['审批单加导出', 'aic.task.steps.at']) expect(line).toContain(x);
 });

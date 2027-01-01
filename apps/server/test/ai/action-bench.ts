@@ -179,6 +179,7 @@ const delivery = (branch: string): DeliveryCard => ({
   delivery_digest: 'digest-1',
   claims: [],
   decisions: [],
+  not_done: [],
   model: null,
 });
 

@@ -44,7 +44,7 @@ import {
   AiMergedInto,
   AiQuestion,
   AiTaskBrief,
-  AiTaskStepT,
+  AiTaskStep,
   AiTaskSummary,
 } from './api-ai-task.ts';
 import { LogLookup } from './api-logs.ts';
@@ -256,6 +256,13 @@ export const AiReportItem = Type.Object({
   left: Type.Optional(Type.Enum([...AI_MERGE_LEFT])),
   /** 没合成，它接着做：为什么（错误码） */
   not_merged: Type.Optional(Type.String()),
+  /** 做完了的：它替人定了哪几处、什么没做没测（docs/10 §17.15 第 7 条）；没有就不写 */
+  decided: Type.Optional(
+    Type.Array(Type.Object({ question: Type.String(), chose: Type.String() })),
+  ),
+  not_done: Type.Optional(Type.Array(Type.String())),
+  /** asking：计划写好了，等人点头 */
+  plan: Type.Optional(Type.Literal(true)),
 });
 export type AiReportItem = Static<typeof AiReportItem>;
 export const AiWaitResultT = Type.Enum([...AI_WAIT_RESULTS]);
@@ -342,8 +349,8 @@ export const AiItem = Type.Object({
   open: Type.Optional(AiOpen),
   /** tool：AI 停下来问人 */
   question: Type.Optional(AiQuestion),
-  /** tool：AI 报做到哪一步了 */
-  step: Type.Optional(AiTaskStepT),
+  /** tool：AI 列的步骤，和现在做到哪了 */
+  steps: Type.Optional(Type.Array(AiTaskStep)),
   /** tool：开出来的任务（主对话里显示成任务卡） */
   task_session_id: Type.Optional(uuid),
   /** tool：主对话里说一句报的问题（§16.20.1 第 43 条），卡跟着它走到哪一步变 */

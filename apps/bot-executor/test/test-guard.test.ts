@@ -178,6 +178,7 @@ it('冻结的复现测试：改弱、删掉都拦下；回放前就停住，不�
     model: null,
     claims: [],
     decisions: [],
+    not_done: [],
   };
   const replay = replayStep({
     sandbox: noSandbox,

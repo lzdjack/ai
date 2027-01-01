@@ -1011,6 +1011,8 @@ export interface CheckRequest {
   repro_tests: string[];
   /** 说明，一句一个结论，带它引用的检查项（§16.12 第 8 步） */
   claims: AiClaim[];
+  /** 要求里没做的、没测的（docs/10 §17.15 第 6 条） */
+  not_done?: string[];
   diagnosis?: { category: DiagnosisCategory; attempts: string[]; next_step?: string };
   /** 在页面上看得见 Bug 的步骤，和为什么不在页面上验：最多给一个（§16.21 第 2 条） */
   browser_repro?: TaskPageReproArgs;
@@ -1288,6 +1290,7 @@ export async function requestCheck(
     repro_tests: a.repro_tests,
     claims: a.claims,
     decisions: (await decisionsOf(tx, taskId)).slice(-DELIVERY_DECISIONS_MAX),
+    not_done: a.not_done ?? [],
     heads,
     task_id: taskId,
     model: routeModel(plan, run.nodeKey) ?? (await gatewayOf(tx))?.model ?? null,
@@ -1341,6 +1344,7 @@ async function portHandedIn(
     repro_tests: [],
     claims: a.claims,
     decisions: [],
+    not_done: [],
     heads: { [name]: head },
     task_id: t.id,
     model: null,

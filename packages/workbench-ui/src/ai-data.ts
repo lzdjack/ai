@@ -773,6 +773,6 @@ export function changeFate(
       : result.stage === 'rejected'
         ? 'rejected'
         : 'approved';
-  if (x.state === 'review' || x.step === 'check' || x.step === 'review') return 'submitted';
+  if (x.state === 'review') return 'submitted';
   return x.state === 'done' ? null : 'open';
 }

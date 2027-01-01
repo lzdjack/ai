@@ -22405,8 +22405,11 @@
           "question": {
             "$ref": "#/components/schemas/AiQuestion"
           },
-          "step": {
-            "$ref": "#/components/schemas/AiTaskStepT"
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiTaskStep"
+            }
           },
           "task_session_id": {
             "type": "string",
@@ -23285,6 +23288,33 @@
           },
           "not_merged": {
             "type": "string"
+          },
+          "decided": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "question",
+                "chose"
+              ],
+              "properties": {
+                "question": {
+                  "type": "string"
+                },
+                "chose": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "not_done": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "plan": {
+            "type": "boolean"
           }
         }
       },
@@ -24867,23 +24897,37 @@
         ],
         "type": "string"
       },
-      "AiTaskStepT": {
-        "enum": [
-          "read",
-          "plan",
-          "code",
-          "self_test",
-          "check",
-          "review"
+      "AiTaskStep": {
+        "type": "object",
+        "required": [
+          "title",
+          "state",
+          "ms"
         ],
-        "type": "string"
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "todo",
+              "doing",
+              "done"
+            ],
+            "type": "string"
+          },
+          "ms": {
+            "type": "integer",
+            "nullable": true
+          }
+        }
       },
       "AiTaskSummary": {
         "type": "object",
         "required": [
           "id",
           "state",
-          "step",
+          "steps",
           "owner_name",
           "work_item_id",
           "parent_task_id",
@@ -24902,13 +24946,11 @@
           "state": {
             "$ref": "#/components/schemas/AiTaskStateT"
           },
-          "step": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/AiTaskStepT"
-              }
-            ],
-            "nullable": true
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiTaskStep"
+            }
           },
           "owner_name": {
             "type": "string"
@@ -27464,7 +27506,8 @@
           "delivery_digest",
           "model",
           "claims",
-          "decisions"
+          "decisions",
+          "not_done"
         ],
         "properties": {
           "round_no": {
@@ -27631,6 +27674,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/DeliveryDecision"
+            }
+          },
+          "not_done": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           }
         }
@@ -38104,7 +38153,7 @@
         "required": [
           "session_id",
           "state",
-          "step",
+          "steps",
           "asked"
         ],
         "properties": {
@@ -38114,13 +38163,11 @@
           "state": {
             "$ref": "#/components/schemas/AiTaskStateT"
           },
-          "step": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/AiTaskStepT"
-              }
-            ],
-            "nullable": true
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiTaskStep"
+            }
           },
           "asked": {
             "allOf": [

@@ -252,6 +252,8 @@ export interface ResultVM {
   what: string[];
   checks: string[];
   decisions: DeliveryDecision[];
+  /** what was not done or not tested, as it said itself */
+  notDone: string[];
   later: LaterAction[];
   /** what passing it leads to, beside the buttons */
   after: string;

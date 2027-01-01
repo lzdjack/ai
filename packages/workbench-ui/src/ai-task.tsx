@@ -13,7 +13,7 @@ import type {
   AiTaskSummary,
   TicketSummary,
 } from '@cloudcraft/core-protocol';
-import { AI_TASK_STEPS, checksOf } from '@cloudcraft/core-protocol';
+import { checksOf, stepNow } from '@cloudcraft/core-protocol';
 import {
   CheckIcon,
   CloseIcon,
@@ -38,11 +38,12 @@ import { ticketNo } from './ai-colleague-map.ts';
 import { AcceptanceRail, NextRail } from './ai-result.tsx';
 import { shortTime } from './ticket-map.ts';
 
-const OF = AI_TASK_STEPS.length;
-
-/** 停在第几步（从 1 数）：等人审核算最后一步；还没报步骤的算第一步 */
-export const stepAt = (x: AiTaskSummary): number =>
-  x.state === 'review' ? OF : AI_TASK_STEPS.indexOf(x.step ?? 'read') + 1;
+/** 做到哪了，一行写完（10 §17.15 第 4 条）：第几步、在做什么，或者都做完了；没列步骤的没有 */
+export function progressOf(x: Pick<AiTaskSummary, 'steps'>, t: Translate): string | null {
+  if (!x.steps.length) return null;
+  const now = stepNow(x.steps);
+  return now ? t('aic.task.steps.at', now) : t('aic.task.steps.done', { n: x.steps.length });
+}
 
 const minutes = (from: string, to: Date) =>
   Math.max(0, Math.round((to.getTime() - new Date(from).getTime()) / 60_000));
@@ -93,14 +94,14 @@ const stateOf = (x: AiTaskSummary, t: Translate) =>
 
 /** 左栏任务行的第二行：在问你 · 停在第 3 / 6 步 */
 export function taskSub(x: AiTaskSummary, t: Translate, now = new Date()): string {
-  const n = stepAt(x);
   if (x.merged) return stateOf(x, t);
   if (x.state === 'stopped' && x.stopped_at)
     return t('aic.task.list.stopped', { at: shortTime(x.stopped_at, t) });
   if (x.state === 'stuck')
     return t('aic.task.list.stuck', { m: minutes(x.last_activity_at ?? x.started_at, now) });
-  if (x.state === 'asking' || x.state === 'running')
-    return t(`aic.task.list.${x.state}`, { n, of: OF });
+  const at = stepNow(x.steps);
+  if (at && (x.state === 'asking' || x.state === 'running'))
+    return t(`aic.task.list.${x.state}`, { n: at.n, of: at.of });
   return t(`aic.task.state.${x.state}`);
 }
 
@@ -200,52 +201,128 @@ export function TaskHead(p: {
           </button>
         )}
       </div>
-      <TaskSteps task={x} />
+      <TaskProgress task={x} />
     </>
   );
 }
 
-/** 步骤条：前四步 AI 报，后两步是系统检查和人审核 */
-function TaskSteps({ task }: { task: AiTaskSummary }) {
+type StepLook = 'ok' | 'run' | 'ask' | 'stop' | 'todo';
+
+/** 在做的那一步：任务停着就停在那，在问人就等人 */
+const lookOfStep = (s: AiTaskStep, state: AiTaskState): StepLook =>
+  s.state === 'done'
+    ? 'ok'
+    : s.state === 'todo'
+      ? 'todo'
+      : state === 'asking' || state === 'review'
+        ? 'ask'
+        : ['stopped', 'failed', 'no_credit', 'cancelled', 'done'].includes(state)
+          ? 'stop'
+          : 'run';
+
+function StepMark({ look }: { look: StepLook }) {
+  return (
+    <span className="aic-step-ck">
+      {look === 'ok' ? (
+        <CheckIcon width={11} height={11} strokeWidth={2.6} />
+      ) : look === 'ask' ? (
+        <HelpIcon width={12} height={12} />
+      ) : look === 'stop' ? (
+        <CloseIcon width={10} height={10} />
+      ) : look === 'run' ? (
+        <LoaderIcon width={11} height={11} className="aic-spin" />
+      ) : null}
+    </span>
+  );
+}
+
+/** 会话头下面一行：做到第几步了 */
+function TaskProgress({ task }: { task: AiTaskSummary }) {
   const t = useT();
-  const at = stepAt(task) - 1;
-  const done = task.state === 'done';
-  const cells: ReactNode[] = [];
-  AI_TASK_STEPS.forEach((s: AiTaskStep, i) => {
-    const name = t(`aic.task.step.${s}`);
-    const st =
-      done || i < at
-        ? 'ok'
-        : i > at
-          ? 'todo'
-          : task.state === 'asking' || task.state === 'review'
-            ? 'ask'
-            : ['stopped', 'failed', 'no_credit', 'cancelled'].includes(task.state)
-              ? 'stop'
-              : 'run';
-    if (i) cells.push(<span key={`b${i}`} className={`aic-step-bar${i <= at ? ' is-ok' : ''}`} />);
-    cells.push(
-      <span key={s} className={`row g6 f12 aic-step is-${st}`}>
-        <span className="aic-step-ck">
-          {st === 'ok' ? (
-            <CheckIcon width={11} height={11} strokeWidth={2.6} />
-          ) : st === 'ask' ? (
-            <HelpIcon width={12} height={12} />
-          ) : st === 'stop' ? (
-            <CloseIcon width={10} height={10} />
-          ) : st === 'run' ? (
-            <LoaderIcon width={11} height={11} className="aic-spin" />
-          ) : null}
-        </span>
-        {st === 'ask' && task.state === 'asking'
-          ? t('aic.task.step_ask', { step: name })
-          : st === 'stop'
-            ? t('aic.task.step_stop', { step: name })
-            : name}
-      </span>,
-    );
-  });
-  return <div className="row g10 aic-steps">{cells}</div>;
+  const text = progressOf(task, t);
+  if (!text) return null;
+  const now = stepNow(task.steps);
+  const look = now ? lookOfStep({ title: '', state: 'doing', ms: null }, task.state) : 'ok';
+  return (
+    <div className="row g10 aic-steps">
+      <span className={`row g6 f12 aic-step is-${look}`}>
+        <StepMark look={look} />
+        <span className="ell">{text}</span>
+      </span>
+    </div>
+  );
+}
+
+const took = (ms: number, t: Translate) =>
+  ms < 60_000
+    ? t('aic.task.steps.ms_short')
+    : t('aic.task.steps.ms', { m: Math.round(ms / 60_000) });
+
+/** AI 现列的步骤，一步一行；都做完了收成一行，点开看每步用了多久 */
+export function TaskStepList({ task }: { task: AiTaskSummary }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const { steps } = task;
+  if (!steps.length) return null;
+  const all = !stepNow(steps);
+  const rows = (
+    <div className="col g8">
+      {steps.map((s) => {
+        const look = lookOfStep(s, task.state);
+        return (
+          <div key={s.title} className={`row g8 f13 aic-step is-${look}`}>
+            <StepMark look={look} />
+            <span className="grow aic-step-name">{s.title}</span>
+            {s.ms === null ? null : <span className="f12 t3">{took(s.ms, t)}</span>}
+          </div>
+        );
+      })}
+    </div>
+  );
+  return (
+    <div className="card aic-mini">
+      {all ? (
+        <button
+          type="button"
+          className="row g8 f13 rv-plain aic-step is-ok"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <StepMark look="ok" />
+          <span className="grow aic-step-name">
+            {t('aic.task.steps.done', { n: steps.length })}
+          </span>
+          <span className="f12 t3">{open ? '▾' : '▸'}</span>
+        </button>
+      ) : (
+        <div className="wb-mini">{t('aic.task.steps')}</div>
+      )}
+      {!all || open ? rows : null}
+    </div>
+  );
+}
+
+/** 主对话里的一行进度：从这段对话开的那件事做到哪了；点了打开它 */
+export function TaskLine(p: {
+  title: string;
+  task: AiTaskSummary;
+  onOpen?: (() => void) | undefined;
+}) {
+  const t = useT();
+  const line = (
+    <>
+      <i className={`aic-dot${DOT[p.task.state]}`} />
+      <span className="f13 w6 ell">{p.title}</span>
+      <span className="f12 t2 grow ell">{progressOf(p.task, t) ?? taskSub(p.task, t)}</span>
+    </>
+  );
+  return p.onOpen ? (
+    <button type="button" className="row g8 rv-plain aic-task-line" onClick={p.onOpen}>
+      {line}
+    </button>
+  ) : (
+    <div className="row g8 aic-task-line">{line}</div>
+  );
 }
 
 // ---------- 对话里 ----------
@@ -562,8 +639,7 @@ export function TaskStopped(p: { item: AiItem; items: AiItem[]; task: AiTaskSumm
         what={t('aic.task.did.run', { n: d.runs - d.pending })}
       />,
     );
-  // 没做：排着没开始的调用，和还没走到的自测、系统检查
-  const at = AI_TASK_STEPS.indexOf(p.task.step ?? 'read');
+  // 没做：排着没开始的调用、没做完的步骤，和系统检查
   const notDone: ReactNode[] = [
     ...e.calls
       .filter((c) => c.outcome === 'not_run')
@@ -575,21 +651,16 @@ export function TaskStopped(p: { item: AiItem; items: AiItem[]; task: AiTaskSumm
           sub={t('aic.task.stop.not_started')}
         />
       )),
-    ...(['self_test', 'check'] as const)
-      .filter((s) => AI_TASK_STEPS.indexOf(s) > at)
+    ...p.task.steps
+      .filter((s) => s.state !== 'done')
       .map((s) => (
-        <DidRow
-          key={s}
-          icon={
-            s === 'check' ? (
-              <ShieldIcon width={14} height={14} />
-            ) : (
-              <EyeIcon width={14} height={14} />
-            )
-          }
-          what={t(`aic.task.step.${s}`)}
-        />
+        <DidRow key={`s${s.title}`} icon={<EyeIcon width={14} height={14} />} what={s.title} />
       )),
+    <DidRow
+      key="check"
+      icon={<ShieldIcon width={14} height={14} />}
+      what={t('aic.task.step.check')}
+    />,
   ];
   const unsure = e.calls.filter((c) => c.outcome === 'in_doubt');
   return (
@@ -668,6 +739,7 @@ export function TaskRail(p: {
   const pc = computer ? lookOf(computer, task.state === 'running', t) : null;
   return (
     <>
+      <TaskStepList task={task} />
       {w ? (
         <div className="card aic-mini">
           <div className="wb-mini row g6">

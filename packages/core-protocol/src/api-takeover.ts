@@ -65,6 +65,8 @@ export interface TaskDelivery extends HumanDelivery {
   claims: AiClaim[];
   /** what it settled by itself this round (06 §16.20.1 U2) */
   decisions: DeliveryDecision[];
+  /** what it did not do or did not test, in its own words */
+  not_done: string[];
   /**
    * No code has to change (06 §5.7 no_code_fix): the task pushed only `repro_tests`, which the replay
    * runs on the code as it is and which must pass.

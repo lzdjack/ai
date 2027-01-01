@@ -239,7 +239,7 @@ describe('AI 同事的任务', () => {
       },
     });
     // 一轮做完、没在等活：交回给人了
-    expect(t1.session.task).toMatchObject({ state: 'asking', step: null, children: 0 });
+    expect(t1.session.task).toMatchObject({ state: 'asking', steps: [], children: 0 });
     expect(t1.session.task!.owner_name).toBeTruthy();
     const listed = (await listAiSessions(db, A)).items.find((x) => x.id === taskSession);
     expect(listed?.task?.state).toBe('asking');
@@ -331,10 +331,17 @@ describe('AI 同事的任务', () => {
     expect(inTask.reduce((n, x) => n + size(x), 0)).toBeLessThanOrEqual(26_000);
   });
 
-  it('状态由系统推算：报步骤、问人、进行中、可能卡住、已停止、接着做', async () => {
+  const steps = (...states: string[]) =>
+    states.map((state, i) => ({ title: `Step ${i + 1}`, state }));
+
+  it('状态由系统推算：列步骤、问人、进行中、可能卡住、已停止、接着做', async () => {
     await say(taskSession, {
       calls: [
-        [{ name: 'task_step', args: { step: 'code' } }],
+        [{ name: 'task_steps', args: { steps: steps('doing', 'todo') } }],
+        [{ name: 'task_steps', args: { steps: steps('done', 'doing') } }],
+        // 退回的不算，界面上还是上一次的
+        [{ name: 'task_steps', args: { steps: steps('doing', 'doing') } }],
+        [{ name: 'task_steps', args: { steps: [...steps('todo'), ...steps('done')] } }],
         [
           {
             name: 'ask_person',
@@ -349,7 +356,13 @@ describe('AI 同事的任务', () => {
       say: 'asked',
     });
     let d = await settled(taskSession, 'asked');
-    expect(d.session.task).toMatchObject({ state: 'asking', step: 'code' });
+    const now = [
+      { title: 'Step 1', state: 'done', ms: expect.any(Number) },
+      { title: 'Step 2', state: 'doing', ms: null },
+    ];
+    expect(d.session.task).toMatchObject({ state: 'asking', steps: now });
+    expect(lastAsked()).toContain('at most one step is doing');
+    expect(lastAsked()).toContain('a title of its own');
     expect(toolsOf(d, 'ask_person')[0]!.question).toEqual({
       text: 'Keep the old button style?',
       why: null,
@@ -357,7 +370,12 @@ describe('AI 同事的任务', () => {
       chose: null,
       blocked: 'only_person',
     });
-    expect(toolsOf(d, 'task_step')[0]!.step).toBe('code');
+    expect(toolsOf(d, 'task_steps').map((x) => x.steps ?? null)).toEqual([
+      expect.anything(),
+      now,
+      null,
+      null,
+    ]);
 
     // 在跑：一个慢的工具停在那里；超过 10 分钟没有新活动算可能卡住，有新活动变回进行中
     await say(taskSession, { calls: [['slow']], say: 'done' });

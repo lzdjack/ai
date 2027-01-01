@@ -3,14 +3,16 @@
 import {
   AI_BLOCKED_ON,
   AI_CLAIM_CITES,
-  AI_TASK_AI_STEPS,
+  AI_STEP_STATES,
+  AI_STEPS_MAX,
+  DELIVERY_NOT_DONE_MAX,
   DIAGNOSIS_CATEGORIES,
   TaskPageReproArgs,
 } from '@cloudcraft/core-protocol';
 import { arr, int, obj, oneOf, opt, str, unsafe } from '@cloudcraft/durable-session';
 import { eq } from 'drizzle-orm';
 import { aiTasks, tickets } from '../db/schema/index.ts';
-import { roundAsks } from '../repo/ai-task-repo.ts';
+import { roundAsks, stepsOf } from '../repo/ai-task-repo.ts';
 import { inRead } from '../service/assistant-tools.ts';
 import { requestCheck, submitAcceptance } from '../service/ai-node-service.ts';
 import { createTask, pushedThisRound } from '../service/ai-task-service.ts';
@@ -37,8 +39,9 @@ import {
   SPLIT_TASK_TOOL,
   START_TASK_TOOL,
   SUBMIT_ACCEPTANCE_TOOL,
-  TASK_STEP_TOOL,
+  TASK_STEPS_TOOL,
 } from './task-brief.ts';
+import { timed } from './task-steps.ts';
 import { defineAiTool, type AiTool, type AiToolCall } from './tools.ts';
 import { sameAs } from '../service/same-change.ts';
 
@@ -116,21 +119,46 @@ const startTask = (d: WorkToolDeps) =>
       }),
   });
 
-const taskStep = (d: WorkToolDeps) =>
+/** 步骤的标题占一行，前后空格不算不一样 */
+const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+const taskSteps = (d: WorkToolDeps) =>
   defineAiTool({
-    name: TASK_STEP_TOOL,
+    name: TASK_STEPS_TOOL,
     inOrder: true,
     version: '1',
     description:
-      'In a task: tell the system which step you are on. read = understanding the request, plan = deciding how, code = changing it, self_test = trying it yourself. The person sees it on the task card.',
-    parameters: obj({ step: oneOf(AI_TASK_AI_STEPS) }),
+      'In a task: show the person your steps and how far you are. Send the whole list every time, in the order you do them, with the state of each: todo, doing (at most one) or done. Keep the title of a step as it was; steps may be added, dropped or reordered when the work turns out different. Call it when you know the steps, and again when one starts or is done.',
+    parameters: obj({
+      steps: arr(
+        obj({
+          title: str({
+            minLength: 1,
+            maxLength: 60,
+            description: 'what gets done, for someone who does not read code, in their language',
+          }),
+          state: oneOf(AI_STEP_STATES),
+        }),
+        { minItems: 1, maxItems: AI_STEPS_MAX },
+      ),
+    }),
     effect: 'read',
-    describe: (a) => a.step,
-    run: async (a, call) => {
-      const s = await sessionOf(d, call);
-      if (s?.kind !== 'task') return Refused('task.not_here');
-      return { text: `Step: ${a.step}.`, cards: { step: a.step } };
-    },
+    describe: (a) => a.steps.find((s) => s.state === 'doing')?.title ?? '',
+    run: (a, call) =>
+      refusing(async () => {
+        const s = await sessionOf(d, call);
+        if (s?.kind !== 'task') return Refused('task.not_here');
+        const steps = a.steps.map((x) => ({ ...x, title: oneLine(x.title) }));
+        if (steps.some((x) => !x.title) || new Set(steps.map((x) => x.title)).size < steps.length)
+          return { text: 'Not noted: every step needs a title of its own.' };
+        if (steps.filter((x) => x.state === 'doing').length > 1)
+          return { text: 'Not noted: at most one step is doing at a time.' };
+        const had = await inRead(ctxOf(d, call), (tx) => stepsOf(tx, call.sessionId));
+        return {
+          text: `Noted: ${steps.filter((x) => x.state === 'done').length} of ${steps.length} done.`,
+          cards: { steps: timed(had, steps, Date.now()) },
+        };
+      }),
   });
 
 /** 一张单一轮里最多停下来问几次（CC_AI_TASK_ASK_MAX，§16.20.1 U2） */
@@ -162,9 +190,9 @@ const askPerson = (d: WorkToolDeps) =>
   defineAiTool({
     name: ASK_PERSON_TOOL,
     inOrder: true,
-    version: '3',
+    version: '4',
     description:
-      'For something you are not sure about. Give exactly one of default and blocked. default: what you do about it yourself; you are not stopped, go straight on with it, and the person sees it next to the result and can change it. Use this whenever you can judge yourself, unless the instructions of this step tell you to ask people about it. blocked: you cannot go on without the person: access (an account, a verification code, a permission) or only_person (a fact found nowhere else, or something those instructions leave to people). Then question is only the name of what is missing, a few words in the language of the ticket, such as "test account for the attendance system"; say in why what it is for; end your turn and wait, their answer comes as their next message. In a task you can stop like this once per round: finish everything else first and ask for all of it at once. Offer up to 4 short answers when there are obvious ones. Write question, why, default and options in the language of the ticket, for someone who does not read code.',
+      'For something you are not sure about. Give exactly one of default and blocked. default: what you do about it yourself; you are not stopped, go straight on with it, and the person sees it next to the result and can change it. A request that leaves things open is normal: settle each thing that can be seen in the result this way, and do not stop for it, unless the instructions of this step tell you to ask people about it. Stop only when two readings give entirely different things, or a wrong choice is hard to take back. blocked: you cannot go on without the person: access (an account, a verification code, a permission) or only_person (a fact found nowhere else, or something those instructions leave to people). Then question is only the name of what is missing, a few words in the language of the ticket, such as "test account for the attendance system"; say in why what it is for; end your turn and wait, their answer comes as their next message. In a task you can stop like this once per round: finish everything else first and ask for all of it at once. Offer up to 4 short answers when there are obvious ones. Write question, why, default and options in the language of the ticket, for someone who does not read code.',
     parameters: obj({
       question: str({ minLength: 1, maxLength: 1000 }),
       why: opt(str({ maxLength: 1000 })),
@@ -305,9 +333,9 @@ async function handedIn(d: WorkToolDeps, call: AiToolCall, taskId: string) {
 const requestCheckTool = (d: WorkToolDeps) =>
   defineAiTool({
     name: REQUEST_CHECK_TOOL,
-    version: '4',
+    version: '5',
     description:
-      "Only in a task that does a workflow's AI step: hand your change to the system's checks; this closes the task. First push it to the task branch: only pushed commits count. repro_tests: the tests that show the bug, as repo/path. claims: what you tell the reviewer, one finding per sentence, with the checks that show it: before (fails on the old code), after (passes on your change), reversed (fails with your change taken out), tests (existing ones), build, typecheck; one whose checks do not hold shows as not verified. no_code: when no code has to change: push only new test files that assert the expected behavior and pass as it is, list them in repro_tests, say why in summary. With browser_repro in this step's material, give exactly one of browser_repro and no_browser_repro.",
+      "Only in a workflow's AI step: hand your change to the system's checks; this closes the task. Push first: only commits on the task branch count. repro_tests: tests that show the bug, as repo/path. claims: for the reviewer, one finding per sentence, with the checks that show it: before (fails on the old code), after (passes on your change), reversed (fails with it taken out), tests (existing), build, typecheck; if they do not hold it shows as not verified. no_code: no code has to change: push only new tests of the expected behavior that pass as it is, list them in repro_tests, say why in summary. not_done: what was asked and is not done, or not tested, a sentence each. With browser_repro in this step's material, give exactly one of browser_repro and no_browser_repro.",
     parameters: obj({
       root_cause: str({ minLength: 1, maxLength: 4000 }),
       summary: str({ minLength: 1, maxLength: 4000 }),
@@ -320,11 +348,14 @@ const requestCheckTool = (d: WorkToolDeps) =>
         }),
         { minItems: 1, maxItems: 12 },
       ),
+      not_done: opt(
+        arr(str({ minLength: 1, maxLength: 200 }), { maxItems: DELIVERY_NOT_DONE_MAX }),
+      ),
       no_code: opt(
         obj({
           category: oneOf(DIAGNOSIS_CATEGORIES, {
             description:
-              'by_design: it does what was asked for; not_reproduced: you followed the report and it did not happen',
+              'by_design: it does what was asked for; not_reproduced: you followed the report, it did not happen',
           }),
           attempts: arr(str({ minLength: 4, maxLength: 1000 }), {
             minItems: 1,
@@ -343,14 +374,14 @@ const requestCheckTool = (d: WorkToolDeps) =>
         unsafe<TaskPageReproArgs>({
           ...TaskPageReproArgs,
           description:
-            'Steps that show the bug on the page: without your change they must stop on an expect_text, with it all pass. Screenshot before and after what there is to see. The environment is shared, never reset: assert on one certain row you filtered down to, not on totals, page counts or which row is first. expect_text matches part of any text on the page (#1 is in #19): narrow it with in, or mode equals. A locator is one of role + name, text, label, css; nth is from 0.',
+            'Steps that show the bug on the page: without your change they stop on an expect_text, with it all pass. Screenshot it before and after. The environment is shared: assert on one row you filtered down to, not on totals, page counts or the first row. expect_text matches part of any text (#1 is in #19): narrow it with in, or mode equals. A locator: role + name, text, label or css; nth is from 0.',
         }),
       ),
       no_browser_repro: opt(
         str({
           minLength: 1,
           maxLength: 300,
-          description: "one plain sentence for the reviewer, in the ticket's language",
+          description: "one plain sentence, in the ticket's language",
         }),
       ),
     }),
@@ -372,6 +403,7 @@ const requestCheckTool = (d: WorkToolDeps) =>
             verification: a.verification,
             repro_tests: a.repro_tests,
             claims: a.claims,
+            not_done: a.not_done ?? [],
             ...(a.no_code ? { diagnosis: a.no_code } : {}),
             ...(a.browser_repro ? { browser_repro: a.browser_repro } : {}),
             ...(a.no_browser_repro ? { no_browser_repro: a.no_browser_repro } : {}),
@@ -519,7 +551,7 @@ const sameAsTool = (d: WorkToolDeps) =>
 
 export const taskTools = (d: WorkToolDeps): AiTool[] => [
   startTask(d),
-  taskStep(d),
+  taskSteps(d),
   askPerson(d),
   splitTask(d),
   requestCheckTool(d),

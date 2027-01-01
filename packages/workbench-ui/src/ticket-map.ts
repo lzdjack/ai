@@ -492,6 +492,7 @@ function resultVM(
       ...(delivery.second?.state === 'clean' ? [t('wb.second.clean')] : []),
     ],
     decisions: c.decisions,
+    notDone: c.not_done,
     later: r.later,
     after: c.diagnosis ? '' : afterApproveText(d, t),
     toMain: !c.diagnosis && d.after_approve?.goes === 'main',

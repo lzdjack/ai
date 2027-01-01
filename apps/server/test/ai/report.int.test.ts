@@ -222,6 +222,36 @@ describe('从对话里开的事自己回报', () => {
     await quiet(m, 1);
   });
 
+  it('做完的一起说它替人定了什么、什么没做；还在做的不说', async () => {
+    const m = await talk();
+    const [a, b] = [await problem(m, 'a'), await problem(m, 'b')];
+    await su.query(
+      `insert into rounds (workspace_id, project_id, ticket_id, round_no, cause, delivery_payload)
+       values ($1, $2, $3, 1, 'new', $4)`,
+      [
+        S.workspaceId,
+        S.projectId,
+        a.ticketId,
+        {
+          decisions: [{ question: '导出几列？', chose: '和表格<b>一样', why: null, options: [] }],
+          not_done: ['没有超过一万条的数据可以试'],
+        },
+      ],
+    );
+    await move(a, `status = 'in_review'`);
+    await move(b, `status = 'needs_help'`);
+    await toldBy(m, 1);
+    const { items } = (await read(m)).items.find((x) => x.kind === 'report')!.report!;
+    expect(items[0]).toMatchObject({
+      decided: [{ question: '导出几列？', chose: '和表格<b>一样' }],
+      not_done: ['没有超过一万条的数据可以试'],
+    });
+    expect(Object.keys(items[1]!)).not.toContain('decided');
+    const text = asked.at(-1)!.text;
+    expect(text).toContain('settled without asking: 导出几列？ -> 和表格‹b>一样');
+    expect(text).toContain('not done or not tested: 没有超过一万条的数据可以试');
+  });
+
   it('一次最多说 10 件，多的下次再说', async () => {
     const m = await talk();
     for (let i = 0; i < 12; i++) await move(await problem(m, `p${i}`), `status = 'needs_help'`);

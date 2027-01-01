@@ -111,6 +111,7 @@ import {
   TaskDid,
   TaskDot,
   TaskHead,
+  TaskLine,
   TaskQuestion,
   TaskRail,
   TaskStopped,
@@ -589,6 +590,8 @@ export interface AiConversationProps {
   onForked: (id: string) => void;
   /** 「事情到哪了」里点了没有单号的任务 */
   onOpenSession?: (id: string) => void;
+  /** 从这段对话开的任务，现在做到哪了；按会话找 */
+  taskOf?: (sessionId: string) => { id: string; title: string; task: AiTaskSummary } | null;
   onRemember: (entryId: number) => Promise<void>;
   /** 答卡以后（单子可能变了） */
   onDecided?: () => void;
@@ -783,7 +786,7 @@ export function AiConversation(p: AiConversationProps) {
     if (x.at) settledUntil(new Date(x.at).toISOString());
     // 搜日志各占一行，不收进去
     if (task && x.kind === 'tool' && !x.question && !x.log_lookup && !x.form) {
-      if (!x.step) tools.push(x);
+      if (!x.steps) tools.push(x);
       continue;
     }
     flushTools();
@@ -899,7 +902,17 @@ export function AiConversation(p: AiConversationProps) {
           }
         />,
       );
-    else if (x.kind === 'tool')
+    else if (x.kind === 'tool' && x.task_session_id && p.taskOf?.(x.task_session_id)) {
+      const { id, title, task: opened } = p.taskOf(x.task_session_id)!;
+      flow.push(
+        <TaskLine
+          key={x.id}
+          title={title}
+          task={opened}
+          onOpen={p.onOpenSession && (() => p.onOpenSession!(id))}
+        />,
+      );
+    } else if (x.kind === 'tool')
       flow.push(<ToolLine key={x.id} item={x} undo={undoOf(x)} onOpen={p.onOpen} />);
     else if (x.kind === 'turn_end')
       flow.push(
@@ -1568,6 +1581,10 @@ function WorkItemCard(p: { ticket: TicketSummary; onOpen: () => void }) {
 
 // ---------- 整页 ----------
 
+/** 一行进度要的：任务会话的标题和做到哪了 */
+const lineOf = (s: AiSessionSummary | undefined) =>
+  s?.task ? { id: s.id, title: s.title ?? '', task: s.task } : null;
+
 export function AiColleaguePage(p: {
   onDraft?: (slot: UiSlot, id: string) => void;
   team?: ReactNode;
@@ -1929,6 +1946,7 @@ export function AiColleaguePage(p: {
             setPicked(next);
           }}
           onOpenSession={setPicked}
+          taskOf={(sid) => lineOf((list.items ?? []).find((s) => s.id === sid))}
           onRemember={async (entryId) => {
             if (!id) return;
             await p.calls.remember({ session_id: id, entry_id: entryId, scope: 'session' });
@@ -1973,7 +1991,16 @@ export function AiColleaguePage(p: {
             ) : undefined
           }
           taskResult={task?.result ?? null}
-          requests={p.requests}
+          requests={{
+            ...p.requests,
+            taskOf: (ticketId) =>
+              lineOf(
+                (list.items ?? []).find(
+                  (s) => s.task?.work_item_id === ticketId && s.task.steps.length > 0,
+                ),
+              ),
+            onOpenTask: setPicked,
+          }}
           teach={{
             calls: p.calls,
             onRemembered: toRemembered,

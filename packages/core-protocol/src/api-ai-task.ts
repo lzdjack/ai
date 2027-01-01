@@ -8,8 +8,8 @@ import {
   AI_CLAIM_CITES,
   AI_CLAIM_UNVERIFIED,
   AI_MERGE_LEFT,
+  AI_STEP_STATES,
   AI_TASK_STATES,
-  AI_TASK_STEPS,
   GATE_LEVELS,
   GATE_RESULTS,
 } from './ai-colleague.ts';
@@ -21,7 +21,21 @@ import { DeliveryStages } from './workflow.ts';
 const uuid = Type.String({ format: 'uuid' });
 
 export const AiTaskStateT = Type.Enum([...AI_TASK_STATES]);
-export const AiTaskStepT = Type.Enum([...AI_TASK_STEPS]);
+
+/** AI 现列的一步；ms 是这一步用了多久，系统按先后两次报的时间算，还没做完、说不清的为空 */
+export const AiTaskStep = Type.Object({
+  title: Type.String(),
+  state: Type.Enum([...AI_STEP_STATES]),
+  ms: Nullable(Type.Integer()),
+});
+export type AiTaskStep = Static<typeof AiTaskStep>;
+
+/** 正在做第几步（从 1 数）：在做的那步，没有就是下一步要做的；都做完了、没列过的为空 */
+export function stepNow(steps: readonly AiTaskStep[]) {
+  const doing = steps.findIndex((s) => s.state === 'doing');
+  const at = doing < 0 ? steps.findIndex((s) => s.state === 'todo') : doing;
+  return at < 0 ? null : { n: at + 1, of: steps.length, title: steps[at]!.title };
+}
 
 /**
  * 任务单：系统按工作项和 AI 给的参数拼装，是任务会话的第一条输入。目标、验收标准里 AI 自己加的话放在 ai_notes，
@@ -89,8 +103,8 @@ export type AiMergedInto = Static<typeof AiMergedInto>;
 export const AiTaskSummary = Type.Object({
   id: uuid,
   state: AiTaskStateT,
-  /** 做到哪一步；还没开始报为空 */
-  step: Nullable(AiTaskStepT),
+  /** AI 现列的步骤，做的先后排；还没列是空的 */
+  steps: Type.Array(AiTaskStep),
   /** 负责人：任务以谁的身份跑 */
   owner_name: Type.String(),
   work_item_id: Nullable(uuid),

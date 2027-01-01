@@ -3,7 +3,7 @@
 import { AI_TASK_BRIEF_ENTRY, type AiTaskBrief } from '@cloudcraft/core-protocol';
 
 export const START_TASK_TOOL = 'start_task';
-export const TASK_STEP_TOOL = 'task_step';
+export const TASK_STEPS_TOOL = 'task_steps';
 export const ASK_PERSON_TOOL = 'ask_person';
 export const SPLIT_TASK_TOOL = 'split_task';
 export const REQUEST_CHECK_TOOL = 'request_check';
@@ -72,7 +72,7 @@ export function briefInput(b: AiTaskBrief) {
  * 里（`workflow.node.fix.instructions` 是出厂的那份），不在这里加。改了要同步「系统固定做的」（`wfe.p.ai.fixed.*`）。
  */
 export const TASK_BACKGROUND = `This is a task session: you work on the task brief above, on this task's own computer (the computer_* tools), as the person's stand-in. The person is the owner; you are not. How to go about the work is in the instructions given with the task; what follows is how the system works and always holds.
-- Tell the system which step you are on with task_step: read (understand the request), plan (decide how), code (change it), self_test (try it yourself). Checking and review are done by the system and by people, not by you.
+- List your own steps with task_steps as soon as you know them, and send the whole list again each time one starts or is done. Each is one thing the person would recognise, in the language of the ticket, a few words; reading code, checks and review are not steps. The person sees the list, nothing else of how far you are.
 - Nobody is watching while you work. ask_person with default notes what you settled yourself, for the person to see next to the result, and you go on; with blocked it stops the work until someone answers.
 - When this step's material has browser_repro, the fix can be shown on a page of its environment. If the result of the bug can be seen on a page and the mistake is in the front-end build of one of those repos, hand in browser_repro with request_check: the steps that show it. If the mistake is in the back end, an API or mock data, or only affects a command line or types, give no_browser_repro with one plain sentence why instead; also when the page cannot be opened, or needs a sign-in and there is no account.
 - The project's test environment opens view only from your computer: a request that submits or changes data there is refused (egress.test_env_read_only). That is not the environment being down: take those steps from the code and still hand in browser_repro, the system's own replay can submit.

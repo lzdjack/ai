@@ -2966,30 +2966,48 @@ describe('我来接手（M1b）', () => {
     expect(info.repos[0]).toMatchObject({ remote_head: head, bot_files: ['M src/sort.ts'] });
   });
 
-  it('进度条里程碑：AI 步的里程碑是任务的四步，任务报到哪一步就显示到哪一步', async () => {
+  it('进度条里程碑：AI 步的里程碑是任务自己列的步骤，报到哪一步就显示到哪一步；没列以前只有这一步', async () => {
     const tk = await create('milestones while fixing');
     await playUntilTask(tk.flow_id);
     const task = await nodeTask(tk.flow_id);
     type Step = { key: string; status: string; milestones?: string[]; milestone?: string | null };
     const fixStep = async () =>
       ((await detail(tk.id)).rounds[0]!.steps as Step[]).find((x) => x.key === 'fix')!;
-    const milestones = (await fixStep()).milestones!;
-    expect(milestones).toEqual(['看需求', '定改法', '改代码', '自己测一遍']);
-    expect(await fixStep()).toMatchObject({ status: 'running', milestone: null });
-    // the task says where it is with task_step (06 §16.2 D6)
-    await su.query(
-      `insert into ai_record_entries (workspace_id, durable_session_id, id, conversation_id, commit_seq, record)
-       select s.workspace_id, s.durable_session_id, 900001, 1, 900001, $2::json
-         from ai_sessions s where s.id = $1`,
-      [
-        task.session_id,
-        JSON.stringify({
-          kind: 'pi.tool-result',
-          model: [{ toolName: 'task_step', isError: false, details: { step: 'code' } }],
-        }),
-      ],
-    );
-    expect((await fixStep()).milestone).toBe(milestones[2]);
+    const before = await fixStep();
+    expect(before).toMatchObject({ status: 'running' });
+    expect(before.milestones).toBeUndefined();
+    // the task lists its steps with task_steps (10 §17.15)
+    let id = 900_000;
+    const listed = (...states: string[]) =>
+      su.query(
+        `insert into ai_record_entries (workspace_id, durable_session_id, id, conversation_id, commit_seq, record)
+         select s.workspace_id, s.durable_session_id, $2, 1, $2, $3::json
+           from ai_sessions s where s.id = $1`,
+        [
+          task.session_id,
+          ++id,
+          JSON.stringify({
+            kind: 'pi.tool-result',
+            model: [
+              {
+                toolName: 'task_steps',
+                isError: false,
+                details: {
+                  steps: states.map((state, k) => ({ title: `第 ${k + 1} 步`, state, ms: null })),
+                },
+              },
+            ],
+          }),
+        ],
+      );
+    await listed('done', 'doing', 'todo');
+    expect(await fixStep()).toMatchObject({
+      milestones: ['第 1 步', '第 2 步', '第 3 步'],
+      milestone: '第 2 步',
+    });
+    // all done, not handed in yet: still at the last one
+    await listed('done', 'done', 'done');
+    expect((await fixStep()).milestone).toBe('第 3 步');
   });
 
   it('AI 步的用量：任务会话这一步里的模型回答记在这一步上，不算 AI 同事的回答', async () => {

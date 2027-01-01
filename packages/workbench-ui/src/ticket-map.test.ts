@@ -711,6 +711,7 @@ describe('一次看完结果（06 §16.20.1 U8）', () => {
       decisions: [
         { question: '超出怎么办？', chose: '换行', why: null, options: ['换行', '省略'] },
       ],
+      not_done: ['手机上没试'],
       ...delivery,
     },
   });
@@ -724,6 +725,7 @@ describe('一次看完结果（06 §16.20.1 U8）', () => {
       after: 'wb.result.after_test',
       canAct: true,
       decisions: [{ chose: '换行' }],
+      notDone: ['手机上没试'],
       later: [{ id: 'l1' }],
     });
     expect(v.result!.checks[0]).toBe('wb.result.proven');

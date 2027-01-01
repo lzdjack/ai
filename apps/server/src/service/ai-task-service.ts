@@ -8,7 +8,6 @@ import type {
   AiTaskDetail,
   AiTaskRepoChange,
   AiTaskState,
-  AiTaskStep,
   AiTaskSummary,
   RoundTaskView,
 } from '@cloudcraft/core-protocol';
@@ -33,8 +32,8 @@ import {
 } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
 import { primaryOf, type RequestRow } from '../repo/request-repo.ts';
-import { openAsks, taskBriefOf, taskFileChanges } from '../repo/ai-task-repo.ts';
-import { TASK_STEP_TOOL } from '../ai/task-brief.ts';
+import { openAsks, stepsSql, taskBriefOf, taskFileChanges } from '../repo/ai-task-repo.ts';
+import { shownSteps, type StepNote } from '../ai/task-steps.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { taskResult } from './ai-result.ts';
 import { creditPending, resumePending } from './ai-task-resume.ts';
@@ -309,8 +308,8 @@ interface TaskFacts {
   task: typeof aiTasks.$inferSelect;
   view: AiSessionView | null;
   viewAt: Date | null;
-  /** AI 最近报的做到哪一步：从会话记录里现算 */
-  step: AiTaskStep | null;
+  /** AI 现列的步骤：从会话记录里现取 */
+  steps: StepNote[] | null;
   /** 收件箱里有没人接的消息 */
   inboxQueued: boolean;
   /** 断了，正等着自己接上（§16.20.1 U11） */
@@ -359,12 +358,6 @@ async function factsOf(tx: AnyTx, where: SQL): Promise<TaskFacts[]> {
   // 当前提交判过通过：检查运行器写判定（AC6-2），在那之前一直是假
   const passed = sql<boolean>`exists (select 1 from gate_verdicts g
     where g.task_id = ${aiTasks.id} and g.commit_sha = ${aiTasks.headSha} and g.result = 'pass')`;
-  const step = sql<AiTaskStep | null>`(select e.record->'model'->0->'details'->>'step'
-    from ai_record_entries e
-    where e.durable_session_id = ${aiSessions.durableSessionId} and e.record->>'kind' = 'pi.tool-result'
-      and e.record->'model'->0->>'toolName' = ${TASK_STEP_TOOL}
-      and coalesce(e.record->'model'->0->>'isError', 'false') <> 'true'
-    order by e.id desc limit 1)`;
   const inboxQueued = sql<boolean>`exists (select 1 from ai_inbox i
     where i.session_id = ${aiSessions.id} and i.status = 'queued' and i.kind in ('message', 'steer', 'material'))`;
   const rows = await tx
@@ -375,7 +368,7 @@ async function factsOf(tx: AnyTx, where: SQL): Promise<TaskFacts[]> {
       task: aiTasks,
       view: aiSessionViews.view,
       viewAt: aiSessionViews.updatedAt,
-      step,
+      steps: stepsSql(aiSessions.durableSessionId),
       inboxQueued,
       resuming: resumePending,
       outOfCredit: creditPending,
@@ -406,7 +399,7 @@ async function summaryOf(
   return {
     id: f.task.id,
     state,
-    step: f.step,
+    steps: shownSteps(f.steps),
     owner_name: f.ownerName,
     work_item_id: f.task.workItemId,
     parent_task_id: f.task.parentTaskId,
@@ -468,7 +461,7 @@ export async function roundTasks(
       {
         session_id: f.sessionId,
         state: states.get(f.sessionId)!,
-        step: f.step,
+        steps: shownSteps(f.steps),
         asked: asks.get(f.durableSessionId) ?? null,
       },
     ]),
