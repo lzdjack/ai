@@ -110,7 +110,7 @@ def ticket():
     b = b.replace("P-129 · 修好了，等你看", "P-129 · 列表 · 6 秒").replace("P-126 · Bot 修复中 · 第 1 轮", "P-126 · 报表 · 9 秒")
     right = ('<aside class="glass pn" style="width:276px;flex:none;padding:16px;gap:12px">'
              + filled(fv("影响页面", "列表", pen=True), fed("现在几秒", inp("6"), note="数字"),
-                      fv("目标上线日期", "1 月 12 日", pen=True), fv("谁反馈的", "还没填", LATE, True, True), fv("监控链接", "apm.shop.test", "color:var(--ink-blue)", pen=True))
+                      fv("目标上线日期", "2027-01-12", pen=True), fv("谁反馈的", "还没填", LATE, True, True), fv("监控链接", "apm.shop.test", "color:var(--ink-blue)", pen=True))
              + '<div class="card" style="padding:12px 14px"><div class="mini">谁来处理</div>' + fv("修复人", "林某") + fv("测试人", "王某") + "</div>"
              + '<div class="card" style="padding:12px 14px"><div class="mini">经过</div><div class="tlx"><div class="rail"><span class="bul" style="background:var(--green)"></span><i></i></div><div style="padding-bottom:8px"><div class="f13 w6">王芳 提单</div><div class="f12 t3">14:50</div></div></div>'
                '<div class="tlx"><div class="rail"><span class="bul" style="background:var(--teal)"></span></div><div><div class="f13 w6">林某 改了「影响页面」</div><div class="f12 t3">15:20 · 详情改成列表</div></div></div></div></aside>')
@@ -130,7 +130,7 @@ def edit_page():
     see = f'<div class="row g8 f12 t2" style="padding:8px 12px;border-radius:12px;background:var(--fill)">{I("eye",13)}<span class="grow">右边就是改完的样子，用的是你正开着的这张单。这里点按钮不会真的执行。</span></div>'
     main = main.replace("justify-content:flex-end;overflow:hidden\">", f'overflow:hidden">{see}', 1)
     main = main[:main.index('<div class="row g10" style="align-items:flex-start"><span class="botav">')] + P.sec("列表里的样子") + LIST + "</div></main>"
-    right = '<aside class="glass pn" style="width:276px;flex:none;padding:16px;gap:12px">' + filled(fv("影响页面", "列表"), fv("现在几秒", "6"), fv("目标上线日期", "1 月 12 日"), fv("谁反馈的", "还没填", LATE, True)) + "</aside>"
+    right = '<aside class="glass pn" style="width:276px;flex:none;padding:16px;gap:12px">' + filled(fv("影响页面", "列表"), fv("现在几秒", "6"), fv("目标上线日期", "2027-01-12"), fv("谁反馈的", "还没填", LATE, True)) + "</aside>"
     return panel + main + right
 
 
@@ -209,7 +209,7 @@ def m_range():
 def m_info(ro=False):
     who = mgrp("谁来处理", mrow("修复人", "林某") + mrow("测试人", "王某"))
     a = "" if ro else " ›"
-    rows = mrow("影响页面", "列表" + a) + mrow("现在几秒", "6" + a) + mrow("目标上线日期", "1 月 12 日" + a) + mrow("谁反馈的", "还没填" + a, OR) + mrow("监控链接", "apm.shop.test", BLUE)
+    rows = mrow("影响页面", "列表" + a) + mrow("现在几秒", "6" + a) + mrow("目标上线日期", "2027-01-12" + a) + mrow("谁反馈的", "还没填" + a, OR) + mrow("监控链接", "apm.shop.test", BLUE)
     return phone(nav("工单信息", "").replace("筛选</span>", "P-129</span>") + f'<div class="pad">{mgrp("填的内容", rows, "「性能优化」只有项目经理、测试能改。" if ro else "")}{who}</div>')
 
 
