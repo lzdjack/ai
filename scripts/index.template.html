@@ -744,12 +744,12 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
     </div>
   </div>
   <div class="card glass mt">
-    <h3>阶段二 · 日常修单、审核、发布上线、插件市场与支线页面（255 张 · 严格按链路第 3 → 13 步排序）</h3>
+    <h3>阶段二 · 日常修单、审核、发布上线、插件市场与支线页面（248 张 · 严格按链路第 3 → 13 步排序）</h3>
     <p class="sub" style="margin:0 0 12px">外壳（顶栏、Dock、工单列表含新建 <code>+</code>）与主界面完全一致（全部已同步「插件市场」Dock 图标，设置页已同步「执行器」「连接器」与免 SMTP 邀请链接），只换中间内容。每张图已标出对应 <code>05-链路流转</code> 步号，按从左到右、从上到下连贯阅读即可，也可按模块筛选、点图放大。</p>
     <div class="chips" id="pc-filter">
-      <button class="chip-btn on" data-cat="all">全部 <em>255</em></button>
+      <button class="chip-btn on" data-cat="all">全部 <em>248</em></button>
       <button class="chip-btn" data-cat="next">全局 AI 和项目（接下来照着改） <em>20</em></button>
-      <button class="chip-btn" data-cat="ticket">工单与审核（第 3～4、13 步） <em>82</em></button>
+      <button class="chip-btn" data-cat="ticket">工单与审核（第 3～4、13 步） <em>75</em></button>
       <button class="chip-btn" data-cat="release">发布、复测与回滚（第 5～12 步） <em>17</em></button>
       <button class="chip-btn" data-cat="skills">Skills <em>3</em></button>
       <button class="chip-btn" data-cat="market">插件市场 <em>24</em></button>
@@ -845,13 +845,6 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-缺修复人-亮色.png" alt="工单 · 缺修复人 亮色"><img class="img-d" src="reference/images/pages/PC-工单-缺修复人-暗色.png" alt="工单 · 缺修复人 暗色"><figcaption><b>工单 · 缺修复人</b> · 收单时原单经办人没关联成员：照常建单，第 1 轮排队等修复人（项目可设先交给一个人），三个出口补上修复人（AC9 改，06 §16.18.9）；SE1 起先算给最像的人，一个都找不到才出这张卡</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-团队同事分诊卡-亮色.png" alt="工单 · 团队同事分诊卡 亮色"><img class="img-d" src="reference/images/pages/PC-工单-团队同事分诊卡-暗色.png" alt="工单 · 团队同事分诊卡 暗色"><figcaption><b>[AC9 · 链路第 2 步后] 工单 · 团队同事分诊卡</b> · 收单后团队同事读单、找相似单、给出项目 / 类型 / 优先级 / 负责人 / 标签的建议和依据，有权限的人逐项「采纳」或「改」；标签按设置直接写上；缺的信息已在原单留言问提单人；第 1 轮等负责人再开修（06 §16.18）</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-原单字段和筛选-亮色.png" alt="PC-工单-原单字段和筛选 亮色"><img class="img-d" src="reference/images/pages/PC-工单-原单字段和筛选-暗色.png" alt="PC-工单-原单字段和筛选 暗色"><figcaption><b>[CF1 · 链路第 2 步后] 工单 · 原单字段和筛选</b> · 右栏显示从对方平台带过来的字段，列表按字段筛选（Claude 定稿，01 §10.19）</figcaption></figure>
-      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-筛选里选种类-亮色.png" alt="PC-工单-筛选里选种类 亮色"><img class="img-d" src="reference/images/pages/PC-工单-筛选里选种类-暗色.png" alt="PC-工单-筛选里选种类 暗色"><figcaption><b>[AL7a] 工单 · 筛选里选种类</b> · 种类后面是编号开头的字母；能管理空间的人看得到铅笔和「加一种」，停用的还能选来查以前的（Claude 定稿，10 §8.7、§8.9）</figcaption></figure>
-      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-改一种事项-亮色.png" alt="PC-工单-改一种事项 亮色"><img class="img-d" src="reference/images/pages/PC-工单-改一种事项-暗色.png" alt="PC-工单-改一种事项 暗色"><figcaption><b>[AL7a] 工单 · 改一种事项</b> · 名字、字母、给 AI 的说明、谁能建能改；看得到用着几张、以前的版本（Claude 定稿，10 §8.7、§8.9）</figcaption></figure>
-      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-事项的种类-各种状态-亮色.png" alt="PC-事项的种类-各种状态 亮色"><img class="img-d" src="reference/images/pages/PC-事项的种类-各种状态-暗色.png" alt="PC-事项的种类-各种状态 暗色"><figcaption><b>[AL7a] 事项的种类 · 各种状态（10 格）</b> · ① 加一种 ② 改自带的 ③ 字母重复 ④ 有没做完的不能删 ⑤ 删除确认 ⑥ 停用以后 ⑦ 两个人同时改 ⑧ 满了、没有权限 ⑨ 回收站里也有没做完的 ⑩ 选的角色都删掉了（Claude 定稿，10 §8.7、§8.9）</figcaption></figure>
-      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-一种事项的字段-亮色.png" alt="PC-工单-一种事项的字段 亮色"><img class="img-d" src="reference/images/pages/PC-工单-一种事项的字段-暗色.png" alt="PC-工单-一种事项的字段 暗色"><figcaption><b>[AL7a] 工单 · 一种事项的字段</b> · 改一种事项时多一个「字段」：名字、类型、能选哪些、必填；类型定了不能改，去掉的能加回来，以前填的还在（Claude 定稿，10 §8.5、§8.9）</figcaption></figure>
-      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-填字段和按字段筛-亮色.png" alt="PC-工单-填字段和按字段筛 亮色"><img class="img-d" src="reference/images/pages/PC-工单-填字段和按字段筛-暗色.png" alt="PC-工单-填字段和按字段筛 暗色"><figcaption><b>[AL7a] 工单 · 填字段和按字段筛</b> · 右栏「填的内容」点一行就能填；选了种类，筛选里才有它的字段；列表每行显示这一种放上去的两样（Claude 定稿，10 §8.1、§8.5）</figcaption></figure>
-      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-编辑页面-选哪一种-亮色.png" alt="PC-编辑页面-选哪一种 亮色"><img class="img-d" src="reference/images/pages/PC-编辑页面-选哪一种-暗色.png" alt="PC-编辑页面-选哪一种 暗色"><figcaption><b>[AL7a] 编辑页面 · 选哪一种</b> · 每种事项各有一份标签、按钮、每行显示什么、右栏；没单独改过的用同一份（Claude 定稿，10 §8.1）</figcaption></figure>
-      <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-事项的字段-各种状态-亮色.png" alt="PC-事项的字段-各种状态 亮色"><img class="img-d" src="reference/images/pages/PC-事项的字段-各种状态-暗色.png" alt="PC-事项的字段-各种状态 暗色"><figcaption><b>[AL7a] 事项的字段 · 各种状态（12 格）</b> · ① 加一个 ② 7 种类型 ③ 去掉以后 ④ 和去掉的同名 ⑤ 填得不对 ⑥ 没有资格改 ⑦ 两个人同时填 ⑧ 满了 ⑨ 按范围筛 ⑩ 两张单合成一张 ⑪ 标签放不下 ⑫ 换了种类（Claude 定稿，10 §8.5、§8.9）</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-分诊卡-各种状态-亮色.png" alt="分诊卡 · 各种状态 亮色"><img class="img-d" src="reference/images/pages/PC-工单-分诊卡-各种状态-暗色.png" alt="分诊卡 · 各种状态 暗色"><figcaption><b>[AC9] 分诊卡 · 各种状态（8 格）</b> · 分诊中、排队、采纳以后、改成别的以后（问一句以后是不是都这样）、重新分诊弹窗、没分诊成（单子照常走）、已有负责人且优先级直接生效、「以后都这样」的卡</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-工单-补充信息请求-亮色.png" alt="工单 · 补充信息请求 亮色"><img class="img-d" src="reference/images/pages/PC-工单-补充信息请求-暗色.png" alt="工单 · 补充信息请求 暗色"><figcaption><b>[AC9] 工单 · 补充信息请求</b> · 提单人是成员时，工单上一张表单卡请他补充；提单人在原平台时，系统按固定问法在原单留言，回复后自动重新分诊（06 §16.18.8）</figcaption></figure>
       <figure data-cat="ticket"><img class="img-l" src="reference/images/pages/PC-补上修复人-亮色.png" alt="补上修复人 亮色"><img class="img-d" src="reference/images/pages/PC-补上修复人-暗色.png" alt="补上修复人 暗色"><figcaption><b>补上修复人</b> · 关联到成员（以后都认）/ 只这张单指定 / 退回</figcaption></figure>
@@ -1042,7 +1035,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
 <!-- ========== 5 移动端 ========== -->
 <section class="pane" id="p-mobile" data-pane="mobile">
   <h2 class="ttl">第 5 步 · 移动端</h2>
-  <p class="sub">首页三屏：AI 同事主对话（打开就是这一屏）、工单列表、工单对话（审核）；下面是组件库、闪屏、登录、步骤器以及其余 69 张（230 屏，含插件市场与运行态异常补齐）。每台手机 390 × 844，和 PC 用同一套主题。 <a href="#plan:clickflow" data-go-flow="mobile" class="pill p-blue" style="text-decoration:none;vertical-align:middle;margin-left:6px">查看移动端 14 屏点击流转图 ›</a></p>
+  <p class="sub">首页三屏：AI 同事主对话（打开就是这一屏）、工单列表、工单对话（审核）；下面是组件库、闪屏、登录、步骤器以及其余 67 张（218 屏，含插件市场与运行态异常补齐）。每台手机 390 × 844，和 PC 用同一套主题。 <a href="#plan:clickflow" data-go-flow="mobile" class="pill p-blue" style="text-decoration:none;vertical-align:middle;margin-left:6px">查看移动端 14 屏点击流转图 ›</a></p>
   <p class="toggle-note">把鼠标移到红色编号上，下面对应的说明会高亮。</p>
   <div class="shot" id="mshot">
     <img class="img-l" src="reference/images/移动端-亮色.png" alt="移动端 亮色">
@@ -1066,7 +1059,7 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
     </div>
   </div>
   <div class="card glass mt">
-    <h3>其余功能页面（74 张）</h3>
+    <h3>其余功能页面（72 张）</h3>
     <div class="gal">
       <figure><img class="img-l" src="reference/images/pages/移动端-项目-对话与资料-亮色.png" alt="项目 · 对话与资料（6 屏） 亮色"><img class="img-d" src="reference/images/pages/移动端-项目-对话与资料-暗色.png" alt="项目 · 对话与资料（6 屏） 暗色"><figcaption><b>[PJ2、PJ3] 项目 · 对话与资料（6 屏）</b> · 打开就是「全局 AI」，右上角是动态和任务 / 底部第二个图标「项目」，先选项目 / 项目里的对话，还是同一个 AI 同事 / 任务，点哪件就到它的项目里 / 资料 / 新建项目。底部第一个是「全局 AI」，「项目」接替「工单」（Claude 定稿，01 §10.28）</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-项目-看任务-亮色.png" alt="项目 · 看任务（6 屏） 亮色"><img class="img-d" src="reference/images/pages/移动端-项目-看任务-暗色.png" alt="项目 · 看任务（6 屏） 暗色"><figcaption><b>[PJ2、PJ5] 项目 · 看任务（6 屏）</b> · 看 Bug 结果，一个「通过」 / 看需求结果，替你定的能改 / 先看计划，点头才动代码 / 停下了，缺账号就地补 / 点「打开」看细的 / 看代码（Claude 定稿，01 §10.28）</figcaption></figure>
@@ -1092,8 +1085,6 @@ if(d==='dark'||(!d&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)'
       <figure><img class="img-l" src="reference/images/pages/移动端-编辑页面-各种状态-亮色.png" alt="编辑页面 · 各种状态（6 屏） 亮色"><img class="img-d" src="reference/images/pages/移动端-编辑页面-各种状态-暗色.png" alt="编辑页面 · 各种状态（6 屏） 暗色"><figcaption><b>[AL5b] 编辑页面 · 各种状态（6 屏）</b> · 空的和出错 / 没存上 / 只能看 / 插件没做手机的样子 / 没权限改 / 别人刚改过，正在看的标签没了就回到第一个（Claude 定稿，10 §8.1～§8.3）</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-工单-团队同事分诊卡-亮色.png" alt="工单 · 团队同事分诊卡（4 屏） 亮色"><img class="img-d" src="reference/images/pages/移动端-工单-团队同事分诊卡-暗色.png" alt="工单 · 团队同事分诊卡（4 屏） 暗色"><figcaption><b>[AC9] 工单 · 团队同事分诊卡（4 屏）</b> · 分诊卡（建议上下排）、点「改」换负责人的底部面板（可勾「以后都这样」）、没分诊成（第 1 轮照常修）、提单人补充信息的表单</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-工单自定义字段-亮色.png" alt="移动端-工单自定义字段 亮色"><img class="img-d" src="reference/images/pages/移动端-工单自定义字段-暗色.png" alt="移动端-工单自定义字段 暗色"><figcaption><b>[CF1] 移动端 · 工单自定义字段（4 屏）</b> · 工单信息里看原单字段；列表按字段筛选；筛选后的列表（搜索框右边的「筛选」变蓝带个数，条件点掉就去掉）；工单标题后面的箭头进工单信息（Claude 定稿，01 §10.19）</figcaption></figure>
-      <figure><img class="img-l" src="reference/images/pages/移动端-事项的种类-亮色.png" alt="移动端-事项的种类 亮色"><img class="img-d" src="reference/images/pages/移动端-事项的种类-暗色.png" alt="移动端-事项的种类 暗色"><figcaption><b>[AL7a] 移动端 · 事项的种类（6 屏）</b> · 筛选里选种类 / 加一种 / 改一种 / 删除前确认 / 回收站里也有没做完的 / 选的角色都删掉了（Claude 定稿，10 §8.7、§8.9）</figcaption></figure>
-      <figure><img class="img-l" src="reference/images/pages/移动端-事项的字段-亮色.png" alt="移动端-事项的字段 亮色"><img class="img-d" src="reference/images/pages/移动端-事项的字段-暗色.png" alt="移动端-事项的字段 暗色"><figcaption><b>[AL7a] 移动端 · 事项的字段（8 屏）</b> · 改一种里的字段 / 改一个字段 / 工单信息里的字段 / 填一个 / 填得不对 / 没有资格改 / 按字段筛 / 按范围筛（Claude 定稿，10 §8.5、§8.9）</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-界面语言-亮色.png" alt="移动端-界面语言 亮色"><img class="img-d" src="reference/images/pages/移动端-界面语言-暗色.png" alt="移动端-界面语言 暗色"><figcaption><b>移动端 · 界面语言（4 屏）</b> · 账号与工作空间里的「界面语言」；跟随系统、简体中文、English 三选一；换成英文以后停在原来的页面；没网时语言不变，可以再点一次。语言记在账号上，和电脑端同一份（Claude 定稿，01 §10.14）</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-工单-确认验收检查和交付完成-亮色.png" alt="工单 · 确认验收检查和交付完成（4 屏） 亮色"><img class="img-d" src="reference/images/pages/移动端-工单-确认验收检查和交付完成-暗色.png" alt="工单 · 确认验收检查和交付完成（4 屏） 暗色"><figcaption><b>[DP11e] 工单 · 确认验收检查和交付完成（4 屏）</b> · 工单对话里的验收检查卡（没确认时审核通过灰掉）、「看内容」底部面板里确认、单主干项目合回主分支后修复完成能点、一张单改了两个仓时逐仓写审核人和进度（DP13d）（Claude 定稿，06 §17）</figcaption></figure>
       <figure><img class="img-l" src="reference/images/pages/移动端-新建工单-说一句-亮色.png" alt="新建工单 · 说一句（6 屏） 亮色"><img class="img-d" src="reference/images/pages/移动端-新建工单-说一句-暗色.png" alt="新建工单 · 说一句（6 屏） 暗色"><figcaption><b>[SE4 · 链路第 1～2 步] 新建工单 · 说一句（6 屏）</b> · 说一句，能说话、拍照、截图、录屏 / 在找代码 / 找到了在修 / 拿不准先按最像的修 / 没找到（没权限和没有说同一句话，可以请人来看）/ 要不要加进来（授权过「看和修」的不问）（Claude 定稿，01 §10.21）</figcaption></figure>
