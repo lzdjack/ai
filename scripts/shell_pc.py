@@ -32,10 +32,10 @@ def dock(sel, has_rb=True):
 
 
 def dock_pj(badge="5"):
-    """新菜单（10 §17）：「AI 同事」和「工单」两个入口换成一个「项目」，其余照旧。目前只有 gen-projects.py 用，开工时换掉 dock()。"""
-    old = dock("pj")
-    i, j = old.index("<span class=\"dki"), old.index('<span class="dki"><span class="ap ap-pub">')
-    return old[:i] + f'<span class="dki on" title="项目"><span class="ap ap-chat">{DOCK_ICONS["pj"]}</span><b>{badge}</b></span>' + old[j:]
+    """新菜单（10 §17）：第一个是「全局 AI」，下面「项目」接替「工单」，其余照旧。目前只有 gen-projects.py 用，开工时换掉 dock()。"""
+    old = dock("ai").replace('<span class="dki on">', '<span class="dki on" data-go="mine" title="全局 AI">')
+    i, j = old.index('<span class="dki"><span class="ap ap-chat">'), old.index('<span class="dki"><span class="ap ap-pub">')
+    return old[:i] + f'<span class="dki" data-go="pj" title="项目"><span class="ap ap-chat">{DOCK_ICONS["pj"]}</span><b>{badge}</b></span>' + old[j:]
 
 
 def make_topbar(ws_pill="", right_extra=None):

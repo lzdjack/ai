@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""项目 PC 一套（docs/10 §17，01 §10.28）：左边项目列表，中间和 AI 同事的对话，右边任务；点任务先看结果，代码、证据、日志、发布按需在右边打开。
-「AI 同事」和「工单」两个入口合成一个「项目」。一个 HTML，能点；出图用 ?view=<build-all.py 里登记的名字>。
+"""全局 AI 和项目 PC 一套（docs/10 §17，01 §10.28）：全局 AI 是菜单第一个，中间对话、右边所有项目的任务；项目页左边多一栏项目列表。点任务先看结果，代码、证据、日志、发布按需在右边打开。
+「项目」接替「工单」。一个 HTML，能点；出图用 ?view=<build-all.py 里登记的名字>。
 外壳复用 shell_pc.py，样式只用 pc.css 和组件库已有的类，加本页排版。
 用法：python3 scripts/gen-projects.py
 """
@@ -36,7 +36,6 @@ button{font-family:inherit;color:inherit}
 .cnt{min-width:20px;height:20px;padding:0 5px;box-sizing:border-box;border-radius:10px;background:var(--btn-pri-bg);color:#fff;font-size:11.5px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
 #plist.mini{width:60px}.mini .pr{justify-content:center;padding:7px 0;position:relative}.mini .pr .grow,.mini .ph h2{display:none}.mini .ph{padding:0;justify-content:center}
 .mini .cnt{position:absolute;right:-1px;top:0;min-width:17px;height:17px;font-size:10.5px;padding:0 4px}
-.psep{height:1px;margin:7px 10px;background:var(--hair)}
 .aim{display:flex;gap:11px;align-items:flex-start}.aim>.grow{min-width:0}
 .orb.o28{width:28px;height:28px;margin-top:1px}.aim .sp{width:28px;flex:none}
 .aim .by{font-size:12px;font-weight:600;color:var(--text-3);line-height:18px}
@@ -214,7 +213,7 @@ PJ = {"appr": "审批", "att": "考勤", "goal": "目标", "pay": "薪酬"}
 for _k, _p in {"bug": "appr", "need": "appr", "plan": "appr", "ship": "att", "d1": "att", "d2": "att", "run": "goal", "run2": "goal", "stop": "pay"}.items():
     TASKS[_k]["pj"] = _p
 
-# 项目：(编号, 名字, 谁能看, 和 AI 同事的对话)。第一个每人自带，能看到自己有权限的所有项目
+# 第一个是全局 AI，不在项目列表里，能看到自己有权限的所有项目；后面是项目
 PROJECTS = [
     dict(id="mine", n="全局 AI", d="看得到所有项目", log=[
         {"ai": "<p>早上好，有 2 件要你处理：</p><ul><li>考勤：部门筛选失效，赵磊复测通过，可以发布了</li><li>薪酬：工资条打不开，缺一个测试账号</li></ul>", "k": ["ship", "stop"]},
@@ -366,7 +365,7 @@ def dialogs():
     return ship + new
 
 
-TPL = {"check": CK(), "chevr": I("chevr", 14, 2.2), "x": I("x", 12, 2.4), "pic": shot("150px", 92), "code": code(), "ev": evidence(), "logs": logs(), "rel": release(), "relok": release(True), "orb": ORB, "glob": I("spark", 17), "res-mine": res(True), "res-appr": res(False),
+TPL = {"check": CK(), "chevr": I("chevr", 14, 2.2), "x": I("x", 12, 2.4), "pic": shot("150px", 92), "code": code(), "ev": evidence(), "logs": logs(), "rel": release(), "relok": release(True), "orb": ORB, "res-mine": res(True), "res-appr": res(False),
        **{f"av-{k}-{s}": avatar(x["who"][0], x["who"][1], c, 34, 11 if len(x["who"][0]) > 1 else 13) for k, x in TASKS.items() for s, c in DOT.items()},
        **{f"avq-{k}": avatar(x["who"][0], x["who"][1], "green", 30, 10).replace('<i style="background:var(--green)"></i>', "") for k, x in TASKS.items() if x["src"]},
        **{f"av-new-{s}": avatar(ME[0], ME[1], c, 34, 13) for s, c in DOT.items()}, **{f"{f}-{k}": x[f] for k, x in TASKS.items() for f in ("body", "dec", "tail")},
@@ -376,7 +375,7 @@ JS = r"""
 (function(){
 var $=function(s){return document.querySelector(s)},T=function(k){var e=$('#tpl-'+k);return e?e.innerHTML:''},timer;
 var esc=function(t){return t.replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})};
-var tasks=DATA.tasks,ids=Object.keys(tasks),pjs=DATA.pjs,cur='mine',NM={res:'结果',code:'代码改动',ev:'证据',logs:'执行日志',rel:'发布'};
+var tasks=DATA.tasks,ids=Object.keys(tasks),pjs=DATA.pjs,cur='mine',last='appr',NM={res:'结果',code:'代码改动',ev:'证据',logs:'执行日志',rel:'发布'};
 var open=null,tab='res',seq=0,pane='tasks',big=false,all=false;
 var P=function(id){return pjs.filter(function(p){return p.id===(id||cur)})[0]},mineOf=function(id){return ids.filter(function(k){return id==='mine'||tasks[k].pj===id})};
 var say=function(h,first){return'<div class="aim">'+(first?T('orb'):'<span class="sp"></span>')+'<div class="grow">'+(first?'<div class="by">AI 同事</div>':'')+h+'</div></div>'};
@@ -385,10 +384,11 @@ function step(x){if(x.st==='ask')return x.sub;return x.at>=x.steps.length?x.step
 function show(id,on){$(id).classList.toggle('hide',!on)}
 function draw(){
   var p=P(),log=p.log,mi=cur==='mine';
-  $('#pjs').innerHTML=pjs.map(function(q){var n=mineOf(q.id).filter(function(k){return isw(tasks[k])}).length;return'<button class="pr'+(q.id===cur?' on':'')+'" data-pj="'+q.id+'" title="'+esc(q.n)+'"><span class="tile">'+(q.id==='mine'?T('glob'):esc(q.n[0]))+'</span><span class="grow" style="min-width:0"><b class="ell">'+esc(q.n)+'</b><em class="ell">'+esc(q.d)+'</em></span>'+(n?'<span class="cnt">'+n+'</span>':'')+'</button>'+(q.id==='mine'?'<div class="psep"></div>':'')}).join('');
+  document.querySelectorAll('.dki[data-go]').forEach(function(d){d.classList.toggle('on',(d.dataset.go==='mine')===mi)});if(!mi)last=cur;show('#plist',!mi);
+  $('#pjs').innerHTML=pjs.slice(1).map(function(q){var n=mineOf(q.id).filter(function(k){return isw(tasks[k])}).length;return'<button class="pr'+(q.id===cur?' on':'')+'" data-pj="'+q.id+'" title="'+esc(q.n)+'"><span class="tile">'+esc(q.n[0])+'</span><span class="grow" style="min-width:0"><b class="ell">'+esc(q.n)+'</b><em class="ell">'+esc(q.d)+'</em></span>'+(n?'<span class="cnt">'+n+'</span>':'')+'</button>'}).join('');
   $('#pjn').textContent=p.n;$('#pjd').textContent=mi?'你和 AI 同事的对话 · 不用选项目，它会分过去':'你和 AI 同事的对话 · 只有你看得到';show('#news',mi);show('#allb',mi&&pane==='tasks');
   $('#say input').placeholder=mi?'什么事都能说，或贴张截图':'说说「'+p.n+'」的事，或贴张截图';
-  var nb=mineOf('mine').filter(function(k){return isw(tasks[k])}).length,d=$('.dki.on b');d.textContent=nb;d.classList.toggle('hide',!nb);
+  var nb=mineOf('mine').filter(function(k){return isw(tasks[k])}).length,d=$('[data-go=pj] b');d.textContent=nb;d.classList.toggle('hide',!nb);
   $('#log').innerHTML=log.length?log.map(function(m,i){
     if(m.me)return(m.pic?'<div class="pic">'+T('pic')+'</div>':'')+'<div class="me">'+esc(m.me)+'</div>';
     return say('<div class="say">'+m.ai+(m.k||[]).map(function(k){return'<button class="ln0" data-task="'+k+'"><span class="el"></span><b class="ell">'+esc(tasks[k].t)+'</b><em>'+step(tasks[k])+'</em></button>'}).join('')+
@@ -433,10 +433,10 @@ var acts={soon:function(){toast('这里照旧，预览里没有画')},did:functi
  stop:function(){var x=tasks[open];x.st='stop';x.sub='你让它停下的';x.ph='接着做？说一句就行';draw()},
  ship:function(){$('#dn').textContent=tasks[open].t;show('#dlg',true)},cancel:shut,
  doship:function(){var log=P().log,k=open,x=tasks[k];shut();x.steps=x.steps.concat([['发布到正式环境']]);x.sub='';look(k,'rel');log.push({ai:'<p>「'+esc(x.t)+'」正在发布到正式环境，先发服务，再发前端。</p>',k:[k]});go(k,function(x){x.st='done';x.sub='刚刚发布';x.ph='还有问题？接着说';log.push({ai:'<p>「'+esc(x.t)+'」发布好了，所有人都能用了。</p>'})});x.decs='pub';x.ph='想补充什么？直接说';draw();end()}};
-document.addEventListener('click',function(e){var q=e.target,c=q.closest('[data-close]'),a=q.closest('[data-act],[data-task],[data-open],[data-tab],[data-pj],.dki');
+document.addEventListener('click',function(e){var q=e.target,c=q.closest('[data-close]'),a=q.closest('[data-act],[data-task],[data-open],[data-tab],[data-pj],[data-go],.dki');
   if(!q.closest('#opb'))menu('#opm',false);
   if(c){var o=tasks[open].tabs;o.splice(o.indexOf(c.dataset.close),1);if(tab===c.dataset.close)tab='res';draw();return}
-  if(!a)return;var d=a.dataset;if(d.pj){cur=d.pj;open=null;big=all=false;pane='tasks';draw();end()}else if(d.task)look(d.task);else if(d.open)look(open,d.open);else if(d.tab){tab=d.tab;draw();$('#ts').scrollTop=0}else if(d.act)acts[d.act](a);else if(!a.classList.contains('on'))acts.soon()});
+  if(!a)return;var d=a.dataset;if(d.go||d.pj){cur=d.pj||(d.go==='mine'?'mine':last);open=null;big=all=false;pane='tasks';draw();end()}else if(d.task)look(d.task);else if(d.open)look(open,d.open);else if(d.tab){tab=d.tab;draw();$('#ts').scrollTop=0}else if(d.act)acts[d.act](a);else if(!a.classList.contains('on'))acts.soon()});
 document.addEventListener('keydown',function(e){if(e.key!=='Escape')return;if(isup('#dlg')||isup('#dlgn'))shut();else if(isup('#opm'))menu('#opm',false);else if(big||all)acts.small();else if(open)acts.back()});
 $('#newf').addEventListener('submit',function(e){e.preventDefault();var v=$('#n1').value.trim();if(!v){$('#n1').focus();return}var id='p'+(++seq);pjs.push({id:id,n:v,d:'只有你',log:[]});cur=id;open=null;big=all=false;pane='tasks';this.reset();shut();draw()});
 $('#say').addEventListener('submit',function(e){e.preventDefault();var i=$('#say input'),v=i.value.trim();if(!v)return;i.value='';start(v)});
@@ -444,7 +444,7 @@ $('#re').addEventListener('submit',function(e){e.preventDefault();var i=$('#re i
   x.talk=(x.talk||[]).concat([{me:v},{ai:x.st==='run'?'好，我一起改。':'好，我接着改，改完告诉你。'}]);
   if(x.st!=='run'){x.steps=x.steps.slice(0,x.at).concat([['按你说的接着改'],['再测一遍']]);go(k,ready(k,'按你说的改好了，再看一眼。'))}
   draw();var s=$('#ts');s.scrollTop=s.scrollHeight});
-var v=new URLSearchParams(location.search).get('view')||'home',V={project:['appr'],files:['appr'],need:['appr','need'],plan:['appr','plan'],bug:['mine','bug'],stop:['mine','stop'],run:['mine','run'],open:['appr','bug'],code:['appr','bug','code'],evidence:['appr','bug','ev'],big:['appr','bug','code'],log:['pay','stop','logs'],ship:['att','ship'],publish:['att','ship'],release:['att','ship','rel']}[v]||['mine'];
+var v=new URLSearchParams(location.search).get('view')||'home',V={project:['appr'],files:['appr'],need:['appr','need'],plan:['appr','plan'],bug:['mine','bug'],stop:['mine','stop'],run:['mine','run'],open:['appr','bug'],code:['appr','bug','code'],evidence:['appr','bug','ev'],big:['appr','bug','code'],log:['pay','stop','logs'],ship:['att','ship'],publish:['att','ship'],release:['att','ship','rel'],new:['appr']}[v]||['mine'];
 cur=V[0];if(v==='files'||v==='myfiles')pane='files';if(v==='all')all=true;if(v==='big')big=true;
 if(v==='empty'){pjs.push({id:'p0',n:'报销改版',d:'只有你',log:[]});cur='p0'}
 if(v==='release'){var s=tasks.ship;s.st='run';s.decs='pub';s.ph='想补充什么？直接说';s.steps=s.steps.concat([['发布到正式环境']]);P().log.push({ai:'<p>正在发布到正式环境，先发服务，再发前端。</p>',k:['ship']})}
