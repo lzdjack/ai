@@ -122,6 +122,18 @@ details[open] summary svg{transform:rotate(90deg)}
 .vst em{font-style:normal;color:var(--text-3);font-size:12.5px;margin-left:auto}
 .vst .cc-spinner{width:15px;height:15px;margin:0 1.5px;color:var(--teal);flex:none}.vst .o{width:9px;height:9px;margin:0 4.5px;border-radius:50%;border:1.5px solid var(--border-ctl);box-sizing:border-box;flex:none}
 .err{white-space:pre-wrap;word-break:break-word}
+.kid{width:100%;display:flex;align-items:center;gap:10px;min-height:46px;padding:0;border:0;background:none;text-align:left;cursor:pointer;font-size:14px}
+.kid em{font-style:normal;font-size:12.5px;color:var(--text-3);margin-left:auto;flex:none}.kid em.warn{font-weight:600}
+.kdot{width:9px;height:9px;border-radius:50%;flex:none;margin:0 2px}
+.kin{margin:0 0 12px 23px;padding:12px 14px;border-radius:13px;background:var(--fill);font-size:13.5px;line-height:1.6}
+.wts{display:flex;align-items:center;gap:8px;padding:0 6px 9px;font-size:13px;color:var(--text-2)}
+.rpt{display:flex;flex-direction:column;padding:4px 14px;margin-bottom:8px}
+.rpt button{display:flex;align-items:center;gap:10px;min-height:42px;padding:0;border:0;background:none;font-size:13.5px;text-align:left;cursor:pointer}.rpt button+button{border-top:1px solid var(--hair)}
+#feed{background:var(--surface);position:absolute;right:14px;top:54px;width:392px;z-index:40;padding:6px 8px 10px}
+.nw{display:flex;gap:11px;padding:10px 10px;border-radius:12px;font-size:13.5px;line-height:1.5}.nw+.nw{margin-top:1px}.nw b{font-weight:600}.nw .f12{display:block;margin-top:1px}
+.nw>i{width:8px;height:8px;border-radius:50%;background:var(--blue);flex:none;margin-top:7px}.nw.old>i{background:none}
+.pkp{margin:2px 10px 10px 57px;padding:12px 14px;border-radius:13px;background:var(--fill);font-size:13px;line-height:1.55}
+.kv{display:grid;grid-template-columns:92px 1fr;gap:9px 12px;font-size:13.5px}.kv>span:nth-child(odd){color:var(--text-3)}
 .toastw{position:absolute;left:0;right:0;bottom:104px;display:flex;justify-content:center;z-index:70;pointer-events:none}
 """
 
@@ -206,12 +218,23 @@ TASKS = {
                 dec=f'<span class="grow">做完会自动告诉你</span>{b("停下", act="stop")}', tail='<div class="me">切到季度也试一下</div><div class="aim">' + ORB + '<div class="grow"><div class="by">AI 同事</div>好，这一步会一起测季度。</div></div>',
                 body=f'<div class="card" style="padding:12px 14px"><div class="row g10"><div class="col grow"><span class="f13 w6">AI 正在打开「目标」页面测</span><span class="f12 t3">用测试环境的普通员工账号，不占你的电脑</span></div>{b(I("eye", 14) + "看画面", sm=True)}</div></div>'),
     "run2": task("看板拖拽后弹回去", ME, "run", "", "M-109", "目标前端", "进度条切换周期后不刷新，看板拖拽还会弹回去，都修一下", "我负责看板拖拽这一件，先重现一遍。", S4("2 分钟"), 1, ph="想补充什么？直接说", dec=f'<span class="grow">做完会自动告诉你</span>{b("停下", act="stop")}'),
+    "multi": task("审批单能批量转交", ME, "ask", "拆出来的「转交接口」要问你", "M-110", "审批服务、审批前端", "离职的人名下的审批单，要能一次转给别人", "这件事分得开，我拆成 3 件同时做，做完一起给你看。",
+                  [("看现在怎么转交", "2 分钟"), ("分成 3 件同时做", ""), ("合在一起测一遍", "")], 1, ph="想补充什么？直接说", body="@KIDS@"),
     "d1": task("补卡提交后一直转圈", ZT, "done", "今天 11:20 发布", "HR-3105", "考勤前端", "补卡点提交后一直转圈", "我先重现一遍。", [("修好，自己测过", "昨天"), ("复测通过", "今天 10:40"), ("发布到正式环境", "今天 11:20")], 3, src="Jira", ph="还有问题？接着说", body="<div>已经发布，所有人都能用了。</div>"),
     "d2": task("考勤导出部门名乱码", ZL, "done", "昨天发布", "TK-20840", "考勤服务", "导出的表里部门名是乱码", "我先导一份看看。", [("修好，自己测过", "前天"), ("复测通过", "昨天"), ("发布到正式环境", "昨天")], 3, src="Tita", ph="还有问题？接着说", body="<div>已经发布，所有人都能用了。</div>"),
 }
 
+KIDS = ('<div class="card rc"><div class="sct"><div class="f12 t3 w6">分成 3 件同时做</div>'
+        '<button class="kid" aria-expanded="true"><span class="kdot" style="background:var(--orange)"></span><b class="ell">转交接口</b><em class="warn">停下来问你</em></button>'
+        f'<div class="kin"><div class="f12 t3">审批服务 · 第 2 步，共 3 步</div><div class="w6" style="margin:4px 0 10px;font-size:14px">已经批完的单，也要一起转吗？</div><div class="row g8">{b("只转没批完的", "pri", sm=True)}{b("全都转", sm=True)}</div>'
+        '<div class="f12 t3" style="margin-top:9px">我建议只转没批完的：批完的单换了人，以后查不到是谁批的。</div></div>'
+        '<button class="kid" aria-expanded="false" style="border-top:1px solid var(--hair)"><span class="kdot" style="background:var(--teal)"></span><b class="ell">选人和转交按钮</b><em>第 2 步，共 3 步</em></button>'
+        '<button class="kid" aria-expanded="false" style="border-top:1px solid var(--hair)"><span class="kdot" style="background:var(--green)"></span><b class="ell">转交记录</b><em>3 步都做完了</em></button></div></div>')
+TASKS["multi"]["body"] = KIDS
+TASKS["multi"]["only"] = "split"
+
 PJ = {"appr": "审批", "att": "考勤", "goal": "目标", "pay": "薪酬"}
-for _k, _p in {"bug": "appr", "need": "appr", "plan": "appr", "ship": "att", "d1": "att", "d2": "att", "run": "goal", "run2": "goal", "stop": "pay"}.items():
+for _k, _p in {"bug": "appr", "need": "appr", "plan": "appr", "multi": "appr", "ship": "att", "d1": "att", "d2": "att", "run": "goal", "run2": "goal", "stop": "pay"}.items():
     TASKS[_k]["pj"] = _p
 
 # 第一个是全局 AI，不在项目列表里，能看到自己有权限的所有项目；后面是项目
@@ -241,9 +264,10 @@ def plist():
 
 def chat():
     return f'''<main class="glass pn chat">
-<header class="hd"><div class="grow" style="min-width:0"><h1 class="ell" id="pjn" style="font-size:16px;font-weight:700;line-height:1.35"></h1><div class="f12 t3 ell" id="pjd"></div></div><button class="cc-btn cc-btn-ghost cc-btn-sm" id="news" data-act="soon">{I("bell", 15)}动态<span class="cc-tag cc-tag-b">3</span></button></header>
+<header class="hd"><div class="grow" style="min-width:0"><h1 class="ell" id="pjn" style="font-size:16px;font-weight:700;line-height:1.35"></h1><div class="f12 t3 ell" id="pjd"></div></div><button class="cc-btn cc-btn-ghost cc-btn-sm" id="news" data-act="news" aria-haspopup="dialog">{I("bell", 15)}动态<span class="cc-tag cc-tag-b">3</span></button></header>
+<div id="feed" class="cc-menu hide" role="dialog" aria-label="动态">{feed()}</div>
 <div class="sc" id="ls"><div class="mid" id="log"></div></div>
-<div class="ft"><div class="mid"><form class="gbord" id="say"><input aria-label="和 AI 同事说" autocomplete="off"><button type="button" class="plain" data-act="soon" aria-label="说话">{I("mic", 18)}</button><button type="button" class="plain" data-act="soon" aria-label="加图片或文件">{I("paperclip", 18)}</button><button class="snd ai" style="width:40px;height:40px;border-radius:13px" aria-label="发送">{I("arrowup", 18, 2.4)}</button></form></div></div></main>'''
+<div class="ft"><div class="mid"><div id="wts" class="hide">{waits()}</div><form class="gbord" id="say"><input aria-label="和 AI 同事说" autocomplete="off"><button type="button" class="plain" data-act="soon" aria-label="说话">{I("mic", 18)}</button><button type="button" class="plain" data-act="soon" aria-label="加图片或文件">{I("paperclip", 18)}</button><button class="snd ai" style="width:40px;height:40px;border-radius:13px" aria-label="发送">{I("arrowup", 18, 2.4)}</button></form></div></div></main>'''
 
 
 def mi(ic, t, d="", on=False, attr='data-act="soon"', n=""):
@@ -258,6 +282,7 @@ def opens():
     """任务右边能打开的标签，插件带来的也在这里"""
     o = lambda ic, t, k: mi(ic, t, attr=f'data-open="{k}"')
     return (o("code", "代码改动", "code") + o("image", "证据", "ev") + o("terminal", "执行日志", "logs") + o("rocket", "发布", "rel")
+            + o("list", "任务信息", "info")
             + HR + mi("pkg", "看板", "来自插件「研发看板服务」") + HR + mi("expand", "放大看", attr='data-act="big"'))
 
 
@@ -304,7 +329,7 @@ def everyone():
                f'<td{" class=warn" if fix == "还没人" else ""}>{fix}</td><td><span class="cc-tag cc-tag-{c}">{st}</span></td><td class="t3">{tm}</td></tr>')
     sel = lambda n: f'<button class="cc-btn cc-btn-sec cc-btn-sm" data-act="soon">{n}{I("chevd", 13, 2.2)}</button>'
     return f'''<header class="hd"><button class="cc-icon-btn" data-act="small" aria-label="回到全局 AI">{I("chevl", 19, 2.2)}</button><h2 class="f16 w7" style="white-space:nowrap">全部任务</h2><span class="f13 t3" style="white-space:nowrap">你能看到的 23 件</span><span class="grow"></span>
-  {sel("项目")}{sel("来源")}{sel("状态")}{sel("谁在修")}<label class="cc-search" style="width:190px;height:32px">{I("search", 14)}<input aria-label="搜任务" placeholder="搜任务"></label></header>
+  {sel("项目")}{sel("来源")}{sel("状态")}{sel("谁在修")}{sel("类型")}<label class="cc-search" style="width:170px;height:32px">{I("search", 14)}<input aria-label="搜任务" placeholder="搜任务"></label>{b(I("plus", 14, 2.2) + "新建", "pri", sm=True)}</header>
   <div class="sc all"><table class="cc-table"><thead><tr><th>什么事</th><th style="width:80px">项目</th><th style="width:90px">来源</th><th style="width:90px">谁在修</th><th style="width:190px">到哪了</th><th style="width:100px">更新</th></tr></thead><tbody>{tr}</tbody></table></div>'''
 
 
@@ -355,6 +380,44 @@ def release(ok=False):
             + '<div class="card rc">' + sct("一起发出去的", f'<div class="row g8 f13"><span class="grow">别人的 4 个提交</span>{b("看是哪些", sm=True)}</div>') + sct("发完通知", '<div class="f13">李娜、赵磊，还有你</div>') + sct("出了问题", '<div class="f13 t2">哪一步没成就停在哪一步，能从那一步再来。</div>') + "</div>")
 
 
+def info():
+    """「任务信息」：原来工单页右栏的内容和不常用的操作，没有的不显示"""
+    who = lambda r, n, g, d: f'<div class="row g10" style="min-height:38px">{avatar(n, g, "green", 28, 10 if len(n) > 1 else 12).replace('<i style="background:var(--green)"></i>', "")}<span class="f13 w6">{n if n != "林" else "你"}</span><span class="f12 t3">{d}</span><span class="grow"></span><span class="f12 t3">{r}</span></div>'
+    kv = lambda *a: '<div class="kv">' + "".join(f"<span>{k}</span><span>{v}</span>" for k, v in a) + "</div>"
+    link = lambda t: f'<button class="cc-btn cc-btn-ghost cc-btn-sm" data-act="soon">{t}</button>'
+    return (pk("谁来处理", who("修", "林", ME[1], "负责人") + who("复测", "赵磊", ZL[1], "今天 14:10 通过") + who("提出", "李娜", LN[1], "在 Tita 里提的"), link("改"))
+            + pk("原单", kv(("编号", '<span class="mono">TK-20862</span>'), ("所属模块", "考勤"), ("优先级", "高"), ("要求完成", "1 月 5 日"), ("关注的人", "周婷、王芳")), link("去 Tita 看"))
+            + pk("现在各处是哪一版", kv(("测试环境", '考勤服务 2.31.1 · 考勤前端 2.17.5 <span class="t3">昨天 17:12</span>'), ("正式环境", '考勤服务 2.31.0 · 考勤前端 2.17.4 <span class="t3">还没有这次的修改</span>')))
+            + pk("经过", vst(("第 1 轮：你打回「换部门后页码没回到第 1 页」", "ok", "昨天 15:02"), ("第 2 轮：修好，你点了通过", "ok", "昨天 17:05"), ("赵磊复测通过", "ok", "今天 14:10")), link("每一轮改了什么"))
+            + pk("和它一样的", f'<div class="row g10 f13"><span class="sc10 sc-j">Jira</span><span class="grow">HR-3098 部门选了研发还有别人</span><span class="t3">跟着这件一起好</span></div>')
+            + f'<div class="row g8 wrap">{b("从头再来一轮")}{b("换个项目")}{b("标成完成")}{b("不修了", "ghost")}</div>')
+
+
+def feed():
+    """「动态」：全局 AI 对话头右边点开"""
+    n = lambda t, d, old=False: f'<div class="nw{" old" if old else ""}"><i></i><div><b>{t}</b><span class="f12 t3">{d}</span></div></div>'
+    return (f'<div class="row g8" style="padding:8px 10px 4px"><b class="f15 grow">动态</b>{b("都看过了", "ghost", sm=True)}</div>'
+            + n("赵磊复测通过了「考勤部门筛选失效」", "考勤 · 14:10 · 可以发布了") + n("「工资条打不开」停下了", "薪酬 · 昨晚 03:09 · 缺一个测试账号") + n("从 Jira 收进来 2 件，已经开始修", "目标、考勤 · 昨晚 02:00")
+            + n("这周发布了 6 件，平均 1 天修好", "每周发布回顾 · 周五 17:00", True) + n("「补卡提交后一直转圈」发布好了", "考勤 · 11:20", True))
+
+
+def place():
+    """还不知道放哪个项目的：在「等你处理」最上面，原地选"""
+    b_ = lambda t, pri=False: b(t, "pri" if pri else "sec", sm=True)
+    return (f'<button class="tk">{avatar("孙浩", "#9EDB9A,#4FB06A", "blue", 34, 11)}<span class="grow"><span class="nm ell">打印出来少一页</span><span class="sb ell">还不知道放哪个项目，选一下就开始修</span></span></button>'
+            f'<div class="pkp"><div class="f12 t3">孙浩 · Jira HR-3121</div><div style="margin:3px 0 10px">「请假单打印出来只有第一页，第二页没了。」</div><div class="row g8 wrap">{b_("考勤", True)}{b_("审批")}{b_("别的项目")}{b("不用修", "ghost", sm=True)}</div>'
+            '<div class="f12 t3" style="margin-top:9px">我觉得像「考勤」：请假单在那边，只是没找到打印的代码。</div></div>')
+
+
+def waits():
+    return f'<div class="wts">{I("clock", 14)}<span>在等 2 件事，都通过就告诉你</span><span class="t3 grow ell">发到测试环境</span>{b("取消", "ghost", "did", sm=True)}</div>'
+
+
+def report(*rows):
+    col = {"wait": "blue", "ask": "orange"}
+    return '<div class="card rpt">' + "".join(f'<button data-task="{k}"><span class="kdot" style="background:var(--{col[TASKS[k]["st"] if s is None else s]})"></span><span class="f12 t3">{TASKS[k]["no"]}</span><b class="grow ell">{TASKS[k]["t"]}</b><span class="f12 t2">{w}</span></button>' for k, s, w in rows) + "</div>"
+
+
 def dialogs():
     ship = f'''<div id="dlg" class="hide"><div class="cc-scrim"></div><div class="cc-dialog cc-dialog-sm" role="dialog" aria-modal="true" aria-label="确认发布"><div style="padding:24px"><div class="f18 w7" style="line-height:1.4">发布「<span id="dn"></span>」到正式环境？</div>
   <p class="f14 t2" style="margin:6px 0 8px;line-height:1.6">发布后所有人都会用到。按顺序发，前一个没成功，后一个不会发。</p>{ORDER}<div class="f13 t2" style="padding:10px 0 0;border-top:1px solid var(--hair)">还会带上别人的 4 个提交。</div>
@@ -368,7 +431,7 @@ def dialogs():
     return ship + new
 
 
-TPL = {"check": CK(), "chevr": I("chevr", 14, 2.2), "x": I("x", 12, 2.4), "pic": shot("150px", 92), "code": code(), "ev": evidence(), "logs": logs(), "rel": release(), "relok": release(True), "orb": ORB, "res-mine": res(True), "res-appr": res(False),
+TPL = {"check": CK(), "chevr": I("chevr", 14, 2.2), "x": I("x", 12, 2.4), "pic": shot("150px", 92), "code": code(), "ev": evidence(), "logs": logs(), "rel": release(), "relok": release(True), "info": info(), "place": place(), "rep2": report(("run2", "wait", "做完了，等你看")), "orb": ORB, "res-mine": res(True), "res-appr": res(False),
        **{f"av-{k}-{s}": avatar(x["who"][0], x["who"][1], c, 34, 11 if len(x["who"][0]) > 1 else 13) for k, x in TASKS.items() for s, c in DOT.items()},
        **{f"avq-{k}": avatar(x["who"][0], x["who"][1], "green", 30, 10).replace('<i style="background:var(--green)"></i>', "") for k, x in TASKS.items() if x["src"]},
        **{f"av-new-{s}": avatar(ME[0], ME[1], c, 34, 13) for s, c in DOT.items()}, **{f"{f}-{k}": x[f] for k, x in TASKS.items() for f in ("body", "dec", "tail")},
@@ -378,7 +441,7 @@ JS = r"""
 (function(){
 var $=function(s){return document.querySelector(s)},T=function(k){var e=$('#tpl-'+k);return e?e.innerHTML:''},timer;
 var esc=function(t){return t.replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})};
-var tasks=DATA.tasks,ids=Object.keys(tasks),pjs=DATA.pjs,cur='mine',last='appr',NM={res:'结果',code:'代码改动',ev:'证据',logs:'执行日志',rel:'发布'};
+var v=new URLSearchParams(location.search).get('view')||'home',tasks=DATA.tasks,ids=Object.keys(tasks).filter(function(k){return!tasks[k].only||tasks[k].only===v}),pjs=DATA.pjs,cur='mine',last='appr',NM={res:'结果',code:'代码改动',ev:'证据',logs:'执行日志',rel:'发布',info:'任务信息'};
 var open=null,tab='res',seq=0,pane='tasks',big=false,all=false;
 var P=function(id){return pjs.filter(function(p){return p.id===(id||cur)})[0]},mineOf=function(id){return ids.filter(function(k){return id==='mine'||tasks[k].pj===id})};
 var say=function(h,first){return'<div class="aim">'+(first?T('orb'):'<span class="sp"></span>')+'<div class="grow">'+(first?'<div class="by">AI 同事</div>':'')+h+'</div></div>'};
@@ -389,18 +452,18 @@ function draw(){
   var p=P(),log=p.log,mi=cur==='mine';
   document.querySelectorAll('.dki[data-go]').forEach(function(d){d.classList.toggle('on',(d.dataset.go==='mine')===mi)});if(!mi)last=cur;show('#plist',!mi);
   $('#pjs').innerHTML=pjs.slice(1).map(function(q){var n=mineOf(q.id).filter(function(k){return isw(tasks[k])}).length;return'<button class="pr'+(q.id===cur?' on':'')+'" data-pj="'+q.id+'" title="'+esc(q.n)+'"><span class="tile">'+esc(q.n[0])+'</span><span class="grow" style="min-width:0"><b class="ell">'+esc(q.n)+'</b><em class="ell">'+esc(q.d)+'</em></span>'+(n?'<span class="cnt">'+n+'</span>':'')+'</button>'}).join('');
-  $('#pjn').textContent=p.n;$('#pjd').textContent=mi?'查所有项目的事，帮你找任务；要动手的交给对应的项目':'你和 AI 同事的对话 · 只有你看得到';show('#news',mi);show('#allb',mi&&pane==='tasks');
+  $('#pjn').textContent=p.n;$('#pjd').textContent=mi?'查所有项目的事，帮你找任务；要动手的交给对应的项目':'你和 AI 同事的对话 · 只有你看得到';show('#news',mi);show('#wts',v==='report'&&cur==='goal');show('#allb',mi&&pane==='tasks');
   $('#say input').placeholder=mi?'问进度、找任务，或说件新的事':'说说「'+p.n+'」的事，或贴张截图';
-  var nb=mineOf('mine').filter(function(k){return isw(tasks[k])}).length,d=$('[data-go=pj] b');d.textContent=nb;d.classList.toggle('hide',!nb);
+  var nb=mineOf('mine').filter(function(k){return isw(tasks[k])}).length+(v==='where'?1:0),d=$('[data-go=pj] b');d.textContent=nb;d.classList.toggle('hide',!nb);
   $('#log').innerHTML=log.length?log.map(function(m,i){
     if(m.me)return(m.g?'<div class="frm">从全局 AI 交过来的</div>':'')+(m.pic?'<div class="pic">'+T('pic')+'</div>':'')+'<div class="me">'+esc(m.me)+'</div>';
-    return say('<div class="say">'+m.ai+(m.k||[]).map(function(k){return'<button class="ln0" data-task="'+k+'"><span class="el"></span><b class="ell">'+esc(tasks[k].t)+'</b><em>'+step(tasks[k])+'</em></button>'}).join('')+
+    return say('<div class="say">'+(m.rep?T(m.rep):'')+m.ai+(m.k||[]).map(function(k){return'<button class="ln0" data-task="'+k+'"><span class="el"></span><b class="ell">'+esc(tasks[k].t)+'</b><em>'+step(tasks[k])+'</em></button>'}).join('')+
       (m.see&&isw(tasks[m.see])?'<div style="margin-top:10px"><button class="cc-btn cc-btn-sec" data-task="'+m.see+'">'+(mi?'去「'+P(tasks[m.see].pj).n+'」'+(tasks[m.see].st==='ask'?'处理':'看'):tasks[m.see].st==='ask'?'去处理':'看结果')+'</button></div>':'')+(m.pick?'<div class="row g8" style="margin-top:10px;flex-wrap:wrap">'+pjs.slice(1).map(function(q){return'<button class="cc-btn cc-btn-sec" data-pick="'+q.id+'" data-i="'+i+'">'+esc(q.n)+'</button>'}).join('')+'</div>':'')+'</div>',!i||!!log[i-1].me)}).join('')
    :'<div style="padding-top:150px"><h1 style="font-size:26px;font-weight:700">有什么要做的？</h1><p class="f14 t2" style="margin:8px 0 18px">Bug、需求、想问的，直接跟 AI 同事说就行。</p><div class="row g10"><button class="cc-btn cc-btn-sec" data-act="plan">先帮我列个计划</button><button class="cc-btn cc-btn-sec" data-act="soon">连上代码仓库</button></div></div>';
   $('#tasks').innerHTML=[['等你处理',isw],['进行中',function(x){return x.st==='run'}],['停下的',function(x){return x.st==='stop'}],['已完成',function(x){return x.st==='done'}]].map(function(a){var g=mineOf(cur).filter(function(k){return a[1](tasks[k])});
-    return g.length?'<div class="gh">'+a[0]+'<em>'+g.length+'</em></div>'+g.map(function(k){var x=tasks[k];return'<button class="tk '+x.st+'" data-task="'+k+'">'+T('av-'+(x.nw?'new':k)+'-'+x.st)+'<span class="grow"><span class="nm ell">'+esc(x.t)+'</span><span class="sb ell'+(x.st==='ask'?' warn':'')+'">'+esc((mi&&x.pj?P(x.pj).n+' · ':'')+(x.st==='run'?step(x):x.sub))+'</span></span></button>'}).join(''):''}).join('')||'<div class="none">还没有任务<br>在对话里说一句，AI 就开始做</div>';
+    var pl=v==='where'&&mi&&a[0]==='等你处理';return g.length?'<div class="gh">'+a[0]+'<em>'+(g.length+(pl?1:0))+'</em></div>'+(pl?T('place'):'')+g.map(function(k){var x=tasks[k];return'<button class="tk '+x.st+'" data-task="'+k+'">'+T('av-'+(x.nw?'new':k)+'-'+x.st)+'<span class="grow"><span class="nm ell">'+esc(x.t)+'</span><span class="sb ell'+(x.st==='ask'?' warn':'')+'">'+esc((mi&&x.pj?P(x.pj).n+' · ':'')+(x.st==='run'?step(x):x.sub))+'</span></span></button>'}).join(''):''}).join('')||'<div class="none">还没有任务<br>在对话里说一句，AI 就开始做</div>';
   $('#files').innerHTML=T('res-'+(mi?'mine':'appr'));show('#tasks',pane==='tasks');show('#files',pane==='files');['tasks','files'].forEach(function(k){$('[data-k='+k+']').setAttribute('aria-selected',pane===k)});
-  var x=open&&tasks[open],o=x?big?['code','ev','logs','rel']:x.tabs||(x.tabs=[]):[];if(tab!=='res'&&o.indexOf(tab)<0)tab='res';if(!x)big=false;if(x)all=false;
+  var x=open&&tasks[open],o=x?big?['code','ev','logs','rel','info']:x.tabs||(x.tabs=[]):[];if(tab!=='res'&&o.indexOf(tab)<0)tab='res';if(!x)big=false;if(x)all=false;
   var full=big||all;$('#side').classList.toggle('wide',!!x&&!big&&tab==='res');$('#side').classList.toggle('more',!!x&&!big&&tab!=='res');$('#side').classList.toggle('big',full);$('#plist').classList.toggle('mini',!!x&&!big&&tab!=='res');
   $('.chat').classList.toggle('hide',full);show('#s-list',!x&&!all);show('#s-all',all);show('#s-task',!!x);show('#opb',!big);show('#small',big);
   if(!x)return;
@@ -437,7 +500,7 @@ function give(v,to,g){var k='n'+(++seq);tasks[k]={nw:1,g:g,t:v.length>22?v.slice
   var c=cur;cur=to;go(k,ready(k,'做好了，等你看一眼。'));cur=c;draw();end()}
 function shut(){show('#dlg',false);show('#dlgn',false)}
 var acts={soon:function(){toast('这里照旧，预览里没有画')},did:function(){toast('好，已经去做了')},shut:function(){},
- newp:function(){show('#dlgn',true);$('#n1').focus()},tab:function(a){pane=a.dataset.k;draw()},all:function(){all=true;draw()},big:function(){big=true;draw();$('#ts').scrollTop=0},small:function(){big=all=false;draw();end()},op:function(){menu('#opm',!isup('#opm'))},back:function(){open=null;big=false;draw();end()},plan:function(){start('先帮我列个计划')},
+ news:function(){show('#feed',!isup('#feed'))},newp:function(){show('#dlgn',true);$('#n1').focus()},tab:function(a){pane=a.dataset.k;draw()},all:function(){all=true;draw()},big:function(){big=true;draw();$('#ts').scrollTop=0},small:function(){big=all=false;draw();end()},op:function(){menu('#opm',!isup('#opm'))},back:function(){open=null;big=false;draw();end()},plan:function(){start('先帮我列个计划')},
  fix:function(a){var i=$('#re input');i.value='「'+a.dataset.fix+'」改成：';i.focus()},
  acct:function(){var k=open;tasks[k].at=3;go(k,ready(k,'用新账号测过了，等你看一眼。'));draw()},
  okplan:function(){var k=open,x=tasks[k];x.steps=x.steps.concat([['改代码'],['在浏览器里自己测']]);go(k,ready(k,'按计划做好了，等你看一眼。'));draw()},
@@ -446,30 +509,69 @@ var acts={soon:function(){toast('这里照旧，预览里没有画')},did:functi
  ship:function(){$('#dn').textContent=tasks[open].t;show('#dlg',true)},cancel:shut,
  doship:function(){var log=P().log,k=open,x=tasks[k];shut();x.steps=x.steps.concat([['发布到正式环境']]);x.sub='';look(k,'rel');log.push({ai:'<p>「'+esc(x.t)+'」正在发布到正式环境，先发服务，再发前端。</p>',k:[k]});go(k,function(x){x.st='done';x.sub='刚刚发布';x.ph='还有问题？接着说';log.push({ai:'<p>「'+esc(x.t)+'」发布好了，所有人都能用了。</p>'})});x.decs='pub';x.ph='想补充什么？直接说';draw();end()}};
 document.addEventListener('click',function(e){var q=e.target,c=q.closest('[data-close]'),a=q.closest('[data-act],[data-task],[data-open],[data-tab],[data-pj],[data-go],[data-pick],.dki');
-  if(!q.closest('#opb'))menu('#opm',false);
+  if(!q.closest('#opb'))menu('#opm',false);if(!q.closest('#news')&&!q.closest('#feed'))show('#feed',false);
   if(c){var o=tasks[open].tabs;o.splice(o.indexOf(c.dataset.close),1);if(tab===c.dataset.close)tab='res';draw();return}
   if(!a)return;var d=a.dataset;if(d.go||d.pj){cur=d.pj||(d.go==='mine'?'mine':last);open=null;big=all=false;pane='tasks';draw();end()}else if(d.pick){var m=P().log[d.i],w=m.pick;m.pick='';give(w,d.pick,1)}else if(d.task)look(d.task);else if(d.open)look(open,d.open);else if(d.tab){tab=d.tab;draw();$('#ts').scrollTop=0}else if(d.act)acts[d.act](a);else if(!a.classList.contains('on'))acts.soon()});
-document.addEventListener('keydown',function(e){if(e.key!=='Escape')return;if(isup('#dlg')||isup('#dlgn'))shut();else if(isup('#opm'))menu('#opm',false);else if(big||all)acts.small();else if(open)acts.back()});
+document.addEventListener('keydown',function(e){if(e.key!=='Escape')return;if(isup('#dlg')||isup('#dlgn'))shut();else if(isup('#opm'))menu('#opm',false);else if(isup('#feed'))show('#feed',false);else if(big||all)acts.small();else if(open)acts.back()});
 $('#newf').addEventListener('submit',function(e){e.preventDefault();var v=$('#n1').value.trim();if(!v){$('#n1').focus();return}var id='p'+(++seq);pjs.push({id:id,n:v,d:'只有你',log:[]});cur=id;open=null;big=all=false;pane='tasks';this.reset();shut();draw()});
 $('#say').addEventListener('submit',function(e){e.preventDefault();var i=$('#say input'),v=i.value.trim();if(!v)return;i.value='';start(v)});
 $('#re').addEventListener('submit',function(e){e.preventDefault();var i=$('#re input'),v=i.value.trim(),x=tasks[open],k=open;if(!v)return;i.value='';
   x.talk=(x.talk||[]).concat([{me:v},{ai:x.st==='run'?'好，我一起改。':'好，我接着改，改完告诉你。'}]);
   if(x.st!=='run'){x.steps=x.steps.slice(0,x.at).concat([['按你说的接着改'],['再测一遍']]);go(k,ready(k,'按你说的改好了，再看一眼。'))}
   draw();var s=$('#ts');s.scrollTop=s.scrollHeight});
-var v=new URLSearchParams(location.search).get('view')||'home',V={project:['appr'],files:['appr'],need:['appr','need'],plan:['appr','plan'],bug:['appr','bug'],stop:['pay','stop'],run:['goal','run'],open:['appr','bug'],code:['appr','bug','code'],evidence:['appr','bug','ev'],big:['appr','bug','code'],log:['pay','stop','logs'],ship:['att','ship'],publish:['att','ship'],release:['att','ship','rel'],new:['appr']}[v]||['mine'];
+var V={project:['appr'],files:['appr'],need:['appr','need'],plan:['appr','plan'],bug:['appr','bug'],stop:['pay','stop'],run:['goal','run'],open:['appr','bug'],code:['appr','bug','code'],evidence:['appr','bug','ev'],big:['appr','bug','code'],log:['pay','stop','logs'],ship:['att','ship'],publish:['att','ship'],release:['att','ship','rel'],info:['att','ship','info'],split:['appr','multi'],report:['goal'],new:['appr']}[v]||['mine'];
 if(!V[1])cur=V[0];if(v==='files'||v==='myfiles')pane='files';if(v==='all')all=true;if(v==='big')big=true;
 if(v==='empty'){pjs.push({id:'p0',n:'报销改版',d:'只有你',log:[]});cur='p0'}
 if(v==='release'){var s=tasks.ship;s.st='run';s.decs='pub';s.ph='想补充什么？直接说';s.steps=s.steps.concat([['发布到正式环境']]);P('att').log.push({ai:'<p>正在发布到正式环境，先发服务，再发前端。</p>',k:['ship']})}
+if(v==='split')P('appr').log=[{me:'离职的人名下的审批单，要能一次转给别人'},{ai:'<p>这件事分得开，我拆成 3 件同时做，做完一起给你看。</p>',k:['multi']},{ai:'<p>停下来问你一句：已经批完的单，也要一起转吗？我建议只转没批完的。</p>',see:'multi'}];
+if(v==='report'){var r=tasks.run2;r.st='wait';r.at=4;r.sub='做完了，等你看';P('goal').log.push({me:'这两件都通过了再发测试'},{ai:'<p>好，两件都通过了我来提，发之前给你看一眼要发什么。</p>'},{rep:'rep2',ai:'<p>看板拖拽修好了：松手以后卡片留在新的位置，刷新也不变。你没说的一处，我先这么定：没有权限的人拖不动，不弹提示。</p><p>进度条那件还在自己测。</p>',see:'run2'})}
+if(v==='where')P('mine').log=[{me:'提交以后一直转圈，点不动'},{ai:'<p>我在 4 个项目的代码里都找过了，没找到对得上的。是哪个项目的事？</p>',pick:'提交以后一直转圈，点不动'}];
 if(V[1])look(V[1],V[2]);else{draw();end()}
-if(v==='open')menu('#opm',true);if(v==='publish')acts.ship();if(v==='new'){show('#dlgn',true);$('#n1').value='报销改版';$('#n2').value='报销能在手机上提，发票拍照就能填';show('#ntag',true)}
+if(v==='open')menu('#opm',true);if(v==='news')show('#feed',true);if(v==='publish')acts.ship();if(v==='new'){show('#dlgn',true);$('#n1').value='报销改版';$('#n2').value='报销能在手机上提，发票拍照就能填';show('#ntag',true)}
 })();
 """
 
 
+def states():
+    """各种状态：一块板，每格一种"""
+    tile = lambda t, body, d: f'<div class="col st"><div class="f14 w7">{t}<span class="f12 t3">{d}</span></div><div class="glass pn">{body}</div></div>'
+    hd = lambda t, right="": f'<header class="hd"><b class="f15 grow ell">{t}</b>{right}</header>'
+    ai = lambda t, *more: f'<div class="aim">{ORB}<div class="grow"><div class="by">AI 同事</div><div class="say" style="font-size:14px">{t}</div>{"".join(more)}</div></div>'
+    mid = lambda ic, t, d, btn="": f'<div class="col" style="flex:1;align-items:center;justify-content:center;text-align:center;padding:0 26px;gap:6px"><span class="ib" style="width:44px;height:44px;border-radius:14px;margin-bottom:6px">{I(ic, 20)}</span><b class="f15">{t}</b><span class="f13 t2" style="line-height:1.6">{d}</span>{f'<div style="margin-top:8px">{btn}</div>' if btn else ""}</div>'
+    sk = lambda w, h=13: f'<span class="cc-skeleton" style="display:block;width:{w};height:{h}px;border-radius:7px"></span>'
+    row = f'<div class="row g12" style="padding:9px 6px"><span class="cc-skeleton" style="width:34px;height:34px;border-radius:50%;flex:none"></span><div class="col g8 grow">{sk("62%")}{sk("84%", 11)}</div></div>'
+    log = lambda *a: f'<div class="col" style="flex:1;padding:16px 18px;gap:14px;justify-content:flex-start">{"".join(a)}</div>'
+    me = lambda t: f'<div class="me" style="align-self:flex-end;font-size:14px">{t}</div>'
+    ln = lambda t, d: f'<div class="ln0" style="cursor:default"><span class="el"></span><b class="ell">{t}</b><em>{d}</em></div>'
+    box = lambda no, ph: f'<div class="tf" style="padding:12px 14px 14px"><div class="box"><span class="idt mono">{no}</span><span class="grow f13 t3 ell">{ph}</span><span class="snd">{I("arrowup", 16, 2.4)}</span></div></div>'
+    tiles = [
+        tile("正在读", hd("任务") + f'<div style="padding:10px 12px">{row * 4}</div>', "等了一会儿才出现，不闪"),
+        tile("没读到", hd("任务") + f'<div style="padding:12px 14px"><div class="cc-banner cc-banner-warn" style="display:flex;align-items:center;gap:10px"><span class="grow f13">没读到新的，下面是 2 分钟前的</span>{b("再试一次", sm=True)}</div></div><div style="padding:0 8px"><div class="tk">{avatar("林", ME[1], "blue", 34, 13)}<span class="grow"><span class="nm ell">发起审批时点击分组，界面卡住</span><span class="sb ell">审批 · 修好了，等你看</span></span></div><div class="tk">{avatar("王芳", WF[1], "orange", 34, 11)}<span class="grow"><span class="nm ell">工资条打不开</span><span class="sb ell warn">薪酬 · 停下了，缺测试账号</span></span></div></div>', "已经有的不清空"),
+        tile("第一次打开全局 AI", hd("全局 AI") + log('<div style="padding-top:20px"><b style="font-size:20px">有什么要做的？</b><p class="f13 t2" style="margin:6px 0 14px;line-height:1.6">说一件坏了的、想加的，或者直接问。<br>我来看是哪个项目的事。</p><div class="col g8" style="align-items:flex-start">' + b("审批里点分组就卡死，帮我修一下") + b("所有项目里，还有哪些在等我？") + b("考勤这周发了什么？") + "</div></div>"), "例子按你有的项目写"),
+        tile("还没有项目", mid("folder", "还没有能看的项目", "请管理员把你加进项目；<br>你能建项目的话，去设置里建一个。", b("去设置", "pri")), "菜单里点「项目」"),
+        tile("看不到这件任务", mid("eye", "看不到这件任务", "可能已经删了，<br>或者你不在这个项目里。", b("回到任务列表")), "不说它叫什么"),
+        tile("别人负责的", hd("审批单撤回后状态错乱", '<span class="cc-tag cc-tag-t">进行中</span>') + log(f'<div class="quo">{avatar("孙浩", "#9EDB9A,#4FB06A", "green", 30, 10).replace('<i style="background:var(--green)"></i>', "")}<div><span class="f12 t3">孙浩 · Tita</span><p>撤回以后还显示「审批中」</p></div></div>', f'<div class="ste"><div class="d">{CK()}找到原因<em>2 分钟</em></div><div class="d">{CK()}改好，自己测过<em>6 分钟</em></div></div>', '<div class="f13 t2">等陈晨看结果。</div>') + box("TK-20871", "问问这件事，回答在左边的对话里"), "能看能问，不能替他点"),
+        tile("要它在这里改代码", hd("全局 AI") + log(me("别交了，你就在这里把代码改了"), ai("这里只查和分派，改不了代码。已经交给「审批」去做，做完告诉你。", ln("审批单加导出", "第 1 步，共 4 步"))), "系统拦着，怎么说都一样"),
+        tile("交过去，那边在问你", hd("全局 AI") + log(me("审批和考勤的列表，都加个「只看我的」"), ai("是两个项目的事，各交过去了。", ln("审批 · 列表加「只看我的」", "第 2 步，共 3 步"), ln("考勤", "在那边问你一句"), f'<div style="margin-top:8px">{b("去「考勤」看")}</div>')), "还没开任务也找得到"),
+        tile("别人先选了项目", hd("任务") + f'<div style="padding:12px 14px"><div class="cc-banner cc-banner-info f13">王芳已经放到「目标」了，正在修。</div></div><div style="padding:0 8px"><div class="tk">{avatar("孙浩", "#9EDB9A,#4FB06A", "teal", 34, 11)}<span class="grow"><span class="nm ell">打印出来少一页</span><span class="sb ell">目标 · 第 1 步，共 4 步：重现问题</span></span></div></div>', "两个人同时点，只算第一个"),
+    ]
+    css = CSS + """
+.bd.root{width:1440px;height:auto;min-height:100vh;box-sizing:border-box;padding:28px 32px;display:grid;grid-template-columns:repeat(3,1fr);gap:24px 22px;align-content:start}
+.st{gap:9px}.st>div:first-child span{font-weight:400;margin-left:8px}.st .pn{height:344px;display:flex;flex-direction:column;overflow:hidden}.st .hd{height:50px}.st .aim .say{line-height:1.6}"""
+    out = OUT.with_name("pc-projects-states.html")
+    out.write_text(f'''<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>云匠 · 项目 · 各种状态</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css"><style>{css}</style>
+<script>if(new URLSearchParams(location.search).get('mode')==='dark')document.documentElement.classList.add('dark')</script>
+</head><body><div class="root bd">{"".join(tiles)}</div><script src="icons.js"></script></body></html>''', encoding="utf-8")
+    print("→", out)
+
+
 def main():
+    states()
     top = make_topbar().replace("搜索工单、MR、发布记录", "搜任务、代码改动、发布记录")
-    keep = ("t", "who", "st", "sub", "no", "where", "say", "first", "steps", "at", "ph", "src", "pic", "pj")
-    data = json.dumps({"tasks": {k: {f: x[f] for f in keep} for k, x in TASKS.items()}, "pjs": PROJECTS, "fixph": FIXPH, "has": {"bug": ["code", "ev"], "stop": ["logs"], "ship": ["rel"]}}, ensure_ascii=False).replace("</", "<\\/")
+    keep = ("t", "who", "st", "sub", "no", "where", "say", "first", "steps", "at", "ph", "src", "pic", "pj", "only")
+    data = json.dumps({"tasks": {k: {f: x[f] for f in keep if f in x} for k, x in TASKS.items()}, "pjs": PROJECTS, "fixph": FIXPH, "has": {"bug": ["code", "ev"], "stop": ["logs"], "ship": ["rel", "info"]}}, ensure_ascii=False).replace("</", "<\\/")
     OUT.write_text(f'''<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>云匠 · 项目</title>
 <link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css"><style>{CSS}</style>

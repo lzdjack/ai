@@ -4,7 +4,7 @@
 set -euo pipefail
 HTML="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 QS="${2:-}"; OUT="$3"; W="${4:-1440}"; H="${5:-900}"
-CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+CHROME="${CHROME:-/Applications/Google Chrome.app/Contents/MacOS/Google Chrome}"   # 不在 Mac 上时用环境变量指到别的 Chrome
 PROFILE="${TMPDIR:-/tmp}/ui-render-profile"
 mkdir -p "$(dirname "$OUT")"
 for m in light dark; do
