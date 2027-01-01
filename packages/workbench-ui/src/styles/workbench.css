@@ -1422,6 +1422,14 @@
 .wb-res-state.is-done {
   color: var(--ink-green);
 }
+.wb-res-nd {
+  padding: 5px 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.wb-plan {
+  padding: 12px 16px;
+}
 .wb-res-bar {
   padding: 12px 22px;
   border-top: 1px solid var(--hair);

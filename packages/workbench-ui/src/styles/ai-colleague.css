@@ -1401,6 +1401,34 @@
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
+.aic-plan {
+  padding: 4px 18px;
+  border-radius: 20px;
+}
+.aic-plan-part {
+  padding: 12px 0;
+}
+.aic-plan-part + .aic-plan-part {
+  border-top: 1px solid var(--hair);
+}
+.aic-plan-steps {
+  margin: 0;
+  padding-left: 22px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.aic-plan-touch {
+  align-items: flex-start;
+}
+.aic-plan-touch svg {
+  flex: none;
+  margin-top: 4px;
+  color: var(--text-3);
+}
+.aic-plan-bar {
+  min-height: var(--ctl-md);
+  margin-bottom: 12px;
+}
 .aic-stopcard {
   padding: 14px 16px;
   gap: 10px;

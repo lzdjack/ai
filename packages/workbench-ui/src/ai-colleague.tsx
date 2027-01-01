@@ -16,6 +16,7 @@ import type {
   AiRoutineDetail,
   AiSessionSummary,
   AiTaskResult,
+  AiTaskPlan,
   AiTaskSummary,
   DidItem,
   ReleaseList,
@@ -111,6 +112,8 @@ import {
   TaskDid,
   TaskDot,
   TaskHead,
+  TaskPlanBar,
+  TaskPlanCard,
   TaskLine,
   TaskQuestion,
   TaskRail,
@@ -611,6 +614,8 @@ export interface AiConversationProps {
   seek?: number | null | undefined;
   /** 任务：一轮做完的结果卡，放在对话最后（§16.12） */
   result?: ReactNode;
+  /** 任务：AI 先写的计划，和「就按这个做」（10 §17.15） */
+  plan?: { latest: AiTaskPlan; onAgree: () => Promise<unknown> };
   /** 任务：最近一次判定，改动写「还没提交」还是「已提交」看它 */
   taskResult?: AiTaskResult | null;
   /** 说一句就建的单（06 §16.20.1 第 43 条）：结果卡跟着单子变 */
@@ -1032,6 +1037,7 @@ export function AiConversation(p: AiConversationProps) {
       .filter((x) => !d?.queued.some((q) => q.client_msg_id === x.client_msg_id))
       .map((x) => ({ client_msg_id: null, text: x.text, sending: true })),
   ];
+  const ended = task?.state === 'stopped' || task?.state === 'failed';
   const first = !!d && !items.length && !queued.length && p.head.kind === 'main';
 
   const into = task?.merged;
@@ -1163,6 +1169,9 @@ export function AiConversation(p: AiConversationProps) {
               ) : null}
             </div>
           ) : null}
+          {task?.plan === 'waiting' && !ended && p.plan ? (
+            <TaskPlanCard plan={p.plan.latest} />
+          ) : null}
           {d?.approvals.length ? (
             <AiLine>
               {d.approvals.length > 1
@@ -1227,6 +1236,13 @@ export function AiConversation(p: AiConversationProps) {
       </ScrollArea>
       <div className="aic-foot">
         {p.waits}
+        {task?.plan && !ended ? (
+          <TaskPlanBar
+            waiting={task.plan === 'waiting' && !!p.plan}
+            busy={busy}
+            onAgree={() => void run(() => p.plan!.onAgree())}
+          />
+        ) : null}
         {p.suggestions?.length && !first ? (
           <div className="row g8 aic-sugs">
             {p.suggestions.map((x) => (
@@ -1268,11 +1284,13 @@ export function AiConversation(p: AiConversationProps) {
             placeholder={t(
               running
                 ? 'aic.ph_steer'
-                : task?.state === 'asking'
-                  ? 'aic.task.ph_asking'
-                  : task?.state === 'stopped'
-                    ? 'aic.task.ph_stopped'
-                    : 'aic.ph',
+                : task?.plan === 'waiting'
+                  ? 'aic.task.ph_plan'
+                  : task?.state === 'asking'
+                    ? 'aic.task.ph_asking'
+                    : task?.state === 'stopped'
+                      ? 'aic.task.ph_stopped'
+                      : 'aic.ph',
             )}
             onChange={(e) => setText(e.target.value)}
             onPaste={(e) => {
@@ -1808,10 +1826,11 @@ export function AiColleaguePage(p: {
   };
   const workTicket = summary?.work_item_id ? byId.get(summary.work_item_id) : undefined;
   // 任务的状态和步骤随回合变：每回一条、回合起停都重读一次任务详情，页头和右栏用新读到的
+  const [agreed, setAgreed] = useState(0);
   const task = useAiTask(
     p.calls,
     summary?.kind === 'task' ? id : null,
-    loadedHere ? `${d.items.length}:${d.turn?.state}` : null,
+    loadedHere ? `${d.items.length}:${d.turn?.state}:${agreed}` : null,
   );
   const taskNow = task?.task ?? summary?.task ?? null;
   useEffect(() => {
@@ -1989,6 +2008,19 @@ export function AiColleaguePage(p: {
                 onOpenTicket={p.onOpenTicket}
               />
             ) : undefined
+          }
+          plan={
+            id && task?.plan
+              ? {
+                  latest: task.plan,
+                  onAgree: async () => {
+                    await p.calls.agreePlan(id, task.plan!.version);
+                    setAgreed((n) => n + 1);
+                    void reload();
+                    p.onChanged();
+                  },
+                }
+              : undefined
           }
           taskResult={task?.result ?? null}
           requests={{

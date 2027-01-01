@@ -830,3 +830,35 @@ it('插件放在这里的内容：写清是谁放的；停用的写「不再更�
   });
   expect(vm(detail({})).rail.pluginData).toBeUndefined();
 });
+
+it('说过先看计划：写好了说等点头，给负责人去看的入口；别人只看到一句话', () => {
+  const at = (plan: 'writing' | 'waiting', assignee: boolean) =>
+    ticketVM(
+      detail({
+        status: 'fixing',
+        is_assignee: assignee,
+        round_task: {
+          session_id: 's1',
+          state: plan === 'waiting' ? 'asking' : 'running',
+          steps: [],
+          plan,
+          asked: null,
+        },
+        rounds: [
+          {
+            ...detail({}).rounds[0]!,
+            executor: 'bot',
+            status: 'fixing',
+            delivery: null,
+            review: null,
+          },
+        ],
+      }),
+      { projectName: '报销系统', env: null, images: {}, t },
+    );
+  const card = (x: ReturnType<typeof at>) => x.flow.find((f) => f.kind === 'plan');
+  expect(card(at('waiting', true))).toEqual({ kind: 'plan', waiting: true, sessionId: 's1' });
+  expect(at('waiting', true).state.text).toContain('wb.status.plan_waiting');
+  expect(card(at('waiting', false))).toMatchObject({ sessionId: null });
+  expect(card(at('writing', true))).toMatchObject({ waiting: false });
+});
