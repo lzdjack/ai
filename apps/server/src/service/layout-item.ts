@@ -1,6 +1,11 @@
 // 跟着一件事走的三种内容（docs/10 §8.2）：填字段、图片、长文字。打开时按看的人现查，界面里只存放哪几样。
 import {
+  fieldsOn,
   grants,
+  isPickable,
+  type ItemFieldShown,
+  type ItemFieldType,
+  optionsOn,
   TICKET_PRIORITIES,
   TRIAGE_FIELD_KEYS,
   type TriageFieldKey,
@@ -14,7 +19,8 @@ import { tr } from './i18n.ts';
 import { permissionsOf } from './iam-service.ts';
 import { membersSeeing } from './named.ts';
 import { canChangeProjectTx, ticketFieldSnapshot } from './triage-service.ts';
-import { kindChoices, kindName, mayEdit } from './item-kind-service.ts';
+import { fieldOn, shownFields, whyNotChange } from './item-field-service.ts';
+import { kindChoices, kindName, kindsNow, mayEdit } from './item-kind-service.ts';
 
 export type ItemRow = typeof tickets.$inferSelect;
 /** 一张卡最多放几张图 */
@@ -25,6 +31,17 @@ const REPORT_CHARS = 20_000;
 /** 「填字段」能放哪些 */
 export const itemFieldList = () =>
   TRIAGE_FIELD_KEYS.map((key) => ({ key: key as string, name: tr(`triage.field.${key}`) }));
+
+/** 团队自己加的：只说一种就是它的，不说是每一种的，名字后面写上是哪一种 */
+export async function teamFieldList(tx: Tx, kind: string | null, gone: boolean) {
+  const kinds = (await kindsNow(tx)).filter((k) => !k.deleted && (!kind || k.kind === kind));
+  return kinds.flatMap((k) =>
+    (gone ? k.item_fields : fieldsOn(k.item_fields)).map((f) => ({
+      key: f.key,
+      name: kind ? f.name : tr('item_field.of_kind', { name: f.name, kind: k.name }),
+    })),
+  );
+}
 
 interface Option {
   value: string;
@@ -38,6 +55,9 @@ export interface ItemField {
   value: string | string[] | null;
   text: string;
   options: Option[];
+  /** 团队自己加的字段：是哪一种内容、是不是必填；自带的没有 */
+  type?: ItemFieldType;
+  required?: boolean;
   can_change: boolean;
   /** 为什么不能改 */
   why?: string;
@@ -78,6 +98,34 @@ async function optionsOf(
   }
 }
 
+async function teamField(
+  tx: Tx,
+  t: ItemRow,
+  f: ItemFieldShown,
+  name: string | undefined,
+  off: string | null,
+): Promise<ItemField> {
+  const of = async (): Promise<Option[]> =>
+    f.type === 'person'
+      ? (await membersSeeing(tx, t.projectId)).map((x) => ({ value: x.id, text: x.name }))
+      : [...optionsOn(await fieldOn(tx, t.kind, f.key)), ...(f.gone ?? [])].map((o) => ({
+          value: o.id,
+          text: o.text,
+        }));
+  return {
+    key: f.key,
+    name: name ?? f.name,
+    many: f.type === 'many',
+    value: typeof f.value === 'number' ? String(f.value) : f.value,
+    text: f.text,
+    options: off || !isPickable(f.type) ? [] : await of(),
+    type: f.type,
+    required: f.required,
+    can_change: !off,
+    ...(off ? { why: off } : {}),
+  };
+}
+
 /** 每一项现在是什么、能改成什么、这个人能不能改；保存时服务端照样再查一遍 */
 export async function itemFields(
   tx: Tx,
@@ -95,10 +143,17 @@ export async function itemFields(
     .where(and(eq(triageResults.ticketId, t.id), isNull(triageResults.deletedAt)))
     .orderBy(desc(triageResults.runNo))
     .limit(1);
+  const team = p.fields.some((f) => !TRIAGE_FIELD_KEYS.some((x) => x === f.key))
+    ? await shownFields(tx, t)
+    : [];
+  const off = team.length ? await whyNotChange(tx, c.userId, t) : null;
   const ready = last?.status === 'done';
   const items: ItemField[] = [];
   for (const f of p.fields) {
     const key = TRIAGE_FIELD_KEYS.find((x) => x === f.key);
+    const own = team.find((x) => x.key === f.key);
+    if (own) items.push(await teamField(tx, t, own, f.name, off));
+    // 别的种类的、已经去掉的，这张单上没有
     if (!key) continue;
     const why = !may
       ? 'ly.item_no_right'

@@ -37,7 +37,7 @@ import type { Plan, PlanNode } from '../../src/orchestrator/advance.ts';
 import type { Space } from '../fixtures.ts';
 import { MEMBER_STAGES } from './members-bench.ts';
 import { COLLEAGUE_STAGES } from './colleague-bench.ts';
-import { KIND_STAGES } from './kinds-bench.ts';
+import { KIND_STAGES, withFields } from './kinds-bench.ts';
 import { ME_STAGES } from './me-bench.ts';
 import { PLUGIN_STAGES } from './plugins-bench.ts';
 import { SETTINGS_STAGES } from './settings-bench.ts';
@@ -908,5 +908,5 @@ export const STAGES: Record<string, Stage> = {
   // 打开、筛选是在自己屏幕上做的，页面上没有发给服务端的按钮
   'page.open': { ...onlyLook, own: true },
   'page.open_item': { ...onlyLook, anyone: true },
-  'page.filter': { ...onlyLook, own: true },
+  'page.filter': { ...onlyLook, ready: (x) => withFields(x), own: true },
 };

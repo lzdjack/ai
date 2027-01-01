@@ -14,6 +14,7 @@ import '../core/ai_colleague.dart';
 import '../core/attachments.dart';
 import '../core/change.dart';
 import '../core/evidence.dart';
+import '../core/item_kinds.dart' show itemKindsProvider;
 import '../core/item_page.dart';
 import '../core/logs.dart';
 import '../core/outbox.dart';
@@ -138,8 +139,15 @@ class _TicketPageState extends ConsumerState<TicketPage> {
     _gone = null;
   });
 
-  List<(PlacedEntry, TabCard)> _bar() =>
-      tabBar(ref.read(itemPageProvider), ref.read(pluginTabsProvider), _tab, ref.read(ticketProvider(widget.id)).value);
+  List<(PlacedEntry, TabCard)> _bar() => tabBar(
+    ref.read(itemPageOf(_kind)),
+    ref.read(pluginTabsProvider),
+    _tab,
+    ref.read(ticketProvider(widget.id)).value,
+  );
+
+  /// 哪一种：每种事项的页面可以不一样；没读到的先用共用的
+  String? get _kind => ref.read(ticketProvider(widget.id)).value?.kind;
 
   /// 指着这一页问 AI：只带编号，AI 按这个人的权限自己去看（docs/10 §4.2）
   void _point() {
@@ -163,7 +171,8 @@ class _TicketPageState extends ConsumerState<TicketPage> {
 
   /// 说一句话改这页的样子：到「AI 同事」里说，开头先写好
   Future<void> _say() async {
-    final text = L.of(context).ipAskText;
+    final l = L.of(context);
+    final text = l.ipAskText(itemPageTitle(l, ref.read(itemKindsProvider), ref.read(itemPageSlotOf(_kind)), _kind));
     try {
       final sessions = await ref.read(aiSessionsProvider.future);
       if (!mounted) return;
@@ -186,7 +195,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
       _tab = now.firstWhere((x) => x.$2.open == null).$2.id;
       _gone = old == null
           ? null
-          : (name: old.$1.name ?? old.$2.label(L.of(context), 0), no: ref.read(itemPageNoProvider));
+          : (name: old.$1.name ?? old.$2.label(L.of(context), 0), no: ref.read(itemPageNoOf(_kind)));
     });
   }
 
@@ -307,13 +316,13 @@ class _TicketPageState extends ConsumerState<TicketPage> {
         ),
       );
     }
-    final bar = tabBar(ref.watch(itemPageProvider), ref.watch(pluginTabsProvider), _tab, d);
-    ref.listen(itemPageProvider, (was, now) {
+    final bar = tabBar(ref.watch(itemPageOf(d.kind)), ref.watch(pluginTabsProvider), _tab, d);
+    ref.listen(itemPageOf(d.kind), (was, now) {
       final plugins = ref.read(pluginTabsProvider);
       _follow(tabBar(was ?? now, plugins), tabBar(now, plugins));
     });
     ref.listen(pluginTabsProvider, (was, now) {
-      final page = ref.read(itemPageProvider);
+      final page = ref.read(itemPageOf(d.kind));
       _follow(tabBar(page, was ?? now), tabBar(page, now));
     });
     final on = bar.where((x) => x.$2.id == _tab).firstOrNull?.$2;
@@ -488,7 +497,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                 ],
                                 if (stopped != null) HaltedCard(d: d, h: stopped, onAddAccount: () => _addAccount(d)),
                                 if (l2) l2Notice(),
-                                if (placedEntries(ref.watch(itemPageProvider).side).any((x) => x.id == 'team'))
+                                if (placedEntries(ref.watch(itemPageOf(d.kind)).side).any((x) => x.id == 'team'))
                                   TeamLayout(ticket: d.no, onUnbuilt: widget.onUnbuilt),
                                 // where it was found and the triage follow what came in
                                 if (opening < 0) ...[

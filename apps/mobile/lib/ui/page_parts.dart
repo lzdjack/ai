@@ -944,6 +944,58 @@ class CcValueRow extends StatelessWidget {
   }
 }
 
+/// 只选一个的一行：勾在左边，选着的是蓝字（`移动端-事项的字段` 第 4 屏）
+class CcPickRow extends StatelessWidget {
+  const CcPickRow({super.key, required this.name, required this.on, required this.onTap, this.note});
+  final String name;
+  final bool on;
+  final VoidCallback onTap;
+
+  /// 右边的小字
+  final String? note;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    return Semantics(
+      button: true,
+      selected: on,
+      inMutuallyExclusiveGroup: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: CcSheetLine(
+          children: [
+            SizedBox(
+              width: 26,
+              child: on
+                  ? Align(
+                      alignment: Alignment.centerLeft,
+                      child: Icon(CupertinoIcons.checkmark_alt, size: 18, color: c.inkBlue),
+                    )
+                  : null,
+            ),
+            Expanded(
+              child: Text(
+                name,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: on ? FontWeight.w600 : FontWeight.w400,
+                  color: on ? c.inkBlue : c.text,
+                ),
+              ),
+            ),
+            if (note != null) ...[
+              const SizedBox(width: 10),
+              Text(note!, style: TextStyle(fontSize: 13, color: c.text3)),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// A line of a sheet, under a hairline.
 class CcSheetLine extends StatelessWidget {
   const CcSheetLine({super.key, required this.children});

@@ -109,3 +109,157 @@
   margin-top: 14px;
   max-height: 50vh;
 }
+/* 一种事项的字段（docs/10 §8.5；图 PC-工单-一种事项的字段、PC-事项的字段-各种状态） */
+.kd-form > .cc-seg {
+  align-self: flex-start;
+}
+.kd-fields {
+  border-radius: 12px;
+  border: 1px solid var(--hair);
+  background: var(--glass-2);
+}
+.kd-fields > * + * {
+  border-top: 1px solid var(--hair);
+}
+.kd-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  font-size: 13px;
+}
+.kd-field.is-over {
+  background: var(--active-tint);
+}
+.kd-field-open {
+  min-width: 0;
+  min-height: 42px;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+.kd-field-open > svg {
+  flex: none;
+  color: var(--text-3);
+}
+.kd-field-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px 14px;
+  background: color-mix(in srgb, var(--blue) 6%, transparent);
+}
+.kd-fields > .kd-field-form:first-child {
+  border-radius: 11px 11px 0 0;
+}
+.kd-fields > .kd-field-form:last-child {
+  border-radius: 0 0 11px 11px;
+}
+.kd-fields > .kd-field-form:only-child {
+  border-radius: 11px;
+}
+.kd-type {
+  flex: none;
+  width: 190px;
+}
+.kd-type-name {
+  text-align: left;
+}
+.kd-field-add {
+  align-self: flex-start;
+  padding: 0 2px;
+}
+.kd-field-add:disabled {
+  color: var(--text-3);
+}
+.kd-note {
+  line-height: 1.6;
+}
+.kd-opts {
+  flex-wrap: wrap;
+}
+.kd-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  border: 1px solid var(--hair);
+  background: var(--well);
+  font-size: 12px;
+}
+.kd-opt > .rv-plain {
+  font: inherit;
+  color: inherit;
+}
+.kd-opt.is-off {
+  color: var(--text-3);
+}
+.kd-opt.is-add {
+  border-style: dashed;
+  background: none;
+  color: var(--ink-blue);
+  cursor: pointer;
+}
+.kd-opt.is-add:disabled {
+  color: var(--text-3);
+  cursor: not-allowed;
+}
+.kd-opt-x {
+  padding: 0;
+}
+.kd-opt-in {
+  width: 120px;
+  height: 26px;
+}
+/* 按字段筛：范围的两头、包含的字 */
+.wb-fpop-in {
+  padding: 2px 10px 8px;
+}
+.wb-fpop-in > .cc-input {
+  min-width: 0;
+}
+/* 右栏「填的内容」 */
+.ifd-row {
+  gap: 8px;
+  justify-content: flex-start;
+  min-height: 36px;
+}
+.ifd-row > .t2 {
+  flex: none;
+  max-width: 120px;
+}
+.ifd-v {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+}
+.ifd-v.is-late {
+  color: var(--ink-orange);
+}
+.ifd-pen {
+  padding: 2px;
+}
+.ifd-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 0 11px;
+}
+.ifd-edit:not(:nth-child(2)),
+.ifd-edit + .wb-kv {
+  border-top: 1px solid var(--hair);
+}
+.ifd-text {
+  height: auto;
+  min-height: 56px;
+  box-sizing: border-box;
+  resize: vertical;
+}
+.ifd-why {
+  padding-top: 8px;
+}

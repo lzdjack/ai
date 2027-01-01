@@ -1,6 +1,8 @@
 import {
   ActionHeaders,
   AddItemKind,
+  ItemFieldFilters,
+  ItemFieldsUsed,
   ItemKindChanged,
   ItemKindList,
   ItemKindOpen,
@@ -19,7 +21,8 @@ import { runAction } from '../actions/run.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
-import { kindOpen, kindVersions, listKinds } from '../service/item-kind-service.ts';
+import { kindFilters } from '../service/item-field-service.ts';
+import { fieldsUsed, kindOpen, kindVersions, listKinds } from '../service/item-kind-service.ts';
 import { pressed } from './action-routes.ts';
 
 const ws = Type.Object({ ws: Type.String({ format: 'uuid' }) });
@@ -65,6 +68,22 @@ export function itemKindRoutes(app: FastifyInstance, host: ActionHost, a: Accoun
     const w = who(r);
     return kindOpen(host.db, w.userId, w.ws, params(r).kind);
   });
+  app.get(
+    B + '/:kind/fields',
+    { schema: { params: one, response: { 200: ItemFieldsUsed } } },
+    (r) => {
+      const w = who(r);
+      return fieldsUsed(host.db, w.userId, w.ws, params(r).kind);
+    },
+  );
+  app.get(
+    B + '/:kind/filters',
+    { schema: { params: one, response: { 200: ItemFieldFilters } } },
+    (r) => {
+      const w = who(r);
+      return kindFilters(host.db, w.userId, w.ws, params(r).kind);
+    },
+  );
   app.get(
     B + '/:kind/versions',
     {

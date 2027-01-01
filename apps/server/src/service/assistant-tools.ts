@@ -29,6 +29,7 @@ import { attentionOf, canOpsHealth } from './attention.ts';
 import { DEFAULT_ATTENTION_SETTINGS, type AttentionSettings } from './attention-settings.ts';
 import { ApiFailure } from './errors.ts';
 import { kindsNow } from './item-kind-service.ts';
+import { fieldToGroup, itemFieldNamed } from './item-field-service.ts';
 import { fieldNamedFilter } from './source-field-service.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { collectStatus, recentIntake } from './intake-service.ts';
@@ -272,25 +273,46 @@ async function ticketFilters(
       : undefined,
     a.created_since ? gte(tickets.createdAt, new Date(a.created_since)) : undefined,
     a.updated_since ? gte(tickets.updatedAt, new Date(a.updated_since)) : undefined,
-    a.field
-      ? await fieldNamedFilter(tx, a.field, values ?? (a.value ? [a.value] : undefined))
-      : undefined,
+    a.field ? await byField(tx, a.field, a, values) : undefined,
   );
+}
+/** 团队自己加的字段和原单带来的字段，名字对得上的都算；范围只有团队自己加的数字、日期有 */
+async function byField(
+  tx: Tx,
+  name: string,
+  a: { value?: string | undefined; from?: string | undefined; to?: string | undefined },
+  same: string[] | undefined,
+) {
+  const values = same ?? (a.value ? [a.value] : undefined);
+  const own = await itemFieldNamed(tx, name, {
+    values,
+    from: a.from,
+    to: a.to,
+    exact: !!same,
+  });
+  if (a.from || a.to) {
+    if (!own) throw new ApiFailure(422, 'item_field.filter_odd', { name });
+    return own;
+  }
+  return or(own ?? undefined, await fieldNamedFilter(tx, name, values));
 }
 const ticketStats = query<typeof TicketStats>({
   name: 'ticket_stats',
   notInTasks: true,
   taints: 'ticket',
   description:
-    'Group visible tickets by project, kind, phase (not started, going on, waiting for a person, done), status or priority. Count arrivals, fixes and rejected rounds in the last within_days days.',
+    'Group visible tickets by project, kind, phase (not started, going on, waiting for a person, done), status, priority, or a field the team added (group_by field, with group_field). Count arrivals, fixes and rejected rounds in the last within_days days.',
   parameters: TicketStats,
   async data(c, a, { tx, within, values }) {
-    const groups = await ticketGroups(
-      tx,
-      await ticketFilters(tx, c, a, { within, values }),
-      a.group_by,
-      a.within_days,
-    );
+    const where = await ticketFilters(tx, c, a, { within, values });
+    if (a.group_by === 'field') {
+      const f = await fieldToGroup(tx, a.group_field ?? '');
+      const groups = await ticketGroups(tx, where, a.group_by, a.within_days, f);
+      const label = (key: string) =>
+        key ? (f.words.get(key) ?? key) : tr('item_field.not_filled');
+      return { groups: groups.map((g) => ({ ...g, label: label(g.key) })) };
+    }
+    const groups = await ticketGroups(tx, where, a.group_by, a.within_days);
     const words = { phase: 'phase.', status: 'ly.status.' }[a.group_by as string];
     if (a.group_by === 'kind') {
       const names = await kindNames(tx);

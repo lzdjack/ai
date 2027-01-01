@@ -37,8 +37,12 @@ class _Built extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final no = ref.watch(ticketProvider(at.id).select((d) => d.value?.no));
-    return no == null ? const SizedBox.shrink() : TeamLayout(ticket: no, tab: tab, onUnbuilt: at.onUnbuilt);
+    final d = ref.watch(ticketProvider(at.id).select((d) => (no: d.value?.no, kind: d.value?.kind)));
+    // 每种事项的页面可以单独改过：里面搭了什么从它自己的那份读
+    final slot = ref.watch(itemPageSlotOf(d.kind));
+    return d.no == null
+        ? const SizedBox.shrink()
+        : TeamLayout(key: ValueKey(slot), ticket: d.no, tab: tab, page: slot, onUnbuilt: at.onUnbuilt);
   }
 }
 

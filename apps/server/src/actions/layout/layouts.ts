@@ -1,7 +1,8 @@
 // 团队自己搭的页面（docs/10 §6.2 页面布局）：保存、恢复默认、回到以前的一版，做完都能撤回。看一眼草稿是 draft_layout，
 // 什么都不改，不在这里。
-import { ITEM_PAGE_SLOT, LayoutRevert, LayoutSave } from '@cloudcraft/core-protocol';
+import { ITEM_PAGE_SLOT, kindOfPage, LayoutRevert, LayoutSave } from '@cloudcraft/core-protocol';
 import { Type } from 'typebox';
+import type { Tx } from '../../db/client.ts';
 import { tr } from '../../service/i18n.ts';
 import { PageChange } from '../../service/item-page-service.ts';
 import {
@@ -32,7 +33,7 @@ const same = {
   ref: null,
 } as const;
 const Slot = said(
-  '哪一处：团队看板、团队区块（工单页旁边）、团队小部件（对话旁边）、事项页（打开一张单看到的标签、按钮、列表和右栏）',
+  '哪一处：团队看板、团队区块（工单页旁边）、团队小部件（对话旁边）、事项页（打开一张单看到的标签、按钮、列表和右栏）；某一种单独改过的事项页写「性能优化的事项页」',
 );
 
 export const saveLayout = defineAction({
@@ -63,13 +64,13 @@ export const saveLayout = defineAction({
   check: (tx, userId, _w, a) => refusalFrom(async () => a && toSave(tx, userId, a)),
   async run(tx, ctx, userId, w, a, { host }) {
     const who = { userId, ws: w.id, plugins: host.plugins };
-    return named(await saveIn(tx, ctx, who, a));
+    return named(tx, await saveIn(tx, ctx, who, a));
   },
   undo: (tx, ctx, run) => undoSave(tx, ctx, run.result as never),
   async card(tx, userId, _w, a) {
     const { slot, no } = await toSave(tx, userId, a);
     return {
-      text: tr('ai.card.layout_save', { name: slotName(slot) }),
+      text: tr('ai.card.layout_save', { name: await slotName(tx, slot) }),
       fields: [row('version', tr('ly.version', { n: no })), row('note', tr('ai.card.layout_seen'))],
     };
   },
@@ -81,7 +82,7 @@ export const arrangePage = defineAction({
   // 锁住以后在最新的一版上只改说到的几处，别人刚存的不会被盖掉
   no_rev: 'checked',
   description:
-    '改全队打开一张单看到的页面：上面的标签、旁边的按钮、右栏、左边的列表，挪位置、改名、去掉、放回来，或者把插件的标签放上去。直接改好，能撤回。去掉按钮只是不显示，权限和确认照旧。',
+    '改全队打开一张单看到的页面：上面的标签、旁边的按钮、右栏、左边的列表，挪位置、改名、去掉、放回来，把插件的标签放上去，或者让列表每行显示团队自己加的字段。只改某一种事项的就写 kind，不写是所有种类一起改。直接改好，能撤回。去掉按钮只是不显示，权限和确认照旧。',
   use_when: '人说清楚了要动哪一样、怎么动：把证据放到第一个、代码改动改叫代码、右栏的历史去掉。',
   not_for:
     '没说清要动什么（弄简单点、好看点）或者要新搭一个标签：用 draft_layout 起草，slot 写 item_page；改团队看板；只想自己看的时候不一样；退回以前的一版。',
@@ -108,9 +109,20 @@ export const arrangePage = defineAction({
         ],
       },
     },
+    {
+      say: '性能优化的列表每行别写来源了，换成现在几秒',
+      args: {
+        kind: '性能优化',
+        changes: [
+          { where: 'fields', do: 'remove', what: '来源' },
+          { where: 'fields', do: 'add', what: '现在几秒' },
+        ],
+      },
+    },
   ],
   input: Type.Object(
     {
+      kind: Type.Optional(said('只改哪一种事项的页面，用人说的名字；没说哪一种就不写')),
       changes: Type.Array(PageChange, {
         minItems: 1,
         maxItems: 20,
@@ -119,16 +131,20 @@ export const arrangePage = defineAction({
     },
     closed,
   ),
-  check: (tx, userId, _w, a) => refusalFrom(async () => a && toArrange(tx, userId, a.changes)),
+  check: (tx, userId, _w, a) =>
+    refusalFrom(async () => a && toArrange(tx, userId, a.changes, a.kind)),
   async run(tx, ctx, userId, w, a, { host }) {
-    const done = await arrangeIn(tx, ctx, { userId, ws: w.id, plugins: host.plugins }, a.changes);
-    return { ...named(done), changes: done.changes.join(tr('ip.did_sep')) };
+    const who = { userId, ws: w.id, plugins: host.plugins };
+    const done = await arrangeIn(tx, ctx, who, a.changes, a.kind);
+    return { ...(await named(tx, done)), changes: done.changes.join(tr('ip.did_sep')) };
   },
   undo: (tx, ctx, run) => undoSave(tx, ctx, run.result as never),
   async card(tx, userId, _w, a) {
-    const { lines, no } = await toArrange(tx, userId, a.changes);
+    const { lines, no, slot } = await toArrange(tx, userId, a.changes, a.kind);
     return {
-      text: tr('ai.card.layout_arrange'),
+      text: kindOfPage(slot)
+        ? tr('ai.card.layout_arrange_kind', { name: await slotName(tx, slot) })
+        : tr('ai.card.layout_arrange'),
       fields: [
         row('version', tr('ly.version', { n: no })),
         row('after', lines.join(tr('ip.did_sep'))),
@@ -163,14 +179,14 @@ export const revertLayout = defineAction({
     refusalFrom(async () => a && toRevert(tx, await slotNamed(tx, userId, a.slot), a)),
   async run(tx, ctx, userId, w, a, { host }) {
     const slot = await slotNamed(tx, userId, a.slot);
-    return named(await revertIn(tx, ctx, { userId, ws: w.id, plugins: host.plugins }, slot, a));
+    return named(tx, await revertIn(tx, ctx, { userId, ws: w.id, plugins: host.plugins }, slot, a));
   },
   undo: (tx, ctx, run) => undoSave(tx, ctx, run.result as never),
   async card(tx, userId, _w, a) {
     const slot = await slotNamed(tx, userId, a.slot);
     const { current, old } = await toRevert(tx, slot, a);
     return {
-      text: tr('ai.card.layout_revert', { name: slotName(slot) }),
+      text: tr('ai.card.layout_revert', { name: await slotName(tx, slot) }),
       fields: [
         row('now', tr('ly.version', { n: current.v.versionNo })),
         row('after', tr('ai.card.layout_like', { n: old.v.versionNo })),
@@ -196,23 +212,32 @@ export const defaultLayout = defineAction({
       if (a) await toRemove(tx, await slotNamed(tx, userId, a.slot));
     }),
   async run(tx, ctx, userId, _w, a) {
-    return named(await removeIn(tx, ctx, await slotNamed(tx, userId, a.slot)));
+    return named(tx, await removeIn(tx, ctx, await slotNamed(tx, userId, a.slot)));
   },
   undo: (tx, ctx, run) => undoRemove(tx, ctx, run.result as never),
   async card(tx, userId, _w, a) {
     const slot = await slotNamed(tx, userId, a.slot);
     const current = await toRemove(tx, slot);
     return {
-      text: tr('ai.card.layout_default', { name: slotName(slot) }),
+      text: tr('ai.card.layout_default', { name: await slotName(tx, slot) }),
       fields: [
         row('now', tr('ly.version', { n: current.v.versionNo })),
-        row('after', tr(slot === ITEM_PAGE_SLOT ? 'ip.default' : 'ly.empty_slot')),
+        row(
+          'after',
+          tr(
+            kindOfPage(slot)
+              ? 'ip.shared_page'
+              : slot === ITEM_PAGE_SLOT
+                ? 'ip.default'
+                : 'ly.empty_slot',
+          ),
+        ),
       ],
     };
   },
 });
 
-const named = (x: { slot: string }): Record<string, unknown> => ({
+const named = async (tx: Tx, x: { slot: string }): Promise<Record<string, unknown>> => ({
   ...x,
-  name: slotName(x.slot),
+  name: await slotName(tx, x.slot),
 });

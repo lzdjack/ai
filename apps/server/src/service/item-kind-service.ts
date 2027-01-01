@@ -5,8 +5,14 @@ import {
   BUILTIN_PREFIX,
   grants,
   isBuiltinKind,
+  fieldsOn,
   ITEM_KIND_FIELDS,
   RESERVED_PREFIXES,
+  TRIAGE_FIELD_KEYS,
+  optionsOn,
+  type ItemField,
+  type ItemFieldSaid,
+  type ItemFieldsUsed,
   type ItemKindField,
   type ItemKindList,
   type ItemKindOpen,
@@ -19,6 +25,16 @@ import type { ActorCtx, Db, Orm, Tx } from '../db/client.ts';
 import * as repo from '../repo/item-kind-repo.ts';
 import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
+import {
+  assertFields,
+  fieldOf,
+  fieldOff,
+  fieldPut,
+  fieldsBack,
+  fieldsWanted,
+  sameFields,
+  type FieldSaid,
+} from './item-field-spec.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { tr } from './i18n.ts';
 import { namedIn } from './named.ts';
@@ -29,8 +45,8 @@ const VERSIONS = 20;
 /** 没做完的点几张的名 */
 const OPEN_NAMED = 5;
 
-let limits = { max: 20, recycleDays: 30 };
-/** 启动时按 CC_ITEM_KINDS_MAX、CC_RECYCLE_KEEP_DAYS 定一次 */
+let limits = { max: 20, maxFields: 30, maxOptions: 50, recycleDays: 30 };
+/** 启动时按 CC_ITEM_KINDS_MAX、CC_ITEM_FIELDS_MAX、CC_ITEM_FIELD_OPTIONS_MAX、CC_RECYCLE_KEEP_DAYS 定一次 */
 export function configureItemKinds(o: Partial<typeof limits>) {
   limits = { ...limits, ...o };
 }
@@ -52,6 +68,7 @@ const specOf = (k: ItemKindSpec): ItemKindSpec => ({
   hint: k.hint,
   create_roles: k.create_roles,
   edit_roles: k.edit_roles,
+  item_fields: k.item_fields.map(fieldOf),
 });
 /** 自带的原来是什么样 */
 const defaultSpec = (kind: string): ItemKindSpec => ({
@@ -60,11 +77,14 @@ const defaultSpec = (kind: string): ItemKindSpec => ({
   hint: tr(`item_kind.${kind}.hint`),
   create_roles: [],
   edit_roles: [],
+  item_fields: [],
 });
-const same = (f: ItemKindField, a: ItemKindSpec, b: ItemKindSpec) =>
-  Array.isArray(a[f])
-    ? JSON.stringify([...a[f]].sort()) === JSON.stringify([...(b[f] as string[])].sort())
-    : a[f] === b[f];
+const same = (f: ItemKindField, a: ItemKindSpec, b: ItemKindSpec) => {
+  if (f === 'item_fields') return sameFields(a[f], b[f]);
+  if (f === 'create_roles' || f === 'edit_roles')
+    return JSON.stringify([...a[f]].sort()) === JSON.stringify([...b[f]].sort());
+  return a[f] === b[f];
+};
 const diff = (a: ItemKindSpec | null, b: ItemKindSpec) =>
   a ? ITEM_KIND_FIELDS.filter((f) => !same(f, a, b)) : [];
 
@@ -238,6 +258,8 @@ export interface KindArgs {
   hint?: string;
   create_roles?: string[];
   edit_roles?: string[];
+  /** 页面上的全部字段；没写到的就是去掉 */
+  item_fields?: ItemFieldSaid[];
 }
 
 const roleName = (r: { key: string; name: string | null }) => r.name ?? tr(`ik.role.${r.key}`);
@@ -263,6 +285,7 @@ async function wanted(tx: Tx, was: ItemKindSpec, a: KindArgs): Promise<ItemKindS
     hint: a.hint === undefined ? was.hint : plain(a.hint).trim(),
     create_roles: await roleIds(tx, a.create_roles, was.create_roles),
     edit_roles: await roleIds(tx, a.edit_roles, was.edit_roles),
+    item_fields: a.item_fields ? fieldsWanted(was.item_fields, a.item_fields) : was.item_fields,
   };
 }
 
@@ -282,6 +305,14 @@ function assertFits(all: readonly Kind[], self: string | null, s: ItemKindSpec) 
   if (taken)
     throw new ApiFailure(409, 'item_kind.prefix_taken', { prefix: s.prefix, name: taken.name });
 }
+
+const assertFieldsFit = (was: ItemKindSpec | null, s: ItemKindSpec) =>
+  assertFields(
+    was?.item_fields ?? [],
+    s.item_fields,
+    TRIAGE_FIELD_KEYS.map((k) => tr(`triage.field.${k}`)),
+    limits,
+  );
 
 /** 新用的字母不能和外部编号的开头一样，不然说「OKR-9」分不清是哪张 */
 async function assertNotOutside(tx: Tx, prefix: string, was?: string) {
@@ -304,16 +335,22 @@ export async function toAdd(tx: Tx, a: KindArgs): Promise<ItemKindSpec> {
   assertRoom(all);
   const spec = await wanted(
     tx,
-    { name: '', prefix: '', hint: '', create_roles: [], edit_roles: [] },
+    { name: '', prefix: '', hint: '', create_roles: [], edit_roles: [], item_fields: [] },
     a,
   );
   assertFits(all, null, spec);
+  assertFieldsFit(null, spec);
   await assertNotOutside(tx, spec.prefix);
   return spec;
 }
 
-/** 改一种：是哪一种，改完是什么样 */
-export async function toEdit(tx: Tx, said: string, a: KindArgs, base?: number) {
+/** 改一种：是哪一种，改完是什么样。`a` 也可以照现在的样子来定（说一句话改一个字段） */
+export async function toEdit(
+  tx: Tx,
+  said: string,
+  a: KindArgs | ((now: Kind) => KindArgs),
+  base?: number,
+) {
   const all = await kindsNow(tx);
   const k = kindIn(all, said);
   if (base !== undefined && base !== k.version_no)
@@ -324,13 +361,21 @@ export async function toEdit(tx: Tx, said: string, a: KindArgs, base?: number) {
       now: specOf(k),
       name: k.name,
     } satisfies ItemKindStale & { name: string });
-  const spec = await wanted(tx, k, a);
+  const spec = await wanted(tx, k, typeof a === 'function' ? a(k) : a);
   assertFits(all, k.kind, spec);
+  assertFieldsFit(k, spec);
   await assertNotOutside(tx, spec.prefix, k.prefix);
   const fields = diff(k, spec);
   if (!fields.length) throw new ApiFailure(409, 'item_kind.same', { name: k.name });
   return { k, spec, fields };
 }
+
+/** 加、改、加回来一个字段；别的照旧 */
+export const toPutField = (tx: Tx, said: string, f: FieldSaid) =>
+  toEdit(tx, said, (k) => ({ item_fields: fieldPut(k.item_fields, f) }));
+/** 去掉一个字段：不再显示，以前填的留着 */
+export const toDropField = (tx: Tx, said: string, field: string) =>
+  toEdit(tx, said, (k) => ({ item_fields: fieldOff(k.item_fields, field) }));
 
 export async function toSwitch(tx: Tx, said: string, on: boolean) {
   const all = await kindsNow(tx);
@@ -397,13 +442,14 @@ export async function toRevert(tx: Tx, said: string, no: number | undefined) {
   const all = await kindsNow(tx);
   const k = kindIn(all, said);
   const to = no ?? k.version_no - 1;
-  const spec =
+  const old =
     to === 0 && k.builtin
       ? defaultSpec(k.kind)
       : to > 0 && k.row
         ? await repo.versionSpec(tx, k.row.id, to)
         : undefined;
-  if (!spec) throw new ApiFailure(404, 'item_kind.no_version', { name: k.name });
+  if (!old) throw new ApiFailure(404, 'item_kind.no_version', { name: k.name });
+  const spec = { ...specOf(old), item_fields: fieldsBack(old.item_fields, k.item_fields) };
   assertFits(all, k.kind, spec);
   await assertNotOutside(tx, spec.prefix, k.prefix);
   const fields = diff(k, spec);
@@ -474,6 +520,16 @@ export async function editKind(
 ): Promise<KindDone> {
   await repo.lockKinds(tx, ctx.workspaceId);
   const { k, spec } = await toEdit(tx, said, a, base);
+  return store(tx, ctx, k, spec, 'edit');
+}
+export async function putField(tx: Tx, ctx: ActorCtx, said: string, f: FieldSaid) {
+  await repo.lockKinds(tx, ctx.workspaceId);
+  const { k, spec } = await toPutField(tx, said, f);
+  return store(tx, ctx, k, spec, 'edit');
+}
+export async function dropField(tx: Tx, ctx: ActorCtx, said: string, field: string) {
+  await repo.lockKinds(tx, ctx.workspaceId);
+  const { k, spec } = await toDropField(tx, said, field);
   return store(tx, ctx, k, spec, 'edit');
 }
 
@@ -553,6 +609,8 @@ export const tellKind = tell;
 
 // ---------- 给页面看 ----------
 
+const onlyOn = (f: ItemField): ItemField => (f.options ? { ...f, options: optionsOn(f) } : f);
+
 export function listKinds(db: Db, userId: string, ws: string): Promise<ItemKindList> {
   return inWorkspace(db, userId, ws, async (tx) => {
     const p = await personIn(tx, userId);
@@ -560,6 +618,8 @@ export function listKinds(db: Db, userId: string, ws: string): Promise<ItemKindL
     return {
       items: (await kindsNow(tx)).map((k) => ({
         ...specOf(k),
+        // 去掉的字段只有能改的人用得上
+        ...(p.manage ? {} : { item_fields: fieldsOn(k.item_fields).map(onlyOn) }),
         kind: k.kind,
         builtin: k.builtin,
         off: k.off,
@@ -574,6 +634,8 @@ export function listKinds(db: Db, userId: string, ws: string): Promise<ItemKindL
       has_more: false,
       can_manage: p.manage,
       max: limits.max,
+      max_fields: limits.maxFields,
+      max_options: limits.maxOptions,
       next_no: await repo.peekTicketNo(tx),
       roles: p.manage
         ? (await repo.liveRoles(tx)).map((r) => ({ id: r.id, name: roleName(r) }))
@@ -596,6 +658,23 @@ function managed<T>(
     return read(tx, kindIn(await kindsNow(tx), kind));
   });
 }
+
+/** 每个字段几张单填过 */
+export const fieldsUsedBy = (tx: Tx, k: Kind) =>
+  repo.fieldCounts(
+    tx,
+    k.item_fields.map((f) => f.key),
+  );
+/** 去掉以前看一眼 */
+export const fieldsUsed = (db: Db, userId: string, ws: string, kind: string) =>
+  managed(db, userId, ws, kind, async (tx, k): Promise<ItemFieldsUsed> => {
+    const used = await fieldsUsedBy(tx, k);
+    return {
+      items: k.item_fields.map((f) => ({ key: f.key, used: used.get(f.key) ?? 0 })),
+      next_cursor: null,
+      has_more: false,
+    };
+  });
 
 /** 没做完的是哪几张：点「删除」先看它 */
 export const kindOpen = (db: Db, userId: string, ws: string, kind: string) =>

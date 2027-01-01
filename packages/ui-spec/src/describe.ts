@@ -41,6 +41,8 @@ function shape(s: Schema): string {
     const n = s.maxItems !== undefined ? ` (${s.minItems ?? 0}-${s.maxItems})` : '';
     return `[${shape(s.items)}]${n}`;
   }
+  const values = (s as { enum?: unknown[] }).enum;
+  if (values) return values.map((x) => JSON.stringify(x)).join('|');
   const t = (s as { type?: string; anyOf?: Schema[]; const?: unknown }).type;
   const any = (s as { anyOf?: Schema[] }).anyOf;
   if (any) return any.map((x) => ('const' in x ? JSON.stringify(x.const) : shape(x))).join('|');
@@ -76,6 +78,20 @@ export function describeParts(occasion: UiCardOccasion): string {
 
 import { LAYOUT_CHILDREN, type LayoutOptions } from './layout.ts';
 import { LAYOUT_LIMITS, LAYOUT_PARTS } from './spec.ts';
+type LayoutQuery = LayoutOptions['catalog']['queries'][number];
+/** 一个查询收哪些条件；前面有一个的条件它全都收，就只写多出来的，不重复一遍 */
+function queryArgs(q: LayoutQuery, before: LayoutQuery[]): string {
+  const own = (x: LayoutQuery) => (x.parameters as Schema).properties ?? {};
+  const mine = own(q);
+  const same = before.find((x) => {
+    const all = Object.entries(own(x));
+    return all.length > 0 && all.every(([k, v]) => mine[k] && shape(mine[k]) === shape(v));
+  });
+  if (!same) return shape(q.parameters as Schema);
+  const more = Object.fromEntries(Object.entries(mine).filter(([k]) => !(k in own(same))));
+  return `all args of ${same.name}, plus ${shape({ ...(q.parameters as Schema), properties: more })}`;
+}
+
 export function describeLayout(catalog: LayoutOptions['catalog']) {
   return [
     `JSON: {root:"page-id",elements:{id:{type,props,children?:[id]}}}. Root page contains one tabs alone or cards/groups/cols. No shared children. Put link last, at most one stats per card. Only site paths. Only in ticket_side and item_page: $ticket.ref, $ticket.project, $ticket.value (as value, next to field: same as this ticket), fields (the ticket's own, editable), image and longtext from report. longtext takes text or from, not both. $item.id and $item.ref only in row actions. Bind stats to count, list to rows, table to rows or groups. Never give literal counts or rows.`,
@@ -85,12 +101,12 @@ export function describeLayout(catalog: LayoutOptions['catalog']) {
         k + ' ' + shape(v as Schema) + ' children: ' + (LAYOUT_CHILDREN[k]?.join('|') ?? 'none'),
     ),
     ...catalog.queries.map(
-      (q) =>
+      (q, i) =>
         q.name +
         ' ' +
         q.shapes.join('|') +
         ' args ' +
-        shape(q.parameters as Schema) +
+        queryArgs(q, catalog.queries.slice(0, i)) +
         ' fields ' +
         Object.keys(q.fields).join(','),
     ),

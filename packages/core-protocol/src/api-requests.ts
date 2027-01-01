@@ -281,6 +281,8 @@ export const RequestJoined = Type.Object({
   /** whoever said it first */
   first: RequestFirst,
   evidence: Type.Array(SameEvidence),
+  /** 合过来之前那张单上填的团队字段；没填过是空的 */
+  filled: Type.Array(Type.Object({ name: Type.String(), text: Type.String() })),
 });
 export type RequestJoined = Static<typeof RequestJoined>;
 

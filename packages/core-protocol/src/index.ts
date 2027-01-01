@@ -63,6 +63,7 @@ export * from './api-remembered.ts';
 export * from './api-offers.ts';
 export * from './computer.ts';
 export * from './api-item-kinds.ts';
+export * from './item-fields.ts';
 export * from './api-layouts.ts';
 export * from './log-mask.ts';
 export * from './api-logs.ts';

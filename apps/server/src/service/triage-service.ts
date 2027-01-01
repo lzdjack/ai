@@ -90,6 +90,7 @@ import { askReporterTx, loadTicketInfoRequestViewsTx } from './info-request-serv
 import { notify } from './notify-service.ts';
 import type { ConnectorRegistry } from './plugins.ts';
 import { resolveStageSkill } from './skill-stages.ts';
+import { itemFieldsText } from './item-field-service.ts';
 import { sourceFieldsText } from './source-fields.ts';
 import { projectRepoSpecs } from './source-service.ts';
 import { fence, triageFiles } from './ticket-material.ts';
@@ -163,8 +164,12 @@ export function fieldLabels(): Record<TriageFieldKey, string> {
 }
 
 /** 拼接单子的原始文本（用于逐字校验 submit_triage 的 quote） */
-export function rawTicketTextOf(t: typeof tickets.$inferSelect, sourceFields: string): string {
-  const parts: string[] = [t.title, t.body, ...t.reproSteps, sourceFields];
+export function rawTicketTextOf(
+  t: typeof tickets.$inferSelect,
+  sourceFields: string,
+  itemFields: string,
+): string {
+  const parts: string[] = [t.title, t.body, ...t.reproSteps, sourceFields, itemFields];
   const snap = t.sourceSnapshot as IntakeSnapshot | null;
   if (snap?.comments?.length) {
     for (const c of snap.comments) parts.push(c.body);
@@ -251,7 +256,11 @@ export async function buildTriageCheckContextTx(
       currentValues: snap.values,
       currentDisplay: snap.display,
       lockedKeys,
-      rawTicketText: rawTicketTextOf(ticket, await sourceFieldsText(tx, ticket)),
+      rawTicketText: rawTicketTextOf(
+        ticket,
+        await sourceFieldsText(tx, ticket),
+        await itemFieldsText(tx, ticket),
+      ),
       suggestedAssignees: extractSuggestedAssignees(calls),
       foundSimilarTickets: extractFoundSimilarTickets(calls),
       fieldLabels: fieldLabels(),

@@ -105,7 +105,7 @@ export async function resolveRefs(
             const items = found.map(ticketName);
             return { kind: 'page', items, title: tr('ai.ref.picked', { n: items.length }) };
           }
-          const tab = r.tab ? await tabNameOf(tx as Tx, me, r.tab) : null;
+          const tab = r.tab ? await tabNameOf(tx as Tx, me, r.tab, t.kind) : null;
           return {
             kind: 'page',
             work_item_id: t.id,

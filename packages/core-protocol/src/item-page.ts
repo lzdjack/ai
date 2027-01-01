@@ -44,6 +44,8 @@ export const ITEM_GROUPINGS = ['waiting_on'] as const;
 
 /** 列表每行第二排能放的自带字段；头像、状态点、标题不在这里，去不掉 */
 export const LIST_FIELDS = ['source', 'note'] as const;
+/** 上面一排最多放几个标签，多的收进「更多」 */
+export const TABS_SHOWN = 8;
 
 /** 右栏自带的块 */
 export const SIDE_BLOCKS = [
@@ -52,6 +54,8 @@ export const SIDE_BLOCKS = [
   'logs',
   'acceptance',
   'complete',
+  // 团队自己给这一种加的字段
+  'item_fields',
   'who',
   'source_fields',
   'plugin_data',

@@ -3,6 +3,7 @@
 // screen that needs one shows its own way around it (the web build has no window chrome, M2 brings
 // the admin hand-off, M3 the local runner). The shared packages reach the host only through this.
 import { Value } from 'typebox/value';
+import type { FieldFilterOp } from './item-fields.ts';
 import { ITEM_TABS, OpenAt, type ItemFilterAt, type ItemTab } from './open-at.ts';
 import type { LocalFolder } from './slots.ts';
 
@@ -233,12 +234,19 @@ function filterOf(q: URLSearchParams): ItemFilterAt | undefined {
     if (same) same.values.push({ id, text });
     else fields.push({ connector_id, key, name, values: [{ id, text }] });
   }
+  const own = q.getAll('item_field').map((raw) => {
+    const [key = '', op = '', value = '', name = '', text = ''] = raw
+      .split(':')
+      .map(decodeURIComponent);
+    return { key, op: op as FieldFilterOp, value, name, text };
+  });
   return {
     scope,
     kind: q.get('kind') as ItemFilterAt['kind'],
     phase: q.get('phase') as ItemFilterAt['phase'],
     label: q.get('label'),
     fields,
+    ...(own.length ? { item_fields: own } : {}),
   };
 }
 
@@ -253,6 +261,11 @@ export function openLink(workspaceId: string, at: OpenAt): string {
     if (at.filter.phase) q.set('phase', at.filter.phase);
     if (at.filter.label) q.set('label', at.filter.label);
     for (const f of at.filter.fields) for (const v of f.values) q.append('field', fieldPart(f, v));
+    for (const f of at.filter.item_fields ?? [])
+      q.append(
+        'item_field',
+        [f.key, f.op, f.value, f.name, f.text].map(encodeURIComponent).join(':'),
+      );
   }
   const query = q.toString();
   return `cloudcraft://workspaces/${encodeURIComponent(workspaceId)}/pages/${at.page}${query ? `?${query}` : ''}`;

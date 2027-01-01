@@ -1,4 +1,4 @@
-import { and, eq, sql, desc, gt, isNull, lt, or } from 'drizzle-orm';
+import { and, eq, sql, desc, gt, isNull, like, lt, or } from 'drizzle-orm';
 import { connectors, projects, tickets } from '../db/schema/index.ts';
 import type { Db, Tx } from '../db/client.ts';
 
@@ -13,7 +13,7 @@ import {
 } from '../db/schema/index.ts';
 import type { ActorCtx } from '../db/client.ts';
 import { recordEvent } from '../db/write.ts';
-import type { LayoutContent } from '@cloudcraft/core-protocol';
+import { ITEM_PAGE_SLOT, type LayoutContent } from '@cloudcraft/core-protocol';
 import { UI_SPEC_VERSION } from '@cloudcraft/ui-spec';
 
 /** Projects of the workspace, for the editor's 项目 filter (RLS keeps it to this workspace). */
@@ -41,6 +41,23 @@ export async function version(tx: Tx, slot: string, no?: number) {
     .where(and(eq(layouts.slot, slot), isNull(layouts.deletedAt)));
   return r;
 }
+/** 事项页现在用的那几份：共用的，和单独改过的几种 */
+export const itemPages = (tx: Tx) =>
+  tx
+    .select({ layout: layouts, v: versions, by: users.displayName })
+    .from(layouts)
+    .innerJoin(
+      versions,
+      and(eq(versions.layoutId, layouts.id), eq(versions.versionNo, layouts.currentVersionNo)),
+    )
+    .innerJoin(users, eq(users.id, versions.createdBy))
+    .where(
+      and(
+        isNull(layouts.deletedAt),
+        or(eq(layouts.slot, ITEM_PAGE_SLOT), like(layouts.slot, `${ITEM_PAGE_SLOT}:%`)),
+      ),
+    )
+    .orderBy(layouts.slot);
 export function history(tx: Tx, slot: string, cursor?: string) {
   return tx
     .select({ v: versions, current: layouts.currentVersionNo, by: users.displayName })

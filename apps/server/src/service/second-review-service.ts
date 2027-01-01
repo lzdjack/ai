@@ -38,6 +38,7 @@ import { publish } from './changes.ts';
 import { ApiFailure } from './errors.ts';
 import { fixes } from './ticket-service.ts';
 import { ModelProxyError, type ModelProxy } from './model-proxy.ts';
+import { itemFieldsText } from './item-field-service.ts';
 import { alsoSaid, fence, logText, readEvidence } from './ticket-material.ts';
 
 export const DELIVERY_REVIEW = 'delivery_review';
@@ -385,6 +386,8 @@ async function materialOf(
   const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n…` : s);
   const steps = t.reproSteps.map((x, i) => `${i + 1}. ${x}`).join('\n');
   add('report', cut(`${t.title}\n${t.body}\n${steps}`, 12_000));
+  const own = await itemFieldsText(tx, t);
+  if (own) add('what the team filled in', own);
   const others = await alsoSaid(tx, t);
   if (others) add('others who said the same', others);
   add(

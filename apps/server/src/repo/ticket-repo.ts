@@ -72,8 +72,17 @@ export async function phasesOf(tx: Tx, ids: string[]) {
   return new Map(rows.map((r) => [r.id, r.phase]));
 }
 
-export function ticketGroups(tx: Tx, where: SQL | undefined, group: string, days: number) {
-  const since = new Date(Date.now() - days * 86400000);
+/** 按团队字段分组最多给几组 */
+const FIELD_GROUPS = 50;
+/** `field`：按团队自己加的字段分组，一张选了几个的算进每一组，没填的单独一组 */
+export function ticketGroups(
+  tx: Tx,
+  where: SQL | undefined,
+  group: string,
+  days: number,
+  field?: { keys: string[]; kinds: string[] },
+) {
+  if (field) return fieldGroups(tx, where, days, field);
   const key =
     group === 'project'
       ? tickets.projectId
@@ -85,28 +94,53 @@ export function ticketGroups(tx: Tx, where: SQL | undefined, group: string, days
             ? tickets.kind
             : tickets.status;
   const label = group === 'project' ? projects.name : key;
+  const of = lately(days);
   return tx
-    .select({
-      key,
-      label,
+    .select({ key, label, ...of.counts })
+    .from(tickets)
+    .leftJoin(projects, eq(projects.id, tickets.projectId))
+    .leftJoin(of.rejected, sql`rejected.ticket_id=${tickets.id}`)
+    .where(and(where, of.any))
+    .groupBy(key, label)
+    .orderBy(label, key);
+}
+/** 这几天来了几张、修好几张、打回几次 */
+function lately(days: number) {
+  const since = new Date(Date.now() - days * 86400000);
+  return {
+    counts: {
       created: sql<number>`count(*) filter (where ${tickets.createdAt} >= ${since})::int`,
       done: sql<number>`count(*) filter (where ${tickets.status} = 'done' and ${tickets.closedAt} >= ${since})::int`,
       sent_back: sql<number>`coalesce(sum(rejected.n),0)::int`,
-    })
+    },
+    rejected: sql`(select r.ticket_id,count(distinct r.id) n from rounds r join reviews v on r.id=v.round_id where v.result='rejected' and v.created_at >= ${since} group by r.ticket_id) rejected`,
+    any: sql`(${tickets.createdAt} >= ${since} or (${tickets.status}='done' and ${tickets.closedAt} >= ${since}) or rejected.n>0)`,
+  };
+}
+function fieldGroups(
+  tx: Tx,
+  where: SQL | undefined,
+  days: number,
+  field: { keys: string[]; kinds: string[] },
+) {
+  const of = lately(days);
+  const key = sql<string>`coalesce(picked.id, '')`;
+  const value = sql`${tickets.itemFields} -> k.key`;
+  return tx
+    .select({ key, label: key, ...of.counts })
     .from(tickets)
     .leftJoin(projects, eq(projects.id, tickets.projectId))
+    .leftJoin(of.rejected, sql`rejected.ticket_id=${tickets.id}`)
     .leftJoin(
-      sql`(select r.ticket_id,count(distinct r.id) n from rounds r join reviews v on r.id=v.round_id where v.result='rejected' and v.created_at >= ${since} group by r.ticket_id) rejected`,
-      sql`rejected.ticket_id=${tickets.id}`,
+      sql`lateral (select e.id from unnest(${sql.param(field.keys)}::text[]) k(key)
+        cross join lateral jsonb_array_elements_text(case jsonb_typeof(${value})
+          when 'array' then ${value} when 'string' then jsonb_build_array(${value}) else '[]'::jsonb end) e(id)) picked`,
+      sql`true`,
     )
-    .where(
-      and(
-        where,
-        sql`(${tickets.createdAt} >= ${since} or (${tickets.status}='done' and ${tickets.closedAt} >= ${since}) or rejected.n>0)`,
-      ),
-    )
-    .groupBy(key, label)
-    .orderBy(label, key);
+    .where(and(where, of.any, inArray(tickets.kind, field.kinds)))
+    .groupBy(key)
+    .orderBy(sql`count(*) desc`, key)
+    .limit(FIELD_GROUPS);
 }
 
 export function withinTickets(ids?: string[]) {

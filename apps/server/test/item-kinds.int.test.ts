@@ -58,6 +58,7 @@ const FEEDBACK = {
   hint: '客户提的意见，要改代码才能解决',
   create_roles: [] as string[],
   edit_roles: [] as string[],
+  item_fields: [] as object[],
 };
 
 async function call<T = Record<string, unknown>>(
@@ -90,6 +91,7 @@ const specOf = (k: ItemKindList['items'][number]) => ({
   hint: k.hint,
   create_roles: k.create_roles,
   edit_roles: k.edit_roles,
+  item_fields: k.item_fields,
 });
 /** 改几样，照页面那样整份存 */
 async function save(said: string, change: object, base?: number, who = s.userId) {

@@ -92,6 +92,20 @@ export async function kindCounts(tx: Tx, recycleDays: number, kind?: string) {
   return new Map(rows.map((r) => [r.kind, r]));
 }
 
+/** 每个字段几张单填过：看不见的项目里的也算，只给数字；删掉的单不算 */
+export async function fieldCounts(tx: Tx, keys: readonly string[]): Promise<Map<string, number>> {
+  if (!keys.length) return new Map();
+  const { rows } = await withAllProjects(tx, () =>
+    tx.execute<{ key: string; n: number }>(sql`
+      select k.key, count(*)::int as n
+      from ${tickets} t cross join lateral jsonb_object_keys(t.item_fields) k(key)
+      where t.deleted_at is null and t.item_fields <> '{}'::jsonb
+        and k.key = any(${sql.param([...keys])}::text[])
+      group by 1`),
+  );
+  return new Map(rows.map((r) => [r.key, r.n]));
+}
+
 /** 没做完的，正在看的人看得见的那几张 */
 export const openOfKind = (tx: Tx, kind: string, limit: number) =>
   tx

@@ -1,9 +1,10 @@
 // 事项的种类（docs/10 §8.7、§8.9）：加、改、停用、删、回到以前的一版，都能撤回。AI 来改每次都要人点确认，也不能把
 // 说话的人自己的角色加进「谁能建、谁能改」。
-import { ItemKindSpec, type ItemKindField } from '@cloudcraft/core-protocol';
+import { ItemFieldsSaid, ItemKindSpec, type ItemKindField } from '@cloudcraft/core-protocol';
 import { Type, type Static } from 'typebox';
 import type { ActorCtx, Tx } from '../../db/client.ts';
 import { tr } from '../../service/i18n.ts';
+import { fieldsText } from '../../service/item-field-spec.ts';
 import {
   addKind,
   assertNotOwnRole,
@@ -58,7 +59,11 @@ const NONE: Record<'create_roles' | 'edit_roles', string> = {
   edit_roles: 'item_kind.anyone_edits',
 };
 const valueOf = (tx: Tx, s: Static<typeof ItemKindSpec>, f: ItemKindField) =>
-  f === 'create_roles' || f === 'edit_roles' ? rolesText(tx, s[f], tr(NONE[f])) : s[f];
+  f === 'create_roles' || f === 'edit_roles'
+    ? rolesText(tx, s[f], tr(NONE[f]))
+    : f === 'item_fields'
+      ? fieldsText(s[f])
+      : s[f];
 const label = (f: ItemKindField) => tr(`item_kind.f.${f}`);
 
 /** 改了哪几样，从什么改成什么 */
@@ -81,7 +86,7 @@ export const kindAdd = defineAction({
   description:
     '给整个工作空间加一种事项（和 Bug、需求并列），流程和 Bug 一样。名字、开头字母、说明人没说全的，自己拟好写进来，人在确认卡上看。',
   use_when: '人说要多一种单子、一类事项，例如「加一种叫性能优化的」。',
-  not_for: '新建一张单；给一张单换种类；加标签；改已经有的种类。',
+  not_for: '新建一张单；给一张单换种类；加标签；改已经有的种类；给一种加一个要填的字段。',
   examples: [
     {
       say: '加一种叫性能优化的事项，编号用 P 开头',
@@ -112,9 +117,11 @@ export const kindAdd = defineAction({
       hint: Fields.hint,
       create_roles: Type.Optional(Fields.create_roles),
       edit_roles: Type.Optional(Fields.edit_roles),
+      item_fields: Type.Optional(ItemFieldsSaid),
     },
     closed,
   ),
+  page_only: ['item_fields'],
   check: (tx, _userId, _w, a) => refusalFrom(async () => a && toAdd(tx, a)),
   async run(tx, ctx, userId, _w, a) {
     if (byAi(ctx)) await assertNotOwnRole(tx, userId, null, await toAdd(tx, a));
@@ -142,7 +149,7 @@ export const kindEdit = defineAction({
   description:
     '改一种事项：名字、编号开头的字母、给 AI 的说明、谁能建、谁能改。只写要改的几项，没说的照旧；存成新的一版。改字母不动以前的编号。',
   use_when: '人说把某一种改个名、换个开头字母、改说明，或者只让哪些角色建、改。',
-  not_for: '改一张单是哪一种；停用或删除；加一种新的；给人加权限。',
+  not_for: '改一张单是哪一种；停用或删除；加一种新的；给人加权限；加、改、去掉它要填的字段。',
   examples: [
     { say: '把「性能优化」改名叫「性能」', args: { kind: '性能优化', name: '性能' } },
     { say: '需求只让项目经理建', args: { kind: '需求', create_roles: ['项目经理'] } },
@@ -152,11 +159,12 @@ export const kindEdit = defineAction({
     {
       kind: Which,
       ...Type.Partial(Type.Object(Fields)).properties,
+      item_fields: Type.Optional(ItemFieldsSaid),
       base_version_no: Type.Optional(Type.Integer({ minimum: 0 })),
     },
     closed,
   ),
-  page_only: ['base_version_no'],
+  page_only: ['item_fields', 'base_version_no'],
   check: (tx, _userId, _w, a) =>
     refusalFrom(async () => a && toEdit(tx, a.kind, a, a.base_version_no)),
   async run(tx, ctx, userId, _w, a) {
@@ -242,7 +250,7 @@ export const kindRevert = defineAction({
   id: 'kind.revert',
   no_rev: 'checked',
   description:
-    '把一种事项的名字、字母、说明、谁能建能改，换回以前的某一版；自带的 Bug、需求写第 0 版就是恢复默认。照那一版存成新的一版，中间的都留着。',
+    '把一种事项的名字、字母、说明、谁能建能改、要填的字段，换回以前的某一版；自带的 Bug、需求写第 0 版就是恢复默认。照那一版存成新的一版，中间的都留着。',
   use_when: '人说某一种改坏了、换回上一版、恢复默认。',
   not_for: '找回删掉的种类（用操作记录恢复）；重新启用；撤回刚做的别的事。',
   examples: [

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
+import '../core/item_fields.dart';
 import '../core/item_kinds.dart';
 import '../core/lessons.dart';
 import '../core/session.dart';
@@ -17,6 +18,8 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import 'item_field_page.dart';
+import 'item_kind_parts.dart';
 
 /// 页面和弹层做成了，回到筛选，上边说一句
 void _said(WidgetRef ref, BuildContext context, {required String text, required String run}) {
@@ -50,6 +53,10 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
   late final _hint = TextEditingController(text: _was.hint);
   late List<String> _creates = _was.createRoles;
   late List<String> _edits = _was.editRoles;
+  late List<ItemField> _fields = _was.itemFields;
+
+  /// 每个字段几张单填过；还没读到是空的
+  var _used = const <String, int>{};
   var _busy = false;
   String? _error;
 
@@ -59,6 +66,33 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
     for (final x in [_name, _prefix, _hint]) {
       x.addListener(() => setState(() {}));
     }
+    if (_k != null && _fields.isNotEmpty) unawaited(_readUsed(_k.kind));
+  }
+
+  /// 读不到就不写几张：不挡着改
+  Future<void> _readUsed(String kind) async {
+    try {
+      final x = await ref.read(itemKindActs).fieldsUsed(kind);
+      if (mounted) setState(() => _used = x);
+    } on ApiFailure {
+      // 只是少一个数
+    }
+  }
+
+  Future<void> _openField(ItemField? f) async {
+    final next = await Navigator.of(context).push(
+      CupertinoPageRoute<List<ItemField>>(
+        builder: (_) => ItemFieldPage(
+          all: _fields,
+          was: _was.itemFields,
+          used: _used,
+          max: widget.list.maxFields,
+          maxOptions: widget.list.maxOptions,
+          field: f,
+        ),
+      ),
+    );
+    if (next != null && mounted) setState(() => _fields = next);
   }
 
   @override
@@ -75,6 +109,7 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
     hint: _hint.text.trim(),
     createRoles: _creates,
     editRoles: _edits,
+    itemFields: _fields,
   );
 
   Future<void> _run(Future<String> Function() act, String said) async {
@@ -100,12 +135,12 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
     }
   }
 
-  Future<void> _save(KindSpec s, int base) {
+  Future<void> _save(KindSpec s, int base, List<ItemField> known) {
     final l = L.of(context);
     final acts = ref.read(itemKindActs);
     return _k == null
         ? _run(() => acts.add(s), l.kindsAdded(s.name))
-        : _run(() => acts.save(_k.kind, s, base), l.kindsSaved(s.name));
+        : _run(() => acts.save(_k.kind, s, base, known), l.kindsSaved(s.name));
   }
 
   Future<void> _turn({required bool on}) {
@@ -185,26 +220,31 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
           CcPrimaryButton(label: l.kindsStaleUseMine, onPressed: () => Navigator.of(context).pop(true)),
         ]),
         children: [
-          _SheetTitle(l.kindsEditOne(_was.name)),
-          _SheetText(l.kindsStale(s.by, _was.name)),
+          KindSheetTitle(l.kindsEditOne(_was.name)),
+          KindSheetText(l.kindsStale(s.by, _was.name)),
           const SizedBox(height: 12),
-          _SheetName(l.kindsStaleTheirs),
+          KindSheetName(l.kindsStaleTheirs),
           for (final f in theirs)
-            _SheetText(
-              l.kindsStaleChange(
-                kindFieldText(l, f),
-                kindValueText(l, widget.list, f, _was),
-                kindValueText(l, widget.list, f, s.now),
-              ),
+            KindSheetText(
+              f == Fields.itemFields
+                  ? l.kindsStaleFields(fieldNamesText(l, _was.itemFields, s.now.itemFields))
+                  : l.kindsStaleChange(
+                      kindFieldText(l, f),
+                      kindValueText(l, widget.list, f, _was),
+                      kindValueText(l, widget.list, f, s.now),
+                    ),
             ),
           const SizedBox(height: 12),
-          _SheetName(l.kindsStaleMine),
-          _SheetText(kindFieldsText(l, changedOf(_was, mine))),
+          KindSheetName(l.kindsStaleMine),
+          if (changedOf(_was, mine).difference({Fields.itemFields}) case final f when f.isNotEmpty)
+            KindSheetText(kindFieldsText(l, f)),
+          if (!sameFields(_was.itemFields, mine.itemFields))
+            KindSheetText(l.kindsStaleFields(fieldNamesText(l, _was.itemFields, mine.itemFields))),
         ],
       ),
     );
     if (pick == null || !mounted) return;
-    if (pick) return _save(laidOn(s.now, _was, mine), s.versionNo);
+    if (pick) return _save(laidOn(s.now, _was, mine), s.versionNo, s.now.itemFields);
     setState(() {
       _was = s.now;
       _base = s.versionNo;
@@ -213,6 +253,7 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
       _hint.text = s.now.hint;
       _creates = s.now.createRoles;
       _edits = s.now.editRoles;
+      _fields = s.now.itemFields;
     });
   }
 
@@ -224,7 +265,7 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
     context: context,
     builder: (context) => CcSheet(
       footer: _buttons(buttons((v) => Navigator.of(context).pop(v))),
-      children: [_SheetTitle(title), _SheetText(text)],
+      children: [KindSheetTitle(title), KindSheetText(text)],
     ),
   );
 
@@ -273,6 +314,9 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
       if (onlyGone(list, _creates)) l.kindsGoneCreateRoles,
       if (onlyGone(list, _edits)) l.kindsGoneEditRoles,
     ];
+    final on = _fields.where((f) => !isOff(f)).toList();
+    final dropped = _fields.where(isOff).toList();
+    final fieldsFull = on.length >= list.maxFields;
     final full = k == null && list.items.where((x) => !x.deleted).length >= list.max;
     final ok =
         now.name.isNotEmpty &&
@@ -281,9 +325,10 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
         !nameTaken &&
         letterError == null &&
         !full &&
+        on.every((f) => wrongOf(l, _fields, f) == null) &&
         (k == null || changedOf(_was, now).isNotEmpty);
     final wrong = nameTaken ? l.kindsNameTaken : letterError;
-    final send = ok && !_busy ? () => unawaited(_save(now, _base)) : null;
+    final send = ok && !_busy ? () => unawaited(_save(now, _base, _was.itemFields)) : null;
 
     return CcPushedPage(
       child: Column(
@@ -313,7 +358,7 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
               children: [
                 if (_error != null) CcErrorText(_error!),
                 if (full) CcErrorText(l.errorItemKindFull(list.max)),
-                _Group(
+                KindGroup(
                   name: l.kindsBaseGroup,
                   note:
                       wrong ??
@@ -326,8 +371,8 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
                           : l.kindsPrefixNext('${now.prefix}-${list.nextNo}')),
                   bad: wrong != null,
                   rows: [
-                    _TypeRow(name: l.itemKindFName, input: _name, ph: l.kindsNamePh, max: kindNameMax),
-                    _TypeRow(
+                    KindTypeRow(name: l.itemKindFName, input: _name, ph: l.kindsNamePh, max: kindNameMax),
+                    KindTypeRow(
                       name: l.itemKindFPrefix,
                       input: _prefix,
                       ph: l.kindsPrefixPh,
@@ -337,7 +382,44 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
                     ),
                   ],
                 ),
-                _Group(
+                KindGroup(
+                  name: l.itemKindFItemFields,
+                  note: fieldsFull
+                      ? l.kindsFieldFull(list.maxFields)
+                      : on.isEmpty
+                      ? l.kindsFieldNone
+                      : null,
+                  rows: [
+                    for (final f in on)
+                      KindRow(
+                        name: f.name,
+                        value: wrongOf(l, _fields, f) != null
+                            ? l.kindsFieldUnfinished
+                            : f.requiredValue
+                            ? l.mKindsFieldMust(fieldTypeText(l, f.type.json))
+                            : fieldTypeText(l, f.type.json),
+                        onTap: () => unawaited(_openField(f)),
+                      ),
+                    KindAddRow(name: l.kindsFieldAdd, onTap: fieldsFull ? null : () => unawaited(_openField(null))),
+                  ],
+                ),
+                if (dropped.isNotEmpty)
+                  KindGroup(
+                    name: l.mKindsFieldGone,
+                    note: dropped.length == 1
+                        ? l.mKindsFieldKept(_used[dropped.first.key] ?? 0)
+                        : [for (final f in dropped) l.mKindsFieldKeptOf(_used[f.key] ?? 0, f.name)].join('\n'),
+                    rows: [
+                      for (final f in dropped)
+                        KindRow(
+                          name: f.name,
+                          action: l.kindsFieldBring,
+                          label: l.kindsFieldBringOne(f.name),
+                          onTap: fieldsFull ? null : () => setState(() => _fields = broughtField(_fields, f.key)),
+                        ),
+                    ],
+                  ),
+                KindGroup(
                   name: l.itemKindFHint,
                   note: l.kindsHintHelp,
                   rows: [
@@ -356,17 +438,17 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
                     ),
                   ],
                 ),
-                _Group(
+                KindGroup(
                   name: l.kindsRolesGroup,
                   note: gone.isEmpty ? l.kindsRolesHelp : gone.join('\n'),
                   bad: gone.isNotEmpty,
                   rows: [
-                    _Row(
+                    KindRow(
                       name: l.itemKindFCreateRoles,
                       value: kindRolesText(l, list, Fields.createRoles, _creates),
                       onTap: () => unawaited(_pickRoles(Fields.createRoles)),
                     ),
-                    _Row(
+                    KindRow(
                       name: l.itemKindFEditRoles,
                       value: kindRolesText(l, list, Fields.editRoles, _edits),
                       onTap: () => unawaited(_pickRoles(Fields.editRoles)),
@@ -374,7 +456,7 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
                   ],
                 ),
                 if (k != null)
-                  _Group(
+                  KindGroup(
                     name: l.kindsUsedN(k.open ?? 0, k.used ?? 0),
                     note: k.changed == null
                         ? null
@@ -387,7 +469,7 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
                           ),
                     rows: [
                       if (k.versionNo > 0)
-                        _Row(
+                        KindRow(
                           name: l.kindsVersions,
                           value: l.kindsVersionsN(k.versionNo),
                           onTap: () => unawaited(
@@ -395,14 +477,14 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
                                 .push(CupertinoPageRoute<void>(builder: (_) => ItemKindVersionsPage(kind: k))),
                           ),
                         ),
-                      _Row(
+                      KindRow(
                         name: k.off ? l.kindsStart : l.kindsStop,
                         onTap: _busy ? null : () => unawaited(_turn(on: k.off)),
                       ),
                       if (!k.builtin)
-                        _Row(name: l.kindsDelete, danger: true, onTap: _busy ? null : () => unawaited(_askDelete()))
+                        KindRow(name: l.kindsDelete, danger: true, onTap: _busy ? null : () => unawaited(_askDelete()))
                       else if (k.versionNo > 0)
-                        _Row(
+                        KindRow(
                           name: l.kindsDefault,
                           onTap: _busy
                               ? null
@@ -416,166 +498,6 @@ class _ItemKindPageState extends ConsumerState<ItemKindPage> {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _SheetTitle extends StatelessWidget {
-  const _SheetTitle(this.text);
-  final String text;
-  @override
-  Widget build(BuildContext context) => Text(
-    text,
-    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: context.cc.text),
-  );
-}
-
-class _SheetName extends StatelessWidget {
-  const _SheetName(this.text);
-  final String text;
-  @override
-  Widget build(BuildContext context) => Text(
-    text,
-    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: context.cc.text),
-  );
-}
-
-class _SheetText extends StatelessWidget {
-  const _SheetText(this.text);
-  final String text;
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 6),
-    child: Text(text, style: TextStyle(fontSize: 15, height: 1.6, color: context.cc.text2)),
-  );
-}
-
-/// 一组：上边是名字，下边是一句说明
-class _Group extends StatelessWidget {
-  const _Group({required this.name, required this.rows, this.note, this.bad = false});
-  final String name;
-  final String? note;
-  final bool bad;
-  final List<Widget> rows;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.cc;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 16, 4, 8),
-          child: Text(name, style: TextStyle(fontSize: 13, color: c.text2)),
-        ),
-        CcCard(children: rows),
-        if (note != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-            child: Semantics(
-              liveRegion: bad,
-              child: Text(note!, style: TextStyle(fontSize: 12, height: 1.5, color: bad ? c.inkRed : c.text3)),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-/// 名字在左，字在右边直接写
-class _TypeRow extends StatelessWidget {
-  const _TypeRow({
-    required this.name,
-    required this.input,
-    required this.ph,
-    required this.max,
-    this.letters = false,
-    this.enabled = true,
-  });
-  final String name;
-  final TextEditingController input;
-  final String ph;
-  final int max;
-
-  /// 编号开头的字母：不改字，大写键盘
-  final bool letters;
-  final bool enabled;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.cc;
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: CcSize.mRowH),
-      child: Row(
-        children: [
-          Text(name, style: TextStyle(fontSize: 15, color: c.text)),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Semantics(
-              label: name,
-              child: CupertinoTextField.borderless(
-                controller: input,
-                enabled: enabled,
-                decoration: const BoxDecoration(),
-                textAlign: TextAlign.right,
-                autocorrect: !letters,
-                enableSuggestions: !letters,
-                textCapitalization: letters ? TextCapitalization.characters : TextCapitalization.none,
-                keyboardType: letters ? TextInputType.visiblePassword : null,
-                inputFormatters: [LengthLimitingTextInputFormatter(max)],
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                placeholder: ph,
-                placeholderStyle: TextStyle(fontSize: 15, color: c.text3),
-                style: TextStyle(fontSize: 15, color: enabled ? c.text : c.text3),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 点了去别处，或者就是一件事（没有 [value] 的）
-class _Row extends StatelessWidget {
-  const _Row({required this.name, this.value, this.danger = false, required this.onTap});
-  final String name;
-  final String? value;
-  final bool danger;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.cc;
-    return Semantics(
-      button: true,
-      enabled: onTap != null,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: CcSize.mRowH),
-          child: Row(
-            children: [
-              Text(name, style: TextStyle(fontSize: 15, color: danger ? c.inkRed : c.text)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  value ?? '',
-                  textAlign: TextAlign.right,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 15, color: c.text2),
-                ),
-              ),
-              if (value != null) ...[
-                const SizedBox(width: 4),
-                Icon(CupertinoIcons.chevron_right, size: 13, color: c.text2),
-              ],
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -620,7 +542,7 @@ class _RolesSheetState extends State<_RolesSheet> {
         child: CcPrimaryButton(label: l.uisPickDone, onPressed: () => Navigator.of(context).pop()),
       ),
       children: [
-        _SheetTitle(kindFieldText(l, widget.field)),
+        KindSheetTitle(kindFieldText(l, widget.field)),
         const SizedBox(height: 10),
         CcValueRow(
           name: kindRolesText(l, widget.list, widget.field, const []),

@@ -437,6 +437,14 @@ class _PeopleSheet extends ConsumerWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 14, color: c.text2, height: 1.5),
                       ),
+                      if (r.joined?.filled case final filled? when filled.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            l.sameFilled(filled.map((x) => '${x.name} ${x.text}').join(l.obListSep)),
+                            style: TextStyle(fontSize: 12, color: c.text3, height: 1.5),
+                          ),
+                        ),
                       if (r.files.isNotEmpty) ...[
                         const SizedBox(height: 6),
                         Wrap(

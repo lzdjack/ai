@@ -26,7 +26,7 @@ export const uiLayouts = workspaceTable(
       .where(sql`deleted_at is null`),
     check(
       'ui_layouts_slot_check',
-      sql`slot in ('board','ticket_side','ai_side','item_page') or slot ~ '^ext:[a-z][a-z0-9-]{1,62}:[a-z][a-z0-9_-]{0,62}$'`,
+      sql`slot in ('board','ticket_side','ai_side','item_page') or slot ~ '^item_page:(bug|requirement|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$' or slot ~ '^ext:[a-z][a-z0-9-]{1,62}:[a-z][a-z0-9_-]{0,62}$'`,
     ),
   ],
 );
