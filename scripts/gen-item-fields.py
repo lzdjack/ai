@@ -203,7 +203,7 @@ def m_range():
     box = lambda v, ph=False: f'<div class="cc-m-input grow" style="display:flex;align-items:center;{"color:var(--text-3)" if ph else ""}">{v}</div>'
     return sheet(f'''<div class="row"><span class="grow" style="font-size:18px;font-weight:700">现在几秒</span><span class="f14 lnk">清除</span></div>
 <div class="row g10" style="margin:14px 0 10px">{box("3")}<span class="f13 t3">到</span>{box("不限", True)}</div>
-<div class="row g10" style="min-height:46px;border-top:1px solid var(--hair)"><span class="cc-checkbox"></span><span class="grow" style="font-size:15px">没填</span><span class="f13 t3">3</span></div>{BIG("好了")}''')
+<div class="row g10" style="min-height:46px;border-top:1px solid var(--hair)"><span class="grow" style="font-size:15px">没填</span><span class="f13 t3">3</span><span class="cc-m-checkbox"></span></div>{BIG("好了")}''')
 
 
 def m_info(ro=False):
@@ -224,7 +224,7 @@ def m_bad():
 
 
 def m_filter():
-    it = lambda n, c, on=False: f'<div class="row g10" style="min-height:46px;border-top:1px solid var(--hair)"><span class="cc-checkbox{" is-checked" if on else ""}">{I("check",11,3) if on else ""}</span><span class="grow" style="font-size:15px">{n}</span><span class="f13 t3">{c}</span></div>'
+    it = lambda n, c, on=False: f'<div class="row g10" style="min-height:46px;border-top:1px solid var(--hair)"><span class="grow" style="font-size:15px">{n}</span><span class="f13 t3">{c}</span><span class="cc-m-checkbox{" is-checked" if on else ""}">{I("check",13,3) if on else ""}</span></div>'
     return sheet(f'''<div class="row"><span class="grow" style="font-size:18px;font-weight:700">筛选</span><span class="f14 lnk">清除</span></div>{mrow("类型","性能优化 ›")}{mrow("状态","全部 ›")}{mrow("标签","全部 ›")}
 <div class="f13 t3" style="margin:14px 0 6px">影响页面</div>{it("列表",1,True)}{it("报表",1,True)}{it("详情",4)}{it("没填",3)}{mrow("现在几秒","3 到 10 ›")}{mrow("目标上线日期","全部 ›")}{BIG("看 2 张单")}''')
 
