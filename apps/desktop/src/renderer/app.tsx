@@ -25,6 +25,7 @@ import type {
   TicketSummary,
   TicketTriageView,
   WorkbenchPage,
+  ItemFieldGiven,
   WorkspaceKey,
 } from '@cloudcraft/core-protocol';
 import {
@@ -37,7 +38,9 @@ import {
   SEND_TO_PC,
   aiSessionLink,
   grants,
+  fieldFilterText,
   isRecording,
+  kindOfPage,
   requestLink,
   ticketLink,
 } from '@cloudcraft/core-protocol';
@@ -92,7 +95,10 @@ import {
   SkillsPage,
   platformOf,
   type PasswordCalls,
+  isFiltered,
+  ItemFieldsCard,
   NO_FILTER,
+  withKindFields,
   TicketFilter,
   useItemKinds,
   TicketList,
@@ -296,6 +302,7 @@ const filterFrom = (f: ItemFilterAt): TicketFilterValue => ({
   phase: f.phase ?? '',
   label: f.label ?? '',
   fields: f.fields,
+  item_fields: f.item_fields ?? [],
 });
 
 function DemoApp({ me }: { me: Me }) {
@@ -318,7 +325,7 @@ function DemoApp({ me }: { me: Me }) {
       releaseBadge={demo.badges.release}
     >
       <TicketList
-        page={DEFAULT_ITEM_PAGE}
+        pageOf={() => DEFAULT_ITEM_PAGE}
         groups={demo.groups as TicketGroupVM[]}
         total={demo.total}
         scope={scope}
@@ -511,13 +518,12 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     [live],
   );
   const pageEdit = useItemPage({ calls: lyCalls, follow: followLayouts, at: page });
-  const itemPage = pageEdit.page;
   // 打开时怎么筛：第一次读到团队的那份时用上，已经换过筛选的不动
   const { ready: pageReady } = pageEdit;
   useEffect(() => {
     if (!pageReady) return;
     const own = DEFAULT_ITEM_PAGE.list.filter;
-    const { filter: f } = itemPage.list;
+    const { filter: f } = pageEdit.shared.list;
     setScope((x) => (x === own.scope ? f.scope : x));
     setFilter((x) => (JSON.stringify(x) === JSON.stringify(filterFrom(own)) ? filterFrom(f) : x));
     // 只在第一次读到时
@@ -687,6 +693,9 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           ...(filter.phase ? { phase: filter.phase } : {}),
           ...(filter.label ? { label: filter.label } : {}),
           ...(filter.fields.length ? { field: fieldParams(filter.fields) } : {}),
+          ...(filter.item_fields.length
+            ? { item_field: filter.item_fields.map(fieldFilterText) }
+            : {}),
         })
         .then(setItems),
     [calls, filter],
@@ -723,7 +732,11 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     [calls, triageApi],
   );
   // the list and the open ticket follow the server (the change stream, 06 §3.7)
-  useEffect(() => live.follow(loadList, aboutTickets), [live, loadList]);
+  // 一行里有团队自己加的字段：种类、页面改了也要再读
+  useEffect(
+    () => live.follow(loadList, (c) => aboutTickets(c) || aboutKinds(c) || aboutLayouts(c)),
+    [live, loadList],
+  );
   const loadWaiting = useCallback(() => requests.open().then(setReports), [requests]);
   useEffect(() => live.follow(loadWaiting, aboutRequests), [live, loadWaiting]);
   // a ticket opened from anywhere takes the place of the report on screen
@@ -855,7 +868,12 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       setLookups([]);
       return;
     }
-    return live.follow(() => loadDetail(selected), aboutTicket(selected));
+    // 种类改了，这张单有哪些字段、谁能改都可能变
+    const about = aboutTicket(selected);
+    return live.follow(
+      () => loadDetail(selected),
+      (c) => about(c) || aboutKinds(c),
+    );
   }, [live, selected, loadDetail]);
   const [aiEdits, setAiEdits] = useState(0);
   useEffect(() => {
@@ -1007,6 +1025,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       .forEach((c, i) => (out[c.id] = { name: c.name, outline: i % 2 === 0 }));
     return out;
   }, [connectors]);
+  const listGroups = pageEdit.shared.list.groups;
   const { groups, total } = useMemo(
     () =>
       groupTickets(
@@ -1016,13 +1035,13 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
         sourceNames,
         {
           // the filters are about tickets
-          items: filter.kind || filter.phase || filter.label || filter.fields.length ? [] : reports,
+          items: isFiltered(filter) ? [] : reports,
           me: me.id,
           nameOf,
         },
-        itemPage.list.groups,
+        listGroups,
       ),
-    [items, scope, t, sourceNames, reports, filter, me.id, nameOf, itemPage.list.groups],
+    [items, scope, t, sourceNames, reports, filter, me.id, nameOf, listGroups],
   );
   // the open 缺修复人 issue of the ticket on screen
   const missingFixer = detail?.missing_fixer ? detail.id : null;
@@ -1235,6 +1254,10 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   });
 
   const kindApi = useMemo(() => itemKindCalls(ws), [ws]);
+  const fieldCalls = useMemo(
+    () => ({ people: calls.itemFieldPeople, set: calls.setItemField }),
+    [calls],
+  );
   const followKinds = useCallback(
     (read: () => Promise<unknown>) => live.follow(read, aboutKinds),
     [live],
@@ -1424,14 +1447,19 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     () => ({
       save: async (x: {
         ticket_id: string;
-        result_id: string;
+        result_id: string | null;
         key: string;
-        value: string | string[];
+        value: ItemFieldGiven;
+        was?: ItemFieldGiven;
       }) => {
-        const next = await triageApi.change(x.ticket_id, x.result_id, x.key as TriageFieldKey, {
-          value: x.value,
-        });
-        setTriageView((now) => (now ? next : now));
+        if (x.was !== undefined)
+          await calls.setItemField(x.ticket_id, x.key, { value: x.value, was: x.was });
+        else if (x.result_id && x.value !== null && typeof x.value !== 'number') {
+          const next = await triageApi.change(x.ticket_id, x.result_id, x.key as TriageFieldKey, {
+            value: x.value,
+          });
+          setTriageView((now) => (now ? next : now));
+        }
         // 标题那一行和列表也跟着换，不等通知
         loadDetail(x.ticket_id).catch(() => {});
         loadList().catch(() => {});
@@ -1471,9 +1499,11 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     {},
     (dock === 'chat' || page?.page === 'board') && (!page || page.page === 'board'),
   );
+  // 开着的这张单照它那一种的页面画；编辑的时候是草稿
+  const openPage = pageEdit.pageOf(detail?.kind);
   // 正在看的标签被团队去掉了：回到「对话」。早就去掉的自带标签，从「看日志」这类地方点进来的留着
   const barTabs = placedEntries(
-    itemPage.tabs,
+    openPage.tabs,
     KEPT_TABS,
     slots.placed.tabs.map((x) => x.id),
   ).map((e) => e.id);
@@ -1488,6 +1518,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     <OwnTab
       key={`${detail.id}:${tab}`}
       host={layoutHost}
+      slot={pageEdit.slot ?? pageEdit.slotOf(detail.kind)}
       id={tab}
       ticket={detail.no}
       draft={pageEdit.draft?.now.built[tab]}
@@ -1712,6 +1743,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           key={page.slot + (page.tab ?? '')}
           host={layoutHost}
           {...page}
+          kindName={kinds.name}
           {...(editingTab ? { own: editingTab, ticket: detail?.no } : {})}
         />
       </Shell>
@@ -1719,7 +1751,15 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   if (page?.page === 'history')
     return (
       <Shell {...shell}>
-        <LayoutHistory host={layoutHost} {...page} plugins={slots.placed} />
+        <LayoutHistory
+          host={layoutHost}
+          {...page}
+          kindName={kinds.name}
+          plugins={withKindFields(
+            slots.placed,
+            kinds.list?.items.find((k) => k.kind === kindOfPage(page.slot)),
+          )}
+        />
       </Shell>
     );
   if (dock === 'ai' && !page)
@@ -1854,6 +1894,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           host={layoutHost}
           edit={pageEdit}
           plugins={slots.placed}
+          kinds={kinds}
           tab={tab}
           onTab={setTab}
         />
@@ -1861,7 +1902,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       <SeeOnly on={pageEdit.editing}>
         {pageEdit.editing && !inList ? null : (
           <TicketList
-            page={itemPage}
+            pageOf={pageEdit.rowsOf}
             groups={groups}
             total={total}
             scope={scope}
@@ -1908,6 +1949,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
                 labels={availableLabels}
                 kinds={kinds}
                 loadFields={calls.fieldFilters}
+                loadItemFields={kindApi.filters}
               />
             }
           />
@@ -1947,7 +1989,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
             <TicketView
               ticket={vm}
               aiEdits={aiEdits}
-              page={itemPage}
+              page={openPage}
               tab={tab}
               onTab={(x) => {
                 leaveRound();
@@ -1982,7 +2024,8 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
               onRecall={sourceRecall}
               onEditPage={
                 pageEdit.canEdit && !pageEdit.editing
-                  ? () => layoutHost.open({ slot: 'item_page', page: 'edit' })
+                  ? () =>
+                      layoutHost.open({ slot: pageEdit.slotOf(detail?.kind ?? ''), page: 'edit' })
                   : undefined
               }
               panel={
@@ -2049,8 +2092,26 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
               release.rail
             ) : reviewTabs.panel || ownTab ? null : (
               <TicketRail
-                page={itemPage}
+                page={openPage}
                 rail={vm.rail}
+                fields={
+                  detail?.item_fields.length ? (
+                    <ItemFieldsCard
+                      key={detail.id}
+                      ticket={detail.id}
+                      items={detail.item_fields}
+                      why={detail.item_fields_why}
+                      defs={
+                        kinds.list?.items.find((k) => k.kind === detail.kind)?.item_fields ?? []
+                      }
+                      calls={fieldCalls}
+                      onChanged={() => {
+                        void loadDetail(detail.id);
+                        void loadList();
+                      }}
+                    />
+                  ) : null
+                }
                 cards={slots.ticket?.rail}
                 team={
                   detail && (

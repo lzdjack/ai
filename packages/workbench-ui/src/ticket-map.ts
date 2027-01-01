@@ -146,6 +146,9 @@ export function groupTickets(
     const row: TicketRowVM = {
       id: x.id,
       title: x.title,
+      kind: x.kind,
+      no,
+      item_fields: x.item_fields,
       reporter: { name: reporter, label: reporter.slice(0, 2) },
       status: nofixer
         ? 'red'

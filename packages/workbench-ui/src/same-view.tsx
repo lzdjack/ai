@@ -296,6 +296,13 @@ function Said(p: {
           ) : null}
         </div>
         {r.text || r.title ? <span className="f13 t2 sm-words">{r.text || r.title}</span> : null}
+        {r.joined?.filled.length ? (
+          <span className="f12 t3 sm-words">
+            {t('same.filled', {
+              what: r.joined.filled.map((x) => `${x.name} ${x.text}`).join(t('ob.list_sep')),
+            })}
+          </span>
+        ) : null}
         {r.files.length ? (
           <div className="row g6 wrap" style={{ marginTop: 6 }}>
             {r.files.map((f) => (

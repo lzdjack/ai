@@ -19,7 +19,14 @@ import {
 } from '@cloudcraft/ui-kit';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { isFull, Warn, type ItemKinds } from './item-kinds.tsx';
+import {
+  condGroups,
+  useFieldConds,
+  type ItemFieldCond,
+  type ItemFieldRow,
+} from './item-field-filter.tsx';
+import { Warn } from './item-kind-parts.tsx';
+import { isFull, type ItemKinds } from './item-kinds.tsx';
 import { valueText } from './source-fields.tsx';
 
 type FieldFilterRow = TicketFieldFilters['items'][number];
@@ -38,12 +45,26 @@ export interface TicketFilterValue {
   phase: ItemPhase | '';
   label: string;
   fields: FieldChoice[];
+  /** 这一种自己的字段；换了种类就没有了 */
+  item_fields: ItemFieldCond[];
 }
-export const NO_FILTER: TicketFilterValue = { kind: '', phase: '', label: '', fields: [] };
+export const NO_FILTER: TicketFilterValue = {
+  kind: '',
+  phase: '',
+  label: '',
+  fields: [],
+  item_fields: [],
+};
+/** 在按什么筛；等着找代码的那些反馈还不是事项，筛了就不显示 */
+export const isFiltered = (f: TicketFilterValue) =>
+  !!(f.kind || f.phase || f.label || f.fields.length || f.item_fields.length);
 
 const same = (a: { connector_id: string; key: string }, b: { connector_id: string; key: string }) =>
   a.connector_id === b.connector_id && a.key === b.key;
 const idOf = (f: { connector_id: string; key: string }) => `${f.connector_id}:${f.key}`;
+
+/** 按钮旁边最多写几项，再多就写「还有几项」 */
+const CHIPS = 2;
 
 export function TicketFilter(p: {
   value: TicketFilterValue;
@@ -53,13 +74,35 @@ export function TicketFilter(p: {
   kinds: ItemKinds;
   /** read each time it opens: the counts move */
   loadFields: () => Promise<FieldFilterRow[]>;
+  /** 一种事项自己的字段能怎么筛 */
+  loadItemFields: (kind: string) => Promise<ItemFieldRow[]>;
 }) {
   const t = useT();
-  const { value, loadFields, kinds } = p;
+  const { value, loadFields, loadItemFields, kinds } = p;
   const box = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
   const [fields, setFields] = useState<FieldFilterRow[]>([]);
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [own, setOwn] = useState<{ kind: string; items: ItemFieldRow[] } | null>(null);
+  const conds = useFieldConds(value.item_fields, (item_fields) =>
+    p.onChange({ ...value, item_fields }),
+  );
+  const showing = !!at;
+  // 张数会变：每次打开、换种类都再读
+  useEffect(() => {
+    const { kind } = value;
+    if (!showing || !kind) return;
+    let live = true;
+    loadItemFields(kind).then(
+      (items) => live && setOwn({ kind, items }),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [showing, value.kind, loadItemFields]);
+  const ownFields = own?.kind === value.kind ? own.items : [];
+  const toKindOf = (kind: string) => p.onChange({ ...value, kind, item_fields: [] });
 
   const show = () => {
     const list = box.current!.closest('.wb-list')!.getBoundingClientRect();
@@ -71,6 +114,7 @@ export function TicketFilter(p: {
       phase: !!value.phase,
       label: !!value.label,
       ...Object.fromEntries(value.fields.map((c) => [idOf(c), true])),
+      ...Object.fromEntries(value.item_fields.map((c) => [c.key, true])),
     };
     setOpen(on);
     loadFields().then(setFields, () => {});
@@ -114,7 +158,7 @@ export function TicketFilter(p: {
               name: t('wb.filter.kind'),
               value: kinds.name(value.kind),
             }),
-            off: { ...value, kind: '' as const },
+            off: { ...value, kind: '' as const, item_fields: [] },
           },
         ]
       : []),
@@ -143,6 +187,11 @@ export function TicketFilter(p: {
       key: idOf(c),
       text: t('wb.filter.chip', { name: c.name, value: namesOf(c.values) }),
       off: { ...value, fields: value.fields.filter((x) => x !== c) },
+    })),
+    ...condGroups(t, value.item_fields).map((c) => ({
+      key: c.key,
+      text: t('wb.filter.chip', { name: c.name, value: c.text }),
+      off: { ...value, item_fields: value.item_fields.filter((x) => x.key !== c.key) },
     })),
   ];
 
@@ -209,7 +258,7 @@ export function TicketFilter(p: {
               role="radio"
               aria-checked={value.kind === k.kind}
               className={`cc-menu-item${value.kind === k.kind ? ' is-selected' : ''}`}
-              onClick={() => p.onChange({ ...value, kind: value.kind === k.kind ? '' : k.kind })}
+              onClick={() => toKindOf(value.kind === k.kind ? '' : k.kind)}
             >
               <span className="cc-mi-ck">
                 {value.kind === k.kind ? <CheckIcon width={12} height={12} /> : null}
@@ -266,7 +315,7 @@ export function TicketFilter(p: {
         <FilterIcon />
         {chips.length ? t('wb.filter.n', { n: chips.length }) : t('wb.filter')}
       </button>
-      {chips.map((c) => (
+      {chips.slice(0, chips.length > CHIPS ? 1 : CHIPS).map((c) => (
         <span key={c.key} className="ik-mchip" title={c.text}>
           <span className="ell">{c.text}</span>
           <button
@@ -278,6 +327,19 @@ export function TicketFilter(p: {
           </button>
         </span>
       ))}
+      {chips.length > CHIPS ? (
+        <button
+          type="button"
+          className="rv-plain f12 t3"
+          title={chips
+            .slice(1)
+            .map((c) => c.text)
+            .join('\n')}
+          onClick={show}
+        >
+          {t('wb.filter.more', { n: chips.length - 1 })}
+        </button>
+      ) : null}
       {at
         ? createPortal(
             <>
@@ -345,6 +407,25 @@ export function TicketFilter(p: {
                           ),
                         )
                       : null}
+                    {ownFields.map((f, i) => [
+                      i ? null : divider('own-line'),
+                      group(
+                        f.key,
+                        f.name,
+                        condGroups(t, value.item_fields).find((c) => c.key === f.key)?.text ?? '',
+                        kinds.name(value.kind),
+                        conds.blocked(f) ? (
+                          <div key="full" className="kd-full">
+                            {conds.full}
+                          </div>
+                        ) : (
+                          <>
+                            {conds.inputs(f)}
+                            {conds.rows(f).map((o) => option(o.key, o.on, o.name, o.flip, o.count))}
+                          </>
+                        ),
+                      ),
+                    ])}
                     {fields.map((f) => [
                       divider(`${idOf(f)}-line`),
                       group(

@@ -424,6 +424,7 @@ it('AC9d 分诊映射：列表显示建议负责人与等提单人补充，详�
         triage_suggested_assignee: '周某',
         waiting_reporter: false,
         waiting_reporter_me: false,
+        item_fields: [],
         updated_at: '2026-12-18T10:00:00Z',
       } as TicketSummary,
       {
@@ -456,6 +457,7 @@ it('AC9d 分诊映射：列表显示建议负责人与等提单人补充，详�
         triage_suggested_assignee: null,
         waiting_reporter: true,
         waiting_reporter_me: true,
+        item_fields: [],
         updated_at: '2026-12-18T10:01:00Z',
       } as TicketSummary,
     ],

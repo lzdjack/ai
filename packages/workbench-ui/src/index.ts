@@ -3,6 +3,7 @@
 export * from './auth.tsx';
 export * from './cli-login.tsx';
 export * from './ticket-list.tsx';
+export * from './item-fields-card.tsx';
 export * from './item-kinds.tsx';
 export * from './ticket-filter.tsx';
 export * from './ticket-rail.tsx';
@@ -71,5 +72,5 @@ export * from './layout-history.tsx';
 export * from './layout-board.tsx';
 export * from './layout-editor.tsx';
 export * from './item-page-editor.tsx';
-export { pluginIds, type PagePlugin, type PagePlugins } from './item-page-parts.ts';
+export { pluginIds, withKindFields, type PagePlugin, type PagePlugins } from './item-page-parts.ts';
 export * from './top-search.tsx';
