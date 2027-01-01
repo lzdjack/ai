@@ -50,8 +50,18 @@ function nameClashing(api: { components: { schemas: Record<string, Json> } }) {
     if (s.items) walk(s.items as Json, owner, field);
   };
   for (const [name, s] of Object.entries(schemas)) walk(s, name, null);
-  // 和 Dart 自带的类型重名（事项页的 `list`）也一样：到处的 List<…> 都会读成它
-  const core = new Set(['List', 'Map', 'Set', 'String', 'Object', 'Function', 'Record', 'Type']);
+  // 和 Dart 自带的类型重名（事项页的 `list`）也一样：到处的 List<…> 都会读成它；`options` 和 dio 的 Options 重名
+  const core = new Set([
+    'List',
+    'Map',
+    'Set',
+    'String',
+    'Object',
+    'Function',
+    'Record',
+    'Type',
+    'Options',
+  ]);
   const hit = objects.filter((o) => (choices.has(o.name) || core.has(o.name)) && !schemas[o.type]);
   for (const o of hit) {
     const { nullable, ...rest } = o.holder[o.key] as Json;

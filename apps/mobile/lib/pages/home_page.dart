@@ -311,7 +311,7 @@ class _HomePageState extends ConsumerState<HomePage> {
                             if (i > 0)
                               Container(height: 1, margin: const EdgeInsets.symmetric(horizontal: 12), color: c.hair),
                             _TicketTile(
-                              fields: page.fields,
+                              fields: ref.watch(itemPageOf(row.kind)).list.fields,
                               row: row,
                               onTap: () => row.request ? widget.onRequest(row.id) : widget.onTicket(row.id),
                             ),
@@ -350,6 +350,9 @@ Color inkColor(CcColors c, RowTone t) => switch (t) {
   RowTone.gray => c.text2,
 };
 
+/// 光看它不知道说的是什么
+final _bare = RegExp(r'^[-\d.]+$');
+
 class _TicketTile extends StatelessWidget {
   const _TicketTile({required this.row, required this.fields, required this.onTap});
   final TicketRow row;
@@ -358,9 +361,25 @@ class _TicketTile extends StatelessWidget {
   final List<PageEntry> fields;
   final VoidCallback onTap;
 
+  /// 第二排放什么照这一种的页面配置（packages/workbench-ui/src/ticket-list.tsx 的 RowFields）；手机上没有「从哪来」，那一样
+  /// 跳过。备注里有单号，没放备注的前面补上；只有数字、日期的前面写上名字
+  List<(String, Color)> _second(CcColors c) {
+    final placed = placedEntries(fields);
+    return [
+      if (row.no.isNotEmpty && placed.any((e) => isItemField(e.id)) && !placed.any((e) => e.id == 'note'))
+        (row.no, c.text2),
+      for (final e in placed)
+        if (e.id == 'note')
+          (row.note, row.noteTone == null ? c.text2 : inkColor(c, row.noteTone!))
+        else if (row.fields.where((x) => x.key == e.id).firstOrNull case final f?)
+          (_bare.hasMatch(f.text) ? '${f.name} ${f.text}' : f.text, c.text2),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.cc;
+    final second = _second(c);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
@@ -389,20 +408,23 @@ class _TicketTile extends StatelessWidget {
                       Text(row.time, style: TextStyle(fontSize: 13, color: c.text3)),
                     ],
                   ),
-                  // 第二排放什么照页面配置；手机上没有「从哪来」，那一样跳过
-                  for (final e in placedEntries(fields))
-                    if (e.id == 'note') ...[
-                      const SizedBox(height: 4),
-                      Text(
-                        row.note,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: row.noteTone == null ? c.text2 : inkColor(c, row.noteTone!),
-                        ),
+                  if (second.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text.rich(
+                      TextSpan(
+                        children: [
+                          for (final (i, (text, color)) in second.indexed)
+                            TextSpan(
+                              text: i == 0 ? text : ' · $text',
+                              style: TextStyle(color: color),
+                            ),
+                        ],
                       ),
-                    ],
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 14, color: c.text2),
+                    ),
+                  ],
                 ],
               ),
             ),

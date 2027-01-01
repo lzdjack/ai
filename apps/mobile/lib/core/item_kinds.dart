@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../l10n/app_localizations.dart';
+import 'item_fields.dart';
 import 'local_store.dart';
 import 'session.dart';
 
@@ -45,12 +46,25 @@ const kindNameMax = 20;
 const kindHintMax = 300;
 
 /// 一种事项能改的几样
-typedef KindSpec = ({String name, String prefix, String hint, List<String> createRoles, List<String> editRoles});
+typedef KindSpec = ({
+  String name,
+  String prefix,
+  String hint,
+  List<String> createRoles,
+  List<String> editRoles,
+  List<ItemField> itemFields,
+});
 
-const KindSpec emptyKind = (name: '', prefix: '', hint: '', createRoles: [], editRoles: []);
+const KindSpec emptyKind = (name: '', prefix: '', hint: '', createRoles: [], editRoles: [], itemFields: []);
 
-KindSpec specOf(ItemKind k) =>
-    (name: k.name, prefix: k.prefix, hint: k.hint, createRoles: k.createRoles, editRoles: k.editRoles);
+KindSpec specOf(ItemKind k) => (
+  name: k.name,
+  prefix: k.prefix,
+  hint: k.hint,
+  createRoles: k.createRoles,
+  editRoles: k.editRoles,
+  itemFields: k.itemFields,
+);
 
 bool _same(List<String> a, List<String> b) => setEquals(a.toSet(), b.toSet());
 
@@ -61,9 +75,10 @@ Set<Fields> changedOf(KindSpec a, KindSpec b) => {
   if (a.hint != b.hint) Fields.hint,
   if (!_same(a.createRoles, b.createRoles)) Fields.createRoles,
   if (!_same(a.editRoles, b.editRoles)) Fields.editRoles,
+  if (!sameFields(a.itemFields, b.itemFields)) Fields.itemFields,
 };
 
-/// 从 [from] 改到 [to] 的那几样，盖到 [on] 上
+/// 从 [from] 改到 [to] 的那几样，盖到 [on] 上；字段一个一个比
 KindSpec laidOn(KindSpec on, KindSpec from, KindSpec to) {
   final f = changedOf(from, to);
   return (
@@ -72,6 +87,7 @@ KindSpec laidOn(KindSpec on, KindSpec from, KindSpec to) {
     hint: f.contains(Fields.hint) ? to.hint : on.hint,
     createRoles: f.contains(Fields.createRoles) ? to.createRoles : on.createRoles,
     editRoles: f.contains(Fields.editRoles) ? to.editRoles : on.editRoles,
+    itemFields: mergedFields(on.itemFields, from.itemFields, to.itemFields),
   );
 }
 
@@ -85,6 +101,7 @@ String kindFieldText(L l, Fields f) => switch (f) {
   Fields.hint => l.itemKindFHint,
   Fields.createRoles => l.itemKindFCreateRoles,
   Fields.editRoles => l.itemKindFEditRoles,
+  Fields.itemFields => l.itemKindFItemFields,
   Fields.$unknown => '',
 };
 
@@ -95,13 +112,14 @@ String kindRolesText(L l, ItemKindList list, Fields f, List<String> roles) => ro
     ? (f == Fields.createRoles ? l.itemKindAnyoneCreates : l.itemKindAnyoneEdits)
     : roles.map((id) => list.roles.where((r) => r.id == id).firstOrNull?.name ?? l.itemKindRoleGone).join(l.obListSep);
 
+/// 字段不写在这里：改了哪几个另外说（[fieldNamesText]）
 String kindValueText(L l, ItemKindList list, Fields f, KindSpec s) => switch (f) {
   Fields.name => s.name,
   Fields.prefix => s.prefix,
   Fields.hint => s.hint,
   Fields.createRoles => kindRolesText(l, list, f, s.createRoles),
   Fields.editRoles => kindRolesText(l, list, f, s.editRoles),
-  Fields.$unknown => '',
+  Fields.itemFields || Fields.$unknown => '',
 };
 
 /// 打开以后别人又存了一版（409 item_kind.stale）
@@ -120,6 +138,7 @@ class KindStale {
     hint: s['hint']! as String,
     createRoles: (s['create_roles']! as List).cast(),
     editRoles: (s['edit_roles']! as List).cast(),
+    itemFields: [for (final f in s['item_fields']! as List) ItemField.fromJson((f as Map).cast())],
   );
 }
 
@@ -155,11 +174,13 @@ class ItemKindActs {
         hint: s.hint,
         createRoles: s.createRoles,
         editRoles: s.editRoles,
+        itemFields: fieldsSaid(s.itemFields, const []),
       ),
     ),
   );
 
-  Future<String> save(String kind, KindSpec s, int base) => _change(
+  /// [known] 是服务端有的那些字段：里面没有的是这里新加的，编号由服务端编
+  Future<String> save(String kind, KindSpec s, int base, List<ItemField> known) => _change(
     () => _api.putWorkspacesItemKindsByKind(
       ws: _ws,
       kind: kind,
@@ -169,6 +190,7 @@ class ItemKindActs {
         hint: s.hint,
         createRoles: s.createRoles,
         editRoles: s.editRoles,
+        itemFields: fieldsSaid(s.itemFields, known),
         baseVersionNo: base,
       ),
     ),
@@ -193,6 +215,13 @@ class ItemKindActs {
   );
 
   Future<ItemKindOpen> open(String kind) => _ask(() => _api.getWorkspacesItemKindsByKindOpen(ws: _ws, kind: kind));
+
+  /// 每个字段几张单填过，去掉的也在
+  Future<Map<String, int>> fieldsUsed(String kind) => _ask(
+    () async => {
+      for (final x in (await _api.getWorkspacesItemKindsByKindFields(ws: _ws, kind: kind)).items) x.key: x.used,
+    },
+  );
 
   Future<ItemKindVersions> versions(String kind, [String? cursor]) =>
       _ask(() => _api.getWorkspacesItemKindsByKindVersions(ws: _ws, kind: kind, cursor: cursor));

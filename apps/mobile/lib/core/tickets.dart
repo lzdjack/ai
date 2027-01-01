@@ -24,6 +24,8 @@ const _groupOf = {
 
 enum RowTone { red, orange, blue, teal, gray, green }
 
+typedef RowField = ItemFields3;
+
 class TicketRow {
   const TicketRow({
     required this.id,
@@ -34,7 +36,19 @@ class TicketRow {
     required this.note,
     this.noteTone,
     required this.time,
+    this.no = '',
+    this.kind,
+    this.fields = const [],
   });
+
+  /// 单号；[note] 里已经有
+  final String no;
+
+  /// 哪一种；还没变成工单的是空的
+  final String? kind;
+
+  /// 这一种的页面放着的那几个字段，没填的不在里面
+  final List<RowField> fields;
   final String id;
   final String title;
 
@@ -249,6 +263,9 @@ Map<TicketGroup, List<TicketRow>> groupTickets(
                 ? RowTone.orange
                 : (x.status == TicketSummaryStatus.needsHelp || nofixer ? RowTone.red : null),
             time: shortTime(x.updatedAt, l, now),
+            no: x.no,
+            kind: x.kind,
+            fields: x.itemFields,
           ),
         );
   }

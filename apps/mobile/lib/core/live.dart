@@ -189,11 +189,18 @@ class _Link {
         ref.invalidate(pluginViewsProvider);
       case 'ui_layouts':
         // 团队改了一处页面：事项页的标签、按钮、列表，或者自己搭的内容
-        if (row['slot'] == 'item_page') ref.invalidate(itemPageViewProvider);
+        if (isItemPageSlot(row['slot'])) {
+          ref.invalidate(itemPageViewProvider);
+          // 列表每行写的是这一种的页面放着的那几个字段
+          ref.invalidate(ticketsProvider);
+        }
         ref.read(layoutTurnProvider.notifier).next();
       case 'item_kinds':
-        // 加了、改了一种事项：筛选、列表和单上写的名字
+        // 加了、改了一种事项：筛选、列表和单上写的名字、字段；删掉的，单独改过的那份页面也没了
         ref.invalidate(itemKindsOf);
+        ref.invalidate(itemPageViewProvider);
+        ref.invalidate(ticketsProvider);
+        ref.invalidate(ticketProvider);
         ref.invalidate(ticketTriageProvider);
         ref.read(layoutTurnProvider.notifier).next();
       case 'member' when row['user_id'] == me:

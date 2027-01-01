@@ -7,12 +7,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../l10n/app_localizations.dart';
+import 'item_fields.dart';
 import 'item_page.dart';
 import 'session.dart';
 import 'tickets.dart';
 
 /// A field the list can be filtered by, with its options and how many tickets have each.
-typedef FilterField = Items4;
+typedef FilterField = Items6;
 
 /// The values asked for in one field; the names are kept, so the chip reads without the field list.
 @immutable
@@ -30,7 +31,7 @@ class FieldChoice {
 
 @immutable
 class TicketFilter {
-  const TicketFilter({this.kind, this.phase, this.label, this.fields = const []});
+  const TicketFilter({this.kind, this.phase, this.label, this.fields = const [], this.itemFields = const []});
 
   /// 接口和页面配置里写的那种
   TicketFilter.at(ItemFilterAt f)
@@ -53,6 +54,7 @@ class TicketFilter {
               values: {for (final v in x.values) v.id: v.text},
             ),
         ],
+        itemFields: f.itemFields ?? const [],
       );
 
   /// 哪一种（core/item_kinds.dart）
@@ -63,7 +65,15 @@ class TicketFilter {
   final String? label;
   final List<FieldChoice> fields;
 
-  int get count => (kind == null ? 0 : 1) + (phase == null ? 0 : 1) + (label == null ? 0 : 1) + fields.length;
+  /// 按这一种自己的字段筛的；没选种类就没有
+  final List<FieldCond> itemFields;
+
+  int get count =>
+      (kind == null ? 0 : 1) +
+      (phase == null ? 0 : 1) +
+      (label == null ? 0 : 1) +
+      fields.length +
+      {for (final c in itemFields) c.key}.length;
   bool get any => count > 0;
 
   /// the `field` parameters of the ticket list
@@ -72,9 +82,17 @@ class TicketFilter {
       for (final v in f.values.keys) [f.connectorId, f.key, v].map(Uri.encodeComponent).join(':'),
   ];
 
+  /// the `item_field` parameters
+  List<String> get itemParams => [for (final c in itemFields) condParam(c)];
+
+  /// 换了种类，按原来那种的字段筛的就不算了
   TicketFilter withKind(String? k) => TicketFilter(kind: k, phase: phase, label: label, fields: fields);
-  TicketFilter withPhase(Phase? p) => TicketFilter(kind: kind, phase: p, label: label, fields: fields);
-  TicketFilter withLabel(String? l) => TicketFilter(kind: kind, phase: phase, label: l, fields: fields);
+  TicketFilter withPhase(Phase? p) =>
+      TicketFilter(kind: kind, phase: p, label: label, fields: fields, itemFields: itemFields);
+  TicketFilter withLabel(String? l) =>
+      TicketFilter(kind: kind, phase: phase, label: l, fields: fields, itemFields: itemFields);
+  TicketFilter withItemFields(List<FieldCond> all) =>
+      TicketFilter(kind: kind, phase: phase, label: label, fields: fields, itemFields: all);
   TicketFilter without(FieldChoice f) => TicketFilter(
     kind: kind,
     phase: phase,
@@ -83,6 +101,7 @@ class TicketFilter {
       for (final x in fields)
         if (x.id != f.id) x,
     ],
+    itemFields: itemFields,
   );
 
   Map<String, String> chosen(FilterField f) =>
@@ -103,6 +122,7 @@ class TicketFilter {
           if (x.id != next.id) x else if (values.isNotEmpty) next,
         if (!had) next,
       ],
+      itemFields: itemFields,
     );
   }
 
@@ -112,10 +132,11 @@ class TicketFilter {
       other.kind == kind &&
       other.phase == phase &&
       other.label == label &&
-      listEquals(other.params, params);
+      listEquals(other.params, params) &&
+      listEquals(other.itemParams, itemParams);
 
   @override
-  int get hashCode => Object.hash(kind, phase, label, Object.hashAll(params));
+  int get hashCode => Object.hash(kind, phase, label, Object.hashAll(params), Object.hashAll(itemParams));
 }
 
 String phaseText(L l, Phase p) => switch (p) {
@@ -150,7 +171,7 @@ final _filteredProvider = FutureProvider.autoDispose.family<List<TicketSummary>,
   await ref.watch(ticketsProvider.future);
   if (ws == null) return const [];
   try {
-    final params = f.params;
+    final (params, itemParams) = (f.params, f.itemParams);
     return (await ref
             .read(apiProvider)
             .tickets
@@ -160,6 +181,7 @@ final _filteredProvider = FutureProvider.autoDispose.family<List<TicketSummary>,
               phase: f.phase,
               label: f.label,
               field: params.isEmpty ? null : params,
+              itemField: itemParams.isEmpty ? null : itemParams,
             ))
         .items;
   } on Object catch (e) {

@@ -7,6 +7,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
+import '../core/item_fields.dart';
 import '../core/item_kinds.dart';
 import '../core/theme.dart';
 import '../core/ticket_filter.dart';
@@ -15,6 +16,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import 'item_field_sheet.dart';
 import 'item_kind_page.dart';
 
 /// [shown]: how many of the tickets read the list has on screen (its own groups, search and card count too).
@@ -95,6 +97,15 @@ class FilterChips extends ConsumerWidget {
           if (f.phase case final p?) (l.wbFilterPhase, phaseText(l, p), f.withPhase(null)),
           if (f.label case final x?) (l.wbFilterLabel, x, f.withLabel(null)),
           for (final x in f.fields) (x.name, valuesText(l, x.values.values), f.without(x)),
+          for (final x in condGroups(l, f.itemFields))
+            (
+              x.name,
+              x.text,
+              f.withItemFields([
+                for (final c in f.itemFields)
+                  if (c.key != x.key) c,
+              ]),
+            ),
         ])
           _Chip(text: l.wbFilterChip(name, value), onOff: () => set(off)),
       ],
@@ -172,6 +183,39 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
     ),
   );
 
+  /// 已经按满了几个字段，不能再加别的
+  bool _blocked(TicketFilter f, KindFilter x) {
+    final keys = {for (final c in f.itemFields) c.key};
+    return !keys.contains(x.key) && keys.length >= fieldFiltersMax;
+  }
+
+  /// 数字、日期写两头，文字、链接写几个字：另开一个弹层，点「好了」才去查
+  Future<void> _write(TicketFilter f, KindFilter x, Set<String> open) async {
+    setState(() => _open = open);
+    final next = await showCupertinoModalPopup<List<FieldCond>>(
+      context: context,
+      builder: (_) => _WriteSheet(
+        x: x,
+        value: [
+          for (final c in f.itemFields)
+            if (c.key == x.key) c,
+        ],
+        blocked: _blocked(f, x),
+      ),
+    );
+    if (next == null || !mounted) return;
+    final now = ref.read(ticketFilterProvider);
+    ref
+        .read(ticketFilterProvider.notifier)
+        .set(
+          now.withItemFields([
+            for (final c in now.itemFields)
+              if (c.key != x.key) c,
+            ...next,
+          ]),
+        );
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
@@ -188,10 +232,20 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
       if (f.phase != null) 'phase',
       if (f.label != null) 'label',
       for (final x in f.fields) x.id,
+      for (final x in f.itemFields) x.key,
     };
     final kinds = ref.watch(itemKindsProvider);
-    // the kinds stand open
-    final open = _open ?? {'kind', ...on, if (on.isEmpty && fields.isNotEmpty) idOf(fields.first)};
+    // 选了一种，才有它自己的字段
+    final own = f.kind == null ? null : ref.watch(kindFiltersProvider(f.kind!));
+    final ownFields = own?.value ?? const <KindFilter>[];
+    // the kinds stand open; 选好了一种、它有自己的字段时收起来，让出地方给字段
+    final open =
+        _open ??
+        ({
+          'kind',
+          ...on,
+          if (on.isEmpty && fields.isNotEmpty) idOf(fields.first),
+        }.difference({if (ownFields.isNotEmpty) 'kind'}));
     // what stands open stays so as its values go on and off
     void set(TicketFilter v) {
       setState(() => _open = open);
@@ -260,6 +314,44 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
             for (final x in labels)
               CcValueRow(name: x, on: f.label == x, one: true, onTap: () => set(f.withLabel(f.label == x ? null : x))),
           ]),
+        for (final x in ownFields)
+          if (isPickable(x.type.json))
+            ...dimension(x.key, x.name, condText(l, f.itemFields.where((c) => c.key == x.key)), '', [
+              if (_blocked(f, x))
+                CcErrorText(l.wbFilterFieldsFull(fieldFiltersMax))
+              else ...[
+                for (final o in x.options)
+                  CcValueRow(
+                    name: o.text,
+                    on: condOn(f.itemFields, x, Op.valueIs, o.id),
+                    count: o.count,
+                    onTap: () => set(f.withItemFields(condFlip(f.itemFields, condOf(x, Op.valueIs, o.id, o.text)))),
+                  ),
+                CcValueRow(
+                  name: l.itemFieldNotFilled,
+                  on: condOn(f.itemFields, x, Op.none),
+                  count: x.none,
+                  onTap: () => set(f.withItemFields(condFlip(f.itemFields, condOf(x, Op.none)))),
+                ),
+              ],
+            ])
+          else
+            _Closed(
+              name: x.name,
+              now: switch (condText(l, f.itemFields.where((c) => c.key == x.key))) {
+                '' => l.wbFilterAny,
+                final said => said,
+              },
+              onTap: () => unawaited(_write(f, x, open)),
+            ),
+        if (own != null && own.isLoading && !own.hasValue)
+          const Padding(padding: EdgeInsets.symmetric(vertical: 14), child: CupertinoActivityIndicator())
+        else if (own != null && own.hasError)
+          _Closed(
+            name: l.mFltFieldsFailed,
+            now: l.mHomeRetry,
+            onTap: () => ref.invalidate(kindFiltersProvider(f.kind!)),
+          ),
         for (final x in fields)
           ...dimension(idOf(x), x.name, valuesText(l, f.chosen(x).values), x.connectorName, [
             for (final o in x.options)
@@ -274,6 +366,129 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
           const Padding(padding: EdgeInsets.symmetric(vertical: 14), child: CupertinoActivityIndicator())
         else if (read.hasError)
           _Closed(name: l.mFltFieldsFailed, now: l.mHomeRetry, onTap: () => ref.invalidate(filterFieldsProvider)),
+      ],
+    );
+  }
+}
+
+/// 一个字段按范围、按包含的字筛（定稿图 `移动端-事项的字段` 第 8 屏）
+class _WriteSheet extends StatefulWidget {
+  const _WriteSheet({required this.x, required this.value, required this.blocked});
+  final KindFilter x;
+  final List<FieldCond> value;
+  final bool blocked;
+
+  @override
+  State<_WriteSheet> createState() => _WriteSheetState();
+}
+
+class _WriteSheetState extends State<_WriteSheet> {
+  late final _from = TextEditingController(text: _of(Op.from))..addListener(_turn);
+  late final _to = TextEditingController(text: _of(Op.to))..addListener(_turn);
+  late final _has = TextEditingController(text: _of(Op.has))..addListener(_turn);
+  late var _none = widget.value.any((c) => c.op == Op.none);
+
+  /// 日期正在选哪一头
+  TextEditingController? _at;
+
+  String _of(Op op) => widget.value.where((c) => c.op == op).firstOrNull?.value ?? '';
+  void _turn() => setState(() {});
+
+  @override
+  void dispose() {
+    _from.dispose();
+    _to.dispose();
+    _has.dispose();
+    super.dispose();
+  }
+
+  bool get _isDate => widget.x.type.json == 'date';
+  bool _bad(TextEditingController x) =>
+      widget.x.type.json == 'number' && x.text.trim().isNotEmpty && !isNumber(x.text.trim());
+
+  void _day(TextEditingController x) => setState(() {
+    _at = _at == x ? null : x;
+    if (_at != null && x.text.isEmpty) x.text = dayText(DateTime.now());
+  });
+
+  Widget _end(TextEditingController x, String label) {
+    final l = L.of(context);
+    final input = CcInput(
+      controller: x,
+      verbatim: true,
+      error: _bad(x),
+      enabled: !_isDate,
+      placeholder: l.wbFilterFromPh,
+      keyboardType: const TextInputType.numberWithOptions(signed: true, decimal: true),
+    );
+    return Expanded(
+      child: Semantics(
+        label: label,
+        button: _isDate,
+        child: _isDate
+            ? GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _day(x),
+                child: IgnorePointer(child: input),
+              )
+            : input,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    final x = widget.x;
+    final bad = _bad(_from) || _bad(_to);
+    final any = _none || [_from, _to, _has].any((t) => t.text.trim().isNotEmpty);
+    final at = _at;
+    return CcSheet(
+      footer: Padding(
+        padding: const EdgeInsets.only(top: 16),
+        child: CcPrimaryButton(
+          label: l.mKindsFieldDone,
+          onPressed: bad || widget.blocked
+              ? null
+              : () => Navigator.of(context).pop([
+                  for (final (op, t) in [(Op.from, _from), (Op.to, _to), (Op.has, _has)])
+                    if (t.text.trim() case final v when v.isNotEmpty) condOf(x, op, v, v),
+                  if (_none) condOf(x, Op.none),
+                ]),
+        ),
+      ),
+      children: [
+        FieldSheetHead(
+          title: x.name,
+          action: any ? l.wbFilterClear : null,
+          onAction: () => setState(() {
+            _at = null;
+            _none = false;
+            for (final t in [_from, _to, _has]) {
+              t.clear();
+            }
+          }),
+        ),
+        if (widget.blocked) CcErrorText(l.wbFilterFieldsFull(fieldFiltersMax)),
+        const SizedBox(height: 4),
+        if (isRange(x.type.json))
+          Row(
+            children: [
+              _end(_from, l.itemFieldRangeFrom('').trim()),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Text(l.wbFilterTo, style: TextStyle(fontSize: 13, color: c.text3)),
+              ),
+              _end(_to, l.wbFilterTo),
+            ],
+          )
+        else
+          CcInput(controller: _has, placeholder: l.wbFilterHas),
+        if (bad) CcErrorText(l.ifdNumber),
+        if (at != null) DayPicker(key: ValueKey(at), value: at.text, onChanged: (d) => at.text = d),
+        const SizedBox(height: 12),
+        CcValueRow(name: l.itemFieldNotFilled, on: _none, count: x.none, onTap: () => setState(() => _none = !_none)),
       ],
     );
   }

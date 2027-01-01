@@ -102,6 +102,7 @@ List<Map<String, Object?>> _both({bool split = true, String by = 'ai'}) => [
       'by_name': null,
       'at': _ago,
       'first': {'name': '李娜', 'at': _ago, 'me': false},
+      'filled': <Object>[],
       'evidence': [
         {'kind': 'code', 'path': 'src/patch.ts', 'line': 88, 'text': 'x'},
       ],
@@ -117,6 +118,7 @@ Map<String, Object?> _ticketDetail({String id = 't1', String status = 'fixing'})
   'priority': 'P2',
   'kind': 'bug',
   'labels': <Object>[],
+  'item_fields': <Object>[],
   'status': status,
   'phase': phaseOf(status),
   'close_reason': null,

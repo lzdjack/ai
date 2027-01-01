@@ -4,6 +4,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/item_fields.dart' show isPickable;
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/ticket.dart';
@@ -12,6 +13,7 @@ import '../core/triage.dart';
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../pages/attachment_parts.dart' show PicturePage;
+import '../pages/item_field_sheet.dart';
 import '../tabs/common/evidence_parts.dart' show EvidenceImage;
 import '../ui/page_parts.dart';
 
@@ -25,6 +27,8 @@ class _Field {
       text = j['text'] as String? ?? '',
       canChange = j['can_change'] == true,
       why = j['why'] as String?,
+      type = j['type'] as String?,
+      required = j['required'] == true,
       options = [
         for (final o in (j['options'] as List? ?? const []).cast<Map>())
           (value: o['value'] as String, text: o['text'] as String),
@@ -36,17 +40,22 @@ class _Field {
   final String text;
   final bool canChange;
   final String? why;
+
+  /// 团队自己加的字段是哪一种；自带的没有
+  final String? type;
+  final bool required;
   final List<({String value, String text})> options;
 
   String say(Object? v) {
     if (v == null || v == '' || (v is List && v.isEmpty)) return '';
     final all = v is List ? v.cast<String>() : ['$v'];
     if (_same(v, value) && text.isNotEmpty) return text;
+    if (type case final t? when !isPickable(t)) return all.join();
     return all.map((x) => options.where((o) => o.value == x).firstOrNull?.text ?? x).join('、');
   }
 }
 
-bool _same(Object? a, Object? b) => a is List && b is List ? listEquals(a, b) : (a ?? '') == (b ?? '');
+bool _same(Object? a, Object? b) => a is List && b is List ? listEquals(a, b) : '${a ?? ''}' == '${b ?? ''}';
 
 class FieldsPart extends ConsumerStatefulWidget {
   const FieldsPart({super.key, required this.data, this.onSaved});
@@ -79,18 +88,30 @@ class _FieldsPartState extends ConsumerState<FieldsPart> {
 
   Future<void> _save(List<_Field> changed) async {
     final result = widget.data['result_id'] as String?;
-    if (result == null || _busy) return;
+    if (_busy) return;
     setState(() {
       _busy = true;
       _errors.clear();
     });
-    final n = ref.read(ticketTriageProvider(widget.data['ticket_id']! as String).notifier);
+    final id = widget.data['ticket_id']! as String;
+    final n = ref.read(ticketTriageProvider(id).notifier);
+    final own = ref.read(ticketProvider(id).notifier);
     var done = 0;
     for (final f in changed) {
       final value = _now(f);
-      if (value == null) continue;
+      // 自带的不能清空，也要跟着分诊结果走
+      if (f.type == null && (value == null || result == null)) continue;
       try {
-        await n.change(result, TriageFieldKey.fromJson(f.key), value);
+        if (f.type == null) {
+          await n.change(result!, TriageFieldKey.fromJson(f.key), value!);
+        } else {
+          final was = _was(f);
+          await own.setField(
+            f.key,
+            value: value is List && value.isEmpty ? null : value,
+            was: f.type == 'number' && was is String ? num.tryParse(was) : was,
+          );
+        }
         done++;
         _saved[f.key] = value;
         _draft.remove(f.key);
@@ -110,6 +131,25 @@ class _FieldsPartState extends ConsumerState<FieldsPart> {
 
   Future<void> _pick(_Field f) async {
     final now = _now(f);
+    if (f.type case final type?) {
+      return showFieldSheet(
+        context,
+        ticket: widget.data['ticket_id']! as String,
+        ask: (
+          name: f.name,
+          type: type,
+          required: f.required,
+          value: now,
+          text: f.say(now),
+          options: (_) => [for (final o in f.options) (id: o.value, text: o.text)],
+        ),
+        // 先不存，和别的一起点「保存」
+        save: (value, _) async => setState(() {
+          _errors.remove(f.key);
+          _draft[f.key] = value;
+        }),
+      );
+    }
     final picked = await showCupertinoModalPopup<Object>(
       context: context,
       builder: (_) => _PickSheet(f: f, now: [if (now is List) ...now.cast<String>() else if (now is String) now]),
@@ -125,7 +165,8 @@ class _FieldsPartState extends ConsumerState<FieldsPart> {
   Widget build(BuildContext context) {
     final l = L.of(context), c = context.cc;
     final items = _items;
-    final open = widget.onSaved != null && widget.data['result_id'] != null;
+    final open = widget.onSaved != null;
+    bool can(_Field f) => f.canChange && open && (f.type != null || widget.data['result_id'] != null);
     final changed = [
       for (final f in items)
         if (f.canChange && !_same(_now(f), _was(f))) f,
@@ -136,10 +177,10 @@ class _FieldsPartState extends ConsumerState<FieldsPart> {
         for (final (i, f) in items.indexed) ...[
           if (i > 0) Container(height: 1, color: c.hair),
           Semantics(
-            button: f.canChange && open,
+            button: can(f),
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: f.canChange && open && !_busy ? () => _pick(f) : null,
+              onTap: can(f) && !_busy ? () => _pick(f) : null,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(minHeight: CcSize.mTouch),
                 child: Row(
@@ -164,7 +205,7 @@ class _FieldsPartState extends ConsumerState<FieldsPart> {
                         ),
                       ),
                     ),
-                    if (f.canChange && open) ...[
+                    if (can(f)) ...[
                       const SizedBox(width: 6),
                       Icon(CupertinoIcons.chevron_right, size: 14, color: c.text3),
                     ],
