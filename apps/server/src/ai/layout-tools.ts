@@ -30,8 +30,7 @@ slot item_page is the page a ticket opens on (its tabs, buttons, side column and
         kind: opt(
           str({
             maxLength: 60,
-            description:
-              'only with slot item_page: change the page of this one kind of item, by its name',
+            description: 'item_page only: just the page of this kind of item, by its name',
           }),
         ),
         spec: unknown(),
