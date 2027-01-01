@@ -264,6 +264,10 @@ function sample(s: Shape | undefined, name = ''): unknown {
   if (s.type === 'boolean') return true;
   if (s.type === 'null') return null;
   if (s.type !== 'string') return {};
+  // 工单列表按团队自己加的字段筛选：字段编号:怎么比:值
+  const byField = 'f_00000000:is:value';
+  if (String(s.pattern).startsWith('^f_') && new RegExp(String(s.pattern)).test(byField))
+    return byField;
   if (s.format === 'uuid' || String(s.pattern).includes('{8}') || /_id$/.test(name))
     return crypto.randomUUID();
   if (s.format === 'date-time') return new Date().toISOString();
