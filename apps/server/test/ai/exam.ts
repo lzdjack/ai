@@ -297,11 +297,13 @@ async function callsIn(s: DemoSpace) {
     const told = (m.content ?? []).map((x) => x.text ?? '').join('');
     // 只看不改的不登记；登记了的要做成才算
     if (!a || m.isError || m.details?.refused || (claim && claim.status !== 'succeeded')) return [];
+    const c = callOf(a.name, a.args, called);
     return [
       {
-        ...callOf(a.name, a.args, called),
-        /** 只准备表单的什么都没改，但也是他要的那件事 */
-        changes: (!!claim && claim.effect !== 'read') || told.startsWith('Form ready:'),
+        ...c,
+        /** 只准备表单、只打开页面的什么都没改，但也是他要的那件事 */
+        changes:
+          (!!claim && claim.effect !== 'read') || told.startsWith('Form ready:') || opens(c.does),
         /** 做成以后，系统告诉它的话 */
         told,
       },
@@ -318,8 +320,10 @@ async function callsIn(s: DemoSpace) {
 
 // ---------- 考一道：和 AI 同事说 ----------
 
-/** 顺手记住了一件事，不算动手；题目要它记、不许它记的，照样看 */
-const HARMLESS = ['colleague.remember'];
+/** 只是打开、筛选给人看的操作 */
+const opens = (does: string) => !!actionOf(does)?.looks;
+/** 顺手记住了一件事、打开了一页，不算动手；题目要它做、不许它做的，照样看 */
+const harmless = (does: string) => does === 'colleague.remember' || opens(does);
 
 interface Heard {
   text: string;
@@ -476,9 +480,7 @@ async function talk(asked: TalkQuestion, sitting: Sitting): Promise<Judgement> {
     });
     const calls = (await callsIn(s)).done.slice(had);
     const asksFor = [...wanted.flat(), ...(q.never ?? [])].map((x) => x.does);
-    const did = calls.filter(
-      (x) => x.changes && (!HARMLESS.includes(x.does) || asksFor.includes(x.does)),
-    );
+    const did = calls.filter((x) => x.changes && (!harmless(x.does) || asksFor.includes(x.does)));
     const answer = [heard.text, heard.waiting?.text ?? ''].filter(Boolean).join('\n');
     const say_ = (verdict: Verdict, why = ''): Judgement => ({
       verdict,
