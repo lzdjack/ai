@@ -434,7 +434,7 @@ describe('点头', () => {
     expect(told.rowCount).toBe(1);
     const after = both.find((x) => x.status === 200)!.body as unknown as AiTaskDetail;
     expect(after.task.plan).toBeNull();
-    expect(after.plan!.version).toBe(2);
+    expect(after.plan).toMatchObject({ version: 2, agreed: true });
     await until('it heard', async () =>
       asked.some((x) => x.text.startsWith('The person agreed to your latest plan')),
     );
@@ -461,6 +461,16 @@ describe('点头', () => {
     const kid = (await detail(sessionId)).subtasks[0]!.session_id;
     await ask(planFirst, { task: taskId, on: true });
     expect((await detail(kid)).task.plan).not.toBeNull();
+    // 点过头又说先看计划：点过的那版不算，要等新的一版（AI 可能已经写好了，也可能还在写）
+    expect(['task.plan_not_written', 'task.plan_changed']).toContain(
+      (await agreeOnPage(sessionId, 2)).body.code,
+    );
+    const again = await until('a new version', async () => {
+      const d = await detail(sessionId);
+      return d.plan!.version > 2 && d;
+    });
+    expect(again.plan!.agreed).toBe(false);
+    expect(again.task.plan).toBe('waiting');
   });
 
   it('在任务里说：他说了才点得成，AI 自己不能替他点', async () => {

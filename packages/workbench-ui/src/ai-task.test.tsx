@@ -111,6 +111,7 @@ it('先写的计划：四块内容，空的不显示；写好了才有按钮；�
   const plan = {
     version: 2,
     at: '2027-01-01T00:00:00Z',
+    agreed: false,
     steps: ['表里加一列归档时间', '详情加归档'],
     not_doing: ['批量归档'],
     done_when: ['归档后列表里看不到'],

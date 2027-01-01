@@ -178,6 +178,7 @@ const planned = async (x: Ready) => {
         JSON.stringify({
           version: 1,
           at: new Date().toISOString(),
+          agreed: false,
           steps: [`${title}加一列`],
           not_doing: [],
           done_when: ['页面上看得到这一列'],

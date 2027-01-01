@@ -236,6 +236,7 @@ void main() {
     AiTaskPlan plan(List<String> notDoing) => AiTaskPlan.fromJson({
       'version': 2,
       'at': _at,
+      'agreed': false,
       'steps': ['表里加一列归档时间', '详情加归档'],
       'not_doing': notDoing,
       'done_when': ['归档后列表里看不到'],

@@ -104,7 +104,7 @@ export async function writePlan(
   tx: Tx,
   ctx: ActorCtx,
   taskId: string,
-  p: Omit<AiTaskPlan, 'version' | 'at'>,
+  p: Omit<AiTaskPlan, 'version' | 'at' | 'agreed'>,
 ): Promise<AiTaskPlan> {
   const [own] = await tx
     .select({ parent: aiTasks.parentTaskId, kind: aiTasks.kind })
@@ -112,7 +112,8 @@ export async function writePlan(
     .where(eq(aiTasks.id, taskId));
   if (!own || own.parent || own.kind !== 'code') throw new ApiFailure(409, 'task.plan_not_here');
   const t = await held(tx, taskId);
-  const plan = { version: (t.plan?.version ?? 0) + 1, at: new Date().toISOString(), ...p };
+  const at = new Date().toISOString();
+  const plan = { version: (t.plan?.version ?? 0) + 1, at, agreed: false, ...p };
   await switchOf(tx, ctx, t, true);
   await tx
     .update(aiTasks)
@@ -134,7 +135,8 @@ export async function agreeable(tx: Tx, taskId: string, version: number | null):
   const t = await rootOf(tx, taskId);
   if (t.status !== 'active' || t.mergeInto) throw new ApiFailure(409, 'task.not_active');
   if (!(await planLocked(tx, t.id))) throw new ApiFailure(409, 'task.plan_agreed');
-  if (version !== null && !t.plan) throw new ApiFailure(409, 'task.plan_not_written');
+  if (version !== null && (!t.plan || t.plan.agreed))
+    throw new ApiFailure(409, 'task.plan_not_written');
   if (version !== null && t.plan!.version !== version)
     throw new ApiFailure(409, 'task.plan_changed', { version: t.plan!.version });
   return t;
@@ -167,8 +169,13 @@ export async function agreePlan(
   const t = await agreeable(tx, taskId, version);
   await switchOf(tx, ctx, t, false);
   // 等他点头的时间不算进这一步的最长时间
-  if (t.nodeRunId && t.plan)
-    await giveBackTime(tx, t.nodeRunId, Date.now() - Date.parse(t.plan.at));
+  const plan = t.plan && !t.plan.agreed ? t.plan : null;
+  if (t.nodeRunId && plan) await giveBackTime(tx, t.nodeRunId, Date.now() - Date.parse(plan.at));
+  if (plan)
+    await tx
+      .update(aiTasks)
+      .set({ plan: { ...plan, agreed: true } })
+      .where(eq(aiTasks.id, t.id));
   if (await beforeTests(tx, t)) {
     await tx
       .update(aiTasks)

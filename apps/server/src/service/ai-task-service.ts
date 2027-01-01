@@ -400,7 +400,11 @@ async function factsOf(tx: AnyTx, where: SQL): Promise<TaskFacts[]> {
 
 /** 先看计划到哪了：还在写，写好了等人点头；不用看、点过头的为空 */
 const planOf = (f: Pick<TaskFacts, 'planFirst' | 'task'>) =>
-  f.planFirst && f.task.status === 'active' ? (f.task.plan ? 'waiting' : 'writing') : null;
+  !f.planFirst || f.task.status !== 'active'
+    ? null
+    : f.task.plan && !f.task.plan.agreed
+      ? 'waiting'
+      : 'writing';
 
 async function summaryOf(
   tx: AnyTx,

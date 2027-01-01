@@ -24823,6 +24823,7 @@
         "required": [
           "version",
           "at",
+          "agreed",
           "steps",
           "not_doing",
           "done_when",
@@ -24835,6 +24836,9 @@
           },
           "at": {
             "type": "string"
+          },
+          "agreed": {
+            "type": "boolean"
           },
           "steps": {
             "type": "array",

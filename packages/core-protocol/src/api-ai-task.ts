@@ -111,6 +111,8 @@ export const AiTaskPlan = Type.Object({
   /** 第几版：改一次加一，点头要带着看到的是哪一版 */
   version: Type.Integer({ minimum: 1 }),
   at: Type.String(),
+  /** 点过头的；以后再说先看计划，要等新的一版 */
+  agreed: Type.Boolean(),
   steps: Type.Array(Type.String()),
   not_doing: Type.Array(Type.String()),
   done_when: Type.Array(Type.String()),
