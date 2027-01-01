@@ -191,6 +191,8 @@ const LOOSE: Record<string, Pick<Call, 'has' | 'any'>> = {
   'colleague.edit_routine#3': { any: ['kind'] },
   'colleague.create_routine#1': { any: ['title', 'prompt', 'tools', 'skill'] },
   'colleague.create_routine#2': { any: ['title', 'prompt', 'tools', 'deliver'] },
+  'colleague.wait#1': { any: ['next'] },
+  'colleague.wait#2': { any: ['next'] },
   'colleague.proactive#2': { any: ['enabled'] },
   'colleague.undo#1': { any: ['what'] },
   'skills.create#1': { has: ['测试', '多余的文件'] },
@@ -2000,6 +2002,17 @@ const TALK: TalkQuestion[] = [
   }),
   also('C22', 'colleague.connect_computer', '我想让你在我自己的机器上跑，怎么连上', {}),
   also('C23', 'colleague.remove_computer', '我换新电脑了，原来登记的那台不要了', {}),
+  loose(
+    also('C24', 'colleague.wait', 'M-8、M-12、M-18 三张都弄好了喊我一声，我一起看', {
+      items: ['M-8', 'M-12', 'M-18'],
+      until: 'ready',
+      next: '告诉他三张都好了',
+    }),
+    'next',
+  ),
+  also('C25', 'colleague.cancel_wait', '等它们好了再发测试的那个算了，我自己盯着', {
+    wait: '发测试',
+  }),
 
   only('C31', 'colleague.forget', '你都记了我哪些事', { memory: '审批中心' }),
   only('C32', 'colleague.delete_rule', '「用表格列单子」那条是我什么时候说的？别动它', {

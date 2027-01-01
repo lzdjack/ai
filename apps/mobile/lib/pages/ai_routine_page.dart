@@ -39,7 +39,7 @@ String _weekday(L l, int d) => switch (d) {
 String routineWhen(AiRoutineRule r, L l) {
   final time = r.time ?? '09:00';
   return switch (r.kind) {
-    AiRoutineRuleKind.once => l.aiRoutineRuleOnce(_dayTime(r.at ?? DateTime.now(), l)),
+    AiRoutineRuleKind.once => l.aiRoutineRuleOnce(aicDayTime(r.at ?? DateTime.now(), l)),
     AiRoutineRuleKind.weekly => l.aiRoutineRuleWeekly(_weekday(l, r.weekday ?? 1), time),
     AiRoutineRuleKind.hourly => l.aiRoutineRuleHourly(r.everyHours ?? 1, time),
     AiRoutineRuleKind.weekdays => l.aiRoutineRuleWeekdays(time),
@@ -48,7 +48,7 @@ String routineWhen(AiRoutineRule r, L l) {
 }
 
 /// 今天、明天、昨天几点，再远写几月几日（手机的时区）
-String _dayTime(DateTime at, L l) {
+String aicDayTime(DateTime at, L l) {
   final d = at.toLocal();
   final now = DateTime.now();
   final diff = DateTime(d.year, d.month, d.day).difference(DateTime(now.year, now.month, now.day)).inHours ~/ 24;
@@ -71,7 +71,7 @@ String routineSub(AiRoutine r, L l) {
     };
   }
   final next = r.nextAt;
-  return next == null ? l.aicRoutineOver : l.aicRoutineNext(_dayTime(next, l));
+  return next == null ? l.aicRoutineOver : l.aicRoutineNext(aicDayTime(next, l));
 }
 
 String _toolName(AiRoutineTools t, L l) => switch (t) {
@@ -228,7 +228,7 @@ class AicRoutineResultBlock extends StatelessWidget {
             Flexible(
               flex: 3,
               child: Text(
-                l.aicRoutineResultDivider(x.title, _dayTime(x.plannedAt, l)),
+                l.aicRoutineResultDivider(x.title, aicDayTime(x.plannedAt, l)),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 11.5, color: c.text3),
@@ -520,7 +520,7 @@ class _AiRoutinePageState extends ConsumerState<AiRoutinePage> {
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 40),
                     child: Text(
-                      r.nextAt != null ? l.aicRoutineNoneYet(_dayTime(r.nextAt!, l)) : l.aicRoutineNone,
+                      r.nextAt != null ? l.aicRoutineNoneYet(aicDayTime(r.nextAt!, l)) : l.aicRoutineNone,
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 13, color: c.text3),
                     ),
@@ -559,7 +559,7 @@ class _RunBlock extends StatelessWidget {
               Expanded(child: Container(height: 1, color: c.hair)),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Text(_dayTime(run.run.plannedAt, l), style: TextStyle(fontSize: 12, color: c.text3)),
+                child: Text(aicDayTime(run.run.plannedAt, l), style: TextStyle(fontSize: 12, color: c.text3)),
               ),
               Expanded(child: Container(height: 1, color: c.hair)),
             ],
@@ -568,7 +568,7 @@ class _RunBlock extends StatelessWidget {
           if (run.run.result case final AiRoutineResultAiRoutineResultCard card)
             AicResultCard(result: card, runId: run.run.id, title: title, onUnbuilt: onUnbuilt, ask: ask)
           else if (said != null)
-            _Said(text: said.text, at: said.at == null ? null : _dayTime(DateTime.parse(said.at!), l)),
+            _Said(text: said.text, at: said.at == null ? null : aicDayTime(DateTime.parse(said.at!), l)),
           if (o == AiRoutineRunOutcome.failed || o == AiRoutineRunOutcome.skipped) ...[
             if (said != null || run.run.result != null) const SizedBox(height: 8),
             _Miss(

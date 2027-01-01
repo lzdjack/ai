@@ -25,6 +25,7 @@ import type {
   AiRoutine,
   AiRoutineDetail,
   AiRoutineResultList,
+  AiWaitList,
   AiMemory,
   ApproveLessonRequest,
   ChangeTicketProjectRequest,
@@ -100,6 +101,9 @@ export interface AiCalls extends DidCalls {
   routineSeen(id: string): Promise<unknown>;
   /** 主对话里按时间插的定时结果（结果放主对话的，最近 7 天） */
   routineResults(): Promise<AiRoutineResultList>;
+  /** 登记的等待：一段对话在等什么、取消一条 */
+  waits(sessionId: string): Promise<AiWaitList>;
+  cancelWait(id: string): Promise<unknown>;
   /** AI 记住的（SE5a）：一个列表；全队共用的教一句、改、点头、删；只有本人的改、确认、删 */
   remembered(q?: RememberedQuery): Promise<RememberedList>;
   teach(body: CreateLessonRequest): Promise<CreatedLesson>;

@@ -58,6 +58,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { pressCard, type Fill } from './card-press.ts';
 import { DidDialog, type DidCalls } from './did-list.tsx';
+import { AiWaits } from './ai-waits.tsx';
 import { AiText } from './ai-text.tsx';
 import { RequestFileRow, useRequestFiles, type UploadFile } from './ticket-files.tsx';
 import { RequestCard, RequestRail, type RequestWorld } from './request-view.tsx';
@@ -583,6 +584,8 @@ export interface AiConversationProps {
   hello?: ReactNode;
   /** 只在主对话：输入框上面的几句 */
   suggestions?: string[];
+  /** 输入框上面：这段对话在等什么 */
+  waits?: ReactNode;
   onForked: (id: string) => void;
   /** 「事情到哪了」里点了没有单号的任务 */
   onOpenSession?: (id: string) => void;
@@ -818,7 +821,7 @@ export function AiConversation(p: AiConversationProps) {
       flow.push(
         <ReportCard
           key={x.id}
-          items={x.report.items}
+          report={x.report}
           onTicket={p.requests?.onOpenTicket}
           onSession={p.onOpenSession}
         />,
@@ -1200,6 +1203,7 @@ export function AiConversation(p: AiConversationProps) {
         </div>
       </ScrollArea>
       <div className="aic-foot">
+        {p.waits}
         {p.suggestions?.length && !first ? (
           <div className="row g8 aic-sugs">
             {p.suggestions.map((x) => (
@@ -1897,6 +1901,11 @@ export function AiColleaguePage(p: {
           onOpenWorkItem={workTicket ? () => p.onOpenTicket(workTicket.id) : undefined}
           onViewTask={task?.computer ? () => setViewing(false) : undefined}
           suggestions={head.kind === 'main' ? suggestionsOf(t) : undefined}
+          waits={
+            id && head.kind !== 'task' ? (
+              <AiWaits calls={p.calls} sessionId={id} turn={model.detail?.turn?.id} />
+            ) : undefined
+          }
           hello={<TeamTaught n={book.list?.taught} onOpen={toRemembered} />}
           did={p.calls}
           onOpen={p.onOpen}

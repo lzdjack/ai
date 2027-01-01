@@ -4,7 +4,7 @@
 import type {
   AiItem,
   AiOpenedState,
-  AiReportItem,
+  AiReport,
   AiTaskDetail,
   AiTaskState,
   AiTaskStep,
@@ -289,16 +289,20 @@ const REPORT_DOT: Partial<Record<AiOpenedState, string>> = {
   dropped: ' is-off',
 };
 
-/** 从这段对话开的事到哪了（10 §17.13 第 13 条），每件一行；点了去那张单，没有单号的去那个任务 */
+/** 从这段对话开的事到哪了（10 §17.13 第 13 条），每件一行，登记的等待结束了先写一句；点了去那张单，没有单号的去那个任务 */
 export function ReportCard(p: {
-  items: AiReportItem[];
+  report: AiReport;
   onTicket?: (id: string) => void;
   onSession?: (id: string) => void;
 }) {
   const t = useT();
+  const { items, wait } = p.report;
   return (
     <div className="card col g10 rq-card">
-      {p.items.map((x) => {
+      {wait ? (
+        <span className="f12 t2">{t(`ai.wait.${wait.result}`, { next: wait.next })}</span>
+      ) : null}
+      {items.map((x) => {
         const go = x.ticket_id
           ? p.onTicket && (() => p.onTicket!(x.ticket_id!))
           : x.session_id

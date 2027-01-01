@@ -21,6 +21,7 @@ import { ENV_CONTROLLER_DEFAULTS, type EnvControllerSettings } from './env-contr
 import type { OplogSettings } from './oplog-service.ts';
 import type { OpsSettings } from './ops-service.ts';
 import type { RoutineSettings } from './ai-routine-service.ts';
+import type { WaitSettings } from './wait-service.ts';
 import { smtpMailer, smtpSecurity, type SmtpOptions } from './mailer.ts';
 import { modelProxy } from './model-proxy.ts';
 import type { ApnsKey, PushSettings } from './push-channels.ts';
@@ -154,6 +155,13 @@ export const routineSettings = (c: Config): RoutineSettings => ({
     idleHours: c.CC_AI_ATTENTION_IDLE_HOURS,
     failedCollects: c.CC_AI_ATTENTION_FAILED_COLLECTS,
   },
+});
+
+/** 登记等待的上限（10 §17.13 第 22 条）。 */
+export const waitSettings = (c: Config): WaitSettings => ({
+  defaultHours: c.CC_AI_WAIT_DEFAULT_HOURS,
+  maxHours: c.CC_AI_WAIT_MAX_HOURS,
+  perSession: c.CC_AI_WAIT_PER_SESSION,
 });
 
 /** The second look at deliveries (06 §5.7 item 6). */

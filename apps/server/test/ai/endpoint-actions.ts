@@ -142,6 +142,7 @@ export const ENDPOINTS: Record<string, For> = {
   'POST ~/ai/feed/:id/read': 'colleague.read_feed',
   'POST ~/ai/feed/read-all': 'colleague.read_feed',
   'POST ~/ai/feed/:id/dismiss': no('暂时忽略一条检查结果：只在那张卡上点'),
+  'DELETE ~/ai/waits/:id': 'colleague.cancel_wait',
   'PATCH ~/ai/routines/:id': 'colleague.edit_routine',
   'DELETE ~/ai/routines/:id': 'colleague.delete_routine',
   'POST ~/ai/routines/:id/seen': no('人打开看过了，页面自己记的'),
