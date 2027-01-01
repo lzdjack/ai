@@ -109,8 +109,8 @@ def edit():
 
 
 # ---------- ③ 各种状态 ----------
-BCSS = CSS + '''.root{height:1420px;padding:22px 28px;box-sizing:border-box}
-.sg{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:548px repeat(3,minmax(0,1fr));gap:20px 18px;width:100%;height:100%}
+BCSS = CSS + '''.root{height:1700px;padding:22px 28px;box-sizing:border-box}
+.sg{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:548px repeat(4,minmax(0,1fr));gap:20px 18px;width:100%;height:100%}
 .et{display:flex;flex-direction:column;gap:8px;min-height:0;min-width:0}.el{display:flex;align-items:baseline;gap:10px;padding:0 4px}
 .el .no{width:22px;height:22px;border-radius:50%;background:var(--btn-pri-bg);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
 .el b{font-size:15px;flex:none}.el em{font-style:normal;font-size:12.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -153,13 +153,18 @@ def states():
     both = (warn("王芳 刚改过「性能优化」，和你改的不是同一版。")
             + '<div class="kinfo"><div><span class="t2" style="width:112px">对方改的</span><span class="grow">编号开头的字母：P 改成 PF</span></div><div><span class="t2" style="width:112px">你改的</span><span class="grow">给 AI 的说明</span></div></div>'
             + f'<div class="row g10"><span class="grow"></span>{btn("用对方的")}{btn("还是用我的","pri")}</div>')
+    binned = ask("还不能删除「性能优化」", "还有 1 张没做完：P-126，回收站里另有 2 张没做完。做完或者关掉以后再删；现在不想让人再建，可以先停用。<div>回收站里的，恢复出来做完，或者过了能恢复的日子，就不算了。</div>",
+                 btn("看这 1 张") + btn("先停用", "pri"))
+    gone = (two(field("谁能建", sel("已删除的角色"), "", st="flex:1"), field("谁能改", sel("能改工单的人都行"), "", st="flex:1"))
+            + warn("「谁能建」选的角色都删掉了，现在只有能管理工作空间的人能建。重新选一下。") + WHO_HELP.replace("margin-top:-6px", ""))
     full = (f'<div class="cc-menu" style="position:relative"><div class="cc-menu-item is-disabled"><span class="cc-mi-ck">{I("plus",12,2.4)}</span><span class="cc-mi-main">加一种</span></div></div>'
             + warn("一个工作空间最多 20 种，现在已经满了。先删掉不用的，或者让管理员调高上限。")
             + f'<div class="kinfo"><div>{I("lock",13)}<span class="grow">没有「管理工作空间」权限的人看不到「改」和「加一种」，可以让 AI 搭好，请管理员启用</span></div></div>')
     t = [("加一种", "刚打开，没填的都写了例子", add), ("改自带的 Bug、需求", "能改、能停用、能恢复默认，不能删", builtin),
          ("字母被别的种类用了", "填完就告诉你，保存不了", taken), ("还有没做完的，不能删", "说清是哪几张，给一条能走的路", no_del),
          ("可以删，先确认", "写清影响几张；以前的事项不受影响", yes_del), ("停用以后", "在走的走完，以前的照样查得到", stop),
-         ("两个人同时改", "后保存的人先看到差别，再决定用谁的", both), ("满了、没有权限", "上限可以调", full)]
+         ("两个人同时改", "后保存的人先看到差别，再决定用谁的", both), ("满了、没有权限", "上限可以调", full),
+         ("回收站里也有没做完的", "分开说几张，只写张数", binned), ("选的角色都删掉了", "不会变成谁都能用，提醒重新选", gone)]
     return '<div class="sg">' + "".join(tile(i + 1, *x) for i, x in enumerate(t)) + "</div>"
 
 
@@ -221,14 +226,29 @@ def m_confirm():
 <button class="cc-m-btn cc-m-btn-lg cc-m-btn-red" style="width:100%">删除</button><button class="cc-m-btn cc-m-btn-lg cc-m-btn-sec" style="width:100%;margin-top:10px">取消</button>''')
 
 
+def m_no_del():
+    return sheet(f'''<div style="font-size:18px;font-weight:700">还不能删除「性能优化」</div>
+<div style="font-size:15px;line-height:1.65;color:var(--text-2);margin:10px 0 18px">还有 1 张没做完：P-126，回收站里另有 2 张没做完。做完或者关掉以后再删；现在不想让人再建，可以先停用。<br>回收站里的，恢复出来做完，或者过了能恢复的日子，就不算了。</div>
+<button class="cc-m-btn cc-m-btn-lg cc-m-btn-sec" style="width:100%">看这 1 张</button><button class="cc-m-btn cc-m-btn-lg cc-m-btn-pri" style="width:100%;margin-top:10px">先停用</button>''')
+
+
+def m_gone():
+    who = mgrp("谁能用", mrow("谁能建", "已删除的角色 ›") + mrow("谁能改", "能改工单的人都行 ›"),
+               '<span style="color:var(--ink-red)">「谁能建」选的角色都删掉了，现在只有能管理工作空间的人能建。重新选一下。</span>')
+    say = mgrp("给 AI 的说明", '<div style="padding:12px 0;font-size:15px;line-height:1.6">页面或接口慢，要改代码才能变快。报错、打不开的算 Bug。</div>', "AI 靠它判断一句话该建哪一种")
+    end = mgrp("用着 12 张，3 张没做完", mrow("以前的版本", "3 版 ›") + mrow("停用", ""))
+    return phone(nav("改「性能优化」", "保存", True) + f'<div class="pad">{say}{who}{end}</div>')
+
+
 def m_board():
     ph = [(m_filter, "筛选里选种类", "有权限的人才看得到铅笔和「加一种」"), (lambda: m_form(True), "加一种", "名字、字母、说明都填了才能点「加上」"),
-          (lambda: m_form(False), "改一种", "自带的 Bug、需求没有「删除」，有「恢复默认」"), (m_confirm, "删除前确认", "还有没做完的不让删，写明是哪几张")]
+          (lambda: m_form(False), "改一种", "自带的 Bug、需求没有「删除」，有「恢复默认」"), (m_confirm, "删除前确认", "还有没做完的不让删，写明是哪几张"),
+          (m_no_del, "回收站里也有没做完的", "分开说几张，只写张数"), (m_gone, "选的角色都删掉了", "不会变成谁都能用，提醒重新选")]
     cols = "".join(f'<div class="col3">{f()}<div class="lbl">{t}<em>{d}</em></div></div>' for f, t, d in ph)
     return f'''<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>移动端 · 事项的种类</title>
 <link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="m.css">
 <script>(function(){{var q=new URLSearchParams(location.search);if(q.get('mode')==='dark')document.documentElement.classList.add('dark')}})()</script>
-</head><body><div class="board" style="width:1880px">{cols}</div>
+</head><body><div class="board" style="width:1880px;height:1900px;flex-wrap:wrap;align-content:center;row-gap:36px">{cols}</div>
 <script src="../v3/shots.js"></script><script src="icons.js"></script></body></html>'''
 
 
