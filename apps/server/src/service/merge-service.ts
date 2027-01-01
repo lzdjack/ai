@@ -236,7 +236,7 @@ interface MergeJob {
   by: string;
   /** 在哪段对话里说的；页面上点的没有 */
   session: string | null;
-  since: number;
+  since: string;
   tasks: SavingTask[];
   /** 出过几次别的错 */
   errors?: number;
@@ -302,7 +302,7 @@ export async function mergeTogether(
     kept: refOf(p.kept),
     by: userId,
     session: sessionId,
-    since: Date.now(),
+    since: new Date().toISOString(),
     tasks,
   };
   await enqueueWork(tx, ctx, {
@@ -376,7 +376,7 @@ async function troubled(db: Db, lease: Lease, job: MergeJob) {
 }
 
 async function mergeOne(db: Db, s: MergeSettings, lease: Lease, job: MergeJob): Promise<void> {
-  const late = Date.now() >= job.since + s.saveMs;
+  const late = Date.now() >= Date.parse(job.since) + s.saveMs;
   const tasks = await Promise.all(job.tasks.map((t) => savedNow(db, s, lease, job, t, late)));
   const next = { ...job, tasks };
   const waiting = tasks.some((t) => !t.saved && !t.left);

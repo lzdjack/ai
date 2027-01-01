@@ -48,8 +48,8 @@ export const merge = defineAction({
     { say: 'M-8 和 M-18 是一回事，合到 M-18 去', args: { item: 'M-8', into: 'M-18', how: 'same' } },
     { say: 'M-12 重复了，并到 M-3', args: { item: 'M-12', into: 'M-3', how: 'same' } },
     {
-      say: 'M-7 和 M-9 这两件合成一件做',
-      args: { item: 'M-7', into: 'M-9', how: 'together', either: true },
+      say: 'M-8 和 M-12 这两件合成一件做',
+      args: { item: 'M-8', into: 'M-12', how: 'together', either: true },
     },
   ],
   input: Type.Object(

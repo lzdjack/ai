@@ -217,7 +217,7 @@ const question =
   };
 
 /** 每张单都是从一个提上来的问题建的 */
-const reported = (x: Ready) =>
+export const reported = (x: Ready) =>
   inSpace(x, async (tx, ctx) => {
     for (const [no, ticketId] of x.items)
       await insertRow(tx, ctx, ticketRequests, {
@@ -643,11 +643,15 @@ export const STAGES: Record<string, Stage> = {
     press: onTicket(page('source-recall', rest)),
   },
   'item.merge': {
+    // 两张都在等审核的不能合成一件做
+    from: 'fixing',
     ready: reported,
-    press: onTicket((t, { args, id }) => ({
-      url: `/tickets/${t.id}/merge`,
-      body: { into: id(args.into), rev: t.rev },
-    })),
+    // 合成一件做只能在对话里说
+    press: onTicket((t, { args, id }) =>
+      args.how === 'together'
+        ? null
+        : { url: `/tickets/${t.id}/merge`, body: { into: id(args.into), rev: t.rev } },
+    ),
   },
   'item.not_same': {
     ready: reported,
