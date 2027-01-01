@@ -23,7 +23,7 @@ import '../ui/tab_bar.dart' show ccAiTones;
 import 'ai_colleague_page.dart' show openAiSession;
 import 'ai_form_card.dart';
 import 'ai_offers.dart';
-import 'ai_routine_page.dart' show AicRoutineResultBlock;
+import 'ai_routine_page.dart' show AicRoutineResultBlock, aicDayTime;
 import 'ai_task_parts.dart';
 import 'ai_teach.dart';
 import 'card_press.dart';
@@ -104,17 +104,25 @@ class AicOpenRow extends StatelessWidget {
   }
 }
 
-/// 从这段对话开的事到哪了，每件一行；点了去那张单，没有单号的去那个任务（ai-task.tsx ReportCard）
+/// 从这段对话开的事到哪了，每件一行，登记的等待结束了先写一句；点了去那张单，没有单号的去那个任务（ai-task.tsx ReportCard）
 class AicReportCard extends StatelessWidget {
-  const AicReportCard(this.items, {super.key, required this.onUnbuilt});
-  final List<AiReportItem> items;
+  const AicReportCard(this.report, {super.key, required this.onUnbuilt});
+  final AiReport? report;
   final VoidCallback onUnbuilt;
 
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
+    final items = report?.items ?? const <AiReportItem>[];
+    String over(AiReportWait w) => switch (w.result) {
+      AiWaitResultT.met => l.aiWaitMet(w.next),
+      AiWaitResultT.expired => l.aiWaitExpired(w.next),
+      _ => l.aiWaitBroken(w.next),
+    };
     String state(AiOpenedStateT s) => switch (s) {
+      AiOpenedStateT.working => l.aiReportWorking,
+      AiOpenedStateT.approved => l.aiReportApproved,
       AiOpenedStateT.asking => l.aiReportAsking,
       AiOpenedStateT.stuck => l.aiReportStuck,
       AiOpenedStateT.ready => l.aiReportReady,
@@ -145,7 +153,13 @@ class AicReportCard extends StatelessWidget {
       raised: true,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (report?.wait case final w?)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(over(w), style: TextStyle(fontSize: 12, color: c.text2)),
+            ),
           for (final x in items)
             GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -1236,6 +1250,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
     final ends = _answerEnds(items);
     final now = DateTime.now();
     final running = v.running;
+    final waits = ref.watch(aiWaitsProvider(widget.sessionId)).value?.isNotEmpty ?? false;
     final small = TextStyle(fontSize: 12, color: c.text3);
     // 说一句「撤回」撤掉的，写在它自己那一条上
     final undid = {for (final x in items) ...?x.undid};
@@ -1350,7 +1365,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
     Widget one(AiItem x) => switch (x.kind) {
       AiItemKind.material => const SizedBox.shrink(),
       // how far the things opened here are (docs/10 §17.13 第 13 条)
-      AiItemKind.report => AicReportCard(x.report?.items ?? const [], onUnbuilt: widget.onUnbuilt ?? () {}),
+      AiItemKind.report => AicReportCard(x.report, onUnbuilt: widget.onUnbuilt ?? () {}),
       AiItemKind.segment => divider(x.text),
       AiItemKind.compaction => divider(
         l.aicCompacted(x.covered ?? 0),
@@ -1832,10 +1847,128 @@ class _AicFeedState extends ConsumerState<AicFeed> {
       ).createShader(r),
       child: ListView.separated(
         reverse: true,
-        padding: EdgeInsets.fromLTRB(18, 24, 18, widget.bottom),
+        padding: EdgeInsets.fromLTRB(18, 24, 18, widget.bottom + (waits ? aicWaitH : 0)),
         itemCount: flow.length,
         separatorBuilder: (_, _) => const SizedBox(height: 10),
         itemBuilder: (_, i) => flow[flow.length - 1 - i],
+      ),
+    );
+  }
+}
+
+/// How much of the feed the line of [AicWaits] takes while it is closed.
+const aicWaitH = 42.0;
+
+/// 输入框上面一行「在等 3 件事，都做完就告诉你」，右边「取消」；两条以上收成「在等 2 件」，点开列出来（ai-waits.tsx）
+class AicWaits extends ConsumerStatefulWidget {
+  const AicWaits(this.sessionId, {super.key});
+  final String sessionId;
+
+  @override
+  ConsumerState<AicWaits> createState() => _AicWaitsState();
+}
+
+class _AicWaitsState extends ConsumerState<AicWaits> {
+  var _open = false;
+  var _busy = false;
+  String? _error;
+
+  Future<void> _cancel(String id) async {
+    final l = L.of(context);
+    final ws = ref.read(authProvider).workspaceId;
+    if (_busy || ws == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await ref.read(apiProvider).ai.deleteWorkspacesAiWaitsById(ws: ws, id: id);
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = aicError(l, ApiFailure.from(e)));
+    }
+    if (!mounted) return;
+    ref.invalidate(aiWaitsProvider(widget.sessionId));
+    setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    final items = ref.watch(aiWaitsProvider(widget.sessionId)).value ?? const <AiWait>[];
+    if (items.isEmpty) return const SizedBox.shrink();
+    final small = TextStyle(fontSize: 12, color: c.text2);
+    String text(AiWait w) => switch (w.until) {
+      null => l.aiWaitTime(aicDayTime(w.dueAt, l)),
+      AiWaitUntilT.approved => l.aiWaitApproved(w.count),
+      AiWaitUntilT.usable => l.aiWaitUsable(w.count),
+      _ => l.aiWaitReady(w.count),
+    };
+    Widget line(List<Widget> children, {VoidCallback? onTap}) => GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: SizedBox(
+        height: 34,
+        child: Row(
+          children: [
+            Icon(CupertinoIcons.clock, size: 12, color: c.text3),
+            const SizedBox(width: 6),
+            ...children,
+          ],
+        ),
+      ),
+    );
+    final many = items.length > 1;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: CcGlass(
+        overlay: true,
+        radius: 14,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (many)
+              line([Text(l.aiWaitMany(items.length), style: small)], onTap: () => setState(() => _open = !_open)),
+            if (!many || _open)
+              for (final w in items)
+                line([
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(
+                        text: text(w),
+                        style: small,
+                        children: [
+                          TextSpan(
+                            text: '  ${w.next}',
+                            style: TextStyle(color: c.text3),
+                          ),
+                        ],
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _busy ? null : () => unawaited(_cancel(w.id)),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 9, 0, 9),
+                      child: Text(
+                        l.aiWaitCancel,
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.blue),
+                      ),
+                    ),
+                  ),
+                ]),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(_error!, style: TextStyle(fontSize: 12, color: c.inkRed)),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -1928,6 +2061,7 @@ class _AicComposerState extends ConsumerState<AicComposer> {
             padding: const EdgeInsets.only(left: 6, bottom: 6),
             child: Text(_error!, style: TextStyle(fontSize: 12, color: c.inkRed)),
           ),
+        AicWaits(widget.sessionId),
         AicInputBar(
           controller: _text,
           focusNode: _focus,

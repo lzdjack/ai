@@ -15,8 +15,10 @@ import {
   AI_CONSTRAINT_SCOPES,
   AI_FEED_KINDS,
   AI_FEED_TONES,
-  AI_OPENED_KINDS,
   AI_OPENED_STATES,
+  AI_WAITED_KINDS,
+  AI_WAIT_RESULTS,
+  AI_WAIT_UNTIL,
   AI_PROACTIVE_CHECKS,
   AI_PROACTIVE_INTERVALS,
   AI_PROACTIVE_PAUSE_REASONS,
@@ -233,7 +235,7 @@ export const AiFormCard = Type.Object({
 });
 export type AiFormCard = Static<typeof AiFormCard>;
 /** 从这段对话开的事到哪了（docs/10 §17.13）：给人看的卡和给 AI 看的话都照它写 */
-export const AiOpenedKindT = Type.Enum([...AI_OPENED_KINDS]);
+export const AiOpenedKindT = Type.Enum([...AI_WAITED_KINDS]);
 export const AiOpenedStateT = Type.Enum([...AI_OPENED_STATES]);
 export const AiOpenedRef = Type.Object({ type: AiOpenedKindT, id: uuid });
 export type AiOpenedRef = Static<typeof AiOpenedRef>;
@@ -248,8 +250,34 @@ export const AiReportItem = Type.Object({
   session_id: Nullable(uuid),
 });
 export type AiReportItem = Static<typeof AiReportItem>;
-export const AiReport = Type.Object({ items: Type.Array(AiReportItem) });
+export const AiWaitResultT = Type.Enum([...AI_WAIT_RESULTS]);
+export const AiWaitUntilT = Type.Enum([...AI_WAIT_UNTIL]);
+/** 登记的一条等待结束了：等到以后要做的那句话，和为什么结束 */
+export const AiReportWait = Type.Object({
+  id: uuid,
+  next: Type.String(),
+  result: AiWaitResultT,
+});
+export type AiReportWait = Static<typeof AiReportWait>;
+export const AiReport = Type.Object({
+  items: Type.Array(AiReportItem),
+  wait: Nullable(AiReportWait),
+});
 export type AiReport = Static<typeof AiReport>;
+/** 这段对话还在等的一条，显示在输入框上面 */
+export const AiWait = Type.Object({
+  id: uuid,
+  /** 几件事等到什么算到了；等一个时间的为空 */
+  until: Nullable(AiWaitUntilT),
+  /** 一共几件 */
+  count: Type.Integer({ minimum: 0 }),
+  next: Type.String(),
+  /** 等一个时间的，就是那个时间；等几件事的，最晚等到什么时候 */
+  due_at: Type.String({ format: 'date-time' }),
+});
+export type AiWait = Static<typeof AiWait>;
+export const AiWaitList = Type.Object({ items: Type.Array(AiWait) });
+export type AiWaitList = Static<typeof AiWaitList>;
 export const AiItem = Type.Object({
   /** 条目编号；重答、分叉、换版本都指着用户那一条 */
   id: Type.Integer(),

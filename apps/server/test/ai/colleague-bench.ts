@@ -14,6 +14,7 @@ import { withWorkspaceTx } from '../../src/db/client.ts';
 import { insertRow } from '../../src/db/write.ts';
 import { createRoutine, updateRoutine } from '../../src/service/ai-routine-service.ts';
 import { rememberTx } from '../../src/service/ai-memory-service.ts';
+import { createWait, DEFAULT_WAIT_SETTINGS, plannedWait } from '../../src/service/wait-service.ts';
 import { sorted, type Ready, type Stage } from './action-stages.ts';
 import type { Script } from './model.ts';
 
@@ -102,6 +103,23 @@ const scheduled = async (x: Ready) => {
       if (title === '周五查发布') await updateRoutine(tx, ctx, x.s, id, { status: 'paused' });
     }
   });
+};
+/** 两条等待，登记在另一个话题里，不影响正在说话的主对话 */
+const awaited = async (x: Ready) => {
+  const topic = await x.send<{ id: string }>('POST', '/ai/sessions', { title: '收尾' });
+  for (const [word, next] of [
+    ['发测试', '把 M-8 和 M-12 发测试'],
+    ['回复客户', '提醒他去回复客户'],
+  ] as const) {
+    const at = new Date(Date.now() + 3_600_000).toISOString();
+    const w = { sessionId: topic.id, at, next, entryId: null };
+    await withWorkspaceTx(x.db, x.s, async (tx) =>
+      x.picked.set(
+        word,
+        await createWait(tx, x.s.workspaceId, w, await plannedWait(tx, w, DEFAULT_WAIT_SETTINGS)),
+      ),
+    );
+  }
 };
 /** 全队共用的几条：在用的，或者等点头的 */
 const taught =
@@ -283,6 +301,13 @@ export const COLLEAGUE_STAGES: Record<string, Stage> = {
       method: 'DELETE',
       url: `/ai/routines/${id(args.routine)}`,
     }),
+  },
+  // 只能在对话里说；要等的单子他得看得见
+  'colleague.wait': { ...own, no_button: true, press: async () => null },
+  'colleague.cancel_wait': {
+    ...own,
+    ready: awaited,
+    press: async ({ args, id }) => ({ method: 'DELETE', url: `/ai/waits/${id(args.wait)}` }),
   },
   'colleague.proactive': {
     ...own,

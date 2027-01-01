@@ -8,6 +8,7 @@ import { lessonSeen, lessonsSeen } from '../../service/lesson-service.ts';
 import { constraintsOf } from '../../service/ai-colleague-service.ts';
 import { memoriesOf } from '../../service/ai-memory-service.ts';
 import { routinesOf } from '../../service/ai-routine-service.ts';
+import { waitsOf } from '../../service/wait-service.ts';
 import type { Tx } from '../../db/client.ts';
 import { ApiFailure } from '../../service/errors.ts';
 import { namedIn } from '../../service/named.ts';
@@ -44,6 +45,9 @@ const own = <T extends { id: string; text: string }>(
 export const MEMORY = own<typeof memoryItems.$inferSelect>('memory', memoriesOf);
 export const ROUTINE = own('routine', async (tx, userId) =>
   (await routinesOf(tx, userId)).map((r) => ({ ...r, text: r.title })),
+);
+export const WAIT = own('wait', async (tx, userId) =>
+  (await waitsOf(tx, userId)).map((w) => ({ ...w, text: w.next })),
 );
 export const RULE = own<typeof constraints.$inferSelect>('constraint', constraintsOf);
 

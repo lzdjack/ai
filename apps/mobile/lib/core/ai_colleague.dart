@@ -895,6 +895,19 @@ final aiRoutineResultsProvider = FutureProvider.autoDispose<List<AiRoutineResult
   }
 });
 
+/// What a conversation is waiting for (docs/10 §17.13, ai-waits.tsx): one is made and one ends within a turn, so it is
+/// read again as a turn starts and ends.
+final aiWaitsProvider = FutureProvider.autoDispose.family<List<AiWait>, String>((ref, id) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) throw ApiFailure('auth.signed_out', '');
+  ref.watch(aiSessionProvider(id).select((v) => v.detail?.turn?.id));
+  try {
+    return (await ref.read(apiProvider).ai.getWorkspacesAiSessionsByIdWaits(ws: ws, id: id)).items;
+  } on Object catch (e) {
+    throw ApiFailure.from(e);
+  }
+});
+
 /// 主对话里 AI 主动问的一句（SE9b，ai-offers.tsx useAiOffers）：告诉全队、整理成 Skill、两个仓库放在一起；会话列表重读时
 /// 跟着重读
 final aiOffersProvider = FutureProvider.autoDispose<List<AiOffer>>((ref) async {

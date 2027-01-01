@@ -21,6 +21,7 @@ import {
   AiMemory,
   SaveAiMemoryRequest,
   AiRoutineList,
+  AiWaitList,
   AiRoutineResultList,
   UpdateAiProactiveConfigRequest,
   UpdateAiRoutineRequest,
@@ -45,6 +46,7 @@ import { newTopic, readFeed, sendCard } from '../actions/colleague/inbox.ts';
 import { confirmed, editMemory, forget, remember } from '../actions/colleague/memory.ts';
 import { checkNow, proactive } from '../actions/colleague/proactive.ts';
 import { dropRoutine, editRoutine } from '../actions/colleague/routines.ts';
+import { dropWait } from '../actions/colleague/waits.ts';
 import { addRule, deleteRule, editRule } from '../actions/colleague/rules.ts';
 import type { Action, ActionHost } from '../actions/define.ts';
 import { runAction } from '../actions/run.ts';
@@ -69,6 +71,7 @@ import {
   readRoutine,
   seenRoutine,
 } from '../service/ai-routine-service.ts';
+import { listWaits } from '../service/wait-service.ts';
 import { readMemory } from '../service/ai-memory-service.ts';
 import { dismissFeedItem, listFeed, readFeedItem } from '../service/ai-feed-service.ts';
 import { readProactiveConfig } from '../service/ai-proactive-service.ts';
@@ -319,6 +322,20 @@ export function aiRoutes(
     { schema: { params: One, headers: ActionHeaders, response: { 204: Type.Null() } } },
     async (req, reply) => {
       await act(req, forget, { memory: idOf(req) });
+      return reply.code(204).send();
+    },
+  );
+  // 登记的等待（docs/10 §17.13）：在对话里说着登记；这里看一段对话在等什么、取消
+  app.get(
+    `${B}/sessions/:id/waits`,
+    { schema: { params: One, response: { 200: AiWaitList } } },
+    async (req) => listWaits(db, who(req), idOf(req)),
+  );
+  app.delete(
+    `${B}/waits/:id`,
+    { schema: { params: One, headers: ActionHeaders, response: { 204: Type.Null() } } },
+    async (req, reply) => {
+      await act(req, dropWait, { wait: idOf(req) });
       return reply.code(204).send();
     },
   );

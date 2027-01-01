@@ -4857,6 +4857,107 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai/sessions/{id}/waits": {
+      "get": {
+        "operationId": "getWorkspacesAiSessionsByIdWaits",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiWaitList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/ai/waits/{id}": {
+      "delete": {
+        "operationId": "deleteWorkspacesAiWaitsById",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "idempotency-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/capabilities": {
       "get": {
         "operationId": "getWorkspacesCapabilities",
@@ -22686,7 +22787,8 @@
       "AiOpenedKindT": {
         "enum": [
           "task",
-          "request"
+          "request",
+          "ticket"
         ],
         "type": "string"
       },
@@ -23086,7 +23188,8 @@
       "AiReport": {
         "type": "object",
         "required": [
-          "items"
+          "items",
+          "wait"
         ],
         "properties": {
           "items": {
@@ -23094,6 +23197,14 @@
             "items": {
               "$ref": "#/components/schemas/AiReportItem"
             }
+          },
+          "wait": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiReportWait"
+              }
+            ],
+            "nullable": true
           }
         }
       },
@@ -23130,6 +23241,26 @@
             "type": "string",
             "format": "uuid",
             "nullable": true
+          }
+        }
+      },
+      "AiReportWait": {
+        "type": "object",
+        "required": [
+          "id",
+          "next",
+          "result"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "next": {
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/AiWaitResultT"
           }
         }
       },
@@ -24953,6 +25084,71 @@
             "type": "integer"
           }
         }
+      },
+      "AiWait": {
+        "type": "object",
+        "required": [
+          "id",
+          "until",
+          "count",
+          "next",
+          "due_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "until": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiWaitUntilT"
+              }
+            ],
+            "nullable": true
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "next": {
+            "type": "string"
+          },
+          "due_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "AiWaitList": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiWait"
+            }
+          }
+        }
+      },
+      "AiWaitResultT": {
+        "enum": [
+          "met",
+          "broken",
+          "expired"
+        ],
+        "type": "string"
+      },
+      "AiWaitUntilT": {
+        "enum": [
+          "ready",
+          "approved",
+          "usable"
+        ],
+        "type": "string"
       },
       "AnswerAiOfferRequest": {
         "type": "object",
