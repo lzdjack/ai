@@ -7,7 +7,6 @@ import { projects, sharedLessons, ticketRequests, tickets, users } from '../db/s
 import { placeLessonsOf } from '../repo/lessons-repo.ts';
 import { ApiFailure } from './errors.ts';
 import { permissionsOf } from './iam-service.ts';
-import { editRefusal } from './item-kind-service.ts';
 import { canDecide, createLessonTx, decidersOf, rowOf, tellsReplaced } from './lesson-service.ts';
 import { mayCreateIn } from './request-places.ts';
 import { notHereTx } from './request-service.ts';
@@ -44,8 +43,6 @@ async function refusalOf(tx: Tx, userId: string, t: Ticket, to: string) {
   if (!p || !(await canSeeProject(tx, userId, to))) return no(404, 'request.place_unavailable');
   if (!(await mayAssign(tx, userId, t.projectId)) || !(await mayAssign(tx, userId, to)))
     return no(403, 'auth.forbidden', { permission: ASSIGN });
-  const noEdit = await editRefusal(tx, userId, t);
-  if (noEdit) return noEdit;
   if (await hasActiveRelease(tx, t.id)) return no(409, 'ticket.project_locked');
   if (t.status === 'approved' || t.status === 'done') return no(409, 'request.locked');
   if (await canChangeProjectTx(tx, t.id)) return null;

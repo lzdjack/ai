@@ -7,8 +7,6 @@ import 'package:intl/intl.dart';
 
 import '../api/export.dart';
 import '../core/ai_colleague.dart';
-import '../core/item_kinds.dart';
-import '../core/item_page.dart';
 import '../core/layouts.dart';
 import '../core/local_store.dart';
 import '../core/session.dart';
@@ -24,26 +22,12 @@ import 'layout_diff.dart';
 import 'shell_page.dart' show shellTabProvider;
 import 'ticket_page.dart';
 
-/// 事项页叫什么：单独改过的写明是哪一种的
-String itemPageTitle(L l, ItemKindList? kinds, String slot, String? kind) =>
-    slot == itemPageSlot || kind == null ? l.lyItemPage : l.lyItemPageOf(kindName(kinds, kind));
-
 class TeamLayout extends ConsumerStatefulWidget {
-  const TeamLayout({
-    super.key,
-    this.ticket,
-    this.tab,
-    this.page = itemPageSlot,
-    this.row = false,
-    required this.onUnbuilt,
-  });
+  const TeamLayout({super.key, this.ticket, this.tab, this.row = false, required this.onUnbuilt});
   final String? ticket;
 
   /// 事项页里自己搭的哪一个标签
   final String? tab;
-
-  /// 这个标签在哪一份事项页里：共用的，或者这一种单独的
-  final String page;
   final bool row;
   final VoidCallback onUnbuilt;
   @override
@@ -52,7 +36,7 @@ class TeamLayout extends ConsumerStatefulWidget {
 
 class _TeamLayoutState extends ConsumerState<TeamLayout> {
   String get slot => widget.tab != null
-      ? widget.page
+      ? 'item_page'
       : widget.ticket == null
       ? 'board'
       : 'ticket_side';

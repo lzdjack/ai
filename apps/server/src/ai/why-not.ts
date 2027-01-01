@@ -19,7 +19,6 @@ const PERSON = new Set([
   'code_slot.no_git_access',
   'connector.verify_failed',
   'repo.no_connector',
-  'ticket.other_letter',
 ]);
 /** 别人在这之后改过同一处，这次没有动 */
 const SEEN = new Set(['action.just_changed', 'action.card_changed', 'common.rev_conflict']);

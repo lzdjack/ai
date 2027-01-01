@@ -133,8 +133,6 @@ export const releaseTasks = projectTable(
     verifiedRevision: text(),
     /** whoever clicked release or the last retry: their account is used (06 §7.4 item 1) */
     triggeredBy: uuid().references(() => users.id),
-    /** reserved for release waves (06 §14.6 item 5, M4); M1 bundles find their tasks by flow */
-    bundleId: uuid(),
   },
   (t) => [
     foreignKey({
@@ -158,9 +156,6 @@ export const releaseTasks = projectTable(
       .on(t.repoId, t.environmentId)
       .where(sql`status = 'running' and deleted_at is null`),
     index('release_tasks_ticket_idx').on(t.ticketId),
-    index('release_tasks_bundle_idx')
-      .on(t.workspaceId, t.bundleId)
-      .where(sql`bundle_id is not null`),
     enumCheck('release_tasks_status_check', 'status', RELEASE_STATUSES),
   ],
 );

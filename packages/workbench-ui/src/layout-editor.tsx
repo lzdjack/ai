@@ -32,7 +32,6 @@ import { UiLayout, UiCardBlocks } from '@cloudcraft/ui-spec-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ago } from './intake-parts.tsx';
 import { errText } from './onboarding-parts.tsx';
-import { slotTitle } from './item-page-parts.ts';
 import { ancestor, dropPart, insertPart, nameOf, parent } from './layout-editor-parts.ts';
 import { Properties } from './layout-editor-props.tsx';
 import { LayoutConfirm } from './layout-confirm.tsx';
@@ -90,8 +89,7 @@ export function LayoutEditor({
   ticket,
   draft,
   own,
-  kindName,
-}: SlotProps & { draft?: string; own?: OwnTabEdit; kindName: (kind: string) => string }) {
+}: SlotProps & { draft?: string; own?: OwnTabEdit }) {
   const c = host.calls,
     t = useT();
   const [catalog, setCatalog] = useState<LayoutCatalog>();
@@ -451,7 +449,7 @@ export function LayoutEditor({
               </button>
               <button
                 className="cc-btn cc-btn-sm cc-btn-sec"
-                onClick={() => leave(() => host.ask(slotTitle(t, slot, kindName), !!own))}
+                onClick={() => leave(() => host.ask(t('ly.' + slot)))}
               >
                 {t('ly.change')}
               </button>

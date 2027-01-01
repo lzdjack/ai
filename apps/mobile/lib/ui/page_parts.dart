@@ -29,21 +29,11 @@ class CcPushedPage extends StatelessWidget {
 
 /// A line over the page at its top (「已加入 X」, 记没记成): above the navigator, tapped away or gone after a while.
 class CcTopToast extends StatelessWidget {
-  const CcTopToast({
-    super.key,
-    required this.icon,
-    required this.color,
-    required this.text,
-    required this.onTap,
-    this.action,
-  });
+  const CcTopToast({super.key, required this.icon, required this.color, required this.text, required this.onTap});
   final IconData icon;
   final Color color;
   final String text;
   final VoidCallback onTap;
-
-  /// what can still be done about it (撤回)
-  final (String, VoidCallback)? action;
 
   @override
   Widget build(BuildContext context) => SafeArea(
@@ -59,7 +49,7 @@ class CcTopToast extends StatelessWidget {
               style: CupertinoTheme.of(context).textTheme.textStyle,
               child: Semantics(
                 liveRegion: true,
-                child: CcToast(icon: icon, iconColor: color, text: text, action: action),
+                child: CcToast(icon: icon, iconColor: color, text: text),
               ),
             ),
           ),
@@ -892,122 +882,5 @@ class CcEmptyLine extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(4, 14, 4, 0),
     child: Text(text, style: TextStyle(fontSize: 14, color: context.cc.text2)),
-  );
-}
-
-/// One value: a box when several may be chosen, a bare tick when only one may ([one]).
-class CcValueRow extends StatelessWidget {
-  const CcValueRow({
-    super.key,
-    required this.name,
-    required this.on,
-    required this.onTap,
-    this.count,
-    this.one = false,
-  });
-  final String name;
-  final bool on;
-  final VoidCallback onTap;
-  final int? count;
-  final bool one;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.cc;
-    return Semantics(
-      button: one,
-      enabled: true,
-      checked: one ? null : on,
-      selected: one ? on : null,
-      inMutuallyExclusiveGroup: one,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: CcSheetLine(
-          children: [
-            Expanded(
-              child: Text(name, style: TextStyle(fontSize: 15, color: c.text)),
-            ),
-            if (count != null) ...[
-              const SizedBox(width: 10),
-              Text('$count', style: TextStyle(fontSize: 13, color: c.text3)),
-            ],
-            const SizedBox(width: 10),
-            if (one)
-              SizedBox(width: 22, child: on ? Icon(CupertinoIcons.checkmark_alt, size: 20, color: c.inkBlue) : null)
-            else
-              CcCheckMark(on: on),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 只选一个的一行：勾在左边，选着的是蓝字（`移动端-事项的字段` 第 4 屏）
-class CcPickRow extends StatelessWidget {
-  const CcPickRow({super.key, required this.name, required this.on, required this.onTap, this.note});
-  final String name;
-  final bool on;
-  final VoidCallback onTap;
-
-  /// 右边的小字
-  final String? note;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.cc;
-    return Semantics(
-      button: true,
-      selected: on,
-      inMutuallyExclusiveGroup: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: CcSheetLine(
-          children: [
-            SizedBox(
-              width: 26,
-              child: on
-                  ? Align(
-                      alignment: Alignment.centerLeft,
-                      child: Icon(CupertinoIcons.checkmark_alt, size: 18, color: c.inkBlue),
-                    )
-                  : null,
-            ),
-            Expanded(
-              child: Text(
-                name,
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: on ? FontWeight.w600 : FontWeight.w400,
-                  color: on ? c.inkBlue : c.text,
-                ),
-              ),
-            ),
-            if (note != null) ...[
-              const SizedBox(width: 10),
-              Text(note!, style: TextStyle(fontSize: 13, color: c.text3)),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// A line of a sheet, under a hairline.
-class CcSheetLine extends StatelessWidget {
-  const CcSheetLine({super.key, required this.children});
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    constraints: const BoxConstraints(minHeight: 46),
-    padding: const EdgeInsets.symmetric(vertical: 4),
-    decoration: BoxDecoration(
-      border: Border(top: BorderSide(color: context.cc.hair)),
-    ),
-    child: Row(children: children),
   );
 }

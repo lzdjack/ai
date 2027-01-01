@@ -4,26 +4,21 @@ import {
   ActionHeaders,
   AnswerInfoRequestRequest,
   ChangeTriageFieldRequest,
-  ItemFieldPeople,
-  ItemFieldSet,
   RetriageRequest,
-  SetItemField,
   TRIAGE_FIELD_KEYS,
   TicketTriageView,
 } from '@cloudcraft/core-protocol';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { Type, type Static, type TSchema } from 'typebox';
+import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
 import type { Action, ActionHost } from '../actions/define.ts';
 import { undo } from '../actions/index.ts';
 import { answer, resendQuestion, sendQuestion, skipQuestion } from '../actions/item/ask.ts';
-import { setField } from '../actions/item/fields.ts';
 import { adopt, change, moveProject, retriage } from '../actions/item/triage.ts';
 import { runAction } from '../actions/run.ts';
 import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
-import { fieldPeople } from '../service/item-field-service.ts';
 import { uiSource } from '../service/request-source.ts';
 import * as triage from '../service/triage-service.ts';
 import { actionKey } from './action-routes.ts';
@@ -118,45 +113,6 @@ export function triageRoutes(app: FastifyInstance, host: ActionHost, a: AccountS
     return triage.getTicketTriage(host.db, user(req), ws, id);
   };
   const View = { 200: TicketTriageView };
-
-  // 团队自己加的字段（docs/10 §8.5）：能选谁、填一个
-  const F = '/v1/workspaces/:ws/tickets/:id/item-fields';
-  app.get(
-    `${F}/people`,
-    { schema: { params: TicketParams, response: { 200: ItemFieldPeople } } },
-    async (req) => fieldPeople(host.db, user(req), tp(req).ws, tp(req).id),
-  );
-  app.post(
-    `${F}/:key`,
-    {
-      schema: {
-        params: Type.Object({ ...TicketParams.properties, key: Type.String({ maxLength: 20 }) }),
-        headers: ActionHeaders,
-        body: SetItemField,
-        response: { 200: ItemFieldSet },
-      },
-      validatorCompiler: ({ httpPart, schema }) => {
-        const shape = schema as TSchema;
-        // 数字和文字都收：默认的校验会把 5 变成 "5"、把一个值变成一组
-        return (data: unknown) =>
-          httpPart === 'headers' || Value.Check(shape, data)
-            ? { value: data }
-            : { error: new ApiFailure(400, 'common.invalid_request') };
-      },
-    },
-    async (req) => {
-      const { ws, id, key } = req.params as TP & { key: string };
-      const { value, was } = req.body as SetItemField;
-      const { runId } = await runAction(
-        host,
-        { userId: user(req), ws },
-        setField,
-        { item: id, field: key, value, was },
-        { key: actionKey(req), clientSource: uiSource() },
-      );
-      return { run_id: runId };
-    },
-  );
 
   app.post(
     `${B}/retriage`,

@@ -303,7 +303,6 @@ class AicSayChip extends StatelessWidget {
       sub: switch (x.refused) {
         'ticket.project_locked' => kept ? l.teachTicketReleasingKept : l.teachTicketReleasing,
         'ticket.already_started' => l.errorTicketAlreadyStarted,
-        'item_kind.no_edit' => l.teachTicketNoEdit,
         _ => l.teachFailed,
       },
     ),

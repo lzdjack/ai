@@ -1,5 +1,4 @@
 // 本人自己的事（通知、账号）和页面布局：准备好数据，页面上的按钮怎么点。
-import { withFields } from './kinds-bench.ts';
 import type { CreatedInvitation, LayoutSource, RestorePreview } from '@cloudcraft/core-protocol';
 import { withWorkspaceTx } from '../../src/db/client.ts';
 import { environments, notifications } from '../../src/db/schema/index.ts';
@@ -297,12 +296,7 @@ export const ME_STAGES: Record<string, Stage> = {
     now: LAYOUT_NOW,
   },
   // 页面上是「编辑页面」存整页（layout.save），没有和一句话对应的按钮
-  'layout.arrange': {
-    ready: (x) => withFields(x),
-    no_button: true,
-    press: async () => null,
-    now: LAYOUT_NOW,
-  },
+  'layout.arrange': { no_button: true, press: async () => null, now: LAYOUT_NOW },
   'layout.default': {
     ready: built,
     press: async ({ args }) => ({

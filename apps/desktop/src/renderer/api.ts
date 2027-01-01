@@ -1126,7 +1126,6 @@ export function ticketCalls(ws: string) {
       if (q?.kind) p.set('kind', q.kind);
       if (q?.label) p.set('label', q.label);
       for (const f of [q?.field ?? []].flat()) p.append('field', f);
-      for (const f of [q?.item_field ?? []].flat()) p.append('item_field', f);
       const qs = p.toString();
       return call<Page<TicketSummary>>('GET', `${w}/tickets${qs ? `?${qs}` : ''}`).then(
         (r) => r.items,
@@ -1136,11 +1135,6 @@ export function ticketCalls(ws: string) {
     fieldFilters: () =>
       call<TicketFieldFilters>('GET', `${w}/tickets/field-filters`).then((r) => r.items),
     detail: (id: string) => call<TicketDetail>('GET', `${w}/tickets/${id}`),
-    /** 这一种团队自己加的字段：填一个、能填哪些人 */
-    setItemField: (id: string, key: string, body: SetItemField) =>
-      call<ItemFieldSet>('POST', `${w}/tickets/${id}/item-fields/${encodeURIComponent(key)}`, body),
-    itemFieldPeople: (id: string) =>
-      call<ItemFieldPeople>('GET', `${w}/tickets/${id}/item-fields/people`),
     /** the AI's looks into the server logs for it, the newest hundred (06 §16.23.1) */
     logLookups: (id: string) =>
       call<LogLookupList>('GET', `${w}/tickets/${id}/log-lookups?limit=100`).then((r) => r.items),
@@ -1481,40 +1475,5 @@ export function layoutCalls(ws: string): LayoutCalls {
     revert: (s, version_no, base_version_no) =>
       call('POST', base + s + '/revert', { version_no, base_version_no }),
     remove: (s) => call('DELETE', base + s),
-  };
-}
-
-import type { ItemKindCalls } from '@cloudcraft/workbench-ui';
-import type {
-  ItemFieldFilters,
-  ItemFieldPeople,
-  ItemFieldSet,
-  ItemFieldsUsed,
-  ItemKindChanged,
-  ItemKindList,
-  ItemKindOpen,
-  ItemKindVersions,
-  SetItemField,
-} from '@cloudcraft/core-protocol';
-export function itemKindCalls(ws: string): ItemKindCalls & {
-  /** 这一种的字段能怎么筛，每个值几张 */
-  filters: (kind: string) => Promise<ItemFieldFilters['items']>;
-} {
-  const base = `/v1/workspaces/${ws}/item-kinds`;
-  const one = (kind: string) => `${base}/${encodeURIComponent(kind)}`;
-  return {
-    list: () => call<ItemKindList>('GET', base),
-    versions: (kind, cursor) =>
-      call<ItemKindVersions>('GET', `${one(kind)}/versions${cursor ? `?cursor=${cursor}` : ''}`),
-    open: (kind) => call<ItemKindOpen>('GET', `${one(kind)}/open`),
-    fieldsUsed: (kind) => call<ItemFieldsUsed>('GET', `${one(kind)}/fields`),
-    filters: (kind) => call<ItemFieldFilters>('GET', `${one(kind)}/filters`).then((r) => r.items),
-    add: (body) => call<ItemKindChanged>('POST', base, body),
-    save: (kind, body) => call<ItemKindChanged>('PUT', one(kind), body),
-    turn: (kind, on) => call<ItemKindChanged>('PUT', `${one(kind)}/on`, { on }),
-    remove: (kind) => call<ItemKindChanged>('DELETE', one(kind)),
-    revert: (kind, version_no) =>
-      call<ItemKindChanged>('POST', `${one(kind)}/revert`, { version_no }),
-    undoRuns: aiCalls(ws).undoRuns,
   };
 }

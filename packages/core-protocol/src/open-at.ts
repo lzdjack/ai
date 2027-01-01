@@ -1,8 +1,7 @@
 // 打开工作台的哪里（docs/10 §3.6）：AI 的「打开页面、打开事项、筛选」做完带着它，界面照它真的打开；没有界面的拿到一个能打开的地址。
 import { Type, type Static } from 'typebox';
-import { TicketKind } from './api-item-kinds.ts';
+import { TicketKind } from './ticket-kinds.ts';
 import { ITEM_PHASES } from './api-tickets.ts';
-import { FIELD_CONDITIONS_MAX, ItemFieldFilter } from './item-fields.ts';
 import { Nullable } from './schema-kit.ts';
 
 const uuid = Type.String({ format: 'uuid' });
@@ -33,8 +32,6 @@ export type ItemTab = (typeof ITEM_TABS)[number];
 export const ItemFilterAt = Type.Object({
   scope: Type.Enum(['mine', 'all']),
   kind: Nullable(TicketKind),
-  /** 那一种叫什么，给筛选条显示 */
-  kind_name: Type.Optional(Type.String()),
   /** 没开始、进行中、等人、做完了，哪种事项都这么分（§8.5） */
   phase: Nullable(Type.Enum([...ITEM_PHASES])),
   label: Nullable(Type.String({ maxLength: 40 })),
@@ -46,13 +43,6 @@ export const ItemFilterAt = Type.Object({
       name: Type.String(),
       values: Type.Array(Type.Object({ id: Type.String(), text: Type.String() })),
     }),
-  ),
-  /** 这一种团队自己加的字段（item-fields.ts）；`name`、`text` 给筛选条显示 */
-  item_fields: Type.Optional(
-    Type.Array(
-      Type.Object({ ...ItemFieldFilter.properties, name: Type.String(), text: Type.String() }),
-      { maxItems: FIELD_CONDITIONS_MAX },
-    ),
   ),
 });
 export type ItemFilterAt = Static<typeof ItemFilterAt>;

@@ -11,14 +11,10 @@ import {
   type LayoutSave,
   type LayoutView,
   type LayoutVersions,
-  UiSpec,
+  type UiSpec,
   type ItemPageView,
   type LayoutContent,
   isItemPage,
-  isPageSlot,
-  kindOfPage,
-  type LayoutSource,
-  pageSlotOf,
   ITEM_PAGE_SLOT,
   ItemPage,
   MY_TABS_MAX,
@@ -46,34 +42,26 @@ import { permissionsOf, inWorkspace } from './iam-service.ts';
 import { namedIn } from './named.ts';
 import { resolveLayout, type LayoutContext as C } from './layout-resolve.ts';
 
-import { kindIn, kindName, kindsNow } from './item-kind-service.ts';
-import { itemFieldList, teamFieldList } from './layout-item.ts';
+import { itemFieldList } from './layout-item.ts';
 import {
   changedPage,
   pageLines,
-  ownPage,
-  pageFor,
+  pageNow,
   pageOf,
-  pagesNow,
   DraftChanges,
   type PageChange,
 } from './item-page-service.ts';
 import { pluginQueries, pluginSlot } from './layout-plugins.ts';
 const MANAGE = 'core:layouts:manage';
 async function known(tx: Tx, c: Pick<C, 'userId'>, slot: string) {
-  if (UI_SLOTS.some((x) => x === slot)) return;
-  const kind = kindOfPage(slot);
-  if (kind === null) return pluginSlot(tx, c, slot);
-  if (!(await kindsNow(tx)).some((k) => k.kind === kind))
-    throw new ApiFailure(404, 'layout.not_found');
+  if (!UI_SLOTS.some((x) => x === slot)) await pluginSlot(tx, c, slot);
 }
 async function manage(tx: Tx, c: C, slot: string) {
   if (!grants(await permissionsOf(tx, c.userId), MANAGE))
     throw new ApiFailure(403, 'layout.forbidden');
   await known(tx, c, slot);
 }
-/** `gone`：查存的内容对不对时，去掉了的字段也认，加回来就又有了 */
-async function catalog(tx: Tx, c: Who, slot: string, gone = false): Promise<LayoutCatalog> {
+async function catalog(tx: Tx, c: Who): Promise<LayoutCatalog> {
   return {
     queries: [
       ...LAYOUT_QUERIES.map((q) => ({ ...q, parameters: { ...q.parameters } })),
@@ -82,32 +70,29 @@ async function catalog(tx: Tx, c: Who, slot: string, gone = false): Promise<Layo
     tools: [...LAYOUT_BUTTON_TOOLS],
     parts: Object.keys(LAYOUT_PARTS),
     projects: await repo.projectNames(tx),
-    item_fields: onItem(slot)
-      ? [...itemFieldList(), ...(await teamFieldList(tx, kindOfPage(slot), gone))]
-      : [],
+    item_fields: itemFieldList(),
     source_fields: await repo.sourceFieldNames(tx),
   };
 }
 export function layoutCatalog(c: C, slot: string) {
   return inRead(c, async (tx) => {
     await manage(tx, c, slot);
-    return catalog(tx, c, slot);
+    return catalog(tx, c);
   });
 }
 /** 要存的内容：一份界面，或者整个事项页（里面自己搭的每个标签各查一遍） */
 async function checked(tx: Tx, c: Who, slot: string, raw: unknown): Promise<LayoutContent> {
-  if (!isPageSlot(slot)) return checkedUi(tx, c, slot, raw);
+  if (slot !== ITEM_PAGE_SLOT) return checkedUi(tx, c, slot, raw);
   const failed = (problems: object[]) => new ApiFailure(422, 'layout.check_failed', { problems });
   if (!Value.Check(ItemPage, raw))
     throw failed([{ element: '', code: 'layout.structure', params: {} }]);
-  const tidy = tidyItemPage(Value.Clean(ItemPage, structuredClone(raw)) as ItemPage);
-  const page = kindOfPage(slot) ? ownPage(tidy) : tidy;
+  const page = tidyItemPage(Value.Clean(ItemPage, structuredClone(raw)) as ItemPage);
   if (Object.keys(page.built).length > MY_TABS_MAX)
     throw failed([{ element: '', code: 'layout.my_tabs', params: { n: MY_TABS_MAX } }]);
-  const cat = await catalog(tx, c, slot, true);
+  const cat = await catalog(tx, c);
   const problems: object[] = [];
   for (const [id, spec] of Object.entries(page.built)) {
-    const r = checkLayout(fieldsByName(spec, cat), { slot, catalog: cat });
+    const r = checkLayout(spec, { slot, catalog: cat });
     if (r.ok) page.built[id] = r.spec;
     else problems.push(...r.problems.map((p) => ({ ...p, params: { ...p.params, tab: id } })));
   }
@@ -115,24 +100,9 @@ async function checked(tx: Tx, c: Who, slot: string, raw: unknown): Promise<Layo
   return page;
 }
 async function checkedUi(tx: Tx, c: Who, slot: string, raw: unknown) {
-  const cat = await catalog(tx, c, slot, true);
-  const result = checkLayout(fieldsByName(raw, cat), { slot, catalog: cat });
+  const result = checkLayout(raw, { slot, catalog: await catalog(tx, c) });
   if (!result.ok) throw new ApiFailure(422, 'layout.check_failed', { problems: result.problems });
   return result.spec;
-}
-/** 「填字段」里写的是字段名字的，换成编号 */
-function fieldsByName(raw: unknown, cat: LayoutCatalog): unknown {
-  if (!Value.Check(UiSpec, raw)) return raw;
-  const spec = structuredClone(raw);
-  for (const el of Object.values(spec.elements)) {
-    if (el.type !== 'fields' || !Array.isArray(el.props.fields)) continue;
-    for (const f of el.props.fields as { key?: unknown }[]) {
-      if (cat.item_fields.some((x) => x.key === f.key)) continue;
-      const same = cat.item_fields.filter((x) => x.name === f.key);
-      if (same.length === 1) f.key = same[0]!.key;
-    }
-  }
-  return spec;
 }
 const info = (r: NonNullable<Awaited<ReturnType<typeof repo.version>>>) => ({
   version_no: r.v.versionNo,
@@ -174,15 +144,11 @@ export function layoutView(c: C, slot: string, q: { ticket?: string; tab?: strin
 /** 现在用的事项页，空间里的人都能看；自己搭的标签里放什么不在这里给 */
 export function itemPageView(c: Pick<C, 'db' | 'userId' | 'ws'>): Promise<ItemPageView> {
   return inRead(c as C, async (tx) => {
-    const { shared, page, of } = await pagesNow(tx);
+    const current = await repo.version(tx, ITEM_PAGE_SLOT);
     return {
-      layout: shared ? info(shared) : null,
+      layout: current ? info(current) : null,
       can_edit: grants(await permissionsOf(tx, c.userId), MANAGE),
-      page: { ...page, built: {} },
-      kinds: [...of.values()].flatMap((r) => {
-        const kind = kindOfPage(r.layout.slot);
-        return kind ? [{ kind, layout: info(r), page: { ...pageOf(r.v.spec), built: {} } }] : [];
-      }),
+      page: { ...pageOf(current?.v.spec), built: {} },
     };
   });
 }
@@ -215,7 +181,7 @@ export async function layoutPreview(c: C, slot: string, p: LayoutPreview) {
   const other = { ...c, userId, intersectWith: c.userId };
   return inRead(other, (tx) => view(tx, other, slot, p, preview));
 }
-export function source(c: C, slot: string, no?: number): Promise<LayoutSource> {
+export function source(c: C, slot: string, no?: number) {
   return inRead(c, async (tx) => {
     await manage(tx, c, slot);
     const r = await repo.version(tx, slot, no);
@@ -244,23 +210,20 @@ export function versions(c: C, slot: string, cursor?: string): Promise<LayoutVer
 }
 export async function createDraft(
   c: C,
-  said: string,
+  slot: string,
   raw: unknown,
   note: string,
   skill: { skillId: string; skillVersionNo: number },
-  /** 只改哪一种的事项页，人说的名字 */
-  kind?: string,
 ) {
-  const { slot, spec, preview } = await inRead(c, async (tx) => {
-    const slot = kind ? pageSlotOf(kindIn(await kindsNow(tx), kind).kind) : said;
+  const { spec, preview } = await inRead(c, async (tx) => {
     await known(tx, c, slot);
     const spec = await checked(
       tx,
       c,
       slot,
-      isPageSlot(slot) ? await draftedPage(tx, c, slot, raw) : raw,
+      slot === ITEM_PAGE_SLOT ? await draftedPage(tx, c, raw) : raw,
     );
-    return { slot, spec, preview: await drafted(tx, c, slot, spec, null) };
+    return { spec, preview: await drafted(tx, c, slot, spec, null) };
   });
   const clean = plain(note);
   const id = await inWorkspace(c.db, c.userId, c.ws, (tx) =>
@@ -283,13 +246,12 @@ export async function createDraft(
     saved_no: null,
   };
 }
-async function draftedPage(tx: Tx, c: C, slot: string, raw: unknown) {
+async function draftedPage(tx: Tx, c: C, raw: unknown) {
   if (!Value.Check(DraftChanges, raw))
     throw new ApiFailure(422, 'layout.check_failed', {
       problems: [{ element: '', code: 'layout.changes', params: {} }],
     });
-  const kind = kindOfPage(slot);
-  return (await changedPage(tx, c.userId, pageFor(await pagesNow(tx), kind), raw, kind)).page;
+  return (await changedPage(tx, c.userId, await pageNow(tx), raw)).page;
 }
 /** 草稿给人看的样子：一份界面直接画；事项页写清改了什么，点开在编辑页面里看 */
 async function drafted(tx: Tx, c: C, slot: string, spec: LayoutContent, was: number | null) {
@@ -308,13 +270,7 @@ async function drafted(tx: Tx, c: C, slot: string, spec: LayoutContent, was: num
       spec: null,
     },
     can_save: can_edit,
-    changes: await pageLines(
-      tx,
-      c.userId,
-      from ? pageOf(from.v.spec) : (await pagesNow(tx)).page,
-      spec,
-      kindOfPage(slot),
-    ),
+    changes: await pageLines(tx, c.userId, pageOf(from?.v.spec), spec),
   };
 }
 
@@ -357,19 +313,13 @@ export async function slotNamed(tx: Tx, userId: string, said: string): Promise<s
     await pluginSlot(tx, { userId }, said);
     return said;
   }
-  const own = [...(await pagesNow(tx)).of.keys()].filter((x) => kindOfPage(x));
-  const all = [...UI_SLOTS, ...own];
-  if (isPageSlot(said) && !all.some((x) => x === said))
-    throw new ApiFailure(404, 'layout.not_found');
-  const names = [];
-  for (const id of all) names.push({ id: id as string, name: await slotName(tx, id) });
-  return namedIn(names, said, 'layout.slot').id;
+  return namedIn(
+    UI_SLOTS.map((id) => ({ id, name: slotName(id) })),
+    said,
+    'layout.slot',
+  ).id;
 }
-export async function slotName(tx: Tx, slot: string): Promise<string> {
-  const kind = kindOfPage(slot);
-  if (kind) return tr('ly.item_page_of', { name: await kindName(tx, kind) });
-  return hasText('ly.' + slot) ? tr('ly.' + slot) : slot;
-}
+export const slotName = (slot: string) => (hasText('ly.' + slot) ? tr('ly.' + slot) : slot);
 
 /** 谁在哪个空间改，能查哪些插件 */
 type Who = Pick<C, 'userId' | 'ws' | 'plugins'>;
@@ -426,41 +376,24 @@ export async function saveIn(tx: Tx, ctx: ActorCtx, c: Who, p: SaveOf): Promise<
 }
 
 /** 说一句话改事项页：照现在这一版改，改好存成新的一版 */
-export async function toArrange(tx: Tx, userId: string, changes: PageChange[], said?: string) {
-  const k = said ? kindIn(await kindsNow(tx), said) : undefined;
-  const slot = k ? pageSlotOf(k.kind) : ITEM_PAGE_SLOT;
-  const pages = await pagesNow(tx);
-  const current = pages.of.get(slot);
-  // 这一种没单独改过的，从共用的那份改起
-  const next = await changedPage(
-    tx,
-    userId,
-    pageFor(pages, k?.kind ?? null),
-    changes,
-    k?.kind ?? null,
-  );
-  return { ...next, slot, current, no: (current?.v.versionNo ?? 0) + 1 };
+export async function toArrange(tx: Tx, userId: string, changes: PageChange[]) {
+  const current = await repo.version(tx, ITEM_PAGE_SLOT);
+  const next = await changedPage(tx, userId, pageOf(current?.v.spec), changes);
+  return { ...next, current, no: (current?.v.versionNo ?? 0) + 1 };
 }
-export async function arrangeIn(
-  tx: Tx,
-  ctx: ActorCtx,
-  c: Who,
-  changes: PageChange[],
-  kind?: string,
-) {
-  const { slot } = await toArrange(tx, c.userId, changes, kind);
-  await repo.lockSlot(tx, c.ws, slot);
-  const { page, lines, current } = await toArrange(tx, c.userId, changes, kind);
+export async function arrangeIn(tx: Tx, ctx: ActorCtx, c: Who, changes: PageChange[]) {
+  await repo.lockSlot(tx, c.ws, ITEM_PAGE_SLOT);
+  const { page, lines, current } = await toArrange(tx, c.userId, changes);
   const { version_no } = await append(
     tx,
     ctx,
-    slot,
+    ITEM_PAGE_SLOT,
     current,
-    await checked(tx, c, slot, page),
+    await checked(tx, c, ITEM_PAGE_SLOT, page),
     lines.join(tr('ip.did_sep')).slice(0, 80),
   );
   const saved: LayoutSavedAs = {
-    slot,
+    slot: ITEM_PAGE_SLOT,
     version_no,
     was: current?.v.versionNo ?? null,
   };
@@ -505,19 +438,19 @@ export async function removeIn(tx: Tx, ctx: ActorCtx, slot: string) {
 export async function undoSave(tx: Tx, ctx: ActorCtx, done: LayoutSavedAs) {
   await repo.lockSlot(tx, ctx.workspaceId, done.slot);
   const current = await repo.version(tx, done.slot);
-  if (current?.v.versionNo !== done.version_no) throw await changed(tx, done.slot);
+  if (current?.v.versionNo !== done.version_no) throw changed(done.slot);
   if (done.was === null) return remove(tx, ctx, current);
   const old = (await repo.version(tx, done.slot, done.was))!;
   await append(tx, ctx, done.slot, current, old.v.spec, old.v.note, done.was);
 }
 export async function undoRemove(tx: Tx, ctx: ActorCtx, done: { slot: string; layout_id: string }) {
   await repo.lockSlot(tx, ctx.workspaceId, done.slot);
-  if (await repo.version(tx, done.slot)) throw await changed(tx, done.slot);
+  if (await repo.version(tx, done.slot)) throw changed(done.slot);
   await restore(tx, ctx, uiLayouts, done.layout_id);
   await tell(tx, ctx, done.layout_id, done.slot, 0);
 }
-const changed = async (tx: Tx, slot: string) =>
-  new ApiFailure(409, 'action.changed_since', { name: await slotName(tx, slot) });
+const changed = (slot: string) =>
+  new ApiFailure(409, 'action.changed_since', { name: slotName(slot) });
 
 // 卡片只提交位置。工具、参数及列表项全部由服务端在点击者的快照中重建。
 export function layoutAction(c: C, r: AiRef): Promise<AiRef> {

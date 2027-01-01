@@ -12,7 +12,7 @@ import {
   GATE_LEVELS,
   GATE_RESULTS,
 } from './ai-colleague.ts';
-import { TicketKind } from './api-item-kinds.ts';
+import { TicketKind } from './ticket-kinds.ts';
 import { ComputerSummary } from './computer.ts';
 import { Nullable } from './schema-kit.ts';
 import { DeliveryStages } from './workflow.ts';

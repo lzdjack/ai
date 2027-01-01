@@ -55,7 +55,6 @@ import { deliveryStepFinished } from './release-step-service.ts';
 import { accountText, tellAccount } from './account-added.ts';
 import { noteText } from './same-tell.ts';
 import { publishTicket, supplementsFor } from './supplement-service.ts';
-import { itemFieldsText } from './item-field-service.ts';
 import { alsoSaid, filesText } from './ticket-material.ts';
 import { roundStepFinished } from './ticket-service.ts';
 import { ownerOf } from './ticket-owner.ts';
@@ -477,11 +476,9 @@ async function codeChanged(tx: Tx, j: Job): Promise<boolean> {
   return !!delivered;
 }
 
-/** 任务单上的目标：描述（没写就是标题）、附件名、团队自己的字段填了什么、后来别人说的同一个问题；复现步骤任务单另有一栏 */
+/** 任务单上的目标：描述（没写就是标题）、附件名、后来别人说的同一个问题；复现步骤任务单另有一栏 */
 const goalOf = async (tx: Tx, t: typeof tickets.$inferSelect) =>
-  [t.body || t.title, filesText(t.attachments), await itemFieldsText(tx, t), await alsoSaid(tx, t)]
-    .filter(Boolean)
-    .join('\n\n');
+  [t.body || t.title, filesText(t.attachments), await alsoSaid(tx, t)].filter(Boolean).join('\n\n');
 
 /**
  * 以负责人的身份开任务，或让这张单的任务接着做（打回、检查没过回到 AI 节点：同一个任务、同一条分支，§16.2 D6）。

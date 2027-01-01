@@ -146,13 +146,7 @@ export const SetBadgeRequest = Type.Object({
 });
 export type SetBadgeRequest = Static<typeof SetBadgeRequest>;
 
-/** contract_updated is reserved (06 §12.3, §14): named, not carried out yet */
-export const REWORK_REASONS = [
-  'code_rejected',
-  'mr_rejected',
-  'test_rejected',
-  'contract_updated',
-] as const;
+export const REWORK_REASONS = ['code_rejected', 'mr_rejected', 'test_rejected'] as const;
 export type ReworkReason = (typeof REWORK_REASONS)[number];
 export const TriggerReworkRequest = Type.Object({
   reason_code: Type.Enum(REWORK_REASONS),

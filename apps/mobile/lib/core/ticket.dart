@@ -80,26 +80,6 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
     ref.invalidate(ticketsProvider);
   }
 
-  /// 填一个团队自己加的字段（docs/10 §8.5）；[was] 是打开时看到的，别人刚改过就 409 item_field.changed
-  Future<void> setField(String key, {required Object? value, required Object? was}) async {
-    try {
-      await ref
-          .read(apiProvider)
-          .tickets
-          .postWorkspacesTicketsByIdItemFieldsByKey(
-            ws: _ws,
-            id: id,
-            key: key,
-            body: SetItemField(value: value, was: was),
-          );
-    } on Object catch (e) {
-      throw ApiFailure.from(e);
-    }
-    // 列表上每行写着它，按它筛的也要重算
-    ref.invalidate(ticketsProvider);
-    await reload();
-  }
-
   /// 打回 this round under this number: pressed again without an answer to the first, it is not sent back twice
   /// (10 §13.2)
   ({int round, int rev, String key})? _back;

@@ -2,7 +2,6 @@
 import { LAYOUT_QUERIES, type UiSpec } from '@cloudcraft/core-protocol';
 import { type LayoutBinding, type LayoutProps } from '@cloudcraft/ui-spec';
 import { fieldValuesOf } from './source-field-service.ts';
-import { teamValuesOf } from './item-field-service.ts';
 import { itemFields, itemImages, itemReport, type ItemRow } from './layout-item.ts';
 import { Value } from 'typebox/value';
 import type { Tx } from '../db/client.ts';
@@ -18,11 +17,6 @@ export interface LayoutContext extends LookupCtx {
   viewTimeoutMs?: number;
   maxTickets?: number;
 }
-/** 这张单那个字段填的是什么：团队自己加的和原单带来的，名字对得上的都算 */
-const sameValuesOf = async (tx: Tx, t: ItemRow, name: string) => [
-  ...(await teamValuesOf(tx, t, name)),
-  ...(await fieldValuesOf(tx, t, name)),
-];
 type Row = Record<string, unknown>;
 type Context = { t: ItemRow; no: string | null; project: string };
 /** 这张单没填那个字段：没有可比的，卡上说清楚 */
@@ -72,7 +66,7 @@ export async function resolveLayout(
     const { value, ...given } = b.args;
     const same = value === '$ticket.value';
     const values =
-      same && ticket ? await sameValuesOf(tx, ticket.t, String(b.args.field)) : undefined;
+      same && ticket ? await fieldValuesOf(tx, ticket.t, String(b.args.field)) : undefined;
     if (same && !values?.length) throw new NoValue(String(b.args.field));
     const args = Object.fromEntries(
       Object.entries(same ? given : b.args)

@@ -45,36 +45,11 @@ final _here = Provider<ItemPageView?>(
   (ref) => ref.watch(itemPageViewProvider(ref.watch(authProvider.select((a) => a.workspaceId)))).value,
 );
 
-/// 所有种类共用的那一份：列表怎么分组、默认看什么只看这一份
+/// 现在用的那一份
 final itemPageProvider = Provider<ItemPage>((ref) => ref.watch(_here)?.page ?? defaultPage);
 
-Kinds? _own(ItemPageView? v, String? kind) => v?.kinds.where((x) => x.kind == kind).firstOrNull;
-
-/// 一种事项现在用的那一份：单独改过的用它自己的，没有就用共用的（core-protocol 的 `pageForKind`）
-final itemPageOf = Provider.family<ItemPage, String?>((ref, kind) {
-  final v = ref.watch(_here);
-  return _own(v, kind)?.page ?? v?.page ?? defaultPage;
-});
-
 /// 第几版；没改过的是空的
-final itemPageNoOf = Provider.family<int?, String?>((ref, kind) {
-  final v = ref.watch(_here);
-  final own = _own(v, kind);
-  return own == null ? v?.layout?.versionNo : own.layout?.versionNo;
-});
-
-/// 这一种用的那一份存在哪里：自己搭的标签、历史版本都从这里读
-final itemPageSlotOf = Provider.family<String, String?>(
-  (ref, kind) => _own(ref.watch(_here), kind) == null ? itemPageSlot : '$itemPageSlot:$kind',
-);
-
-const itemPageSlot = 'item_page';
-
-/// 共用的和每一种单独的都算
-bool isItemPageSlot(Object? slot) => slot is String && (slot == itemPageSlot || slot.startsWith('$itemPageSlot:'));
-
-/// 团队自己给这一种加的字段，编号是 `f_` 开头
-bool isItemField(String id) => id.startsWith('f_');
+final itemPageNoProvider = Provider<int?>((ref) => ref.watch(_here)?.layout?.versionNo);
 
 /// 这个人能不能改页面
 final canEditItemPageProvider = Provider<bool>((ref) => ref.watch(_here)?.canEdit ?? false);

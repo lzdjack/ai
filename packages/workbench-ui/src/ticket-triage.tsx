@@ -1,6 +1,7 @@
 // 工单对话流里的团队同事分诊卡、各种状态卡、补充信息请求与三个弹窗（AC9d，01 §10.17、06 §16.18.6～.8）。
 import {
   LESSON_TEXT_MAX,
+  TICKET_KINDS,
   TRIAGE_NOTE_MAX,
   type AnswerInfoRequestRequest,
   type ChangeTriageFieldRequest,
@@ -30,7 +31,6 @@ import { UiCard, UiFormCard, type UiFieldMeta } from '@cloudcraft/ui-spec-react'
 import { Fragment, useMemo, useRef, useState } from 'react';
 import { namesOf } from './ai-memory.tsx';
 import { hm } from './intake-parts.tsx';
-import type { ItemKinds } from './item-kinds.tsx';
 import { errText } from './onboarding-parts.tsx';
 import { SmallDialog } from './settings-parts.tsx';
 
@@ -66,11 +66,10 @@ function displayDecisionValue(
   members: readonly { id: string; name: string }[],
   candidates: TicketTriageView['assignee_candidates'],
   t: ReturnType<typeof useT>,
-  kindName: ItemKinds['name'],
 ): string {
   if (key === 'labels' && Array.isArray(val)) return val.map(String).join(t('triage.sep'));
   if (typeof val !== 'string') return '';
-  if (key === 'kind') return kindName(val);
+  if (key === 'kind') return t(`item_kind.${val}.name`);
   if (key === 'project') return projects.find((p) => p.id === val)?.name ?? val;
   if (key === 'assignee') {
     return (
@@ -92,7 +91,6 @@ export function TicketTriageSection(p: {
   calls: TriageCalls;
   projects: ProjectRow[];
   members: { id: string; name: string }[];
-  kinds: ItemKinds;
   onUpdated: (next: TicketTriageView) => void;
   onOpenTicketRef?: (ref: string) => void;
 }) {
@@ -136,15 +134,7 @@ export function TicketTriageSection(p: {
       }
       const dec = s.decision;
       const decVal = dec
-        ? displayDecisionValue(
-            s.key,
-            dec.value,
-            p.projects,
-            p.members,
-            view.assignee_candidates,
-            t,
-            p.kinds.name,
-          )
+        ? displayDecisionValue(s.key, dec.value, p.projects, p.members, view.assignee_candidates, t)
         : undefined;
       const extraNote =
         dec?.action === 'adopted' && s.key === 'assignee' && decVal
@@ -201,7 +191,6 @@ export function TicketTriageSection(p: {
                 p.members,
                 view.assignee_candidates,
                 t,
-                p.kinds.name,
               ),
             }),
           )
@@ -530,7 +519,6 @@ export function TicketTriageSection(p: {
         <FieldChangeDialog
           suggestion={changing}
           projects={p.projects}
-          kinds={p.kinds}
           members={p.members}
           candidates={view.assignee_candidates}
           labelsCatalog={view.labels_catalog}
@@ -773,7 +761,6 @@ function FieldChangeDialog(p: {
   members: { id: string; name: string }[];
   candidates: TicketTriageView['assignee_candidates'];
   labelsCatalog: string[];
-  kinds: ItemKinds;
   busy: boolean;
   onClose: () => void;
   onSubmit: (value: string | string[]) => Promise<void>;
@@ -786,8 +773,6 @@ function FieldChangeDialog(p: {
   const [labels, setLabels] = useState<string[]>(initArr);
   const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
-  // 停用的、自己不能建的不列
-  const kindChoices = p.kinds.list?.items.filter((k) => k.can_create) ?? [];
 
   const suggestedAssigneeId =
     key === 'assignee' && typeof p.suggestion.value === 'string' ? p.suggestion.value : null;
@@ -843,14 +828,14 @@ function FieldChangeDialog(p: {
             </div>
           ) : key === 'kind' ? (
             <div className="tr-pick-list">
-              {kindChoices.map(({ kind: k, name }) => (
+              {TICKET_KINDS.map((k) => (
                 <button
                   key={k}
                   type="button"
                   className={`tr-pick-item${val === k ? ' is-on' : ''}`}
                   onClick={() => setVal(k)}
                 >
-                  <span className="f13 w6 grow">{name}</span>
+                  <span className="f13 w6 grow">{t(`item_kind.${k}.name`)}</span>
                   {k === initStr ? (
                     <span className="cc-tag cc-tag-b">{t('triage.change.suggested_tag')}</span>
                   ) : null}

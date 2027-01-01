@@ -53,7 +53,6 @@ Map<String, Object?> _summary(Map<String, Object?> d) => {
   'priority': 'P2',
   'kind': 'bug',
   'labels': <Object>[],
-  'item_fields': <Object>[],
   'current_round': 1,
   'executor': 'bot',
   'reporter_name': '王敏',
@@ -152,7 +151,6 @@ Map<String, Object?> _detail(
   'priority': 'P2',
   'kind': 'bug',
   'labels': <Object>[],
-  'item_fields': <Object>[],
   'status': status,
   'phase': phaseOf(status),
   'close_reason': null,
@@ -623,9 +621,6 @@ class TicketServer implements HttpClientAdapter {
   Map<String, Object?> page = defaultItemPage;
   int? pageNo;
 
-  /// the ones made for one kind only
-  var pageKinds = <Object>[];
-
   /// pictures uploaded so far
   var uploads = 0;
 
@@ -796,7 +791,6 @@ class TicketServer implements HttpClientAdapter {
         'layout': pageNo == null ? null : {'version_no': pageNo, 'saved_by': '小刘', 'saved_at': _now},
         'can_edit': true,
         'page': page,
-        'kinds': pageKinds,
       });
     }
     if (route == 'GET /v1/workspaces/ws1/layouts/item_page/view') {
@@ -2151,41 +2145,6 @@ void main() {
     expect(find.text(l.ipTabGone('客户信息', 4)), findsOneWidget);
     await _pickMenu(tester, '过程');
     expect(find.text(l.ipTabGone('客户信息', 4)), findsNothing);
-  });
-
-  testWidgets('a kind with a page of its own: its tabs and what is built in them, the other kinds as before', (
-    tester,
-  ) async {
-    final server = TicketServer()
-      ..pageKinds = [
-        {
-          'kind': 'bug',
-          'layout': {'version_no': 2, 'saved_by': '小刘', 'saved_at': _now},
-          'page': {
-            ...defaultItemPage,
-            'tabs': [
-              {'id': 'chat'},
-              {'id': 'log', 'name': '怎么修的'},
-            ],
-          },
-        },
-      ];
-    await _start(tester, server);
-    final app = ProviderScope.containerOf(tester.element(find.byType(CcApp)));
-    await _open(tester, '分组切换后列表卡住');
-    // 菜单里有它，点了就打开那个标签
-    await _pickMenu(tester, '怎么修的');
-    expect(find.text('怎么修的'), findsOneWidget);
-    expect(app.read(itemPageSlotOf('bug')), 'item_page:bug');
-    expect(app.read(itemPageNoOf('bug')), 2);
-    expect(app.read(itemPageSlotOf('requirement')), 'item_page');
-    expect(app.read(itemPageOf('requirement')).tabs.any((t) => t.name == '怎么修的'), isFalse);
-
-    // 不单独改了：开着的单跟着回到共用的那份
-    server.pageKinds = [];
-    app.invalidate(itemPageViewProvider);
-    await _settle(tester);
-    expect(find.text('怎么修的'), findsNothing);
   });
 
   testWidgets('a tab the team took off: not in the bar, still there when something leads to it', (tester) async {

@@ -2,16 +2,13 @@
 import {
   diffPage,
   entriesOf,
-  ITEM_PAGE_SLOT,
   isMyTab,
-  kindOfPage,
   PAGE_PARTS,
   PART_KEPT,
   PART_OWN,
   partNameKey,
   PLUGINS_HERE,
   spreadEntries,
-  type ItemField,
   type ItemPage,
   type PageEntry,
   type PagePart,
@@ -23,34 +20,8 @@ export interface PagePlugin {
   name: string;
   /** 哪个插件的 */
   from: string;
-  /** 去掉了的字段：还放着，现在不显示 */
-  off?: boolean;
 }
 export type PagePlugins = Partial<Record<PagePart, PagePlugin[]>>;
-/** 某一种单独那份，列表每行还能放它自己的字段 */
-export const withKindFields = (
-  plugins: PagePlugins,
-  kind: { name: string; item_fields: readonly ItemField[] } | undefined,
-): PagePlugins =>
-  kind
-    ? {
-        ...plugins,
-        fields: [
-          ...(plugins.fields ?? []),
-          ...kind.item_fields.map((f) => ({
-            id: f.key,
-            name: f.name,
-            from: kind.name,
-            off: !!f.off,
-          })),
-        ],
-      }
-    : plugins;
-/** 搭的是哪一处，写给人看；`kindName` 给出一种事项叫什么 */
-export const slotTitle = (t: Translate, slot: string, kindName: (kind: string) => string) => {
-  const kind = kindOfPage(slot);
-  return kind ? t(`ly.${ITEM_PAGE_SLOT}_of`, { name: kindName(kind) }) : t(`ly.${slot}`);
-};
 export interface PageRow {
   id: string;
   /** 现在显示的名字 */
@@ -89,7 +60,7 @@ function rowOf(t: Translate, part: PagePart, plugins: PagePlugins, e: PageEntry)
     ...(plugin ? { from: plugin.from } : {}),
     mine,
     kept: PART_KEPT[part].includes(e.id),
-    gone: plugin?.off ?? (!own && !plugin && !mine),
+    gone: !own && !plugin && !mine,
   };
 }
 
@@ -113,11 +84,7 @@ export function spareRows(
 ): PageRow[] {
   const all = spreadPart(page, part, plugins);
   const shown = new Set(shownRows(t, page, part, plugins).map((x) => x.id));
-  const ids = new Set([
-    ...PART_OWN[part],
-    ...(plugins[part] ?? []).map((x) => x.id),
-    ...all.map((e) => e.id),
-  ]);
+  const ids = new Set([...PART_OWN[part], ...all.map((e) => e.id)]);
   return [...ids]
     .filter((id) => id !== PLUGINS_HERE && !shown.has(id))
     .map((id) => rowOf(t, part, plugins, all.find((e) => e.id === id) ?? { id }))

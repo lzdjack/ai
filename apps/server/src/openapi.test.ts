@@ -66,13 +66,6 @@ const MOBILE = [
   'GET /v1/workspaces/{ws}/evidence/{id}',
   'PUT /v1/workspaces/{ws}/tickets/{id}/rounds/{no}/marks',
   'POST /v1/workspaces/{ws}/tickets/{id}/send-to-pc',
-  // 一种事项自己的字段：加、填、按它筛（AL7a-2）
-  'GET /v1/workspaces/{ws}/item-kinds',
-  'PUT /v1/workspaces/{ws}/item-kinds/{kind}',
-  'GET /v1/workspaces/{ws}/item-kinds/{kind}/fields',
-  'GET /v1/workspaces/{ws}/item-kinds/{kind}/filters',
-  'GET /v1/workspaces/{ws}/tickets/{id}/item-fields/people',
-  'POST /v1/workspaces/{ws}/tickets/{id}/item-fields/{key}',
   // 查服务器日志（SE10c）
   'GET /v1/workspaces/{ws}/tickets/{tid}/log-lookups',
   'GET /v1/workspaces/{ws}/log-lookups/{id}/entries',

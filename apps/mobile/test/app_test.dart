@@ -34,7 +34,6 @@ Map<String, Object?> _ticket(
   'priority': 'p2',
   'kind': 'bug',
   'labels': <Object>[],
-  'item_fields': <Object>[],
   'current_round': 1,
   'executor': 'bot',
   'reporter_name': '王敏',

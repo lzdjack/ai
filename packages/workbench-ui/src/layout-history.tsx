@@ -1,7 +1,6 @@
 import {
   isItemPage,
-  isPageSlot,
-  kindOfPage,
+  ITEM_PAGE_SLOT,
   PAGE_PARTS,
   type ItemPage,
   type LayoutContent,
@@ -18,7 +17,7 @@ import { dayTime } from './intake-parts.tsx';
 import type { SlotProps } from './layout-slot.tsx';
 import { compareTabs } from './layout-editor-parts.ts';
 import { LayoutConfirm } from './layout-confirm.tsx';
-import { pageLines, shownRows, slotTitle, type PagePlugins } from './item-page-parts.ts';
+import { pageLines, shownRows, type PagePlugins } from './item-page-parts.ts';
 
 /** 「第 N 版和现在比」: one line per kind of change, tab names after a tag (design PC-可搭界面-历史版本). */
 function Compare(p: { old: LayoutContent; now: LayoutContent; plugins: PagePlugins }) {
@@ -88,14 +87,9 @@ export function LayoutHistory({
   ticket,
   host,
   plugins = {},
-  kindName = (kind) => kind,
-}: SlotProps & { plugins?: PagePlugins; kindName?: (kind: string) => string }) {
+}: SlotProps & { plugins?: PagePlugins }) {
   const t = useT(),
     c = host.calls;
-  const title = slotTitle(t, slot, kindName);
-  const ofKind = kindOfPage(slot);
-  /** 事项页的说法；某一种单独的那份又不一样 */
-  const say = (key: string) => (ofKind ? `ip.kind_${key}` : `ip.${key}`);
   const [rev, refresh] = useState(0);
   const [items, setItems] = useState<LayoutVersion[]>([]);
   const [cursor, next] = useState<string | null>(null);
@@ -174,7 +168,7 @@ export function LayoutHistory({
           <HistoryIcon width={22} height={22} />
           <div className="grow col g4">
             <b className="f18">
-              {title} · {t('ly.history')}
+              {t('ly.' + slot)} · {t('ly.history')}
             </b>
             <span className="t3 f12">
               {[current ? t('ly.versions_n', { n: current }) : '', t('ly.history_hint')]
@@ -198,7 +192,7 @@ export function LayoutHistory({
                 <div className="row">
                   <b className="grow">{t('ly.selected', { n: selected })}</b>
                   <span className="t3 f12">
-                    {t(isPageSlot(slot) ? 'ip.history_preview' : 'ly.history_preview')}
+                    {t(slot === 'item_page' ? 'ip.history_preview' : 'ly.history_preview')}
                   </span>
                 </div>
                 <div className="cc-card ly-body">
@@ -293,7 +287,7 @@ export function LayoutHistory({
                 <span className="t2 f13 ly-rule">
                   {t('ly.revert_hint_named', {
                     n: current + 1,
-                    name: title,
+                    name: t('ly.' + slot),
                     old: current,
                   })}
                 </span>
@@ -309,13 +303,15 @@ export function LayoutHistory({
             ) : null}
             {removed.length > 0 && (
               <div className="cc-card col g8 ly-stack">
-                <b className="t3 f12">{t(isPageSlot(slot) ? 'ip.reset_before' : 'ly.deleted')}</b>
+                <b className="t3 f12">
+                  {t(slot === ITEM_PAGE_SLOT ? 'ip.reset_before' : 'ly.deleted')}
+                </b>
                 {removed.map((r) => (
                   <div key={r.id} className="row g6">
                     <div className="col grow g4">
                       <b>
                         {r.entity_display && r.entity_display !== 'layout.deleted'
-                          ? slotTitle(t, r.entity_display, kindName)
+                          ? t('ly.' + r.entity_display)
                           : t('ly.deleted')}
                       </b>
                       <span className="t3 f12">
@@ -344,7 +340,7 @@ export function LayoutHistory({
                 disabled={busy}
                 onClick={() => askDelete(true)}
               >
-                {t(isPageSlot(slot) ? say('reset') : 'ly.delete')}
+                {t(slot === ITEM_PAGE_SLOT ? 'ip.reset' : 'ly.delete')}
               </button>
             )}
           </div>
@@ -354,16 +350,16 @@ export function LayoutHistory({
         <LayoutConfirm
           danger
           title={
-            isPageSlot(slot)
-              ? t(say('reset_title'), { name: kindName(ofKind ?? '') })
-              : t('ly.delete_title', { name: title })
+            slot === ITEM_PAGE_SLOT
+              ? t('ip.reset_title')
+              : t('ly.delete_title', { name: t('ly.' + slot) })
           }
           text={
-            isPageSlot(slot)
-              ? t(say('reset_text'), { name: kindName(ofKind ?? '') })
-              : t('ly.delete_confirm', { name: title })
+            slot === ITEM_PAGE_SLOT
+              ? t('ip.reset_text')
+              : t('ly.delete_confirm', { name: t('ly.' + slot) })
           }
-          ok={t(isPageSlot(slot) ? say('reset') : 'ly.delete')}
+          ok={t(slot === ITEM_PAGE_SLOT ? 'ip.reset' : 'ly.delete')}
           onOk={() => void run(() => c.remove(slot))}
           onClose={() => askDelete(false)}
         />

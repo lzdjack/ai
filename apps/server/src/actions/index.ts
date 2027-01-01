@@ -43,8 +43,6 @@ import { checkActions, type Action } from './define.ts';
 import { answer, resendQuestion, sendQuestion, skipQuestion } from './item/ask.ts';
 import { addAttachment } from './item/attachment.ts';
 import { complete, platformDone, recallDecide } from './item/close.ts';
-import { kindDropField, kindSetField, setField } from './item/fields.ts';
-import { kindAdd, kindDelete, kindEdit, kindRevert, kindSwitch } from './item/kinds.ts';
 import { approve, markDoubt, markSeen, recheck } from './item/review.ts';
 import { reopen, restart, retry, sendToPc, stop } from './item/round.ts';
 import { merge, notSame } from './item/same.ts';
@@ -169,15 +167,6 @@ const DOES = [
   markDoubt,
   recheck,
   sendToPc,
-  // 事项的种类
-  setField,
-  kindSetField,
-  kindDropField,
-  kindAdd,
-  kindEdit,
-  kindSwitch,
-  kindDelete,
-  kindRevert,
   newRequest,
   answerPlace,
   attachRepo,

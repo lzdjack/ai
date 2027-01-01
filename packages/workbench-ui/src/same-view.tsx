@@ -227,16 +227,15 @@ export function SameTop(
   for (const m of d.maybe_same) {
     const no = t('same.maybe.no_right');
     const off = d.can.merge ? undefined : no;
-    const mergeOff = m.can_merge ? off : no;
     lines.push(
       <SameLine
         key={m.ticket_id}
         tone="orange"
         icon={UsersIcon}
         title={t('same.maybe', { title: m.title })}
-        sub={t(mergeOff ? 'same.maybe.sub_no_right' : 'same.maybe.sub', { no: m.no })}
+        sub={t(off ? 'same.maybe.sub_no_right' : 'same.maybe.sub', { no: m.no })}
       >
-        <Act busy={busy} off={mergeOff} onClick={() => p.onMerge(m)}>
+        <Act busy={busy} off={off} onClick={() => p.onMerge(m)}>
           {t('same.merge')}
         </Act>
         <Act busy={busy} off={off} onClick={() => p.onNotSame(m)}>
@@ -296,13 +295,6 @@ function Said(p: {
           ) : null}
         </div>
         {r.text || r.title ? <span className="f13 t2 sm-words">{r.text || r.title}</span> : null}
-        {r.joined?.filled.length ? (
-          <span className="f12 t3 sm-words">
-            {t('same.filled', {
-              what: r.joined.filled.map((x) => `${x.name} ${x.text}`).join(t('ob.list_sep')),
-            })}
-          </span>
-        ) : null}
         {r.files.length ? (
           <div className="row g6 wrap" style={{ marginTop: 6 }}>
             {r.files.map((f) => (

@@ -10,6 +10,7 @@ import {
   type TeamAgentSettings,
   type TriageFieldKey,
   type RequestReason,
+  type TicketKind,
 } from '@cloudcraft/core-protocol';
 import type { UiCalls } from '@cloudcraft/ui-spec';
 import { and, eq, isNull, ne, sql } from 'drizzle-orm';
@@ -85,7 +86,7 @@ import {
 } from './same-judge.ts';
 import { DEFAULT_SAME_SETTINGS, type SameSettings } from './same-settings.ts';
 import type { SameCandidate } from '../repo/same-repo.ts';
-import { kindLines, kindSaid, kindsNow, type Kind } from './item-kind-service.ts';
+import { kindLines, kindName, kindSaid } from './ticket-kind.ts';
 
 export interface FindCodeSettings {
   /** 一回合最多多久 */
@@ -275,7 +276,7 @@ export async function settleFound(
   const { settings } = await loadTeamAgentSettings(tx, ctx.workspaceId);
   const people = extractSuggestedAssignees(f.calls);
   const { title, severity, assignee, repro_env } = f.fields;
-  const kind = await kindSaid(tx, f.fields.kind);
+  const kind = kindSaid(f.fields.kind);
   const priority = TICKET_PRIORITIES.find((p) => p === severity);
   const labels = [...new Set(f.fields.labels ?? [])]
     .filter((l) => settings.labels.includes(l))
@@ -288,7 +289,7 @@ export async function settleFound(
     // 开着时照「直接生效 / 只给建议」的设置走；没开就直接写进单子
     ...(settings.enabled
       ? { sorted: true }
-      : { ...(kind ? { kind: kind.kind } : {}), ...(priority ? { priority } : {}), labels }),
+      : { ...(kind ? { kind } : {}), ...(priority ? { priority } : {}), labels }),
   };
   const made = await ticketFor(tx, ctx, r, await filesOf(tx, r.id), f.best.projectId, { filled });
   if (settings.enabled && made.made)
@@ -340,7 +341,7 @@ async function sortedAs(
   r: RequestRow,
   ticketId: string,
   f: FoundPlace,
-  filled: { kind?: Kind | undefined; priority?: string; labels: string[]; assigneeId?: string },
+  filled: { kind?: TicketKind; priority?: string; labels: string[]; assigneeId?: string },
   o: {
     settings: TeamAgentSettings;
     people: ReadonlyMap<string, string>;
@@ -377,7 +378,7 @@ async function sortedAs(
   // 人填过的、换过来的单上原来就有的不再给建议
   const kept = !!r.movedFromTicketId;
   if (filled.kind && !r.fields.kind && !kept)
-    add('kind', filled.kind.kind, filled.kind.name, 'read_ticket');
+    add('kind', filled.kind, kindName(filled.kind), 'read_ticket');
   if (filled.priority && !r.fields.priority && !kept)
     add('severity', filled.priority, filled.priority, 'read_ticket');
   if (filled.labels.length && !kept) add('labels', filled.labels, filled.labels, 'read_ticket');
@@ -765,7 +766,7 @@ async function prompt(
         ]
       : []),
     `Allowed labels (at most 3): ${settings.labels.join(', ') || '(none)'}`,
-    ...kindLines(await kindsNow(tx)),
+    ...kindLines(),
     ...(filled.length ? [`Filled in by the person, leave out: ${filled.join(', ')}`] : []),
     ...(lessons.length ? ['What the team taught you (cite the id as ref):', ...lessons] : []),
     `Follow Skill "${skill.name}" (v${skill.version}), the part about finding the code:`,

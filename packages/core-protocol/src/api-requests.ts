@@ -2,7 +2,7 @@
 // anyone knows whose code it is. A ticket is made from it as soon as the place is known.
 import { Type, type Static } from 'typebox';
 import { ATTACHMENTS_PER_REQUEST, TicketFile, UploadAttachmentQuery } from './api-attachments.ts';
-import { TicketKind } from './api-item-kinds.ts';
+import { TicketKind } from './ticket-kinds.ts';
 import { TICKET_STATUSES } from './api-tickets.ts';
 import { TICKET_PRIORITIES, UncoveredValue } from './intake.ts';
 import { Nullable, Page } from './schema-kit.ts';
@@ -281,8 +281,6 @@ export const RequestJoined = Type.Object({
   /** whoever said it first */
   first: RequestFirst,
   evidence: Type.Array(SameEvidence),
-  /** 合过来之前那张单上填的团队字段；没填过是空的 */
-  filled: Type.Array(Type.Object({ name: Type.String(), text: Type.String() })),
 });
 export type RequestJoined = Static<typeof RequestJoined>;
 

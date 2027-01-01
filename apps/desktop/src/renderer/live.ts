@@ -17,8 +17,6 @@ export const aboutOrg = (c: ChangeData) =>
 export const aboutNotices = (c: ChangeData) => c.entity === 'notification';
 /** 团队搭的页面存了新的一版 */
 export const aboutLayouts = (c: ChangeData) => c.entity === 'ui_layouts';
-/** 事项的种类加了、改了 */
-export const aboutKinds = (c: ChangeData) => c.entity === 'item_kinds';
 /** a plugin installed, switched on or off, or set up again: its slots read again */
 export const aboutModules = (c: ChangeData) => c.entity === 'module';
 /** the plugins' entries: also when the caller's own permissions changed (a role edited, given or taken) */

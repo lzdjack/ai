@@ -8,7 +8,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ai_colleague.dart';
-import '../core/item_kinds.dart';
 import '../core/session.dart' show ApiFailure;
 import '../core/theme.dart';
 import '../core/tickets.dart' show shortTime;
@@ -186,7 +185,7 @@ class AicTaskHead extends StatelessWidget {
             style: TextStyle(fontSize: 12.5, color: c.text3),
           ),
           const SizedBox(height: 9),
-          _Steps(task: x, bug: reproFirst(brief?.workItem?.kind)),
+          _Steps(task: x, bug: brief?.workItem?.kind == TicketKind.bug),
           if (onView != null || stopped || !ended) ...[
             const SizedBox(height: 2),
             Row(
@@ -392,7 +391,7 @@ class _AicTaskInfoSheetState extends ConsumerState<AicTaskInfoSheet> {
     final w = d.brief?.workItem;
     final r = d.result;
     final stopped = aiTaskStopped(d.task);
-    final bug = reproFirst(w?.kind);
+    final bug = w?.kind == TicketKind.bug;
     final nav = Navigator.of(context);
     void push(Widget page) => nav
       ..pop()

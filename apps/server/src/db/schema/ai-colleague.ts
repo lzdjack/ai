@@ -1,9 +1,9 @@
 // AI 同事底座的表（docs/06 §16.3）。对话和工具的记录由 pi-durable 定格式，存在 ai_record_* 一组表里，只有
-// 存储适配包（packages/durable-session）读写；其余业务变化写各自的表。二期才用的表和字段（团队同事身份、
-// ai_inbox 的 channel / hop_count / causation_id / on_behalf_of、tenant_shards、forked_from_entry、
-// snapshot_ref）一期一起建。
+// 存储适配包（packages/durable-session）读写；其余业务变化写各自的表。二期才用的字段（团队同事身份、
+// ai_inbox 的 channel / on_behalf_of、forked_from_entry）一期一起建。
 //
-// 都不进操作记录（audit: false）：会话记录本身就是 AI 的记录，安全审计走 audit_log 的哈希链。
+// 都不进操作记录（audit: false）：会话记录本身就是 AI 的记录，做过什么、谁点的头、拦了什么在 action_runs、ai_approvals、
+// ai_blocked_actions。
 // 认领会话、出口认领跨空间读写，由 cc_migrator 的 SECURITY DEFINER 函数做（functions.sql「AI 同事」一节），
 // 只有它们碰的表开 definerAccess。
 import { sql } from 'drizzle-orm';
@@ -65,6 +65,7 @@ import {
   AI_SHOWS,
   AI_SESSION_STATUSES,
   AI_TASK_KINDS,
+  AI_WORK_ITEM_KINDS,
   AI_TASK_STATUSES,
   AI_TRUST,
   GATE_LEVELS,
@@ -103,11 +104,6 @@ export const aiAgentProfiles = workspaceTable(
     userId: uuid().references(() => users.id),
     displayName: text().notNull(),
     avatar: text(),
-    /** 空间管理员授予的权限键，和成员角色一样走 ActionGate；插件权限默认不给 */
-    grantedActions: text()
-      .array()
-      .notNull()
-      .default(sql`'{}'::text[]`),
     settings: jsonb().notNull().default({}),
     status: text().notNull().default('active'),
   },
@@ -447,10 +443,8 @@ export const aiInbox = workspaceTable(
     payload: jsonb().notNull().default({}),
     status: text().notNull().default('queued'),
     rejectReason: text(),
-    /** 二期：由哪条输入引出、替谁说、同一因果链第几跳 */
-    causationId: uuid(),
+    /** 二期：替谁说 */
     onBehalfOf: uuid(),
-    hopCount: integer().notNull().default(0),
   },
   (t) => [
     enumCheck('ai_inbox_channel_check', 'channel', AI_INBOX_CHANNELS),
@@ -649,11 +643,8 @@ export const aiEnvironments = workspaceTable(
     runnerId: uuid(),
     isolationLevel: text().notNull(),
     state: text().notNull(),
-    imageDigest: text(),
     executorVersion: text(),
     deviceKeyFpr: text(),
-    /** 二期 firecracker 内存快照 */
-    snapshotRef: text(),
     /** 服务端电脑最后一次被用（或排队的一方最后一次来问）的时间：空闲休眠、回收、排队失效都按它 */
     lastActiveAt: ts(),
     /** 排上队的时间，先来先给槽位；不在排队时为空（AC5-2） */
@@ -709,7 +700,6 @@ export const aiEnvLeases = workspaceTable(
     envId: uuid().notNull(),
     holderKind: text().notNull(),
     holderId: uuid().notNull(),
-    browserContextId: text(),
     expiresAt: ts().notNull(),
   },
   (t) => [
@@ -729,7 +719,7 @@ export const aiEnvLeases = workspaceTable(
 export const aiTasks = workspaceTable(
   'ai_tasks',
   {
-    workItemKind: text().notNull(),
+    workItemKind: text().$type<(typeof AI_WORK_ITEM_KINDS)[number]>().notNull(),
     workItemId: uuid(),
     parentTaskId: uuid(),
     workflowInstanceId: uuid(),
@@ -749,11 +739,11 @@ export const aiTasks = workspaceTable(
     headSha: text(),
     branch: text(),
     status: text().notNull().default('active'),
-    iterationCount: integer().notNull().default(0),
     lastActivityAt: ts(),
   },
   (t): PgTableExtraConfigValue[] => [
     enumCheck('ai_tasks_kind_check', 'kind', AI_TASK_KINDS),
+    enumCheck('ai_tasks_work_item_kind_check', 'work_item_kind', AI_WORK_ITEM_KINDS),
     enumCheck('ai_tasks_status_check', 'status', AI_TASK_STATUSES),
     sameWs('ai_tasks_parent_fk', t.workspaceId, t.parentTaskId, aiTasks),
     sameWs('ai_tasks_session_fk', t.workspaceId, t.sessionId, aiSessions),
@@ -812,7 +802,6 @@ export const evidenceItems = workspaceTable(
     /** 这项检查的结果对不对：基线上的复现、反向验证要失败，其余要通过 */
     ok: boolean().notNull(),
     commitSha: text().notNull(),
-    envImageDigest: text(),
     command: text().notNull(),
     exitCode: integer(),
     logRef: text(),
@@ -848,38 +837,6 @@ export const gateVerdicts = workspaceTable(
     unique('gate_verdicts_key').on(t.taskId, t.commitSha, t.policyVersion),
   ],
   { audit: false, appendOnly: true, checkerWrites: true },
-);
-
-/** 草稿导出：内置审核时比对内容哈希（导出时间 = created_at） */
-export const scratchExports = workspaceTable(
-  'scratch_exports',
-  {
-    sessionId: uuid().notNull(),
-    contentSha256: text().notNull(),
-    exportedBy: uuid()
-      .notNull()
-      .references(() => users.id),
-  },
-  (t) => [sameWs('scratch_exports_session_fk', t.workspaceId, t.sessionId, aiSessions)],
-  { audit: false, appendOnly: true, within: ofSession },
-);
-
-/** AI 动作的安全审计（§16.3）：每空间一条哈希链，只追加（时间 = created_at） */
-export const auditLog = workspaceTable(
-  'audit_log',
-  {
-    seq: big().notNull(),
-    actor: text().notNull(),
-    onBehalfOf: uuid(),
-    action: text().notNull(),
-    target: text().notNull(),
-    digest: text().notNull(),
-    device: text(),
-    prevHash: text(),
-    hash: text().notNull(),
-  },
-  (t) => [unique('audit_log_seq_key').on(t.workspaceId, t.seq)],
-  { audit: false, appendOnly: true },
 );
 
 // ---------- 定时、约束、记忆、承诺 ----------
@@ -1054,14 +1011,6 @@ export const commitments = workspaceTable(
     sameWs('commitments_session_fk', t.workspaceId, t.sessionId, aiSessions),
   ],
   { audit: false, within: ofSession },
-);
-
-/** 按租户分库的路由（二期启用）：一期全部指向同一个库，没有行就是默认库 */
-export const tenantShards = workspaceTable(
-  'tenant_shards',
-  { dbDsnRef: text().notNull() },
-  (t) => [unique('tenant_shards_workspace_key').on(t.workspaceId)],
-  { audit: false },
 );
 
 // ---------- 「动态」收件箱与主动检查（AC7d，06 §16.2 D13） ----------

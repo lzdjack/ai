@@ -33,38 +33,12 @@ const FIELDS: Record<string, (r: TicketRowVM) => ReactNode> = {
   ),
 };
 
-/** 只有数字、日期的，单看不知道说的是什么 */
-const BARE = /^[-\d.]+$/;
-const isItemField = (id: string) => id.startsWith('f_');
-/** 第二排：自带的照原样；这一种自己的字段写成字，前面带单号 */
-function RowFields({ r, page }: { r: TicketRowVM; page: ItemPage }) {
-  const placed = placedEntries(page.list.fields);
-  // 备注里有单号；没放备注的，前面补上
-  const no = placed.some((f) => isItemField(f.id)) && !placed.some((f) => f.id === 'note');
-  return (
-    <>
-      {no ? <span className="wb-row-note">{r.no}</span> : null}
-      {placed.map((f, i) => {
-        if (!isItemField(f.id)) return <Fragment key={f.id}>{FIELDS[f.id]?.(r)}</Fragment>;
-        const mine = r.item_fields?.find((x) => x.key === f.id);
-        if (!mine) return null;
-        const text = BARE.test(mine.text) ? `${mine.name} ${mine.text}` : mine.text;
-        return (
-          <span key={f.id} className="wb-row-note ell" title={`${mine.name} ${mine.text}`}>
-            {no || i ? `· ${text}` : text}
-          </span>
-        );
-      })}
-    </>
-  );
-}
-
 /** 一次最多指几张 */
 const PICK_MAX = 20;
 
 export function TicketList(p: {
-  /** 这一种的页面配置：每行放哪两样 */
-  pageOf: (kind: string | undefined) => ItemPage;
+  /** 事项的页面配置：每行放哪两样 */
+  page: ItemPage;
   board?: React.ReactNode;
   groups: TicketGroupVM[];
   total: number;
@@ -85,6 +59,7 @@ export function TicketList(p: {
   // 换了筛选、不在列表里的就不算
   const rows = p.groups.flatMap((g) => g.items.map((x) => x.id));
   const picked = marked.filter((id) => rows.includes(id));
+  const fields = placedEntries(p.page.list.fields);
   return (
     <section className={`glass panel col wb-list${picked.length ? ' is-picking' : ''}`}>
       <div className="row g8" style={{ padding: '0 8px 2px' }}>
@@ -175,7 +150,9 @@ export function TicketList(p: {
                       ) : null}
                     </div>
                     <div className="row g6" style={{ marginTop: 3 }}>
-                      <RowFields r={r} page={p.pageOf(r.kind)} />
+                      {fields.map((f) => (
+                        <Fragment key={f.id}>{FIELDS[f.id]?.(r)}</Fragment>
+                      ))}
                     </div>
                     {r.progress !== undefined ? (
                       <span className="wb-progress">

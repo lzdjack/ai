@@ -39,7 +39,6 @@ async function filesOf(tx: Tx, userId: string, a: Static<typeof Input>) {
 
 export const addAttachment = defineAction({
   id: 'item.add_attachment',
-  edits_item: true,
   page: 'tickets',
   description: '把人在对话里发的图片加到一张工单上，只收 JPEG 和 PNG。',
   use_when: '人发了截图，说加到哪张单上。',

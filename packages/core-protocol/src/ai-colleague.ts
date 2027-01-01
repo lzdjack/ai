@@ -1,5 +1,6 @@
 // AI 同事底座的状态与取值（docs/06 §16.3～§16.6）：表的 CHECK 约束、worker、客户端都只认这里的列表。
 import type { AiCallOutcome, AiTurnEndReason } from './api-ai.ts';
+import { TICKET_KINDS } from './ticket-kinds.ts';
 
 /** ai_agent_profiles.kind：个人同事一人一个，团队同事每空间一个（§16.18） */
 export const AI_AGENT_KINDS = ['personal', 'team'] as const;
@@ -264,6 +265,8 @@ export interface AiFork {
 
 export const AI_ENV_KINDS = ['personal', 'task', 'verify', 'scratch', 'device'] as const;
 export const AI_ENV_HOLDER_KINDS = ['session', 'check', 'human_takeover'] as const;
+
+export const AI_WORK_ITEM_KINDS = [...TICKET_KINDS, 'none'] as const;
 
 /** acceptance：工作流 AI 节点改代码之前，看不到改动、只在原代码上写验收检查的盲写任务（§16.12 第 2 步） */
 export const AI_TASK_KINDS = ['code', 'research', 'acceptance'] as const;

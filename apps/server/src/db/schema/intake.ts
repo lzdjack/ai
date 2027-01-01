@@ -27,7 +27,7 @@ import {
   type RequestQuestion,
   type SameEvidence,
 } from '@cloudcraft/core-protocol';
-import { connectors, secretItems } from './sources.ts';
+import { connectors } from './sources.ts';
 import { deletion, enumCheck, projects, projectTable, users, workspaceTable } from './tenant.ts';
 import { tickets } from './tickets.ts';
 
@@ -106,8 +106,6 @@ export interface StoredSame {
   at?: string;
   user_id?: string;
   evidence?: SameEvidence[];
-  /** 合过来之前那张单上填的团队字段；留下的那张不自动补，写在对话里给人看 */
-  filled?: { name: string; text: string }[];
   /** tickets that may be the same, at most two */
   maybe?: { ticket_id: string; why: string }[];
   /** the first request of tickets it is not the same as, said by a person */
@@ -141,7 +139,6 @@ export const triggers = workspaceTable(
     projectId: uuid(),
     connectorId: uuid().notNull(),
     mode: text().notNull().default('poll'),
-    webhookSecretId: uuid(),
     pollIntervalSec: integer().notNull().default(TRIGGER_DEFAULTS.poll_interval_sec),
     retryCount: integer().notNull().default(TRIGGER_DEFAULTS.retry_count),
     staleAfterSec: integer().notNull().default(TRIGGER_DEFAULTS.stale_after_sec),
@@ -163,11 +160,6 @@ export const triggers = workspaceTable(
       columns: [t.workspaceId, t.connectorId],
       foreignColumns: [connectors.workspaceId, connectors.id],
     }).onDelete('restrict'),
-    foreignKey({
-      name: 'triggers_webhook_secret_fk',
-      columns: [t.workspaceId, t.webhookSecretId],
-      foreignColumns: [secretItems.workspaceId, secretItems.id],
-    }),
     uniqueIndex('triggers_project_connector_key')
       .on(t.connectorId, sql`coalesce(project_id, workspace_id)`)
       .where(sql`deleted_at is null`),

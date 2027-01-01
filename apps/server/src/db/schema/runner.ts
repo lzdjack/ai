@@ -25,8 +25,6 @@ export const runners = workspaceTable(
     /** required for personal runners (M3) */
     ownerUserId: uuid().references(() => users.id),
     scope: text().notNull().default('team'),
-    networkZone: text(),
-    networkProfileId: uuid(),
     /** which work it takes: bot (code sandbox) / release (release executor) */
     runnerRoles: text()
       .array()

@@ -631,9 +631,7 @@ export async function actionBench(o: BenchOptions = {}) {
   const itemsSaid = (a?: Action) => [
     ...new Set(
       (a ? [a] : ACTIONS).flatMap((x) =>
-        [...JSON.stringify(x.examples.map((e) => e.args)).matchAll(/"([MP]-\d+)"/g)].map(
-          (m) => m[1]!,
-        ),
+        [...JSON.stringify(x.examples.map((e) => e.args)).matchAll(/"(M-\d+)"/g)].map((m) => m[1]!),
       ),
     ),
   ];
@@ -769,7 +767,6 @@ export async function actionBench(o: BenchOptions = {}) {
         .replaceAll(s.slug, '<空间>')
         .replace(/\bown-[0-9a-f]{8}\b/g, '<插件>')
         .replace(/"custom_[0-9a-f]{8}"/g, '"<角色>"')
-        .replace(/\b[fo]_[0-9a-f]{8}\b/g, '<字段>')
         .replace(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d[^"\\]*/g, '<时间>')
         // 操作记录的名字只写到分钟，两次做可能跨过一分钟
         .replace(/· \d{4}-\d\d-\d\d \d\d:\d\d/g, '· <时间>')

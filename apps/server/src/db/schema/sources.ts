@@ -190,7 +190,6 @@ export const connectors = workspaceTable(
     scope: text().notNull().default('workspace'),
     ownerUserId: uuid().references(() => users.id),
     status: text().notNull().default('enabled'),
-    healthState: text().notNull().default('ok'),
     secretId: uuid(),
     /**
      * A person's own account (scope 'user', personal_exec) hangs under the shared connector it is an

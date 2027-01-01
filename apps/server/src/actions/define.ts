@@ -141,8 +141,6 @@ export interface ActionSpec<I extends TObject, T extends TargetRow, P = unknown>
   no_rev?: NoRev;
   /** 结果里有外面来的文字时写是哪一种：AI 读过以后，这一回合再做别的要先问人 */
   taints?: AiTaintSource;
-  /** 改的是事项上写的内容：那一种事项限定了「谁能改」的，还要是其中的人（docs/10 §8.9） */
-  edits_item?: true;
   /** 要哪项权限；不看权限项的写 null，在 check 里判断 */
   permission: CorePermission | null;
   /** 要的是整个空间的权限，只在这个项目里有的不算 */
@@ -290,7 +288,6 @@ export function checkActions(list: readonly Action[]): readonly Action[] {
       !a.no_rev === !a.page_only?.some((k) => SEEN.includes(k))
     )
       throw bad('what changes something needs either rev (or was) or no_rev');
-    if (a.edits_item && a.on.type !== 'ticket') throw bad('edits_item is for a ticket');
     if ((a.level === 'person') !== !!a.form) throw bad('person and form go together');
     for (const k of [...(a.ref ? [a.ref] : []), ...(a.page_only ?? []), ...(a.by_person ?? [])])
       if (!(k in a.input.properties)) throw bad(`${k} is not in input`);

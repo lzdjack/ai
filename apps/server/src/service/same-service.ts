@@ -24,10 +24,8 @@ import { ApiFailure } from './errors.ts';
 import { findAgain } from './find-code-service.ts';
 import { permissionsOf } from './iam-service.ts';
 import { publishRequest } from './intake-service.ts';
-import { assertEdits } from './item-kind-service.ts';
 import { settleRequestNotices } from './notify-service.ts';
 import { mayCreateIn } from './request-places.ts';
-import { filledFields } from './item-field-service.ts';
 import { filesOf, masked, stopMoved, ticketFor, TITLE_MAX } from './request-ticket.ts';
 import { isUsable } from './round-notice.ts';
 import { publishTicket } from './supplement-service.ts';
@@ -56,8 +54,6 @@ export interface JoinHow {
   by: NonNullable<StoredSame['by']>;
   userId?: string;
   evidence: SameEvidence[];
-  /** 合过来之前那张单上填的团队字段 */
-  filled?: NonNullable<StoredSame['filled']>;
   /** how urgent whoever said it now finds it */
   priority?: string | null;
   /** how often the round that runs may hear of others (CC_AI_SAME_TELL_MAX) */
@@ -99,7 +95,6 @@ export async function joinTo(
       at,
       ...(how.userId ? { user_id: how.userId } : {}),
       evidence: how.evidence,
-      ...(how.filled?.length ? { filled: how.filled } : {}),
       // a person who puts them together takes 「不是」 back
       ...(not_same ? { not_same: not_same.filter((x) => x !== primary.id) } : {}),
       ...(recalled_at ? { recalled_at } : {}),
@@ -191,8 +186,6 @@ export async function mergeable(tx: Tx, userId: string, id: string, into: string
   const { t, o } = await heldTickets(tx, id, into);
   await needCancel(tx, userId, t.projectId);
   if (!(await mayCreateIn(tx, userId, o.projectId))) throw new ApiFailure(404, 'ticket.not_found');
-  // 留下的那张也会变：内容并进去，严重程度可能跟着变
-  await assertEdits(tx, userId, o);
   await mustBeRev(tx, tickets, t, rev);
   if (t.projectId !== o.projectId) throw new ApiFailure(409, 'ticket.merge_other_project');
   if (t.status === 'approved' || t.status === 'done' || (await hasActiveRelease(tx, t.id)))
@@ -230,8 +223,6 @@ export async function mergeTx(
     .select()
     .from(ticketRequests)
     .where(and(eq(ticketRequests.ticketId, t.id), isNull(ticketRequests.deletedAt)));
-  // 留下的那张已经填的不动，也不自动补：填过什么记在这里，给人和 AI 看；内容还在原来那张上，拆开就回去
-  const filled = await filledFields(tx, t);
   const patch = await stopMoved(tx, ctx, mine, t);
   await withAllProjects(tx, async () => {
     const [gone] = await tx.select().from(tickets).where(eq(tickets.id, t.id));
@@ -239,12 +230,7 @@ export async function mergeTx(
       contextMeta: { ...(gone!.contextMeta as object), merged_into: into.ticketId },
     } as never);
   });
-  const row = await joinTo(tx, ctx, mine, into, {
-    ...how,
-    filled,
-    priority: t.priority,
-    patch,
-  });
+  const row = await joinTo(tx, ctx, mine, into, { ...how, priority: t.priority, patch });
   for (const q of more) if (q.id !== mine.id) await joinTo(tx, ctx, q, into, how);
   return row;
 }

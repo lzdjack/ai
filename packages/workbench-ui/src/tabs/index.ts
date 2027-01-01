@@ -4,7 +4,6 @@ import {
   isMyTab,
   KEPT_TABS,
   placedEntries,
-  TABS_SHOWN,
   type ItemPage,
   type PageEntry,
 } from '@cloudcraft/core-protocol';
@@ -32,7 +31,7 @@ const labelOf = (c: TabCard, e: PageEntry, k: TicketDetailVM, t: Translate) => {
 export const isOwnTab = (id: string) => OWN_TABS.some((c) => c.id === id);
 
 /**
- * 标签条：照配置一个个找名片，没有名片的不显示。没单独排过的插件标签放前两个，一共最多放八个，其余收进菜单。
+ * 标签条：照配置一个个找名片，没有名片的不显示。没单独排过的插件标签放前两个，其余收进菜单。
  * `open` 是正开着的：自带的标签团队去掉了，从对话里的「看日志」这类地方照样点得进去，开着的时候排在最后；
  * 人要在里面接着做的（due）也一样（docs/10 §8.3）
  */
@@ -64,11 +63,10 @@ export function tabBar(
     const c = cards.get(e.id);
     return c && !c.hidden?.(k) ? [{ key: e.id, label: labelOf(c, e, k, t), loose: e.loose }] : [];
   });
-  const loose = new Set(shown.filter((x) => x.loose).slice(TICKET_TABS));
-  const row = shown.filter((x) => !loose.has(x));
+  const more = new Set(shown.filter((x) => x.loose).slice(TICKET_TABS));
   return {
-    row: row.slice(0, TABS_SHOWN),
-    more: [...row.slice(TABS_SHOWN), ...loose],
+    row: shown.filter((x) => !more.has(x)),
+    more: [...more],
     prepare: (key: string) => cards.get(key)?.prepare?.(),
   };
 }

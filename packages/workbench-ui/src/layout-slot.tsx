@@ -59,8 +59,7 @@ export interface LayoutHost {
   /** 填字段、图片用到的 */
   item?: UiItemWorld;
   open(page: LayoutPage | null): void;
-  /** page：改的是事项页，不是搭一块界面 */
-  ask(name: string, page?: boolean): void;
+  ask(name: string): void;
   /** 做完了给一句话，到别处接着办的给 null */
   press(label: string, ref: AiRef): Promise<string | null>;
   onRef(ref: string): void;
@@ -103,11 +102,11 @@ export function useLayouts(p: {
     guard: (ask) => {
       asking.current = ask;
     },
-    ask: (name, page) =>
+    ask: (name) =>
       void main()
         .then((id) => {
           open(null);
-          p.goAi(id, t(page ? 'ip.ask_text' : 'ly.ask_text', { name }));
+          p.goAi(id, name === t('ly.item_page') ? t('ip.ask_text') : t('ly.ask_text', { name }));
         })
         .catch((e) => setError(errText(e))),
     press: (text, ref) =>

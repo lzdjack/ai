@@ -21,6 +21,7 @@ import {
   type TriageStatus,
   type TriageSuggestionView,
   type TriageTrigger,
+  TICKET_KINDS,
 } from '@cloudcraft/core-protocol';
 import { dropRefs, plain, refsOf, type UiCalls, type UiSpec } from '@cloudcraft/ui-spec';
 import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
@@ -90,7 +91,6 @@ import { askReporterTx, loadTicketInfoRequestViewsTx } from './info-request-serv
 import { notify } from './notify-service.ts';
 import type { ConnectorRegistry } from './plugins.ts';
 import { resolveStageSkill } from './skill-stages.ts';
-import { itemFieldsText } from './item-field-service.ts';
 import { sourceFieldsText } from './source-fields.ts';
 import { projectRepoSpecs } from './source-service.ts';
 import { fence, triageFiles } from './ticket-material.ts';
@@ -111,18 +111,7 @@ import {
   type TriageCheckContext,
 } from './triage-check.ts';
 import { primaryOf } from '../repo/request-repo.ts';
-import {
-  assertCreates,
-  holdKinds,
-  kindIn,
-  kindLines,
-  kindName,
-  kindNames,
-  kindToMake,
-  mayEdit,
-  kindsNow,
-  usable,
-} from './item-kind-service.ts';
+import { kindIn, kindLines, kindName } from './ticket-kind.ts';
 
 const PERM_ASSIGN = 'core:tickets:assign';
 const PERM_TRIAGE = 'core:tickets:triage';
@@ -164,12 +153,8 @@ export function fieldLabels(): Record<TriageFieldKey, string> {
 }
 
 /** 拼接单子的原始文本（用于逐字校验 submit_triage 的 quote） */
-export function rawTicketTextOf(
-  t: typeof tickets.$inferSelect,
-  sourceFields: string,
-  itemFields: string,
-): string {
-  const parts: string[] = [t.title, t.body, ...t.reproSteps, sourceFields, itemFields];
+export function rawTicketTextOf(t: typeof tickets.$inferSelect, sourceFields: string): string {
+  const parts: string[] = [t.title, t.body, ...t.reproSteps, sourceFields];
   const snap = t.sourceSnapshot as IntakeSnapshot | null;
   if (snap?.comments?.length) {
     for (const c of snap.comments) parts.push(c.body);
@@ -201,7 +186,7 @@ export async function ticketFieldSnapshot(tx: AnyTx, t: typeof tickets.$inferSel
     },
     display: {
       project: proj?.name ?? '',
-      kind: await kindName(tx, t.kind),
+      kind: kindName(t.kind),
       severity: t.priority,
       assignee: firstAssignee?.name ?? null,
       labels: [...t.labels],
@@ -256,15 +241,11 @@ export async function buildTriageCheckContextTx(
       currentValues: snap.values,
       currentDisplay: snap.display,
       lockedKeys,
-      rawTicketText: rawTicketTextOf(
-        ticket,
-        await sourceFieldsText(tx, ticket),
-        await itemFieldsText(tx, ticket),
-      ),
+      rawTicketText: rawTicketTextOf(ticket, await sourceFieldsText(tx, ticket)),
       suggestedAssignees: extractSuggestedAssignees(calls),
       foundSimilarTickets: extractFoundSimilarTickets(calls),
       fieldLabels: fieldLabels(),
-      kinds: new Map(usable(await kindsNow(tx)).map((k) => [k.kind, k.name])),
+      kinds: new Map(TICKET_KINDS.map((k) => [k, kindName(k)])),
       similarTitle: tr('triage.similar.title'),
       cardTitle: tr('triage.card.title'),
     },
@@ -520,17 +501,10 @@ async function applyTriageFieldTx(
     }
 
     case 'kind': {
-      if (typeof value !== 'string') {
+      if (typeof value !== 'string' || !(TICKET_KINDS as readonly string[]).includes(value)) {
         if (isAuto) return false;
         throw new ApiFailure(400, 'triage.invalid_value');
       }
-      await holdKinds(tx, ctx.workspaceId);
-      if (isAuto) {
-        // 中间停用、删掉了，或者提的人不能建这一种的，留着原来的
-        const author = ticket.sourceType === 'manual' ? ticket.createdBy : null;
-        if ((await kindToMake(tx, value, author, ticket.projectId)).kind !== value) return false;
-      } else if (opts.mode === 'undo') kindIn(await kindsNow(tx), value);
-      else await assertCreates(tx, opts.actorUserId!, value, ticket.projectId);
       updatedTicket = await updateRow(tx, ctx, tickets, ticket.id, { kind: value } as never);
       break;
     }
@@ -1075,7 +1049,7 @@ async function startTriageRun(
     lockedKeys,
     rules,
     settings,
-    kinds: kindLines(await kindsNow(tx)),
+    kinds: kindLines(),
     skill,
     trigger: row.trigger as TriageTrigger,
     note: row.note,
@@ -1425,9 +1399,8 @@ async function buildTicketTriageViewTx(
 ): Promise<TicketTriageView> {
   const ticket = await loadVisibleTicket(tx, ticketId);
   const perms = await permissionsOf(tx, userId, ticket.projectId);
-  const mayEditKind = await mayEdit(tx, userId, ticket);
-  const canAssign = grants(perms, PERM_ASSIGN) && mayEditKind;
-  const canTriage = grants(perms, PERM_TRIAGE) && mayEditKind;
+  const canAssign = grants(perms, PERM_ASSIGN);
+  const canTriage = grants(perms, PERM_TRIAGE);
   const canChangeProject = canAssign && (await canChangeProjectTx(tx, ticket.id));
 
   const { settings } = await loadTeamAgentSettings(tx, ws);
@@ -1500,7 +1473,6 @@ async function buildTicketTriageViewTx(
     const ruleIds = storedList.flatMap((s) => (s.rule_id ? [s.rule_id] : []));
     const ruleMap = await lessonTexts(tx, ruleIds);
 
-    const kLabels = await kindNames(tx);
     const hiddenFieldKeys = new Set<TriageFieldKey>();
     const suggestions: TriageSuggestionView[] = [];
 
@@ -1516,7 +1488,7 @@ async function buildTicketTriageViewTx(
           : s.key === 'assignee' && typeof s.value === 'string'
             ? (userMap.get(s.value) ?? s.value)
             : s.key === 'kind' && typeof s.value === 'string'
-              ? (kLabels.get(s.value) ?? s.value)
+              ? kindName(s.value)
               : s.value;
 
       suggestions.push({
@@ -1878,7 +1850,7 @@ export async function fieldName(tx: Tx, key: TriageFieldKey, value: unknown): Pr
   if (value === null || value === undefined) return '';
   if (Array.isArray(value)) return value.join(tr('ob.list_sep'));
   const v = String(value);
-  if (key === 'kind') return kindName(tx, v);
+  if (key === 'kind') return kindName(v);
   if (key === 'project') {
     const [p] = await tx.select({ name: projects.name }).from(projects).where(eq(projects.id, v));
     return p?.name ?? '';
@@ -1900,7 +1872,7 @@ export async function fieldValue(
 ): Promise<ChangeTriageFieldRequest['value']> {
   if (typeof said !== 'string') return said;
   if (key === 'labels') return [said];
-  if (key === 'kind') return (await assertCreates(tx, userId, said, t.projectId)).kind;
+  if (key === 'kind') return kindIn(said);
   if (UUID_RE.test(said)) return said;
   if (key === 'project') return projectNamed(tx, said, 'triage.project');
   if (key === 'assignee') return personNamed(tx, userId, t.projectId, said, 'triage.assignee');

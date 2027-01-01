@@ -146,9 +146,6 @@ export function groupTickets(
     const row: TicketRowVM = {
       id: x.id,
       title: x.title,
-      kind: x.kind,
-      no,
-      item_fields: x.item_fields,
       reporter: { name: reporter, label: reporter.slice(0, 2) },
       status: nofixer
         ? 'red'
@@ -756,8 +753,6 @@ export function ticketVM(
   d: TicketDetail,
   o: {
     projectName: string;
-    /** 事项的种类叫什么（docs/10 §8.5） */
-    kindName: string;
     env: EnvironmentRow | null;
     images: Record<string, string>;
     t: Translate;
@@ -1351,7 +1346,7 @@ export function ticketVM(
     ...(d.labels?.length ? { labels: d.labels } : {}),
     metaAfter: [
       o.projectName,
-      o.kindName,
+      t(`item_kind.${d.kind}.name`),
       ...(fixers && !nofixer ? [t('wb.meta.fixers', { fixers })] : []),
       ...(d.owner_likely && d.is_assignee && d.status !== 'done' ? [t('wb.meta.yours')] : []),
     ].join(' · '),

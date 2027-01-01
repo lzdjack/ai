@@ -105,17 +105,7 @@ export async function ticketFor(
     : { ...(f.kind ? { kind: f.kind } : {}), ...(f.labels ? { labels: f.labels } : {}) };
   const extras: TicketExtras = {
     ...(f.sorted ? { sorted: true } : {}),
-    ...(old
-      ? {
-          replaces: {
-            ticketId: old.id,
-            seqNo: old.seqNo,
-            noPrefix: old.noPrefix,
-            kind: old.kind,
-            itemFields: old.itemFields,
-          },
-        }
-      : {}),
+    ...(old ? { replaces: { ticketId: old.id, seqNo: old.seqNo, kind: old.kind } } : {}),
   };
   let made: MadeTicket;
   if (r.origin === 'collect') {
