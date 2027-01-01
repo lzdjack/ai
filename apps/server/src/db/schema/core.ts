@@ -77,7 +77,7 @@ export const flowInstances = projectTable(
     planSchemaVersion: integer().notNull(),
     status: text().notNull().default('running'),
   },
-  () => [
+  (t) => [
     enumCheck('flow_instances_kind_check', 'kind', [
       'round',
       'delivery',
@@ -89,6 +89,8 @@ export const flowInstances = projectTable(
       'plugin_run',
     ]),
     enumCheck('flow_instances_status_check', 'status', FLOW_STATUSES),
+    // 大类（ticket-repo.ts 的 phaseSql）给每张通过的单都查一次在跑的发布
+    index('flow_instances_ticket_idx').on(t.ticketId),
   ],
 );
 

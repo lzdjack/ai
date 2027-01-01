@@ -44,4 +44,5 @@ ALTER TABLE "item_kinds" ADD CONSTRAINT "item_kinds_workspace_id_workspaces_id_f
 ALTER TABLE "item_kinds" ADD CONSTRAINT "item_kinds_deleted_by_users_id_fk" FOREIGN KEY ("deleted_by") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "item_kinds_kind_key" ON "item_kinds" USING btree ("workspace_id","kind") WHERE deleted_at is null;--> statement-breakpoint
 CREATE UNIQUE INDEX "item_kinds_prefix_key" ON "item_kinds" USING btree ("workspace_id","prefix") WHERE deleted_at is null and kind not in ('bug', 'requirement');--> statement-breakpoint
+CREATE INDEX "flow_instances_ticket_idx" ON "flow_instances" USING btree ("ticket_id");--> statement-breakpoint
 CREATE INDEX "tickets_no_idx" ON "tickets" USING btree ("workspace_id","no");

@@ -1,5 +1,5 @@
 {
-  "id": "138383a9-9386-4a00-b0f5-a436d154a028",
+  "id": "244d91d0-76dd-48ba-970c-c5bc7c024eb7",
   "prevId": "d36358f6-96ac-4048-bd67-4d7958cfd9e4",
   "version": "7",
   "dialect": "postgresql",
@@ -1040,7 +1040,23 @@
           "notNull": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "flow_instances_ticket_idx": {
+          "name": "flow_instances_ticket_idx",
+          "columns": [
+            {
+              "expression": "ticket_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "flow_instances_workspace_id_workspaces_id_fk": {
           "name": "flow_instances_workspace_id_workspaces_id_fk",
