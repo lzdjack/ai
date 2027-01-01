@@ -83,7 +83,7 @@ export const wait = defineAction({
     },
     {
       say: 'M-3、M-21 都能用了以后，提醒我去回复客户',
-      args: { items: ['M-3', 'M-21'], until: 'usable', next: '提醒他去回复客户' },
+      args: { items: ['M-3', 'M-21'], until: 'usable', next: '提醒我去回复客户' },
     },
   ],
   input: Input,

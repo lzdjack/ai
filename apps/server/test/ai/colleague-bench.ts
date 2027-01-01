@@ -109,7 +109,7 @@ const awaited = async (x: Ready) => {
   const topic = await x.send<{ id: string }>('POST', '/ai/sessions', { title: '收尾' });
   for (const [word, next] of [
     ['发测试', '把 M-8 和 M-12 发测试'],
-    ['回复客户', '提醒他去回复客户'],
+    ['回复客户', '提醒我去回复客户'],
   ] as const) {
     const at = new Date(Date.now() + 3_600_000).toISOString();
     const w = { sessionId: topic.id, at, next, entryId: null };
