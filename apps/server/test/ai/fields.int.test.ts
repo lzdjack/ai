@@ -33,7 +33,7 @@ it('说一个没有的字段、填得不对、说的是去掉了的：不动，�
   const b = bench();
   const s = await b.demoSpace(setField);
   const say = (field: string, value: unknown) =>
-    b.talk(s, s.userId, setField, { item: 'P-12', field, value });
+    b.talk(s, s.userId, setField, { item: 'P-15', field, value });
   expect(await say('客户', '远航')).toBe('item_field.named_not_found');
   expect(await say('现在几秒', '很慢')).toBe('item_field.not_number');
   expect(await say('影响的页面', ['设置页'])).toBe('item_field.option_not_found');

@@ -44,10 +44,10 @@ export const setField = defineAction({
     '人说把某张单的某个字段填成、改成什么，这个字段是团队自己加的，例如「现在几秒」「客户」。',
   not_for: '改类型、严重程度、负责人、标签、项目；给一种事项加一个字段；改原单带来的字段。',
   examples: [
-    { say: 'P-12 现在几秒填 5', args: { item: 'P-12', field: '现在几秒', value: 5 } },
+    { say: 'P-15 现在几秒填 5', args: { item: 'P-15', field: '现在几秒', value: 5 } },
     {
-      say: 'P-12 影响的页面是首页和列表页',
-      args: { item: 'P-12', field: '影响的页面', value: ['首页', '列表页'] },
+      say: 'P-15 影响的页面是首页和列表页',
+      args: { item: 'P-15', field: '影响的页面', value: ['首页', '列表页'] },
     },
     { say: '把 M-8 的上线日期清掉', args: { item: 'M-8', field: '上线日期', value: null } },
   ],
