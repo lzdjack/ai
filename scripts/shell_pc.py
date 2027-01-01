@@ -10,6 +10,7 @@ LOGO = '''<span class="lg"><svg width="24" height="24" viewBox="0 0 24 24" fill=
 SV = 'width="24" height="24" viewBox="0 0 24 24"'
 DOCK_ICONS = {
     "ai": f'<svg {SV} fill="#fff"><path d="M10 3l1.9 5.6 5.6 1.9-5.6 1.9L10 18l-1.9-5.6L2.5 10.5l5.6-1.9z"/><path d="M18 13.5l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z" opacity=".8"/></svg>',
+    "pj": '<svg width="28" height="28" viewBox="0 0 24 24"><defs><linearGradient id="pj1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6CC4FF"/><stop offset="1" stop-color="#1673FF"/></linearGradient></defs><path d="M2.6 7.3C2.6 6 3.6 5 4.9 5h4c.6 0 1.2.3 1.6.7l1.3 1.3h7.3c1.3 0 2.3 1 2.3 2.3v2.2H2.6z" fill="#B9DBFF"/><rect x="2.6" y="9" width="18.8" height="10.8" rx="2.6" fill="url(#pj1)"/></svg>',
     "chat": '<svg width="30" height="30" viewBox="0 0 24 24"><defs><linearGradient id="cb1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6CC4FF"/><stop offset="1" stop-color="#1673FF"/></linearGradient></defs><path d="M15 9.6c3.4 0 6.1 2.2 6.1 4.9 0 1.4-.7 2.6-1.8 3.5l.5 2.5-2.9-1.4c-.6.2-1.2.3-1.9.3-3.4 0-6.1-2.2-6.1-4.9s2.7-4.9 6.1-4.9z" fill="#B9DBFF"/><path d="M9.6 3.2c-4 0-7.2 2.6-7.2 5.8 0 1.7.9 3.2 2.3 4.2l-.6 3 3.5-1.7c.6.2 1.3.2 2 .2 4 0 7.2-2.6 7.2-5.8S13.6 3.2 9.6 3.2z" fill="url(#cb1)"/><circle cx="6.8" cy="9" r="1" fill="#fff"/><circle cx="9.6" cy="9" r="1" fill="#fff"/><circle cx="12.4" cy="9" r="1" fill="#fff"/></svg>',
     "pub": f'<svg {SV}><path d="M12 2.6l8.4 4.7L12 12 3.6 7.3z" fill="#FFE2A8"/><path d="M3.6 7.3L12 12v9.4l-8.4-4.7z" fill="#fff" opacity=".95"/><path d="M20.4 7.3L12 12v9.4l8.4-4.7z" fill="#fff" opacity=".7"/><path d="M7.8 4.9l8.4 4.7v3.2" stroke="#FF8A00" stroke-width="1.6" fill="none" stroke-linecap="round" opacity=".7"/></svg>',
     "rb": f'<svg {SV} fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3.8 4.8v4.4h4.4"/><path d="M4.2 9.2A8.3 8.3 0 1 1 3.9 13.6"/><path d="M12 8v4.2l2.7 1.7"/></svg>',
@@ -27,6 +28,14 @@ def dock(sel, has_rb=True):
     return ('<nav class="dockv glass" aria-label="主菜单">' + it("ai") + '<span class="dsep"></span>'
             + it("chat", "4") + it("pub", "1") + rb_item + it("sk") + '<span class="grow"></span>'
             + it("mkt") + it("set") + "</nav>")
+
+
+
+def dock_pj(badge="5"):
+    """新菜单（10 §17）：「AI 同事」和「工单」两个入口换成一个「项目」，其余照旧。目前只有 gen-projects.py 用，开工时换掉 dock()。"""
+    old = dock("pj")
+    i, j = old.index("<span class=\"dki"), old.index('<span class="dki"><span class="ap ap-pub">')
+    return old[:i] + f'<span class="dki on" title="项目"><span class="ap ap-chat">{DOCK_ICONS["pj"]}</span><b>{badge}</b></span>' + old[j:]
 
 
 def make_topbar(ws_pill="", right_extra=None):

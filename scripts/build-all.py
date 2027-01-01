@@ -83,8 +83,8 @@ GENERATORS = [
     ("gen-mobile-same-problem.py",),  # 依赖 se_parts_m（SD）
     ("gen-server-logs.py",),        # 依赖 shell_pc、pages_pc、se_parts（SE10 查服务器日志）
     ("gen-mobile-server-logs.py",),  # 依赖 se_parts_m（SE10）
-    ("gen-ai-simple.py",),          # 依赖 shell_pc、pages_pc、se_parts（PJ2「AI 同事」改简单，10 §17）
-    ("gen-mobile-ai-simple.py",),   # 依赖 gen-ai-simple、se_parts_m（PJ2）
+    ("gen-projects.py",),           # 依赖 shell_pc、pages_pc、se_parts（PJ2 项目、对话、任务，10 §17）
+    ("gen-mobile-projects.py",),    # 依赖 gen-projects、shell_m、se_parts_m（PJ2）
     ("gen-unattended.py",),         # 依赖 shell_pc、pages_pc、se_parts（SE1 不停下来问）
     ("gen-ai-trouble.py",),         # 依赖 shell_pc、se_parts、se_parts_m（AL4b 模型慢了、四种结果、两边同时改）
     ("gen-ai-limits.py",),          # 依赖 shell_pc、pages_pc、se_parts、se_parts_m（AL1b 发测试确认、只能看、停下来）
@@ -213,23 +213,29 @@ RENDERS = [
     ("v5/pc-one-line.html", "", "pages/PC-新建工单-说一句"),
     ("v5/pc-one-line-states.html", "", "pages/PC-新建工单-说一句-各种状态", 1440, 1240),
     ("v5/pc-ai-say.html", "", "pages/PC-AI同事-说一句就修"),
-    ("v5/pc-ai-simple.html", "view=home", "pages/PC-AI同事-改简单"),
-    ("v5/pc-ai-simple.html", "view=empty", "pages/PC-AI同事-改简单-第一次打开"),
-    ("v5/pc-ai-simple.html", "view=menu", "pages/PC-AI同事-改简单-换话题"),
-    ("v5/pc-ai-simple.html", "view=bug", "pages/PC-AI同事-改简单-看Bug结果"),
-    ("v5/pc-ai-simple.html", "view=need", "pages/PC-AI同事-改简单-看需求结果"),
-    ("v5/pc-ai-simple.html", "view=plan", "pages/PC-AI同事-改简单-先看计划"),
-    ("v5/pc-ai-simple.html", "view=stop", "pages/PC-AI同事-改简单-停下了缺账号"),
-    ("v5/pc-ai-simple.html", "view=run", "pages/PC-AI同事-改简单-进行中"),
-    ("v5/pc-ai-simple.html", "view=open", "pages/PC-AI同事-改简单-打开菜单"),
-    ("v5/pc-ai-simple.html", "view=code", "pages/PC-AI同事-改简单-看代码"),
-    ("v5/pc-ai-simple.html", "view=evidence", "pages/PC-AI同事-改简单-看证据"),
-    ("v5/pc-ai-simple.html", "view=log", "pages/PC-AI同事-改简单-看日志"),
-    ("v5/pc-ai-simple.html", "view=ship", "pages/PC-AI同事-改简单-可以发布"),
-    ("v5/pc-ai-simple.html", "view=publish", "pages/PC-AI同事-改简单-确认发布"),
-    ("v5/pc-ai-simple.html", "view=release", "pages/PC-AI同事-改简单-发布进度"),
-    ("v5/m-ai-simple.html", "", "pages/移动端-AI同事-改简单", 2756, 1000),
-    ("v5/m-ai-simple-more.html", "", "pages/移动端-AI同事-改简单-计划与打开", 2756, 1000),
+    ("v5/pc-projects.html", "view=home", "pages/PC-项目-我的事情"),
+    ("v5/pc-projects.html", "view=project", "pages/PC-项目-项目里的对话"),
+    ("v5/pc-projects.html", "view=files", "pages/PC-项目-资料"),
+    ("v5/pc-projects.html", "view=myfiles", "pages/PC-项目-我的事情的资料"),
+    ("v5/pc-projects.html", "view=all", "pages/PC-项目-全部任务"),
+    ("v5/pc-projects.html", "view=new", "pages/PC-项目-新建项目"),
+    ("v5/pc-projects.html", "view=empty", "pages/PC-项目-刚建好的项目"),
+    ("v5/pc-projects.html", "view=bug", "pages/PC-项目-看Bug结果"),
+    ("v5/pc-projects.html", "view=need", "pages/PC-项目-看需求结果"),
+    ("v5/pc-projects.html", "view=plan", "pages/PC-项目-先看计划"),
+    ("v5/pc-projects.html", "view=stop", "pages/PC-项目-停下了缺账号"),
+    ("v5/pc-projects.html", "view=run", "pages/PC-项目-进行中"),
+    ("v5/pc-projects.html", "view=open", "pages/PC-项目-打开菜单"),
+    ("v5/pc-projects.html", "view=code", "pages/PC-项目-看代码"),
+    ("v5/pc-projects.html", "view=evidence", "pages/PC-项目-看证据"),
+    ("v5/pc-projects.html", "view=log", "pages/PC-项目-看日志"),
+    ("v5/pc-projects.html", "view=big", "pages/PC-项目-放大看"),
+    ("v5/pc-projects.html", "view=ship", "pages/PC-项目-可以发布"),
+    ("v5/pc-projects.html", "view=publish", "pages/PC-项目-确认发布"),
+    ("v5/pc-projects.html", "view=release", "pages/PC-项目-发布进度"),
+    ("v5/m-projects.html", "", "pages/移动端-项目-对话与资料", 2756, 1000),
+    ("v5/m-projects-task.html", "", "pages/移动端-项目-看任务", 2756, 1000),
+    ("v5/m-projects-ship.html", "", "pages/移动端-项目-进行中与发布", 1454, 1000),
     ("v5/pc-result-once.html", "", "pages/PC-工单-一次看完结果"),
     ("v5/pc-same-problem.html", "", "pages/PC-工单-几个人说的是同一个问题"),
     ("v5/pc-same-states.html", "", "pages/PC-工单-同一个问题-各种状态", 1440, 1080),
