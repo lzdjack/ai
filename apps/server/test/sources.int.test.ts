@@ -913,8 +913,8 @@ describe('连接器、仓库与凭据信封（P3）', () => {
 
       // the ticket opened above now has a round working on demo-web
       const tk = (
-        await su.query<{ id: string; seq_no: number; round: string }>(
-          `select t.id, t.seq_no, r.id as round from tickets t join rounds r on r.ticket_id = t.id
+        await su.query<{ id: string; no: string; round: string }>(
+          `select t.id, t.no, r.id as round from tickets t join rounds r on r.ticket_id = t.id
             where t.title = '列表页白屏' order by r.round_no desc limit 1`,
         )
       ).rows[0]!;
@@ -926,8 +926,8 @@ describe('连接器、仓库与凭据信封（P3）', () => {
       expect((await call('DELETE', `${ws()}/repos/${web}`, member)).status).toBe(403);
       const busy = await call('DELETE', `${ws()}/repos/${web}`, owner);
       expect([busy.status, busy.body.code]).toEqual([409, 'repo.in_use']);
-      expect(busy.body.data).toMatchObject({ tickets: [tk.seq_no], n: 1 });
-      expect(busy.body.message).toContain(`#${tk.seq_no}`);
+      expect(busy.body.data).toMatchObject({ tickets: [tk.no], n: 1 });
+      expect(busy.body.message).toContain(tk.no);
 
       await su.query(`update tickets set status = 'done' where id = $1`, [tk.id]);
       const gone = await call('DELETE', `${ws()}/repos/${web}`, owner);
