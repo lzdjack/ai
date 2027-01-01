@@ -106,7 +106,15 @@ export async function ticketFor(
   const extras: TicketExtras = {
     ...(f.sorted ? { sorted: true } : {}),
     ...(old
-      ? { replaces: { ticketId: old.id, seqNo: old.seqNo, noPrefix: old.noPrefix, kind: old.kind } }
+      ? {
+          replaces: {
+            ticketId: old.id,
+            seqNo: old.seqNo,
+            noPrefix: old.noPrefix,
+            kind: old.kind,
+            itemFields: old.itemFields,
+          },
+        }
       : {}),
   };
   let made: MadeTicket;

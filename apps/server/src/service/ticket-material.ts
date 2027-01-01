@@ -22,11 +22,13 @@ import {
   nodeRuns,
   reviews,
   rounds,
+  type StoredSame,
   type tickets,
 } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
 import type { Plan } from '../orchestrator/advance.ts';
 import { tr } from './i18n.ts';
+import { itemFieldsText } from './item-field-service.ts';
 import { sourceFieldsText } from './source-fields.ts';
 import { reportsOf } from '../repo/request-repo.ts';
 import { filesOf } from './request-ticket.ts';
@@ -136,6 +138,10 @@ async function othersOf(tx: Tx, ticketId: string) {
   );
 }
 
+/** 合过来之前那张单上填的团队字段 */
+export const filledText = (r: { same: StoredSame | null }): string[] =>
+  (r.same?.filled ?? []).map((x) => `${x.name}: ${x.text}`);
+
 /** What the others said of the same problem, for whoever fixes it; '' when there is only one. */
 export async function alsoSaid(tx: Tx, t: typeof tickets.$inferSelect): Promise<string> {
   const others = await othersOf(tx, t.id);
@@ -147,6 +153,7 @@ export async function alsoSaid(tx: Tx, t: typeof tickets.$inferSelect): Promise<
       return [
         tr('same.also_said', { n: o.no }),
         cut(redact(wordsOf(o.r)) as string, REPORT_CHARS),
+        ...filledText(o.r),
         ...(names.length ? [`${tr('ticket.files')} ${names.join(', ')}`] : []),
       ].join('\n');
     })
@@ -182,6 +189,8 @@ export async function ticketMaterial(
   // what its source's custom fields say (06 §4.8 item 15): the platform's words, fenced like its report
   const fields = await sourceFieldsText(tx, t);
   if (fields) add('ticket_fields', `${tr('ticket.source_fields')}\n${fields}`);
+  const own = await itemFieldsText(tx, t);
+  if (own) add('item_fields', `${tr('ticket.item_fields')}\n${own}`);
   const others = await alsoSaid(tx, t);
   if (others) add('reports', others);
   const given = await ticketFiles(tx, t);

@@ -106,6 +106,8 @@ export interface StoredSame {
   at?: string;
   user_id?: string;
   evidence?: SameEvidence[];
+  /** 合过来之前那张单上填的团队字段；留下的那张不自动补，写在对话里给人看 */
+  filled?: { name: string; text: string }[];
   /** tickets that may be the same, at most two */
   maybe?: { ticket_id: string; why: string }[];
   /** the first request of tickets it is not the same as, said by a person */

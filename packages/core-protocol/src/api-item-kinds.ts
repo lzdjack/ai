@@ -1,5 +1,6 @@
 // 事项的种类（docs/10 §8.7、§8.9）：自带 Bug 和需求，团队可以自己加。自带的默认值在代码里，团队改过的存库里，每改一次一版。
 import { Type, type Static } from 'typebox';
+import { ItemFields, ItemFieldsSaid } from './item-fields.ts';
 import { Nullable } from './schema-kit.ts';
 
 const Uuid = Type.String({ format: 'uuid' });
@@ -39,11 +40,20 @@ export const ItemKindSpec = Type.Object(
     /** 只有这些角色能建、能改，在原来的权限里再收紧；空的是不另外限制 */
     create_roles: Roles,
     edit_roles: Roles,
+    /** 团队自己加的字段，按显示的先后；去掉的也在 */
+    item_fields: ItemFields,
   },
   { additionalProperties: false },
 );
 export type ItemKindSpec = Static<typeof ItemKindSpec>;
-export const ITEM_KIND_FIELDS = ['name', 'prefix', 'hint', 'create_roles', 'edit_roles'] as const;
+export const ITEM_KIND_FIELDS = [
+  'name',
+  'prefix',
+  'hint',
+  'create_roles',
+  'edit_roles',
+  'item_fields',
+] as const;
 export type ItemKindField = (typeof ITEM_KIND_FIELDS)[number];
 
 const Changed = {
@@ -84,18 +94,24 @@ export const ItemKindList = Type.Object({
   max: Type.Integer(),
   /** 下一张事项的数字 */
   next_no: Type.Integer(),
+  /** 一种最多几个字段、一个字段最多几个选项，去掉的不算 */
+  max_fields: Type.Integer(),
+  max_options: Type.Integer(),
   /** 「谁能建、谁能改」能选的角色；不能管理的人看不到 */
   roles: Type.Array(Type.Object({ id: Uuid, name: Type.String() })),
 });
 export type ItemKindList = Static<typeof ItemKindList>;
 
 /** POST …/item-kinds */
-export const AddItemKind = ItemKindSpec;
+export const AddItemKind = Type.Object(
+  { ...ItemKindSpec.properties, item_fields: ItemFieldsSaid },
+  { additionalProperties: false },
+);
 export type AddItemKind = Static<typeof AddItemKind>;
 
 /** PUT …/item-kinds/:kind：整份存；`base_version_no` 是打开时看到的那一版，别人改过就 409 item_kind.stale */
 export const SaveItemKind = Type.Object(
-  { ...ItemKindSpec.properties, base_version_no: Type.Integer({ minimum: 0 }) },
+  { ...AddItemKind.properties, base_version_no: Type.Integer({ minimum: 0 }) },
   { additionalProperties: false },
 );
 export type SaveItemKind = Static<typeof SaveItemKind>;

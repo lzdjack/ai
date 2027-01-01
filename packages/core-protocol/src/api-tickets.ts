@@ -4,6 +4,7 @@ import { ActionState } from './actions.ts';
 import { AttachmentIds, TicketAttachment, TicketFile } from './api-attachments.ts';
 import { TicketKind } from './api-item-kinds.ts';
 import { PluginBadge, PluginCard } from './host-api.ts';
+import { FIELD_CONDITIONS_MAX, FIELD_FILTER_TEXT, ItemFieldShown } from './item-fields.ts';
 import { PluginItemData } from './plugin-links.ts';
 import { TicketSourceFields } from './intake.ts';
 import { NoPage } from './browser-repro.ts';
@@ -533,6 +534,7 @@ export const TicketSource = Type.Object({
 export type TicketSource = Static<typeof TicketSource>;
 
 const TicketFieldFilter = Type.String({ pattern: '^[^:]+:[^:]+:[^:]*$', maxLength: 5000 });
+const ItemFieldFilterText = Type.String({ pattern: FIELD_FILTER_TEXT, maxLength: 1000 });
 /** GET /v1/workspaces/:ws/tickets 查询筛选（AC9d，06 §16.18.2）：按类型或标签筛 */
 export const TicketListQuery = Type.Object(
   {
@@ -545,6 +547,13 @@ export const TicketListQuery = Type.Object(
      */
     field: Type.Optional(
       Type.Union([TicketFieldFilter, Type.Array(TicketFieldFilter, { maxItems: 100 })]),
+    ),
+    /** 团队自己加的字段（docs/10 §8.5）：`<编号>:<怎么比>:<值>`（fieldFilterText），可重复 */
+    item_field: Type.Optional(
+      Type.Union([
+        ItemFieldFilterText,
+        Type.Array(ItemFieldFilterText, { maxItems: FIELD_CONDITIONS_MAX }),
+      ]),
     ),
   },
   { additionalProperties: false },
@@ -564,6 +573,10 @@ export const TicketSummary = Type.Object({
   priority: Type.String(),
   kind: TicketKind,
   labels: Type.Array(Type.String()),
+  /** 这一种的页面上每行放着的那几个团队字段（item-page.ts）；没放、没填的不在 */
+  item_fields: Type.Array(
+    Type.Object({ key: Type.String(), name: Type.String(), text: Type.String() }),
+  ),
   current_round: Type.Integer(),
   /** who works on the current round */
   executor: RoundExecutor,
@@ -863,6 +876,10 @@ export const TicketDetail = Type.Object({
   source: Nullable(TicketSource),
   /** 原单字段: null when its connector has none picked, and for tickets made by hand */
   source_fields: Nullable(TicketSourceFields),
+  /** 这一种团队自己加的字段，没填的也在 */
+  item_fields: Type.Array(ItemFieldShown),
+  /** 这个人现在能不能填；不能的写为什么 */
+  item_fields_why: Nullable(Type.String()),
   missing_fixer: Type.Boolean(),
   /** nobody was named, so it went to the likeliest person: 「算你的，不对就转给别人」 (06 §16.20.1 U5) */
   owner_likely: Type.Boolean(),

@@ -1,11 +1,12 @@
 import {
+  ITEM_PAGE_SLOT,
   KEPT_TABS,
   LAYOUT_QUERIES,
   LAYOUT_BUTTON_TOOLS,
   PAGE_PARTS,
   UI_SLOTS,
 } from '@cloudcraft/core-protocol';
-import { obj, str, oneOf, unknown } from '@cloudcraft/durable-session';
+import { obj, opt, str, oneOf, unknown } from '@cloudcraft/durable-session';
 import { describeLayout } from '@cloudcraft/ui-spec';
 import { ApiFailure } from '../service/errors.ts';
 import { tr } from '../service/i18n.ts';
@@ -22,8 +23,20 @@ export function layoutTools(d: WorkToolDeps, timeoutMs: number, viewTimeoutMs?: 
       notInTasks: true,
       version: '1',
       description: `${describeLayout({ queries: LAYOUT_QUERIES, tools: LAYOUT_BUTTON_TOOLS, item_fields: itemFieldList() })}
+A fields part can also show fields the team added to a kind: key is the field name.
 slot item_page is the page a ticket opens on (its tabs, buttons, side column and list). There spec is not a page but a list of changes: [{where: ${PAGE_PARTS.join('|')}, do: ${PAGE_DOS.join('|')}, what: the name shown on the page, name?: new name (rename), to?: first|last|before|after, next_to?: a name, content?}]. do build (where tabs) makes a tab of their own: what is its name, content is the page JSON above. Kept: ${KEPT_TABS.join(', ')} tab. When the person said exactly what to move, rename or remove, do not draft: do the action layout.arrange.`,
-      parameters: obj({ slot: oneOf(UI_SLOTS), spec: unknown(), note: str({ maxLength: 80 }) }),
+      parameters: obj({
+        slot: oneOf(UI_SLOTS),
+        kind: opt(
+          str({
+            maxLength: 60,
+            description:
+              'only with slot item_page: change the page of this one kind of item, by its name',
+          }),
+        ),
+        spec: unknown(),
+        note: str({ maxLength: 80 }),
+      }),
       effect: 'read',
       needsCalls: true,
       describe: () => tr('ly.draft_build'),
@@ -42,6 +55,7 @@ slot item_page is the page a ticket opens on (its tabs, buttons, side column and
               a.spec,
               a.note,
               call.layoutSkill,
+              a.slot === ITEM_PAGE_SLOT ? a.kind : undefined,
             );
             return {
               text: `Draft ready, nothing is saved yet. The person sees it with a Save button. Only when they say to save it, call save_layout with draft_id ${card.draft_id}.`,

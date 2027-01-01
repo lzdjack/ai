@@ -996,6 +996,7 @@ export async function requestViews(tx: Tx, userId: string, rows: Row[]): Promise
               me: first.origin !== 'collect' && first.createdBy === userId,
             },
             evidence: r.same!.evidence ?? [],
+            filled: r.same!.filled ?? [],
           }
         : null,
       candidate_project_ids: hint?.projectIds.filter((id) => seenProjects.has(id)) ?? [],

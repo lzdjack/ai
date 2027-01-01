@@ -102,6 +102,7 @@ export const ENDPOINTS: Record<string, For> = {
   'POST ~/tickets/:id/triage/retriage': 'item.retriage',
   'POST ~/tickets/:id/triage/:resultId/fields/:key/adopt': 'item.adopt',
   'POST ~/tickets/:id/triage/:resultId/fields/:key/change': ['item.change', 'item.move_project'],
+  'POST ~/tickets/:id/item-fields/:key': 'item.set_field',
   'POST ~/tickets/:id/triage/:resultId/fields/:key/undo': 'item.undo',
 
   // 提一个问题

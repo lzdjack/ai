@@ -10,7 +10,7 @@ import { enqueueWork } from '../orchestrator/queue.ts';
 import { reporterNames, type RequestRow } from '../repo/request-repo.ts';
 import { wordsOf } from './round-notice.ts';
 import { DEFAULT_SAME_SETTINGS } from './same-settings.ts';
-import { fence, REPORT_CHARS, ticketFiles } from './ticket-material.ts';
+import { filledText, fence, REPORT_CHARS, ticketFiles } from './ticket-material.ts';
 
 type Ticket = typeof tickets.$inferSelect;
 
@@ -60,6 +60,7 @@ export async function tellJoined(
   await add(tx, ctx, round, round.supplements, {
     text: [
       (redact(wordsOf(r)) as string).slice(0, REPORT_CHARS),
+      ...filledText(r),
       ...(files.length ? [files.map((f) => f.name).join(', ')] : []),
     ]
       .filter(Boolean)

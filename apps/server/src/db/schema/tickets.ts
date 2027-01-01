@@ -24,6 +24,7 @@ import {
   ENV_LOGIN_STATES,
   ROUND_QUEUE_REASONS,
   ROUND_STATUSES,
+  type ItemFieldValues,
   type ReproEnv,
   type RoundLesson,
   type SecondReview,
@@ -128,6 +129,8 @@ export const tickets = projectTable(
      * the connector still has them picked */
     sourceFields: jsonb().$type<SourceFieldValue[]>().notNull().default([]),
     sourceFieldsAt: timestamp({ withTimezone: true }),
+    /** 团队自己加的字段填了什么，按字段的编号（core-protocol/item-fields.ts）；别的种类的、去掉了的也留着 */
+    itemFields: jsonb().$type<ItemFieldValues>().notNull().default({}),
     /** 全空间连着排的数字，来自 workspace_counters */
     seqNo: integer(),
     /** 建单时那种事项的编号开头字母；以后种类换了、字母改了，这张的编号都不变 */
@@ -170,6 +173,8 @@ export const tickets = projectTable(
       .on(t.workspaceId, t.connectorId, t.externalId, t.deliveryKey)
       .where(sql`external_id is not null`),
     index('tickets_source_fields_idx').using('gin', t.sourceFields.op('jsonb_path_ops')),
+    index('tickets_item_fields_idx').using('gin', t.itemFields.op('jsonb_path_ops')),
+    index('tickets_kind_idx').on(t.workspaceId, t.kind, t.updatedAt),
     index('tickets_parent_idx')
       .on(t.workspaceId, t.parentRefType, t.parentRefId)
       .where(sql`parent_ref_id is not null`),

@@ -2,6 +2,7 @@
 import { Type, type Static } from 'typebox';
 import { TicketKind } from './api-item-kinds.ts';
 import { ITEM_PHASES } from './api-tickets.ts';
+import { FIELD_CONDITIONS_MAX, ItemFieldFilter } from './item-fields.ts';
 import { Nullable } from './schema-kit.ts';
 
 const uuid = Type.String({ format: 'uuid' });
@@ -45,6 +46,13 @@ export const ItemFilterAt = Type.Object({
       name: Type.String(),
       values: Type.Array(Type.Object({ id: Type.String(), text: Type.String() })),
     }),
+  ),
+  /** 这一种团队自己加的字段（item-fields.ts）；`name`、`text` 给筛选条显示 */
+  item_fields: Type.Optional(
+    Type.Array(
+      Type.Object({ ...ItemFieldFilter.properties, name: Type.String(), text: Type.String() }),
+      { maxItems: FIELD_CONDITIONS_MAX },
+    ),
   ),
 });
 export type ItemFilterAt = Static<typeof ItemFilterAt>;
