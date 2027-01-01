@@ -49,6 +49,7 @@ button{font-family:inherit;color:inherit}
 #log{padding:26px 0 18px;display:flex;flex-direction:column;gap:20px}
 .me{max-width:78%}
 .pic{align-self:flex-end;margin-bottom:-12px}
+.frm{align-self:flex-end;font-size:12px;color:var(--text-3);margin-bottom:-14px}
 .say{font-size:15px;line-height:1.7}
 .say p+p,.say p+ul,.say ul+p{margin-top:6px}
 .say ul{margin-bottom:0;padding-left:20px;list-style:disc}
@@ -217,16 +218,18 @@ for _k, _p in {"bug": "appr", "need": "appr", "plan": "appr", "ship": "att", "d1
 PROJECTS = [
     dict(id="mine", n="全局 AI", d="看得到所有项目", log=[
         {"ai": "<p>早上好，有 2 件要你处理：</p><ul><li>考勤：部门筛选失效，赵磊复测通过，可以发布了</li><li>薪酬：工资条打不开，缺一个测试账号</li></ul>", "k": ["ship", "stop"]},
-        {"me": "审批里点分组就卡死，帮我修一下", "pic": 1}, {"ai": "<p>这是「审批」的事，我在那边开了任务，先把卡住重现一遍。</p>", "k": ["bug"]},
-        {"ai": "<p>修好了，等你看一眼。原因是每点一次分组，都会把全公司的人重新加载一遍；现在只加载你点的那一组。</p>", "see": "bug"},
-        {"me": "进度条切换周期后不刷新，看板拖拽还会弹回去，都修一下"}, {"ai": "<p>这是「目标」里的两件事，我分开同时修。</p>", "k": ["run", "run2"]},
+        {"me": "审批里点分组就卡死，帮我修一下", "pic": 1}, {"ai": "<p>这是「审批」的事，已经交过去修了。</p>", "k": ["bug"]},
+        {"ai": "<p>「审批」那边修好了，等你看一眼。</p>", "see": "bug"},
+        {"me": "工资条打不开那件，到哪了？"}, {"ai": "<p>在「薪酬」里。代码改完了，停在最后一步：缺一个能看工资条的测试账号。</p>", "see": "stop"},
         {"me": "所有项目里，还有哪些在等我？"}, {"ai": "<p>5 件：审批 3 件，考勤 1 件，薪酬 1 件。最急的是考勤那件，就等你点发布。</p>", "see": "ship"}]),
     dict(id="appr", n="审批", d="你、王芳", log=[
+        {"me": "审批里点分组就卡死，帮我修一下", "pic": 1, "g": 1}, {"ai": "<p>我来修，先把卡住重现一遍。</p>", "k": ["bug"]},
+        {"ai": "<p>修好了，等你看一眼。原因是每点一次分组，都会把全公司的人重新加载一遍；现在只加载你点的那一组。</p>", "see": "bug"},
         {"me": "审批单要能归档，归档后列表里默认不显示"}, {"ai": "<p>这件事要改数据库，我先写计划给你看。</p>", "k": ["plan"]},
         {"me": "审批单能导出吗，加一个。考勤那边是导出成什么的？"}, {"ai": "<p>我查了「考勤」项目，那边导出的是 Excel，这边照着做。前端和服务都要改。</p>", "k": ["need"]},
         {"ai": "<p>导出做好了，等你看一眼。你没说的两处，我先这么定：</p><ul><li>导出成 Excel，和考勤一样</li><li>不带附件，只写附件名</li></ul><p>手机上还不能导出，这次没做。</p>", "see": "need"}]),
     dict(id="att", n="考勤", d="你、赵磊、李娜", log=[{"me": "考勤这周还有什么没发？"}, {"ai": "<p>还有 1 件：「考勤部门筛选失效」。赵磊刚复测通过，要先发服务，再发前端。</p>", "see": "ship"}]),
-    dict(id="goal", n="目标", d="只有你", log=[]),
+    dict(id="goal", n="目标", d="只有你", log=[{"me": "进度条切换周期后不刷新，看板拖拽还会弹回去，都修一下"}, {"ai": "<p>这是两件事，我分开同时修。</p>", "k": ["run", "run2"]}]),
     dict(id="pay", n="薪酬", d="你、王芳", log=[{"me": "工资条打不开是怎么回事？"}, {"ai": "<p>代码已经改完了，停在最后一步：要打开工资条看一眼，现有的测试账号没有权限。</p>", "see": "stop"}]),
 ]
 
@@ -277,7 +280,7 @@ def res(mine):
     gh = lambda t, act="改": f'<div class="gh"><span class="grow">{t}</span>{f'<button class="cc-btn cc-btn-ghost cc-btn-xs" data-act="soon">{act}</button>' if act else ""}</div>'
     who = lambda n, g, t, d: f'<div class="fi">{avatar(n, g, "green", 34, 12 if len(n) == 1 else 11)}<div class="grow"><div class="w6">{t}</div><div class="f12 t3">{d}</div></div></div>'
     if mine:
-        return (gh("AI 同事在这里能看什么", "") + '<div class="cardt">你有权限的 4 个项目都能查，不用每次问你。<br>要把查到的写进别人也看得到的项目，会先问你。</div>'
+        return (gh("AI 同事在这里做什么", "") + '<div class="cardt">你有权限的 4 个项目都能查，不用每次问你。<br>要改代码的，交给那个项目去做，这里不改。<br>要把查到的写进别人也看得到的项目，会先问你。</div>'
                 + gh("你的习惯", "看全部 6 件") + '<div class="cardt">先说结论，再说过程。<br>发布以前提醒你看一眼影响谁。</div>'
                 + gh("定时", "加") + fi("clock", "每天早报", "工作日 9:00 · 发到这段对话") + fi("clock", "每周发布回顾", "周五 17:00 · 发到这段对话")
                 + gh("我的电脑", "") + fi("monitor", "AI 同事用的电脑", "休眠中，要用时自己醒"))
@@ -386,13 +389,13 @@ function draw(){
   var p=P(),log=p.log,mi=cur==='mine';
   document.querySelectorAll('.dki[data-go]').forEach(function(d){d.classList.toggle('on',(d.dataset.go==='mine')===mi)});if(!mi)last=cur;show('#plist',!mi);
   $('#pjs').innerHTML=pjs.slice(1).map(function(q){var n=mineOf(q.id).filter(function(k){return isw(tasks[k])}).length;return'<button class="pr'+(q.id===cur?' on':'')+'" data-pj="'+q.id+'" title="'+esc(q.n)+'"><span class="tile">'+esc(q.n[0])+'</span><span class="grow" style="min-width:0"><b class="ell">'+esc(q.n)+'</b><em class="ell">'+esc(q.d)+'</em></span>'+(n?'<span class="cnt">'+n+'</span>':'')+'</button>'}).join('');
-  $('#pjn').textContent=p.n;$('#pjd').textContent=mi?'你和 AI 同事的对话 · 不用选项目，它会分过去':'你和 AI 同事的对话 · 只有你看得到';show('#news',mi);show('#allb',mi&&pane==='tasks');
-  $('#say input').placeholder=mi?'什么事都能说，或贴张截图':'说说「'+p.n+'」的事，或贴张截图';
+  $('#pjn').textContent=p.n;$('#pjd').textContent=mi?'查所有项目的事，帮你找任务；要动手的交给对应的项目':'你和 AI 同事的对话 · 只有你看得到';show('#news',mi);show('#allb',mi&&pane==='tasks');
+  $('#say input').placeholder=mi?'问进度、找任务，或说件新的事':'说说「'+p.n+'」的事，或贴张截图';
   var nb=mineOf('mine').filter(function(k){return isw(tasks[k])}).length,d=$('[data-go=pj] b');d.textContent=nb;d.classList.toggle('hide',!nb);
   $('#log').innerHTML=log.length?log.map(function(m,i){
-    if(m.me)return(m.pic?'<div class="pic">'+T('pic')+'</div>':'')+'<div class="me">'+esc(m.me)+'</div>';
+    if(m.me)return(m.g?'<div class="frm">从全局 AI 交过来的</div>':'')+(m.pic?'<div class="pic">'+T('pic')+'</div>':'')+'<div class="me">'+esc(m.me)+'</div>';
     return say('<div class="say">'+m.ai+(m.k||[]).map(function(k){return'<button class="ln0" data-task="'+k+'"><span class="el"></span><b class="ell">'+esc(tasks[k].t)+'</b><em>'+step(tasks[k])+'</em></button>'}).join('')+
-      (m.see&&isw(tasks[m.see])?'<div style="margin-top:10px"><button class="cc-btn cc-btn-sec" data-task="'+m.see+'">'+(tasks[m.see].st==='ask'?'去处理':'看结果')+'</button></div>':'')+'</div>',!i||!!log[i-1].me)}).join('')
+      (m.see&&isw(tasks[m.see])?'<div style="margin-top:10px"><button class="cc-btn cc-btn-sec" data-task="'+m.see+'">'+(mi?'去「'+P(tasks[m.see].pj).n+'」'+(tasks[m.see].st==='ask'?'处理':'看'):tasks[m.see].st==='ask'?'去处理':'看结果')+'</button></div>':'')+(m.pick?'<div class="row g8" style="margin-top:10px;flex-wrap:wrap">'+pjs.slice(1).map(function(q){return'<button class="cc-btn cc-btn-sec" data-pick="'+q.id+'" data-i="'+i+'">'+esc(q.n)+'</button>'}).join('')+'</div>':'')+'</div>',!i||!!log[i-1].me)}).join('')
    :'<div style="padding-top:150px"><h1 style="font-size:26px;font-weight:700">有什么要做的？</h1><p class="f14 t2" style="margin:8px 0 18px">Bug、需求、想问的，直接跟 AI 同事说就行。</p><div class="row g10"><button class="cc-btn cc-btn-sec" data-act="plan">先帮我列个计划</button><button class="cc-btn cc-btn-sec" data-act="soon">连上代码仓库</button></div></div>';
   $('#tasks').innerHTML=[['等你处理',isw],['进行中',function(x){return x.st==='run'}],['停下的',function(x){return x.st==='stop'}],['已完成',function(x){return x.st==='done'}]].map(function(a){var g=mineOf(cur).filter(function(k){return a[1](tasks[k])});
     return g.length?'<div class="gh">'+a[0]+'<em>'+g.length+'</em></div>'+g.map(function(k){var x=tasks[k];return'<button class="tk '+x.st+'" data-task="'+k+'">'+T('av-'+(x.nw?'new':k)+'-'+x.st)+'<span class="grow"><span class="nm ell">'+esc(x.t)+'</span><span class="sb ell'+(x.st==='ask'?' warn':'')+'">'+esc((mi&&x.pj?P(x.pj).n+' · ':'')+(x.st==='run'?step(x):x.sub))+'</span></span></button>'}).join(''):''}).join('')||'<div class="none">还没有任务<br>在对话里说一句，AI 就开始做</div>';
@@ -415,14 +418,23 @@ function draw(){
 }
 function end(){var e=$('#ls');e.scrollTop=e.scrollHeight}
 function toast(t){$('#toast').textContent=t;$('.toastw').classList.remove('hide');clearTimeout(timer);timer=setTimeout(function(){$('.toastw').classList.add('hide')},2400)}
-function look(k,t){open=k;tab=t||'res';if(t){var o=tasks[k].tabs||(tasks[k].tabs=[]);if(o.indexOf(t)<0)o.push(t)}draw();$('#ts').scrollTop=0}
+// 全局 AI 只查和分派，不在那里打开任务：点到哪件，就跳到那件所在的项目
+function look(k,t){var from=cur;cur=tasks[k].pj||cur;pane='tasks';all=false;open=k;tab=t||'res';if(t){var o=tasks[k].tabs||(tasks[k].tabs=[]);if(o.indexOf(t)<0)o.push(t)}draw();$('#ts').scrollTop=0;if(from!==cur){var e=$('#log [data-task='+k+']');end();if(e){e=e.closest('.aim').previousElementSibling||e;$('#ls').scrollTop+=e.getBoundingClientRect().top-$('#ls').getBoundingClientRect().top-70}}}
 function menu(id,on){show(id,on);$('#opb').setAttribute('aria-expanded',on)}
 function isup(id){return!$(id).classList.contains('hide')}
 // 演示：一步步往前走，走完自动回到左边的对话
 function go(k,done){var x=tasks[k],run=x.run=(x.run||0)+1;x.st='run';x.decs='run';(function tick(){setTimeout(function(){if(x.st!=='run'||x.run!==run)return;x.at++;if(x.at>=x.steps.length)done(x);else tick();draw();end()},1500)})()}
-function ready(k,txt){var log=P().log;return function(x){x.st='wait';x.decs='pass';x.sub='改好了，等你看';x.ph=DATA.fixph;log.push({ai:'<p>「'+esc(x.t)+'」'+txt+'</p>',see:k})}}
-function start(v){var log=P().log,k='n'+(++seq),to=cur==='mine'?(pjs.slice(1).filter(function(p){return v.indexOf(p.n)>=0})[0]||{}).id:cur;tasks[k]={nw:1,t:v.length>22?v.slice(0,22)+'…':v,who:['林'],src:'',no:'M-'+(109+seq),where:'正在找代码',say:v,first:'我先看看现在是怎么做的。',sub:'',ph:'想补充什么？直接说',at:0,steps:[['看现有代码'],['动手改'],['在浏览器里自己测']],pj:to};
-  ids.unshift(k);log.push({me:v},{ai:'<p>'+(cur!=='mine'?'我来做，做完告诉你。':to?'这是「'+P(to).n+'」的事，我在那边开了任务，做完告诉你。':'我来做，先放在这里，认出是哪个项目再分过去。')+'</p>',k:[k]});go(k,ready(k,'做好了，等你看一眼。'));draw();end()}
+function ready(k,txt){var log=P().log;return function(x){x.st='wait';x.decs='pass';x.sub='改好了，等你看';x.ph=DATA.fixph;log.push({ai:'<p>「'+esc(x.t)+'」'+txt+'</p>',see:k});if(x.g)pjs[0].log.push({ai:'<p>「'+P(x.pj).n+'」那边的「'+esc(x.t)+'」'+txt+'</p>',see:k})}}
+function start(v){if(cur!=='mine'){give(v,cur);return}
+  var g=P().log,to=pjs.slice(1).filter(function(p){return v.indexOf(p.n)>=0})[0],hit=/哪|找|打开|看看|怎么样/.test(v)?ids.filter(function(k){var t=tasks[k].t;for(var i=0;i+3<=t.length;i++)if(v.indexOf(t.substr(i,3))>=0)return true;return false}):[];
+  g.push({me:v});
+  if(hit.length===1){g.push({ai:'<p>找到了，在「'+P(tasks[hit[0]].pj).n+'」里，已经帮你打开。</p>',k:hit});look(hit[0]);return}
+  if(hit.length){g.push({ai:'<p>有 '+hit.length+' 件像的，点一件过去看。</p>',k:hit});draw();end();return}
+  if(to)give(v,to.id,1);else{g.push({ai:'<p>没看出是哪个项目的事，放哪个？</p>',pick:v});draw();end()}}
+// 开任务：总是开在项目里；从全局 AI 交过去的，那边也留一份原话
+function give(v,to,g){var k='n'+(++seq);tasks[k]={nw:1,g:g,t:v.length>22?v.slice(0,22)+'…':v,who:['林'],src:'',no:'M-'+(109+seq),where:'正在找代码',say:v,first:'我先看看现在是怎么做的。',sub:'',ph:'想补充什么？直接说',at:0,steps:[['看现有代码'],['动手改'],['在浏览器里自己测']],pj:to};
+  ids.unshift(k);P(to).log.push({me:v,g:g},{ai:'<p>我来做，做完告诉你。</p>',k:[k]});if(g)pjs[0].log.push({ai:'<p>这是「'+P(to).n+'」的事，已经交过去了，在那边做。</p>',k:[k]});
+  var c=cur;cur=to;go(k,ready(k,'做好了，等你看一眼。'));cur=c;draw();end()}
 function shut(){show('#dlg',false);show('#dlgn',false)}
 var acts={soon:function(){toast('这里照旧，预览里没有画')},did:function(){toast('好，已经去做了')},shut:function(){},
  newp:function(){show('#dlgn',true);$('#n1').focus()},tab:function(a){pane=a.dataset.k;draw()},all:function(){all=true;draw()},big:function(){big=true;draw();$('#ts').scrollTop=0},small:function(){big=all=false;draw();end()},op:function(){menu('#opm',!isup('#opm'))},back:function(){open=null;big=false;draw();end()},plan:function(){start('先帮我列个计划')},
@@ -433,10 +445,10 @@ var acts={soon:function(){toast('这里照旧，预览里没有画')},did:functi
  stop:function(){var x=tasks[open];x.st='stop';x.sub='你让它停下的';x.ph='接着做？说一句就行';draw()},
  ship:function(){$('#dn').textContent=tasks[open].t;show('#dlg',true)},cancel:shut,
  doship:function(){var log=P().log,k=open,x=tasks[k];shut();x.steps=x.steps.concat([['发布到正式环境']]);x.sub='';look(k,'rel');log.push({ai:'<p>「'+esc(x.t)+'」正在发布到正式环境，先发服务，再发前端。</p>',k:[k]});go(k,function(x){x.st='done';x.sub='刚刚发布';x.ph='还有问题？接着说';log.push({ai:'<p>「'+esc(x.t)+'」发布好了，所有人都能用了。</p>'})});x.decs='pub';x.ph='想补充什么？直接说';draw();end()}};
-document.addEventListener('click',function(e){var q=e.target,c=q.closest('[data-close]'),a=q.closest('[data-act],[data-task],[data-open],[data-tab],[data-pj],[data-go],.dki');
+document.addEventListener('click',function(e){var q=e.target,c=q.closest('[data-close]'),a=q.closest('[data-act],[data-task],[data-open],[data-tab],[data-pj],[data-go],[data-pick],.dki');
   if(!q.closest('#opb'))menu('#opm',false);
   if(c){var o=tasks[open].tabs;o.splice(o.indexOf(c.dataset.close),1);if(tab===c.dataset.close)tab='res';draw();return}
-  if(!a)return;var d=a.dataset;if(d.go||d.pj){cur=d.pj||(d.go==='mine'?'mine':last);open=null;big=all=false;pane='tasks';draw();end()}else if(d.task)look(d.task);else if(d.open)look(open,d.open);else if(d.tab){tab=d.tab;draw();$('#ts').scrollTop=0}else if(d.act)acts[d.act](a);else if(!a.classList.contains('on'))acts.soon()});
+  if(!a)return;var d=a.dataset;if(d.go||d.pj){cur=d.pj||(d.go==='mine'?'mine':last);open=null;big=all=false;pane='tasks';draw();end()}else if(d.pick){var m=P().log[d.i],w=m.pick;m.pick='';give(w,d.pick,1)}else if(d.task)look(d.task);else if(d.open)look(open,d.open);else if(d.tab){tab=d.tab;draw();$('#ts').scrollTop=0}else if(d.act)acts[d.act](a);else if(!a.classList.contains('on'))acts.soon()});
 document.addEventListener('keydown',function(e){if(e.key!=='Escape')return;if(isup('#dlg')||isup('#dlgn'))shut();else if(isup('#opm'))menu('#opm',false);else if(big||all)acts.small();else if(open)acts.back()});
 $('#newf').addEventListener('submit',function(e){e.preventDefault();var v=$('#n1').value.trim();if(!v){$('#n1').focus();return}var id='p'+(++seq);pjs.push({id:id,n:v,d:'只有你',log:[]});cur=id;open=null;big=all=false;pane='tasks';this.reset();shut();draw()});
 $('#say').addEventListener('submit',function(e){e.preventDefault();var i=$('#say input'),v=i.value.trim();if(!v)return;i.value='';start(v)});
@@ -444,12 +456,12 @@ $('#re').addEventListener('submit',function(e){e.preventDefault();var i=$('#re i
   x.talk=(x.talk||[]).concat([{me:v},{ai:x.st==='run'?'好，我一起改。':'好，我接着改，改完告诉你。'}]);
   if(x.st!=='run'){x.steps=x.steps.slice(0,x.at).concat([['按你说的接着改'],['再测一遍']]);go(k,ready(k,'按你说的改好了，再看一眼。'))}
   draw();var s=$('#ts');s.scrollTop=s.scrollHeight});
-var v=new URLSearchParams(location.search).get('view')||'home',V={project:['appr'],files:['appr'],need:['appr','need'],plan:['appr','plan'],bug:['mine','bug'],stop:['mine','stop'],run:['mine','run'],open:['appr','bug'],code:['appr','bug','code'],evidence:['appr','bug','ev'],big:['appr','bug','code'],log:['pay','stop','logs'],ship:['att','ship'],publish:['att','ship'],release:['att','ship','rel'],new:['appr']}[v]||['mine'];
-cur=V[0];if(v==='files'||v==='myfiles')pane='files';if(v==='all')all=true;if(v==='big')big=true;
+var v=new URLSearchParams(location.search).get('view')||'home',V={project:['appr'],files:['appr'],need:['appr','need'],plan:['appr','plan'],bug:['appr','bug'],stop:['pay','stop'],run:['goal','run'],open:['appr','bug'],code:['appr','bug','code'],evidence:['appr','bug','ev'],big:['appr','bug','code'],log:['pay','stop','logs'],ship:['att','ship'],publish:['att','ship'],release:['att','ship','rel'],new:['appr']}[v]||['mine'];
+if(!V[1])cur=V[0];if(v==='files'||v==='myfiles')pane='files';if(v==='all')all=true;if(v==='big')big=true;
 if(v==='empty'){pjs.push({id:'p0',n:'报销改版',d:'只有你',log:[]});cur='p0'}
-if(v==='release'){var s=tasks.ship;s.st='run';s.decs='pub';s.ph='想补充什么？直接说';s.steps=s.steps.concat([['发布到正式环境']]);P().log.push({ai:'<p>正在发布到正式环境，先发服务，再发前端。</p>',k:['ship']})}
-if(V[1])look(V[1],V[2]);else draw();
-end();if(v==='open')menu('#opm',true);if(v==='publish')acts.ship();if(v==='new'){show('#dlgn',true);$('#n1').value='报销改版';$('#n2').value='报销能在手机上提，发票拍照就能填';show('#ntag',true)}
+if(v==='release'){var s=tasks.ship;s.st='run';s.decs='pub';s.ph='想补充什么？直接说';s.steps=s.steps.concat([['发布到正式环境']]);P('att').log.push({ai:'<p>正在发布到正式环境，先发服务，再发前端。</p>',k:['ship']})}
+if(V[1])look(V[1],V[2]);else{draw();end()}
+if(v==='open')menu('#opm',true);if(v==='publish')acts.ship();if(v==='new'){show('#dlgn',true);$('#n1').value='报销改版';$('#n2').value='报销能在手机上提，发票拍照就能填';show('#ntag',true)}
 })();
 """
 

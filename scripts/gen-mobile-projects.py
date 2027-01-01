@@ -51,8 +51,8 @@ def tl(k):
             f'<span class="ell" style="font-size:14px;font-weight:600">{x["t"]}</span><span class="f12 t3" style="flex:none">{st}</span></div>')
 
 
-def see():
-    return f'<div class="row" style="margin-top:8px"><span class="chip" style="height:44px;padding:0 17px;border-radius:14px;background:var(--fill);font-size:14.5px;color:var(--text)">看结果</span></div>'
+def see(t="看结果"):
+    return f'<div class="row" style="margin-top:8px"><span class="chip" style="height:44px;padding:0 17px;border-radius:14px;background:var(--fill);font-size:14.5px;color:var(--text)">{t}</span></div>'
 
 
 def step(x):
@@ -71,8 +71,8 @@ def rows(t, ks, pj=False):
 def top(k, tag, tone):
     x = TASKS[k]
     who = "你提的" if not x["src"] else f'{x["who"][0]}在 {x["src"]} 里提的'
-    return f'''{nav("任务", "", f'<span class="chip glass" style="height:44px;border-radius:22px;padding:0 14px;font-size:14px;color:var(--text);justify-self:end">打开{I("chevd",14,2.2)}</span>')}
-<div class="pad" style="padding-top:2px"><div class="ell" style="font-size:20px;font-weight:700">{x["t"]}</div><div class="row g8" style="margin-top:6px"><span class="tg tg-{tone}">{tag}</span><span class="f12 t3 ell">{pc.PJ[x["pj"]]} · {who}</span></div></div>'''
+    return f'''{nav(pc.PJ[x["pj"]], "", f'<span class="chip glass" style="height:44px;border-radius:22px;padding:0 14px;font-size:14px;color:var(--text);justify-self:end">打开{I("chevd",14,2.2)}</span>')}
+<div class="pad" style="padding-top:2px"><div class="ell" style="font-size:20px;font-weight:700">{x["t"]}</div><div class="row g8" style="margin-top:6px"><span class="tg tg-{tone}">{tag}</span><span class="f12 t3 ell">{who}</span></div></div>'''
 
 
 def sect(t, body, first=False):
@@ -127,9 +127,9 @@ T = TASKS
 
 TAB, TAB2 = tabbar_pj("ai", 901), tabbar_pj("chat", 902)
 segs = lambda k: '<span class="row seg" style="width:136px">' + "".join(f'<span class="row grow{" on" if k == t else ""}">{t}</span>' for t in ("任务", "资料")) + "</span>"
-MINE = (me(T["bug"]["say"]) + aim("这是「审批」的事，我在那边开了任务。", tl("bug")) + aim("修好了，等你看一眼。我在浏览器里测过，原来的测试也都通过。", see(), first=False)
-        + me(T["run"]["say"]) + aim("这是「目标」里的两件事，我分开同时修。", tl("run"), tl("run2")) + me("所有项目里，还有哪些在等我？") + aim("5 件：审批 3 件，考勤 1 件，薪酬 1 件。最急的是考勤那件，就等你点发布。"))
-p1 = phone(head() + feed(MINE, 108, 170) + say("什么事都能说，或贴张截图", bottom=106) + TAB)
+MINE = (me(T["bug"]["say"]) + aim("这是「审批」的事，已经交过去修了。", tl("bug")) + aim("「审批」那边修好了，等你看一眼。", see("去「审批」看"), first=False)
+        + me("工资条打不开那件，到哪了？") + aim("在「薪酬」里，代码改完了，缺一个能看工资条的测试账号。", see("去「薪酬」处理")) + me("所有项目里，还有哪些在等我？") + aim("5 件：审批 3 件，考勤 1 件，薪酬 1 件。最急的是考勤那件，就等你点发布。"))
+p1 = phone(head() + feed(MINE, 108, 170) + say("问进度、找任务，或说件新的事", bottom=106) + TAB)
 p2 = phone(nav("全局 AI", segs("任务"), '<span class="lnk" style="font-size:15px;font-weight:600;justify-self:end;padding-right:6px">全部任务</span>') + feed(f'<div class="col" style="gap:16px;padding-top:6px">{LISTS}</div>', 104, 24, False))
 p3 = phone(top("bug", "等你处理", "b") + feed(me(T["bug"]["say"]) + done(4) + box(sect("修好了，看一眼", SHOTS, True), sect("什么原因", txt("每点一次分组都重新加载全公司的人，来回循环就卡死了。现在只加载你点的那一组。")),
            sect("检查过的", checks("点任意分组，1 秒内出来", "改之前不通过，改之后通过", "原有 214 个测试都通过"))), 176, 184, False) + act("通过后自动发到测试环境，通知王芳复测", "通过", pc.FIXPH, "M-106"))
@@ -206,6 +206,6 @@ PUB = dict(steps=[("合回主分支", "14:12"), ("重新打包", "1 分 12 秒")
 q6 = phone(page("ship", "发布") + feed(rel("考勤服务", "2.31.0 → 2.31.1", "发布中", "t", steps(PUB).replace("background:var(--fill);padding:6px 14px", "padding:0")) + rel("考勤前端", "2.17.4 → 2.17.5", "等着", "n", '<div class="t2" style="font-size:14px;line-height:1.55">等考勤服务生效了再发。服务没发成功，这个就不发。</div>')
            + box(sect("一起发出去的", txt("别人的 4 个提交"), True), sect("发完通知", txt("李娜、赵磊，还有你"))), 140, 96, False) + say("想补充什么？直接说", "TK-20862"))
 
-board("m-projects", "移动端 · 项目与对话", [(p1, "全局 AI", "打开就是这里"), (q3, "项目", "底部第二个图标"), (pj1, "项目里的对话", "还是同一个 AI 同事"), (p2, "任务", "要你处理的在最上面"), (pj2, "资料", "规矩、代码、谁能看"), (pj3, "新建项目", "只有名字必填")], 2756)
+board("m-projects", "移动端 · 项目与对话", [(p1, "全局 AI", "只查和分派，不写代码"), (q3, "项目", "底部第二个图标"), (pj1, "项目里的对话", "还是同一个 AI 同事"), (p2, "任务", "点哪件就到它的项目里"), (pj2, "资料", "规矩、代码、谁能看"), (pj3, "新建项目", "只有名字必填")], 2756)
 board("m-projects-task", "移动端 · 项目 · 看任务", [(p3, "看结果", "前后对比，一个「通过」"), (p4, "替你定的", "没说清的能改"), (q1, "先看计划", "点头才动代码"), (p5, "停下了", "缺账号就地补"), (q4, "打开", "细的都在这里"), (q5, "看代码", "看完返回结果")], 2756)
 board("m-projects-ship", "移动端 · 项目 · 进行中与发布", [(q2, "进行中", "随时插一句"), (p6, "确认发布", "先看清会影响谁"), (q6, "发布进度", "先服务，再前端")], 1454)
