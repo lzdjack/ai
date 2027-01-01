@@ -83,6 +83,8 @@ GENERATORS = [
     ("gen-mobile-same-problem.py",),  # 依赖 se_parts_m（SD）
     ("gen-server-logs.py",),        # 依赖 shell_pc、pages_pc、se_parts（SE10 查服务器日志）
     ("gen-mobile-server-logs.py",),  # 依赖 se_parts_m（SE10）
+    ("gen-home.py",),               # 依赖 shell_pc、pages_pc、se_parts（PJ2 新首页，10 §17）
+    ("gen-mobile-home.py",),        # 依赖 gen-home、se_parts_m（PJ2）
     ("gen-unattended.py",),         # 依赖 shell_pc、pages_pc、se_parts（SE1 不停下来问）
     ("gen-ai-trouble.py",),         # 依赖 shell_pc、se_parts、se_parts_m（AL4b 模型慢了、四种结果、两边同时改）
     ("gen-ai-limits.py",),          # 依赖 shell_pc、pages_pc、se_parts、se_parts_m（AL1b 发测试确认、只能看、停下来）
@@ -211,6 +213,23 @@ RENDERS = [
     ("v5/pc-one-line.html", "", "pages/PC-新建工单-说一句"),
     ("v5/pc-one-line-states.html", "", "pages/PC-新建工单-说一句-各种状态", 1440, 1240),
     ("v5/pc-ai-say.html", "", "pages/PC-AI同事-说一句就修"),
+    ("v5/pc-home.html", "view=home", "pages/PC-首页"),
+    ("v5/pc-home.html", "view=bug", "pages/PC-首页-看Bug结果"),
+    ("v5/pc-home.html", "view=need", "pages/PC-首页-看需求结果"),
+    ("v5/pc-home.html", "view=plan", "pages/PC-首页-先看计划"),
+    ("v5/pc-home.html", "view=stop", "pages/PC-首页-停下了缺账号"),
+    ("v5/pc-home.html", "view=run", "pages/PC-首页-进行中"),
+    ("v5/pc-home.html", "view=ship", "pages/PC-首页-可以发布"),
+    ("v5/pc-home.html", "view=publish", "pages/PC-首页-确认发布"),
+    ("v5/pc-home.html", "view=code", "pages/PC-首页-放大看代码"),
+    ("v5/pc-home.html", "view=all", "pages/PC-首页-全部任务"),
+    ("v5/pc-home.html", "view=project", "pages/PC-首页-换项目"),
+    ("v5/pc-home.html", "view=new", "pages/PC-首页-新建项目"),
+    ("v5/pc-home.html", "view=files", "pages/PC-首页-项目资料"),
+    ("v5/pc-home.html", "view=empty", "pages/PC-首页-空项目"),
+    ("v5/pc-home.html", "view=manage", "pages/PC-首页-管理"),
+    ("v5/m-home.html", "", "pages/移动端-首页", 2756, 1000),
+    ("v5/m-home-more.html", "", "pages/移动端-首页-计划、项目与管理", 2756, 1000),
     ("v5/pc-result-once.html", "", "pages/PC-工单-一次看完结果"),
     ("v5/pc-same-problem.html", "", "pages/PC-工单-几个人说的是同一个问题"),
     ("v5/pc-same-states.html", "", "pages/PC-工单-同一个问题-各种状态", 1440, 1080),
