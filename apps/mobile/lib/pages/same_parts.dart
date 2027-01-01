@@ -337,7 +337,7 @@ class _SameSectionState extends ConsumerState<SameSection> {
             icon: CupertinoIcons.person_2,
             tone: orange,
             title: l.sameMaybe(m.title),
-            sub: d.can.merge ? l.sameMaybeSub(m.no) : l.sameMaybeSubNoRight(m.no),
+            sub: d.can.merge && m.canMerge ? l.sameMaybeSub(m.no) : l.sameMaybeSubNoRight(m.no),
             actions: Padding(
               padding: const EdgeInsets.only(top: 12),
               child: Row(
@@ -359,7 +359,7 @@ class _SameSectionState extends ConsumerState<SameSection> {
                       label: l.sameMerge,
                       secondary: true,
                       busy: _busy,
-                      onPressed: d.can.merge ? tap(() => unawaited(_merge(m))) : null,
+                      onPressed: d.can.merge && m.canMerge ? tap(() => unawaited(_merge(m))) : null,
                     ),
                   ),
                 ],

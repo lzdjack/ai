@@ -195,25 +195,22 @@ export async function assertCreatesAny(tx: Tx, userId: string, projectId?: strin
 }
 
 /** 改这张单上写的（类型、严重程度、负责人、标签、项目、附件、合到一起）；修、审、发布照原来的权限 */
-export async function assertEdits(
+export async function editRefusal(
   tx: Tx,
   userId: string,
   t: { kind: string; projectId: string },
-): Promise<void> {
+): Promise<ApiFailure | null> {
   const k = (await kindsNow(tx)).find((x) => x.kind === t.kind);
-  if (!k?.edit_roles.length) return;
-  if (!within(k.edit_roles, await personIn(tx, userId, t.projectId)))
-    throw new ApiFailure(403, 'item_kind.no_edit', { name: k.name });
+  if (!k?.edit_roles.length) return null;
+  if (within(k.edit_roles, await personIn(tx, userId, t.projectId))) return null;
+  return new ApiFailure(403, 'item_kind.no_edit', { name: k.name });
 }
-export const mayEdit = async (...a: Parameters<typeof assertEdits>): Promise<boolean> => {
-  try {
-    await assertEdits(...a);
-    return true;
-  } catch (e) {
-    if (e instanceof ApiFailure) return false;
-    throw e;
-  }
-};
+export async function assertEdits(...a: Parameters<typeof editRefusal>): Promise<void> {
+  const no = await editRefusal(...a);
+  if (no) throw no;
+}
+export const mayEdit = async (...a: Parameters<typeof editRefusal>): Promise<boolean> =>
+  !(await editRefusal(...a));
 
 /**
  * 建单时到底是哪一种。人说的、AI 填的能用就用它；这中间停用、删掉了的，或者他不能建的，换成第一种他能建的。

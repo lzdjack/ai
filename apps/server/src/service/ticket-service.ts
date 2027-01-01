@@ -181,7 +181,7 @@ import {
   triageResults,
   type StoredTriageSuggestion,
 } from '../db/schema/index.ts';
-import { holdKinds, kindLives, kindToMake } from './item-kind-service.ts';
+import { holdKinds, kindLives, kindToMake, mayEdit } from './item-kind-service.ts';
 import { grants, RELEASE_UNFINISHED } from '@cloudcraft/core-protocol';
 
 export const ROUND_DELIVER = 'round_deliver';
@@ -1915,6 +1915,7 @@ async function maybeSameOf(
   tx: Tx,
   t: typeof tickets.$inferSelect,
   first: RequestRow | undefined,
+  userId: string,
 ): Promise<TicketDetail['maybe_same']> {
   const maybe = first?.same?.maybe ?? [];
   if (!maybe.length || t.status === 'approved' || t.status === 'done') return [];
@@ -1931,10 +1932,14 @@ async function maybeSameOf(
         isNull(tickets.deletedAt),
       ),
     );
-  return maybe.flatMap((m) => {
+  const out: TicketDetail['maybe_same'] = [];
+  for (const m of maybe) {
     const o = rows.find((x) => x.id === m.ticket_id);
-    return o ? [{ ticket_id: o.id, no: ticketNo(o), title: o.title, why: m.why }] : [];
-  });
+    if (!o) continue;
+    const can_merge = await mayEdit(tx, userId, o);
+    out.push({ ticket_id: o.id, no: ticketNo(o), title: o.title, why: m.why, can_merge });
+  }
+  return out;
 }
 
 /** Said after what waits to be reviewed was handed in. */
@@ -2172,14 +2177,15 @@ export function ticketDetail(
             ? await afterApprove(tx, userId, t, latest)
             : null,
         platform_confirms: confirms,
-        maybe_same: await maybeSameOf(tx, t, reports[0]),
+        maybe_same: await maybeSameOf(tx, t, reports[0], userId),
         late_reports: t.status === 'in_review' ? lateReports(latest, reports) : [],
         cancelled: await cancelledOf(tx, t),
         can: {
           merge:
             !!reports.length &&
             !['approved', 'done'].includes(t.status) &&
-            grants(await permissionsOf(tx, userId, t.projectId), 'core:tickets:cancel'),
+            grants(await permissionsOf(tx, userId, t.projectId), 'core:tickets:cancel') &&
+            (await mayEdit(tx, userId, t)),
         },
         source_recall: await sourceRecallOf(tx, t),
         ...working,

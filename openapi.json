@@ -31473,7 +31473,8 @@
           "ticket_id",
           "no",
           "title",
-          "why"
+          "why",
+          "can_merge"
         ],
         "properties": {
           "ticket_id": {
@@ -31487,6 +31488,9 @@
           },
           "why": {
             "type": "string"
+          },
+          "can_merge": {
+            "type": "boolean"
           }
         }
       },

@@ -8789,6 +8789,7 @@
   "teach.ticket.refused": "{no} wasn’t moved",
   "teach.ticket.releasing": "It’s being released, so it can’t be moved",
   "teach.ticket.releasing_kept": "It’s being released, so it can’t be moved. Only later ones will follow this",
+  "teach.ticket.no_edit": "Only certain roles can edit this kind of item, and yours is not one of them. Ask an admin",
   "teach.lesson.active": "Got it. The team can use it right away",
   "teach.lesson.known": "Already remembered",
   "teach.lesson.pending": "Noted. Applies to the team once {who} approves",

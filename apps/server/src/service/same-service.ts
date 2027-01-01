@@ -24,6 +24,7 @@ import { ApiFailure } from './errors.ts';
 import { findAgain } from './find-code-service.ts';
 import { permissionsOf } from './iam-service.ts';
 import { publishRequest } from './intake-service.ts';
+import { assertEdits } from './item-kind-service.ts';
 import { settleRequestNotices } from './notify-service.ts';
 import { mayCreateIn } from './request-places.ts';
 import { filesOf, masked, stopMoved, ticketFor, TITLE_MAX } from './request-ticket.ts';
@@ -186,6 +187,8 @@ export async function mergeable(tx: Tx, userId: string, id: string, into: string
   const { t, o } = await heldTickets(tx, id, into);
   await needCancel(tx, userId, t.projectId);
   if (!(await mayCreateIn(tx, userId, o.projectId))) throw new ApiFailure(404, 'ticket.not_found');
+  // 留下的那张也会变：内容并进去，严重程度可能跟着变
+  await assertEdits(tx, userId, o);
   await mustBeRev(tx, tickets, t, rev);
   if (t.projectId !== o.projectId) throw new ApiFailure(409, 'ticket.merge_other_project');
   if (t.status === 'approved' || t.status === 'done' || (await hasActiveRelease(tx, t.id)))

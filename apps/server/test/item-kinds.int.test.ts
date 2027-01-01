@@ -12,10 +12,11 @@ import type {
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
-import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
+import { createDb, withWorkspaceTx, type ActorCtx, type Db, type Tx } from '../src/db/client.ts';
 import {
   itemKinds,
   itemKindVersions,
+  projects,
   repos,
   repoTargets,
   roleBindings,
@@ -35,6 +36,7 @@ import {
   holdKinds,
   kindToMake,
 } from '../src/service/item-kind-service.ts';
+import { taughtView, teachTx, untaughtTicket } from '../src/service/teach-service.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
 
@@ -126,6 +128,26 @@ const listed = async (query: string) =>
 const finish = (id: string) =>
   su.query("update tickets set status = 'done', close_reason = 'completed' where id = $1", [id]);
 
+/** 项目里有一个能改的仓库 */
+async function withRepo(tx: Tx, ctx: ActorCtx, projectId: string, path: string) {
+  const r = await insertRow(tx, ctx, repos, {
+    sourceType: 'local',
+    path,
+    cloneUrl: `file:///nowhere/${path}.git`,
+    defaultBranch: 'main',
+  });
+  await insertRow(tx, ctx, repoTargets, {
+    projectId,
+    repoId: r.id,
+    probeState: 'done',
+    autoDetectedMeta: {
+      default_branch: 'main',
+      build_command: 'pnpm build',
+      asset_url_patterns: [],
+    },
+  });
+}
+
 beforeAll(async () => {
   t = await createTestDb();
   db = createDb(t.appUrl, { max: 6 });
@@ -142,22 +164,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   s = await seedSpace(db, `kinds-${++spaces}`);
   await inSpace(async (tx, ctx) => {
-    const r = await insertRow(tx, ctx, repos, {
-      sourceType: 'local',
-      path: 'demo/web',
-      cloneUrl: 'file:///nowhere/web.git',
-      defaultBranch: 'main',
-    });
-    await insertRow(tx, ctx, repoTargets, {
-      projectId: s.projectId,
-      repoId: r.id,
-      probeState: 'done',
-      autoDetectedMeta: {
-        default_branch: 'main',
-        build_command: 'pnpm build',
-        asset_url_patterns: [],
-      },
-    });
+    await withRepo(tx, ctx, s.projectId, 'demo/web');
     const person = async (name: string) => {
       const [u] = await db.orm
         .insert(users)
@@ -394,6 +401,141 @@ it('谁能建、谁能改：不在里面的人建不了、改不了，改成这�
   );
   expect(await say(f, dev.id)).toMatchObject(no(403, 'item_kind.no_create'));
   expect((await made(f)).kind).toBe(f);
+}, 60_000);
+
+/** 「开发」不在里面：项目、状态、严重程度都不能变；加进去以后能做 */
+const rowNow = async (id: string) =>
+  (
+    await su.query(
+      'select project_id, status, priority, deleted_at is not null as gone from tickets where id = $1',
+      [id],
+    )
+  ).rows[0] as { project_id: string; status: string; priority: string; gone: boolean };
+/** 第二个项目，两个人在里面的角色和第一个一样 */
+const elsewhere = () =>
+  inSpace(async (tx, ctx) => {
+    const p = await insertRow(tx, ctx, projects, { name: '会员中心', slug: 'member' });
+    await withRepo(tx, ctx, p.id, 'demo/member');
+    for (const x of [pm, dev])
+      await insertRow(tx, ctx, roleBindings, {
+        userId: x.id,
+        roleId: x.role,
+        scopeType: 'project',
+        scopeId: p.id,
+      });
+    return p.id;
+  });
+/** 建好就开修了；`false` 摆成还在排队的样子 */
+const setBegun = async (id: string, begun: boolean) => {
+  const [round, ticket] = begun ? ['fixing', 'fixing'] : ['queued', 'pending'];
+  await su.query('update rounds set status = $2 where ticket_id = $1', [id, round]);
+  await su.query('update tickets set status = $2 where id = $1', [id, ticket]);
+};
+
+it.each([
+  ['还没开工', false],
+  ['已经开工', true],
+])(
+  '「不是这里」也看谁能改，%s：提的人自己也拦，按钮跟着没有；在里面的能换',
+  async (_, begun) => {
+    const to = await elsewhere();
+    const f = await add({ edit_roles: [pm.role] });
+    const r = (await say(f, dev.id)).body;
+    const id = r.ticket!.id;
+    await setBegun(id, begun);
+    const was = await rowNow(id);
+    const at = async () => (await call<RequestView>(dev.id, 'GET', `/requests/${r.id}`)).body;
+    const notHere = async (more: object) =>
+      call<RequestView>(dev.id, 'POST', `/requests/${r.id}/not-here`, {
+        rev: (await at()).rev,
+        ...more,
+      });
+    expect((await at()).can.move).toBe(false);
+    for (const said of [{ place: to }, {}, { text: '是会员中心的' }])
+      expect(await notHere(said)).toMatchObject(no(403, 'item_kind.no_edit'));
+    expect(await rowNow(id)).toEqual(was);
+
+    await save('客户反馈', { edit_roles: [pm.role, dev.role] });
+    expect((await at()).can.move).toBe(true);
+    const moved = await notHere({ place: to });
+    expect(moved).toMatchObject({ status: 200, body: { place: { project_id: to } } });
+    expect((await rowNow(moved.body.ticket!.id)).project_id).toBe(to);
+    // 开过工的是一张新单，原来那张停了
+    expect(moved.body.ticket!.id === id).toBe(!begun);
+  },
+  60_000,
+);
+
+it('教 AI「这张是某某项目的」也看谁能改，原因写在结果里；撤回一样', async () => {
+  const to = await elsewhere();
+  const f = await add({ edit_roles: [pm.role] });
+  const one = await made(f, dev.id);
+  await setBegun(one.id, false);
+  const as = <T>(who: string, fn: Parameters<typeof withWorkspaceTx<T>>[2]) =>
+    withWorkspaceTx(db, { userId: who, workspaceId: s.workspaceId }, fn);
+  const teach = (who: string) =>
+    as(who, (tx, ctx) =>
+      teachTx(tx, ctx, who, {
+        ticket: { id: one.id, project: '会员中心' },
+        aboutTicketId: null,
+        spoken: null,
+      }),
+    );
+  const was = await rowNow(one.id);
+  const refused = await teach(dev.id);
+  expect(refused.record.ticket).toMatchObject({ no: one.no, refused: 'item_kind.no_edit' });
+  expect(refused.failures).toMatchObject([{ status: 403, code: 'item_kind.no_edit' }]);
+  expect(await rowNow(one.id)).toEqual(was);
+
+  const { record } = await teach(pm.id);
+  expect(await rowNow(one.id)).toEqual({ ...was, project_id: to });
+  const canUndo = (who: string) =>
+    as(who, async (tx) => (await taughtView(tx, who, record)).ticket!.can_undo);
+  const back = (who: string) =>
+    as(who, (tx, ctx) => untaughtTicket(tx, ctx, who, record.ticket as never));
+  expect(await canUndo(dev.id)).toBe(false);
+  await expect(back(dev.id)).rejects.toMatchObject({ status: 403, code: 'item_kind.no_edit' });
+  expect((await rowNow(one.id)).project_id).toBe(to);
+
+  await save('客户反馈', { edit_roles: [pm.role, dev.role] });
+  expect(await canUndo(dev.id)).toBe(true);
+  await back(dev.id);
+  expect(await rowNow(one.id)).toEqual(was);
+}, 60_000);
+
+it('合到一起：留下的那张也要能改，不然别人的严重程度会跟着变；页面先说合不了', async () => {
+  await su.query(
+    `update roles set permissions = permissions || '{core:tickets:cancel}' where id = $1`,
+    [dev.role],
+  );
+  const f = await add({ edit_roles: [pm.role] });
+  const [mine, kept] = [await made('bug', dev.id), await made(f)];
+  await su.query("update tickets set priority = 'P0' where id = $1", [mine.id]);
+  await su.query("update tickets set priority = 'P2' where id = $1", [kept.id]);
+  await su.query(
+    `update ticket_requests set same = jsonb_build_object('maybe',
+       jsonb_build_array(jsonb_build_object('ticket_id', $2::text, 'why', '都说导出'))) where ticket_id = $1`,
+    [mine.id, kept.id],
+  );
+  const at = async (id: string) => (await call<TicketDetail>(dev.id, 'GET', `/tickets/${id}`)).body;
+  const merge = async (from: string, into: string) =>
+    call(dev.id, 'POST', `/tickets/${from}/merge`, { into, rev: (await at(from)).rev });
+  const was = [await rowNow(mine.id), await rowNow(kept.id)];
+  // 自己这张能改，只是合不到那张去；那张自己也合不走
+  expect(await at(mine.id)).toMatchObject({
+    can: { merge: true },
+    maybe_same: [{ ticket_id: kept.id, can_merge: false }],
+  });
+  expect((await at(kept.id)).can.merge).toBe(false);
+  expect(await merge(mine.id, kept.id)).toMatchObject(no(403, 'item_kind.no_edit'));
+  expect(await merge(kept.id, mine.id)).toMatchObject(no(403, 'item_kind.no_edit'));
+  expect([await rowNow(mine.id), await rowNow(kept.id)]).toEqual(was);
+
+  await save('客户反馈', { edit_roles: [pm.role, dev.role] });
+  expect((await at(mine.id)).maybe_same).toMatchObject([{ can_merge: true }]);
+  expect((await merge(mine.id, kept.id)).status).toBe(200);
+  expect(await rowNow(kept.id)).toEqual({ ...was[1], priority: 'P0' });
+  expect((await rowNow(mine.id)).gone).toBe(true);
 }, 60_000);
 
 it('不能管理空间的人改不了，也看不到用量和角色；别的空间的种类看不到、用不了、改不了', async () => {

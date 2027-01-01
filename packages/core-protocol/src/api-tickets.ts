@@ -818,6 +818,8 @@ export const MaybeSame = Type.Object({
   no: Type.String(),
   title: Type.String(),
   why: Type.String(),
+  /** 「合到一起」 changes the other one too: false when this person may not edit that kind */
+  can_merge: Type.Boolean(),
 });
 export type MaybeSame = Static<typeof MaybeSame>;
 export const TicketCancelled = Type.Object({

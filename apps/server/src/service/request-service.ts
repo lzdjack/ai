@@ -77,7 +77,13 @@ import { handOnTo, splitsFrom, splitTx } from './same-service.ts';
 import { ticketSummary } from './ticket-service.ts';
 import { canChangeProjectTx, moveTicketProjectTx } from './triage-service.ts';
 import { compareFirst, type SameGate } from './same-judge.ts';
-import { assertCreates, assertCreatesAny, holdKinds } from './item-kind-service.ts';
+import {
+  assertCreates,
+  assertCreatesAny,
+  assertEdits,
+  holdKinds,
+  mayEdit,
+} from './item-kind-service.ts';
 
 const PAGE = 50;
 const STATS_DAYS = 30;
@@ -397,6 +403,8 @@ export async function movable(tx: Tx, userId: string, r: Row, req: Said, lock = 
   }
   if (r.createdBy !== userId && !(await mayCreateIn(tx, userId, t.projectId)))
     throw new ApiFailure(404, 'request.not_found');
+  // 提的人自己也一样：换地方改的是这张单
+  await assertEdits(tx, userId, t);
   await mustBeRev(tx, ticketRequests, r, req.rev);
   await assertMovable(tx, t);
   return { t, place: req.place && (await placeIn(tx, userId, req.place)) };
@@ -853,6 +861,11 @@ export async function requestViews(tx: Tx, userId: string, rows: Row[]): Promise
   const mayMove = new Set<string>();
   for (const id of new Set(seenTickets.map((x) => x.projectId)))
     if (await mayCreateIn(tx, userId, id)) mayMove.add(id);
+  // and only who may change that kind of ticket there
+  const kindAt = (x: { kind: string; projectId: string }) => `${x.kind} ${x.projectId}`;
+  const mayChange = new Map<string, boolean>();
+  for (const x of seenTickets)
+    if (!mayChange.has(kindAt(x))) mayChange.set(kindAt(x), await mayEdit(tx, userId, x));
   const learnt = await placesLearnedFrom(
     tx,
     seenTickets.map((x) => x.id),
@@ -963,6 +976,7 @@ export async function requestViews(tx: Tx, userId: string, rows: Row[]): Promise
           r.status === 'ticketed' &&
           !!ticket &&
           (r.createdBy === userId || mayMove.has(ticket.projectId)) &&
+          !!mayChange.get(kindAt(ticket)) &&
           !['approved', 'done'].includes(ticket.status),
         attach: r.reason === 'not_connected' && manages && !hidden,
         split:
