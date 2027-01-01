@@ -432,6 +432,18 @@ class ResultCard extends ConsumerWidget {
               ),
           ],
         ),
+      if (card.notDone.isNotEmpty)
+        (first) => _Section(
+          title: l.wbResultNotDone(card.notDone.length),
+          first: first,
+          children: [
+            for (final x in card.notDone)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Text(x, style: TextStyle(fontSize: 13, color: context.cc.text2, height: 1.4)),
+              ),
+          ],
+        ),
       if (round.later.isNotEmpty)
         (first) => _Section(
           title: l.wbResultLater(round.later.length),

@@ -32,6 +32,7 @@ import '../ui/page_parts.dart';
 import '../ui/tab_bar.dart' show CcTab;
 import '../ui/widgets.dart';
 import 'acceptance_card.dart';
+import 'ai_colleague_page.dart' show openAiSession;
 import 'ai_colleague_parts.dart';
 import 'ai_parts.dart';
 import 'ai_teach.dart' show RoundLessons;
@@ -487,6 +488,17 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                   ),
                                 ],
                                 if (stopped != null) HaltedCard(d: d, h: stopped, onAddAccount: () => _addAccount(d)),
+                                if (halted?.plan ?? false)
+                                  _PlanReady(
+                                    onOpen: halted!.session == null
+                                        ? null
+                                        : () => openAiSession(
+                                            context,
+                                            halted.session!,
+                                            kind: AiSessionSummaryKind.task,
+                                            onUnbuilt: widget.onUnbuilt,
+                                          ),
+                                  ),
                                 if (l2) l2Notice(),
                                 if (placedEntries(ref.watch(itemPageProvider).side).any((x) => x.id == 'team'))
                                   TeamLayout(ticket: d.no, onUnbuilt: widget.onUnbuilt),
@@ -648,6 +660,35 @@ class _TabStrip extends StatelessWidget {
       );
     },
   );
+}
+
+/// 计划写好了，等负责人点头（10 §17.15）；负责人去任务里看计划
+class _PlanReady extends StatelessWidget {
+  const _PlanReady({required this.onOpen});
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: CcGlass(
+        raised: true,
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 10,
+          children: [
+            Text(
+              l.wbPlanWaiting,
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: context.cc.text, height: 1.5),
+            ),
+            if (onOpen != null) CcPrimaryButton(label: l.wbPlanOpen, onPressed: onOpen),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// Its first round, the AI's, is on its way or about to be.

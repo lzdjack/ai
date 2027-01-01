@@ -7,6 +7,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
+import '../core/ai_colleague.dart' show aiSessionsProvider;
 import '../core/attachments.dart' show AttachedFile;
 import '../core/request.dart';
 import '../core/session.dart';
@@ -16,6 +17,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import 'ai_task_parts.dart' show AicTaskLine;
 import 'attachment_parts.dart' show AttachedFiles;
 import 'same_parts.dart' show saidBefore;
 
@@ -941,9 +943,12 @@ class RequestUnread extends StatelessWidget {
 // ---------- 对话里的结果卡（第 43 条） ----------
 
 class RequestCard extends ConsumerStatefulWidget {
-  const RequestCard({super.key, required this.id, required this.onTicket});
+  const RequestCard({super.key, required this.id, required this.onTicket, this.onTask});
   final String id;
   final ValueChanged<String> onTicket;
+
+  /// the task that works on its ticket
+  final ValueChanged<String>? onTask;
 
   @override
   ConsumerState<RequestCard> createState() => _RequestCardState();
@@ -969,6 +974,13 @@ class _RequestCardState extends ConsumerState<RequestCard> with _Run {
     final other = r.place != null && !r.place!.sure
         ? r.others.where((o) => names.containsKey(o.projectId)).firstOrNull
         : null;
+    final doing = ticket == null || widget.onTask == null
+        ? null
+        : ref
+              .watch(aiSessionsProvider)
+              .value
+              ?.where((s) => s.task?.workItemId == ticket.id && s.task!.steps.isNotEmpty)
+              .firstOrNull;
     final asking = _askedAt == r.rev;
     void move({String? place, String? text}) =>
         unawaited(run(() => ref.read(requestProvider(widget.id).notifier).notHere(r, place: place, text: text)));
@@ -1033,6 +1045,7 @@ class _RequestCardState extends ConsumerState<RequestCard> with _Run {
                 onTap: busy ? null : () => move(place: other.projectId),
               ),
           ],
+          if (doing != null) AicTaskLine(task: doing.task!, onOpen: () => widget.onTask!(doing.id)),
           if (ticket != null) ...[
             const SizedBox(height: 10),
             Row(

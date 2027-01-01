@@ -153,7 +153,7 @@ class AicReportCard extends StatelessWidget {
       else if (x.merged case final to?)
         l.aiReportMerged(aiIntoName(to))
       else
-        state(x.state),
+        x.plan == null ? state(x.state) : l.aicTaskPlanWaiting,
       if (x.left != null) x.left == AiReportItemLeft.own ? l.aiReportLeftOwn : l.aiReportLeftTask,
     ].join(' · ');
     // one put into another is gone: what is kept is opened
@@ -1277,6 +1277,10 @@ class _AicFeedState extends ConsumerState<AicFeed> {
     final d = v.detail;
     final items = d?.items ?? const <AiItem>[];
     final ends = _answerEnds(items);
+    final opened = {
+      for (final s in ref.watch(aiSessionsProvider).value ?? const <AiSessionSummary>[])
+        if (s.task != null) s.id: s,
+    };
     final now = DateTime.now();
     final running = v.running;
     final waits = ref.watch(aiWaitsProvider(widget.sessionId)).value?.isNotEmpty ?? false;
@@ -1410,6 +1414,8 @@ class _AicFeedState extends ConsumerState<AicFeed> {
       // what was handed over: its state, not what the AI did (第 43 条)
       AiItemKind.tool when x.requestId != null => RequestCard(
         id: x.requestId!,
+        onTask: (id) =>
+            openAiSession(context, id, kind: AiSessionSummaryKind.task, onUnbuilt: widget.onUnbuilt ?? () {}),
         onTicket: (id) => Navigator.of(context).push(
           CupertinoPageRoute<void>(
             builder: (_) => TicketPage(id: id, onUnbuilt: widget.onUnbuilt ?? () {}),
@@ -1442,6 +1448,17 @@ class _AicFeedState extends ConsumerState<AicFeed> {
           name: x.open!.name,
           onOpen: openAt(context, ref, x.open!, onUnbuilt: widget.onUnbuilt ?? () {}),
         ),
+      // a task it opened: how far it is
+      AiItemKind.tool when widget.task == null && opened[x.taskSessionId]?.task != null => AicTaskLine(
+        title: opened[x.taskSessionId]!.title,
+        task: opened[x.taskSessionId]!.task!,
+        onOpen: () => openAiSession(
+          context,
+          x.taskSessionId!,
+          kind: AiSessionSummaryKind.task,
+          onUnbuilt: widget.onUnbuilt ?? () {},
+        ),
+      ),
       AiItemKind.tool => AicToolRow(
         x.tool,
         undo: x.undo == null
@@ -1622,7 +1639,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
           x.requestId == null &&
           x.logLookup == null &&
           x.form == null) {
-        if (x.step == null) tools.add(x);
+        if (x.steps == null) tools.add(x);
         continue;
       }
       flush();

@@ -24,19 +24,22 @@ import 'ticket_page.dart';
 
 const _white = Color(0xFFFFFFFF);
 
-/// 任务的六步（core-protocol AI_TASK_STEPS）：前四步 AI 报，后两步是系统检查和人审核
-const aiTaskSteps = [
-  AiTaskStepT.read,
-  AiTaskStepT.plan,
-  AiTaskStepT.code,
-  AiTaskStepT.selfTest,
-  AiTaskStepT.check,
-  AiTaskStepT.review,
-];
+/// 现在做到第几步（core-protocol stepNow）：在做的那步，没有就是下一步；没列或都做完了为空
+({int n, int of, String title})? aiStepNow(List<AiTaskStep> steps) {
+  final doing = steps.indexWhere((s) => s.state == AiTaskStepState.doing);
+  final at = doing < 0 ? steps.indexWhere((s) => s.state == AiTaskStepState.todo) : doing;
+  return at < 0 ? null : (n: at + 1, of: steps.length, title: steps[at].title);
+}
 
-/// 停在第几步（从 1 数）：等人审核算最后一步；还没报步骤的算第一步（ai-task.tsx stepAt）
-int aiTaskStepAt(AiTaskSummary x) =>
-    x.state == AiTaskStateT.review ? aiTaskSteps.length : aiTaskSteps.indexOf(x.step ?? AiTaskStepT.read) + 1;
+/// 做到哪了，一行写完（10 §17.15 第 4 条）；没列步骤的没有（ai-task.tsx progressOf）
+String? aiTaskProgress(List<AiTaskStep> steps, L l) => switch (aiStepNow(steps)) {
+  _ when steps.isEmpty => null,
+  final now? => l.aicTaskStepsAt(now.n, now.of, now.title),
+  null => l.aicTaskStepsDone(steps.length),
+};
+
+/// 计划写好了，等他点头（10 §17.15）
+bool aiPlanWaits(AiTaskSummary? x) => x?.plan == AiTaskSummaryPlan.waiting && !aiTaskStopped(x!);
 
 int _minutes(String from, DateTime to) => to.difference(DateTime.parse(from)).inMinutes.clamp(0, 1 << 30);
 
@@ -92,13 +95,13 @@ bool aiTaskNeedsYou(AiTaskStateT s) => s == AiTaskStateT.asking || s == AiTaskSt
 /// 列表里任务行的第二行：在问你 · 停在第 3 / 6 步（ai-task.tsx taskSub）
 String aiTaskSub(AiTaskSummary x, L l, DateTime now) {
   if (x.merged != null) return aiTaskState(x, l);
-  final n = aiTaskStepAt(x);
-  const of = 6;
+  if (x.state == AiTaskStateT.asking && aiPlanWaits(x)) return l.aicTaskPlanWaiting;
+  final at = aiStepNow(x.steps);
   return switch (x.state) {
     AiTaskStateT.stopped when x.stoppedAt != null => l.aicTaskListStopped(shortTime(x.stoppedAt!, l, now)),
     AiTaskStateT.stuck => l.aicTaskListStuck(_minutes(x.lastActivityAt ?? x.startedAt, now)),
-    AiTaskStateT.asking => l.aicTaskListAsking(n, of),
-    AiTaskStateT.running => l.aicTaskListRunning(n, of),
+    AiTaskStateT.asking when at != null => l.aicTaskListAsking(at.n, at.of),
+    AiTaskStateT.running when at != null => l.aicTaskListRunning(at.n, at.of),
     _ => aiTaskStateLabel(x.state, l),
   };
 }
@@ -107,7 +110,7 @@ String aiTaskSub(AiTaskSummary x, L l, DateTime now) {
 
 enum _St { ok, run, ask, stop, todo }
 
-/// 标题、状态、负责人一行、五步、「看画面」「停止 / 接着做」、任务信息条
+/// 标题、状态、负责人一行、做到第几步、「看画面」「停止 / 接着做」、任务信息条
 class AicTaskHead extends StatelessWidget {
   const AicTaskHead({
     super.key,
@@ -211,7 +214,7 @@ class AicTaskHead extends StatelessWidget {
             Text(left, style: TextStyle(fontSize: 12.5, color: c.text3)),
           ],
           const SizedBox(height: 9),
-          _Steps(task: x, bug: brief?.workItem?.kind == TicketKind.bug),
+          if (x.steps.isNotEmpty) _Progress(task: x, onTap: onInfo),
           if (onView != null || stopped || !ended || onInto != null) ...[
             const SizedBox(height: 2),
             Row(
@@ -320,77 +323,233 @@ class _Pill extends StatelessWidget {
   }
 }
 
-/// 手机上的五步：看需求（Bug 叫看问题）· 定改法 · 改代码 · 测（自己测和系统检查）· 交付（等你时叫交给你判断）
-class _Steps extends StatelessWidget {
-  const _Steps({required this.task, required this.bug});
+/// 在做的那一步：任务停着就停在那，在问人就等人（ai-task.tsx lookOfStep）
+_St _stepLook(AiTaskStepState s, AiTaskStateT state) => switch (s) {
+  AiTaskStepState.done => _St.ok,
+  AiTaskStepState.doing => switch (state) {
+    AiTaskStateT.asking || AiTaskStateT.review => _St.ask,
+    AiTaskStateT.stopped ||
+    AiTaskStateT.failed ||
+    AiTaskStateT.noCredit ||
+    AiTaskStateT.cancelled ||
+    AiTaskStateT.done => _St.stop,
+    _ => _St.run,
+  },
+  _ => _St.todo,
+};
+
+/// 一步：圆标和名字；名字长了换行，[one] 只占一行
+class _StepRow extends StatelessWidget {
+  const _StepRow({required this.look, required this.text, this.right, this.one = false});
+  final _St look;
+  final String text;
+  final Widget? right;
+  final bool one;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.cc;
+    final (Color? fill, Color ink) = switch (look) {
+      _St.ok => (c.green, c.text2),
+      _St.run => (null, c.inkTeal),
+      _St.ask => (c.orange, c.inkOrange),
+      _St.stop => (c.red, c.inkRed),
+      _St.todo => (null, c.text3),
+    };
+    return Row(
+      children: [
+        Container(
+          width: 16,
+          height: 16,
+          decoration: BoxDecoration(
+            color: fill ?? (look == _St.todo ? c.fill : null),
+            shape: BoxShape.circle,
+            border: look == _St.run ? Border.all(color: c.teal, width: 2) : null,
+          ),
+          child: switch (look) {
+            _St.ok => const Icon(CupertinoIcons.checkmark_alt, size: 11, color: _white),
+            _St.ask => const Icon(CupertinoIcons.question, size: 10, color: _white),
+            _St.stop => const Icon(CupertinoIcons.xmark, size: 9, color: _white),
+            _ => null,
+          },
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            text,
+            maxLines: one ? 1 : null,
+            overflow: one ? TextOverflow.ellipsis : null,
+            style: TextStyle(
+              fontSize: 13.5,
+              height: 1.4,
+              fontWeight: look == _St.todo || look == _St.ok ? FontWeight.w500 : FontWeight.w700,
+              color: ink,
+            ),
+          ),
+        ),
+        if (right != null) ...[const SizedBox(width: 8), right!],
+      ],
+    );
+  }
+}
+
+/// 页头下面一行：做到第几步了；点了去任务信息看每一步
+class _Progress extends StatelessWidget {
+  const _Progress({required this.task, required this.onTap});
   final AiTaskSummary task;
-  final bool bug;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final now = aiStepNow(task.steps);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 32),
+        child: _StepRow(
+          look: now == null ? _St.ok : _stepLook(AiTaskStepState.doing, task.state),
+          text: aiTaskProgress(task.steps, l)!,
+          one: true,
+        ),
+      ),
+    );
+  }
+}
+
+/// 主对话里的一行进度：从这段对话开的那件事做到哪了；点了打开它（ai-task.tsx TaskLine）
+class AicTaskLine extends StatelessWidget {
+  const AicTaskLine({super.key, this.title, required this.task, required this.onOpen});
+  final String? title;
+  final AiTaskSummary task;
+  final VoidCallback onOpen;
 
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
-    const fold = [0, 1, 2, 3, 3, 4];
-    final at = fold[aiTaskStepAt(task) - 1];
-    final done = task.state == AiTaskStateT.done;
-    final names = [
-      bug ? l.mAicTaskStepReadBug : l.aicTaskStepRead,
-      l.aicTaskStepPlan,
-      l.aicTaskStepCode,
-      l.mAicTaskStepTest,
-      task.state == AiTaskStateT.review ? l.aicTaskStepReview : l.mAicTaskStepDeliver,
-    ];
-    final cells = <Widget>[];
-    for (final (i, name) in names.indexed) {
-      final st = done || i < at
-          ? _St.ok
-          : i > at
-          ? _St.todo
-          : task.state == AiTaskStateT.asking || task.state == AiTaskStateT.review
-          ? _St.ask
-          : aiTaskStopped(task) || task.state == AiTaskStateT.noCredit || task.state == AiTaskStateT.cancelled
-          ? _St.stop
-          : _St.run;
-      final (Color? fill, Color ink) = switch (st) {
-        _St.ok => (c.green, c.text2),
-        _St.run => (null, c.inkTeal),
-        _St.ask => (c.orange, c.inkOrange),
-        _St.stop => (c.red, c.inkRed),
-        _St.todo => (null, c.text3),
-      };
-      cells.add(
-        Row(
-          mainAxisSize: MainAxisSize.min,
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onOpen,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: CcSize.mTouch),
+        child: Row(
           children: [
             Container(
-              width: 16,
-              height: 16,
-              decoration: BoxDecoration(
-                color: fill ?? (st == _St.todo ? c.fill : null),
-                shape: BoxShape.circle,
-                border: st == _St.run ? Border.all(color: c.teal, width: 2) : null,
-              ),
-              child: switch (st) {
-                _St.ok => const Icon(CupertinoIcons.checkmark_alt, size: 11, color: _white),
-                _St.ask => const Icon(CupertinoIcons.question, size: 10, color: _white),
-                _St.stop => const Icon(CupertinoIcons.xmark, size: 9, color: _white),
-                _ => null,
-              },
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(color: aiTaskDot(task.state, c), shape: BoxShape.circle),
             ),
-            const SizedBox(width: 4),
-            Text(
-              st == _St.stop ? l.mAicTaskStepStop(name) : name,
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: st == _St.todo || st == _St.ok ? FontWeight.w500 : FontWeight.w700,
-                color: ink,
+            const SizedBox(width: 10),
+            if (title != null) ...[
+              Flexible(
+                child: Text(
+                  title!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.text),
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+            Flexible(
+              child: Text(
+                aiTaskProgress(task.steps, l) ?? aiTaskSub(task, l, DateTime.now()),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12.5, color: c.text2),
               ),
             ),
           ],
         ),
-      );
-    }
-    return Wrap(spacing: 10, runSpacing: 6, children: cells);
+      ),
+    );
+  }
+}
+
+// ---------- 先看计划 ----------
+
+/// AI 先写的计划（10 §17.15 第 23 条；定稿图 移动端-项目-看任务 第 3 屏）：只显示最新的一版
+class AicPlanCard extends StatelessWidget {
+  const AicPlanCard(this.plan, {super.key});
+  final AiTaskPlan plan;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    final words = TextStyle(fontSize: 14, color: c.text, height: 1.5);
+    Widget part(String title, List<String> lines, {bool first = false}) => Container(
+      padding: const EdgeInsets.symmetric(vertical: 11),
+      decoration: first
+          ? null
+          : BoxDecoration(
+              border: Border(top: BorderSide(color: c.hair)),
+            ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 4,
+        children: [
+          Text(
+            title,
+            style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text3),
+          ),
+          for (final x in lines) Text(x, style: words),
+        ],
+      ),
+    );
+    return CcGlass(
+      raised: true,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          part(l.aicTaskPlanSteps, [for (final (i, x) in plan.steps.indexed) '${i + 1}. $x'], first: true),
+          if (plan.notDoing.isNotEmpty) part(l.aicTaskPlanNotDoing, plan.notDoing),
+          part(l.aicTaskPlanDoneWhen, plan.doneWhen),
+          if (plan.touches.isNotEmpty)
+            part(l.aicTaskPlanTouches, [for (final x in plan.touches) l.aicTaskPlanTouch(x.what, x.where)]),
+        ],
+      ),
+    );
+  }
+}
+
+/// 底栏：点头以前改不了代码，「就按这个做」，和改计划的输入框
+class AicPlanDock extends StatelessWidget {
+  const AicPlanDock({super.key, required this.onAgree, required this.composer});
+  final VoidCallback? onAgree;
+  final Widget composer;
+
+  /// 比只有输入框时多占的高度
+  static const more = 30 + CcSize.mBtnH + 30;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    return CcGlass(
+      blur: true,
+      shadow: true,
+      radius: CcSize.mBarR,
+      padding: const EdgeInsets.all(10),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            l.aicTaskPlanLocked,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12.5, color: c.text2),
+          ),
+          const SizedBox(height: 8),
+          CcPrimaryButton(label: l.aicTaskPlanAgree, onPressed: onAgree),
+          const SizedBox(height: 10),
+          composer,
+        ],
+      ),
+    );
   }
 }
 
@@ -461,6 +620,33 @@ class _AicTaskInfoSheetState extends ConsumerState<AicTaskInfoSheet> {
             style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: c.text),
           ),
         ),
+        if (d.task.steps.isNotEmpty) ...[
+          section(l.aicTaskSteps),
+          CcCard(
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: Column(
+                  spacing: 10,
+                  children: [
+                    for (final s in d.task.steps)
+                      _StepRow(
+                        look: _stepLook(s.state, d.task.state),
+                        text: s.title,
+                        right: switch (s.ms) {
+                          null => null,
+                          final ms when ms < 60000 => Text(l.aicTaskStepsMsShort, style: small),
+                          final ms => Text(l.aicTaskStepsMs((ms / 60000).round()), style: small),
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+        // 点过头的计划，还能回来看
+        if (d.plan != null && d.task.plan == null) ...[section(l.aicTaskPlanAgreed), AicPlanCard(d.plan!)],
         if (w != null) ...[
           section(
             l.aicTaskSrcTitle,
@@ -927,9 +1113,7 @@ String? aicChangeFate(AiTaskSummary x, AiTaskResult? result, String? at, L l) {
       _ => l.aicTaskDidApproved,
     };
   }
-  if (x.state == AiTaskStateT.review || x.step == AiTaskStepT.check || x.step == AiTaskStepT.review) {
-    return l.aicTaskDidSubmitted;
-  }
+  if (x.state == AiTaskStateT.review) return l.aicTaskDidSubmitted;
   return x.state == AiTaskStateT.done ? null : l.aicTaskDidOpen;
 }
 
@@ -1117,8 +1301,7 @@ class AicTaskStopped extends StatelessWidget {
       if (d.runs - d.pending > 0)
         _DidRow(icon: CupertinoIcons.chevron_right_square, what: l.aicTaskDidRun(d.runs - d.pending)),
     ];
-    // 没做：排着没开始的调用，和还没走到的自测、系统检查
-    final at = aiTaskSteps.indexOf(task.step ?? AiTaskStepT.read);
+    // 没做：排着没开始的调用、没做完的步骤，和系统检查
     final notDone = [
       for (final k in e.calls)
         if (k.outcome == AiCallOutcome.notRun)
@@ -1127,9 +1310,9 @@ class AicTaskStopped extends StatelessWidget {
             what: aicToolLabel(l, k.tool),
             right: l.aicTaskStopNotStarted,
           ),
-      if (aiTaskSteps.indexOf(AiTaskStepT.selfTest) > at)
-        _DidRow(icon: CupertinoIcons.eye, what: l.aicTaskStepSelfTest),
-      if (aiTaskSteps.indexOf(AiTaskStepT.check) > at) _DidRow(icon: CupertinoIcons.shield, what: l.aicTaskStepCheck),
+      for (final s in task.steps)
+        if (s.state != AiTaskStepState.done) _DidRow(icon: CupertinoIcons.eye, what: s.title),
+      _DidRow(icon: CupertinoIcons.shield, what: l.aicTaskStepCheck),
     ];
     final unsure = [
       for (final k in e.calls)
