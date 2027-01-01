@@ -1021,6 +1021,9 @@ export function AiConversation(p: AiConversationProps) {
   ];
   const first = !!d && !items.length && !queued.length && p.head.kind === 'main';
 
+  const into = task?.merged;
+  const [intoTicket, intoSession] = [into?.ticket_id, into?.session_id];
+  const openTicket = p.requests?.onOpenTicket;
   return (
     <main className="glass panel col grow wb-main">
       {p.head.kind === 'task' ? (
@@ -1031,6 +1034,13 @@ export function AiConversation(p: AiConversationProps) {
           onView={p.onViewTask}
           onStop={() => void run(() => m.stop())}
           onGoOn={() => void run(() => m.send(t('aic.task.go_on_say')))}
+          onInto={
+            intoTicket && openTicket
+              ? () => openTicket(intoTicket)
+              : intoSession && p.onOpenSession
+                ? () => p.onOpenSession!(intoSession)
+                : undefined
+          }
         />
       ) : (
         <div className="row g10 aic-head">

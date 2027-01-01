@@ -55,6 +55,16 @@ String aiTaskStateLabel(AiTaskStateT s, L l) => switch (s) {
   _ => l.aicTaskStateRunning,
 };
 
+/// 并到的那件：有单号写单号，没有写标题
+String aiIntoName(AiMergedInto m) => m.no ?? m.title;
+
+/// 状态那个词；和别的合成一件做的写并到了哪（10 §17.13 第 32 条），还没停的是在保存代码（ai-task.tsx stateOf）
+String aiTaskState(AiTaskSummary x, L l) => switch (x.merged) {
+  final to? when x.state == AiTaskStateT.cancelled => l.aicTaskMerged(aiIntoName(to)),
+  final to? => l.aicTaskMerging(aiIntoName(to)),
+  null => aiTaskStateLabel(x.state, l),
+};
+
 CcTagTone _tagTone(AiTaskStateT s) => switch (s) {
   AiTaskStateT.stopped || AiTaskStateT.failed => CcTagTone.red,
   AiTaskStateT.cancelled => CcTagTone.neutral,
@@ -81,6 +91,7 @@ bool aiTaskNeedsYou(AiTaskStateT s) => s == AiTaskStateT.asking || s == AiTaskSt
 
 /// 列表里任务行的第二行：在问你 · 停在第 3 / 6 步（ai-task.tsx taskSub）
 String aiTaskSub(AiTaskSummary x, L l, DateTime now) {
+  if (x.merged != null) return aiTaskState(x, l);
   final n = aiTaskStepAt(x);
   const of = 6;
   return switch (x.state) {
@@ -108,6 +119,7 @@ class AicTaskHead extends StatelessWidget {
     required this.onStop,
     required this.onGoOn,
     required this.onInfo,
+    this.onInto,
   });
   final String title;
   final AiTaskSummary task;
@@ -120,6 +132,9 @@ class AicTaskHead extends StatelessWidget {
   final VoidCallback onGoOn;
   final VoidCallback onInfo;
 
+  /// 去看并到的那件；看不了的没有
+  final VoidCallback? onInto;
+
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
@@ -127,7 +142,9 @@ class AicTaskHead extends StatelessWidget {
     final x = task;
     final now = DateTime.now();
     final stopped = aiTaskStopped(x);
-    final ended = stopped || x.state == AiTaskStateT.done || x.state == AiTaskStateT.cancelled;
+    final merged = x.merged;
+    // 在并过去的已经停住了，没有什么可停、可接着做的
+    final ended = merged != null || stopped || x.state == AiTaskStateT.done || x.state == AiTaskStateT.cancelled;
     final sub = [
       l.aicTaskHeadProxy,
       if (stopped && x.stoppedAt != null) ...[
@@ -143,6 +160,11 @@ class AicTaskHead extends StatelessWidget {
             : l.aicTaskHeadRan(_minutes(x.startedAt, now)),
       ],
     ];
+    final left = switch (x.mergeLeft) {
+      null => null,
+      AiTaskSummaryMergeLeft.own => l.mergeLeftOwn,
+      _ => l.mergeLeftTask,
+    };
     final brief = detail?.brief;
     final files = detail?.changes.fold(0, (n, ch) => n + ch.files) ?? 0;
     final strip = [
@@ -166,7 +188,7 @@ class AicTaskHead extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              CcTag(aiTaskStateLabel(x.state, l), tone: _tagTone(x.state)),
+              CcTag(aiTaskState(x, l), tone: _tagTone(x.state)),
             ],
           ),
           const SizedBox(height: 5),
@@ -184,9 +206,13 @@ class AicTaskHead extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 12.5, color: c.text3),
           ),
+          if (left != null) ...[
+            const SizedBox(height: 3),
+            Text(left, style: TextStyle(fontSize: 12.5, color: c.text3)),
+          ],
           const SizedBox(height: 9),
           _Steps(task: x, bug: brief?.workItem?.kind == TicketKind.bug),
-          if (onView != null || stopped || !ended) ...[
+          if (onView != null || stopped || !ended || onInto != null) ...[
             const SizedBox(height: 2),
             Row(
               children: [
@@ -194,7 +220,9 @@ class AicTaskHead extends StatelessWidget {
                   _Pill(icon: CupertinoIcons.eye, label: l.aicTaskView, onTap: onView),
                   const SizedBox(width: 8),
                 ],
-                if (stopped)
+                if (merged != null) ...[
+                  if (onInto != null) _Pill(label: l.aicTaskMergedOpen(aiIntoName(merged)), onTap: onInto),
+                ] else if (stopped)
                   _Pill(
                     icon: CupertinoIcons.play_fill,
                     label: l.aicTaskGoOn,
