@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ai_colleague.dart';
+import '../core/item_kinds.dart';
 import '../core/session.dart' show ApiFailure;
 import '../core/theme.dart';
 import '../core/tickets.dart' show shortTime;
@@ -185,7 +186,7 @@ class AicTaskHead extends StatelessWidget {
             style: TextStyle(fontSize: 12.5, color: c.text3),
           ),
           const SizedBox(height: 9),
-          _Steps(task: x, bug: brief?.workItem?.kind == Kind2.bug),
+          _Steps(task: x, bug: reproFirst(brief?.workItem?.kind)),
           if (onView != null || stopped || !ended) ...[
             const SizedBox(height: 2),
             Row(
@@ -391,7 +392,7 @@ class _AicTaskInfoSheetState extends ConsumerState<AicTaskInfoSheet> {
     final w = d.brief?.workItem;
     final r = d.result;
     final stopped = aiTaskStopped(d.task);
-    final bug = w?.kind == Kind2.bug;
+    final bug = reproFirst(w?.kind);
     final nav = Navigator.of(context);
     void push(Widget page) => nav
       ..pop()
@@ -463,7 +464,7 @@ class _AicTaskInfoSheetState extends ConsumerState<AicTaskInfoSheet> {
                             style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.text),
                           ),
                           const SizedBox(height: 2),
-                          Text(bug ? l.aicTaskKindBug : l.aicTaskKindRequirement, style: small),
+                          Text(w.kindName, style: small),
                         ],
                       ),
                     ),
@@ -790,9 +791,7 @@ class AicTaskBrief extends StatelessWidget {
                 ),
               ),
               Text(
-                w == null
-                    ? at
-                    : l.aicTaskBriefFrom(at, w.kind == Kind2.bug ? l.aicTaskKindBug : l.aicTaskKindRequirement, w.no),
+                w == null ? at : l.aicTaskBriefFrom(at, w.kindName, w.no),
                 style: TextStyle(fontSize: 12, color: c.text3),
               ),
             ],

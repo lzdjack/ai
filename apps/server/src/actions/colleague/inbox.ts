@@ -3,7 +3,7 @@ import { Type } from 'typebox';
 import type { Tx } from '../../db/client.ts';
 import { openTopic, sendAiCardToPc, waitingCardsOf } from '../../service/ai-colleague-service.ts';
 import { feedOf, markAllFeedRead, markFeedRead } from '../../service/ai-feed-service.ts';
-import { ticketsNamed } from '../../service/assistant-tools.ts';
+import { ticketNamed } from '../../service/assistant-tools.ts';
 import { ApiFailure } from '../../service/errors.ts';
 import { tr } from '../../service/i18n.ts';
 import { namedIn } from '../../service/named.ts';
@@ -87,9 +87,7 @@ export const sendCard = defineAction({
 
 async function itemId(tx: Tx, item: string) {
   if (ID.test(item)) return item;
-  const t = (await ticketsNamed(tx, [item])).found[0];
-  if (!t) throw new ApiFailure(404, 'ticket.not_found');
-  return t.id;
+  return (await ticketNamed(tx, item)).id;
 }
 
 export const newTopic = defineAction({

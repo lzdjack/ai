@@ -42,7 +42,7 @@ export const approveMerge = defineAction({
   check: (tx, userId, t, a) => refusalFrom(() => mergeApprovable(tx, userId, t, a?.head)),
   async run(tx, ctx, userId, t, a) {
     await approveMergeIn(tx, ctx, userId, t, a);
-    return { item: ticketNo(t.seqNo) };
+    return { item: ticketNo(t) };
   },
   async card(tx, userId, t, a) {
     const { mr, repo } = await mergeApprovable(tx, userId, t, a.head);
@@ -93,7 +93,7 @@ export const rejectMerge = defineAction({
   check: (tx, userId, t, a) => refusalFrom(() => mergeRejectable(tx, userId, t, a)),
   async run(tx, ctx, userId, t, a) {
     await rejectMergeIn(tx, ctx, userId, t, a);
-    return { item: ticketNo(t.seqNo) };
+    return { item: ticketNo(t) };
   },
   card: async (_tx, _userId, t, a) =>
     itemCard('release.reject_merge', t, [field('comment', a.comment)]),

@@ -25,6 +25,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'phase.dart';
+
 final _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
 );
@@ -116,6 +118,7 @@ Map<String, Object?> _ticketDetail({String id = 't1', String status = 'fixing'})
   'kind': 'bug',
   'labels': <Object>[],
   'status': status,
+  'phase': phaseOf(status),
   'close_reason': null,
   'project_id': 'p1',
   'current_round': 1,
@@ -1048,7 +1051,7 @@ void main() {
         ..reports = [_both().last..['joined'] = null]
         ..detail = {
           'maybe_same': [
-            {'ticket_id': 't2', 'no': 'M-126', 'title': '补卡页面点提交没反应', 'why': ''},
+            {'ticket_id': 't2', 'no': 'M-126', 'title': '补卡页面点提交没反应', 'why': '', 'can_merge': true},
           ],
         }
         ..failure = (409, {'code': 'ticket.merge_approved', 'message': '合不过去了'});
@@ -1071,7 +1074,7 @@ void main() {
         ..detail = {
           'can': {'merge': false},
           'maybe_same': [
-            {'ticket_id': 't2', 'no': 'M-126', 'title': '补卡页面点提交没反应', 'why': ''},
+            {'ticket_id': 't2', 'no': 'M-126', 'title': '补卡页面点提交没反应', 'why': '', 'can_merge': true},
           ],
         };
       await ticket(tester);
@@ -1080,6 +1083,24 @@ void main() {
       await tester.tap(find.text(_l.sameMaybeNo));
       await _settle(tester);
       expect(server.done, isEmpty);
+    });
+
+    testWidgets('the other one may not be edited: 合到一起 is off, 不是 still works', (tester) async {
+      server
+        ..reports = [_both().last..['joined'] = null]
+        ..detail = {
+          'maybe_same': [
+            {'ticket_id': 't2', 'no': 'M-126', 'title': '补卡页面点提交没反应', 'why': '', 'can_merge': false},
+          ],
+        };
+      await ticket(tester);
+      expect(find.text(_l.sameMaybeSubNoRight('M-126')), findsOneWidget);
+      await tester.tap(find.text(_l.sameMerge));
+      await _settle(tester);
+      expect(server.done, isEmpty);
+      await tester.tap(find.text(_l.sameMaybeNo));
+      await _settle(tester);
+      expect(server.done, hasLength(1));
     });
 
     testWidgets('an old link opens the one it was put with, and says so', (tester) async {
@@ -1096,6 +1117,7 @@ void main() {
         ..reports = _both()
         ..detail = {
           'status': 'done',
+          'phase': 'done',
           'close_reason': 'cancelled',
           'cancelled': {'by_name': '李娜', 'at': _ago, 'reason': '换新的补卡页'},
         };

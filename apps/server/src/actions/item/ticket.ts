@@ -4,7 +4,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { Type } from 'typebox';
 import type { Tx } from '../../db/client.ts';
 import { tickets } from '../../db/schema/index.ts';
-import { ticketsNamed } from '../../service/assistant-tools.ts';
+import { ticketNamed } from '../../service/assistant-tools.ts';
 import { ApiFailure } from '../../service/errors.ts';
 import { tr } from '../../service/i18n.ts';
 import { lockRound } from '../../service/takeover-service.ts';
@@ -22,9 +22,7 @@ export const ItemRef = Type.String({
 const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 async function idOf(tx: Tx, ref: string): Promise<string> {
-  const id = ID.test(ref) ? ref : (await ticketsNamed(tx, [ref])).found[0]?.id;
-  if (!id) throw new ApiFailure(404, 'ticket.not_found');
-  return id;
+  return ID.test(ref) ? ref : (await ticketNamed(tx, ref)).id;
 }
 
 async function byId(tx: Tx, id: string, lock: boolean): Promise<Ticket> {
@@ -60,6 +58,6 @@ export const field = (label: string, value: string): AiCardField => ({
 
 /** 对一张单做什么：第一行写哪张单 */
 export const itemCard = (id: string, t: Ticket, fields: AiCardField[] = []): ActionCard => ({
-  text: tr('ai.card.on_item', { what: tr(`action.${id}.title`), ticket: ticketNo(t.seqNo) }),
+  text: tr('ai.card.on_item', { what: tr(`action.${id}.title`), ticket: ticketNo(t) }),
   fields: [field('item', t.title), ...fields],
 });

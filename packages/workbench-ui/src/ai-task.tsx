@@ -9,7 +9,7 @@ import type {
   AiTaskSummary,
   TicketSummary,
 } from '@cloudcraft/core-protocol';
-import { AI_TASK_STEPS } from '@cloudcraft/core-protocol';
+import { AI_TASK_STEPS, checksOf } from '@cloudcraft/core-protocol';
 import {
   CheckIcon,
   CloseIcon,
@@ -241,7 +241,7 @@ export function TaskBrief({ item }: { item: AiItem }) {
         <span className="f12 t3">
           {b.work_item
             ? t('aic.task.brief_from', {
-                kind: t(`aic.task.kind.${b.work_item.kind}`),
+                kind: b.work_item.kind_name,
                 no: b.work_item.no,
                 at,
               })
@@ -600,14 +600,14 @@ export function TaskRail(p: {
               <span className="f13 w6 ell">
                 {p.ticket ? ticketNo(p.ticket) : w.no} {w.title}
               </span>
-              <span className="f12 t3 ell">{t(`aic.task.kind.${w.kind}`)}</span>
+              <span className="f12 t3 ell">{w.kind_name}</span>
             </span>
           </div>
         </div>
       ) : null}
       {result ? (
         <>
-          <AcceptanceRail result={result} bug={w?.kind === 'bug'} />
+          <AcceptanceRail result={result} bug={!!w && checksOf(w.kind) === 'repro'} />
           <NextRail result={result} />
         </>
       ) : (

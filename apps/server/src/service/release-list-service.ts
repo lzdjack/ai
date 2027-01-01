@@ -326,7 +326,7 @@ export async function releaseRows(tx: Tx, userId: string, within?: string[]): Pr
   const base = (t: Ticket, roundNo: number, stage: ReleaseStage, stages: DeliveryStages) => ({
     key: `${t.id}:${roundNo}:${stage}`,
     ticket_id: t.id,
-    ticket_no: ticketNo(t.seqNo),
+    ticket_no: ticketNo(t),
     ticket_title: t.title,
     round_no: roundNo,
     stage,

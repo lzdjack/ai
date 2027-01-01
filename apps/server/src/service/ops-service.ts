@@ -13,7 +13,6 @@ import { ApiFailure } from './errors.ts';
 import { tr } from './i18n.ts';
 import { inWorkspace, membersWith, permissionsOf } from './iam-service.ts';
 import { notify } from './notify-service.ts';
-import { ticketNo } from './ticket-service.ts';
 
 /** Who sees the numbers and gets the alerts. */
 const MANAGE = 'core:workspace:manage';
@@ -123,7 +122,7 @@ export async function measure(tx: Tx, s: OpsSettings): Promise<OpsMetric[]> {
   return [
     above('queue_length', q.length, 'count', s.queueMax),
     above('queue_oldest_wait', q.oldestWait, 'seconds', s.queueWaitMaxSeconds, {
-      subject: q.oldestTicket === null ? null : ticketNo(q.oldestTicket),
+      subject: q.oldestTicket,
     }),
     above('round_duration', r.avgRoundSeconds, 'seconds', s.roundMaxSeconds, {
       samples: r.rounds,

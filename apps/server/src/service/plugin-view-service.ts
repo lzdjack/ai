@@ -180,7 +180,7 @@ export async function renderView(
       workspace_id: ctx.workspaceId,
       project_id: projectId,
       project_ids: projectIds,
-      ticket: t ? { id: t.id, no: ticketNo(t.seqNo) } : null,
+      ticket: t ? { id: t.id, no: ticketNo(t) } : null,
       actor: { user_id: userId },
     };
     const settings = await settingsFor(tx, s.masterKey, m, projectId, userId);
@@ -241,7 +241,7 @@ async function viewFor(
   if (!v) throw new ApiFailure(404, 'view.not_found');
   const [t] = req.ticket_id
     ? await tx
-        .select({ id: tickets.id, projectId: tickets.projectId, seqNo: tickets.seqNo })
+        .select({ id: tickets.id, projectId: tickets.projectId, no: tickets.no })
         .from(tickets)
         .where(and(eq(tickets.id, req.ticket_id), isNull(tickets.deletedAt)))
     : [];

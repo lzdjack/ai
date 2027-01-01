@@ -1,17 +1,25 @@
 // The ticket list's filter (06 §4.8 item 11; 01 §10.19; design PC-工单-原单字段和筛选): one button with
 // how many are on, a chip per one that takes it off, and the pop-over beside the list — kind and label
 // (one each) and the fields brought from the platforms (several values: any of them).
-import { TICKET_KINDS, type TicketFieldFilters, type TicketKind } from '@cloudcraft/core-protocol';
+import {
+  ITEM_PHASES,
+  type ItemPhase,
+  type TicketFieldFilters,
+  type TicketKind,
+} from '@cloudcraft/core-protocol';
 import {
   CheckIcon,
   ChevronRightIcon,
   CloseIcon,
   FilterIcon,
+  PencilIcon,
+  PlusIcon,
   ScrollArea,
   useT,
 } from '@cloudcraft/ui-kit';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { isFull, Warn, type ItemKinds } from './item-kinds.tsx';
 import { valueText } from './source-fields.tsx';
 
 type FieldFilterRow = TicketFieldFilters['items'][number];
@@ -27,10 +35,11 @@ export const fieldParams = (cs: FieldChoice[]) =>
 
 export interface TicketFilterValue {
   kind: TicketKind | '';
+  phase: ItemPhase | '';
   label: string;
   fields: FieldChoice[];
 }
-export const NO_FILTER: TicketFilterValue = { kind: '', label: '', fields: [] };
+export const NO_FILTER: TicketFilterValue = { kind: '', phase: '', label: '', fields: [] };
 
 const same = (a: { connector_id: string; key: string }, b: { connector_id: string; key: string }) =>
   a.connector_id === b.connector_id && a.key === b.key;
@@ -40,11 +49,13 @@ export function TicketFilter(p: {
   value: TicketFilterValue;
   onChange: (v: TicketFilterValue) => void;
   labels: string[];
+  /** 有哪几种；能管理的人在这里加、改 */
+  kinds: ItemKinds;
   /** read each time it opens: the counts move */
   loadFields: () => Promise<FieldFilterRow[]>;
 }) {
   const t = useT();
-  const { value, loadFields } = p;
+  const { value, loadFields, kinds } = p;
   const box = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<{ left: number; top: number } | null>(null);
   const [fields, setFields] = useState<FieldFilterRow[]>([]);
@@ -53,21 +64,16 @@ export function TicketFilter(p: {
   const show = () => {
     const list = box.current!.closest('.wb-list')!.getBoundingClientRect();
     setAt({ left: list.right + 12, top: box.current!.getBoundingClientRect().bottom + 6 });
-    // what is on stands open; with nothing on, the first field
+    kinds.reload();
+    // the kinds and what is on stand open
     const on: Record<string, boolean> = {
-      kind: !!value.kind,
+      kind: true,
+      phase: !!value.phase,
       label: !!value.label,
       ...Object.fromEntries(value.fields.map((c) => [idOf(c), true])),
     };
     setOpen(on);
-    loadFields().then(
-      (fs) => {
-        setFields(fs);
-        if (fs[0] && !Object.values(on).some(Boolean))
-          setOpen((o) => ({ [idOf(fs[0]!)]: true, ...o }));
-      },
-      () => {},
-    );
+    loadFields().then(setFields, () => {});
   };
   const close = () => setAt(null);
   useEffect(() => {
@@ -106,9 +112,21 @@ export function TicketFilter(p: {
             key: 'kind',
             text: t('wb.filter.chip', {
               name: t('wb.filter.kind'),
-              value: t(`triage.kind.${value.kind}`),
+              value: kinds.name(value.kind),
             }),
             off: { ...value, kind: '' as const },
+          },
+        ]
+      : []),
+    ...(value.phase
+      ? [
+          {
+            key: 'phase',
+            text: t('wb.filter.chip', {
+              name: t('wb.filter.phase'),
+              value: t(`phase.${value.phase}`),
+            }),
+            off: { ...value, phase: '' as const },
           },
         ]
       : []),
@@ -174,6 +192,67 @@ export function TicketFilter(p: {
       {count === undefined ? null : <span className="f12 t3">{count}</span>}
     </button>
   );
+  const manage = !!kinds.list?.can_manage;
+  const full = !!kinds.list && isFull(kinds.list);
+  const toKind = (kind: string | null) => {
+    close();
+    kinds.edit(kind);
+  };
+  const kindRows = (
+    <>
+      {kinds.list?.items
+        .filter((k) => !k.deleted || k.kind === value.kind)
+        .map((k) => (
+          <div key={k.kind} className="kd-line">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={value.kind === k.kind}
+              className={`cc-menu-item${value.kind === k.kind ? ' is-selected' : ''}`}
+              onClick={() => p.onChange({ ...value, kind: value.kind === k.kind ? '' : k.kind })}
+            >
+              <span className="cc-mi-ck">
+                {value.kind === k.kind ? <CheckIcon width={12} height={12} /> : null}
+              </span>
+              <span className="cc-mi-main ell">{k.name}</span>
+              {k.off ? (
+                <span className="cc-tag cc-tag-n">{t('kinds.off')}</span>
+              ) : (
+                <span className="kd-no">{k.prefix}</span>
+              )}
+            </button>
+            {manage && !k.deleted ? (
+              <button
+                type="button"
+                className="kd-pen"
+                aria-label={t('kinds.edit_one', { name: k.name })}
+                onClick={() => toKind(k.kind)}
+              >
+                <PencilIcon width={13} height={13} />
+              </button>
+            ) : null}
+          </div>
+        ))}
+      {manage ? (
+        <button
+          type="button"
+          disabled={full}
+          className={`cc-menu-item kd-add${full ? ' is-disabled' : ''}`}
+          onClick={() => toKind(null)}
+        >
+          <span className="cc-mi-ck">
+            <PlusIcon width={12} height={12} />
+          </span>
+          <span className="cc-mi-main">{t('kinds.add')}</span>
+        </button>
+      ) : null}
+      {manage && full ? (
+        <div className="kd-full">
+          <Warn>{t('error.item_kind.full', { max: kinds.list!.max })}</Warn>
+        </div>
+      ) : null}
+    </>
+  );
   const divider = (key: string) => <div key={key} className="cc-menu-divider" />;
 
   return (
@@ -226,14 +305,22 @@ export function TicketFilter(p: {
                     {group(
                       'kind',
                       t('wb.filter.kind'),
-                      value.kind && t(`triage.kind.${value.kind}`),
+                      value.kind && kinds.name(value.kind),
                       '',
-                      TICKET_KINDS.map((k) =>
+                      kindRows,
+                    )}
+                    {divider('phase-line')}
+                    {group(
+                      'phase',
+                      t('wb.filter.phase'),
+                      value.phase && t(`phase.${value.phase}`),
+                      '',
+                      ITEM_PHASES.map((k) =>
                         option(
                           k,
-                          value.kind === k,
-                          t(`triage.kind.${k}`),
-                          () => p.onChange({ ...value, kind: value.kind === k ? '' : k }),
+                          value.phase === k,
+                          t(`phase.${k}`),
+                          () => p.onChange({ ...value, phase: value.phase === k ? '' : k }),
                           undefined,
                           true,
                         ),

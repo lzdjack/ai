@@ -3,6 +3,7 @@
 export * from './auth.tsx';
 export * from './cli-login.tsx';
 export * from './ticket-list.tsx';
+export * from './item-kinds.tsx';
 export * from './ticket-filter.tsx';
 export * from './ticket-rail.tsx';
 export * from './ticket-view.tsx';

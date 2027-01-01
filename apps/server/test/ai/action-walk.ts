@@ -24,7 +24,7 @@ export async function fromReportToProduction(b: ActionBench) {
   const steps: Step[] = [];
   const now = async () => {
     const { rows } = await b.su.query<{ id: string; no: string; status: string; at: string }>(
-      `select t.id, 'M-' || t.seq_no as no, t.status,
+      `select t.id, t.no, t.status,
               (select r.node_key from node_runs r join flow_instances f on f.id = r.flow_instance_id
                 where f.ticket_id = t.id and f.kind = 'delivery' and r.status not in ('done', 'skipped')
                 order by r.created_at desc limit 1) as at

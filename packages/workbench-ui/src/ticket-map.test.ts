@@ -18,6 +18,7 @@ const detail = (over: Record<string, unknown>) =>
     title: 't',
     priority: 'P2',
     status: 'in_review',
+    phase: 'waiting',
     close_reason: null,
     current_round: 1,
     is_assignee: true,
@@ -68,7 +69,8 @@ const detail = (over: Record<string, unknown>) =>
     ],
     ...over,
   }) as unknown as TicketDetail;
-const vm = (d: TicketDetail) => ticketVM(d, { projectName: 'p', env: null, images: {}, t });
+const vm = (d: TicketDetail) =>
+  ticketVM(d, { projectName: 'p', kindName: 'Bug', env: null, images: {}, t });
 
 it('诊断交付：结果卡是诊断结论，没有通过以后的话；发布标签不出现', () => {
   const x = vm(detail({}));
@@ -127,7 +129,15 @@ it('SE10b 查日志的行：交付前的在结果前面，交付后的在后面�
     streaming: null,
     sent: [],
   } as never;
-  const x = ticketVM(detail({}), { projectName: 'p', env: null, images: {}, t, lookups, ai });
+  const x = ticketVM(detail({}), {
+    projectName: 'p',
+    kindName: 'Bug',
+    env: null,
+    images: {},
+    t,
+    lookups,
+    ai,
+  });
   const order = x.flow.map((f) => (f.kind === 'log' ? f.x.id : f.kind));
   expect(order.filter((k) => ['during', 'later', 'mine'].includes(k))).toEqual([
     'during',
@@ -141,6 +151,7 @@ it('SE10b 查日志的行：交付前的在结果前面，交付后的在后面�
   // one that did look, even finding nothing: the result does not say the logs were not seen
   const seen = ticketVM(detail({}), {
     projectName: 'p',
+    kindName: 'Bug',
     env: null,
     images: {},
     t,
@@ -161,7 +172,7 @@ it('SE10b 查日志的行：交付前的在结果前面，交付后的在后面�
     }) as never;
   const own = (over = {}) => {
     const x = look('own', '2026-11-29T01:05:00Z', over);
-    const o = { projectName: 'p', env: null, images: {}, t };
+    const o = { projectName: 'p', kindName: 'Bug', env: null, images: {}, t };
     return ticketVM(detail({}), { ...o, lookups: [x] as never, ai: topic(x) });
   };
   expect(own().flow.filter((f) => f.kind === 'log')).toHaveLength(1);
@@ -181,6 +192,7 @@ it('确认结单后：详情和列表都写「无需改代码，已结单」，�
       no: 'M-1',
       title: 't',
       status: 'done',
+      phase: 'done',
       close_reason,
       is_assignee: true,
       updated_at: '2026-11-29T01:10:00Z',
@@ -256,6 +268,7 @@ it('结果卡：这一边的截图和录屏都看过才写「已查阅」；还�
   const seen = (marks: string[] | null, round = 1) => {
     const x = ticketVM(d, {
       projectName: 'p',
+      kindName: 'Bug',
       env: null,
       images: {},
       t,
@@ -386,6 +399,7 @@ it('AC9d 分诊映射：列表显示建议负责人与等提单人补充，详�
         no: 'M-10',
         title: '列表金额未刷新',
         status: 'pending',
+        phase: 'todo',
         close_reason: null,
         priority: 'P1',
         kind: 'bug',
@@ -417,6 +431,7 @@ it('AC9d 分诊映射：列表显示建议负责人与等提单人补充，详�
         no: 'M-11',
         title: '审批转交无反应',
         status: 'pending',
+        phase: 'todo',
         close_reason: null,
         priority: 'P2',
         kind: 'bug',
@@ -468,6 +483,7 @@ it('AC9d 分诊映射：列表显示建议负责人与等提单人补充，详�
     }),
     {
       projectName: '报销系统',
+      kindName: 'Bug',
       env: null,
       images: {},
       t,
@@ -561,6 +577,7 @@ it('工单对话（topicFlow）不显示工作流材料（material 项），只�
     }),
     {
       projectName: 'p',
+      kindName: 'Bug',
       env: null,
       images: {},
       t,
@@ -646,7 +663,7 @@ it('模型账户没额度：列表归到「停下了」并说要充值，详情�
       no_credit: true,
       rounds: [{ ...detail({}).rounds[0]!, status: 'fixing', delivery: null, review: null }],
     }),
-    { projectName: '报销系统', env: null, images: {}, t },
+    { projectName: '报销系统', kindName: 'Bug', env: null, images: {}, t },
   );
   expect(vm.state).toMatchObject({ tone: 'orange' });
   expect(vm.state.text).toContain('wb.status.no_credit');

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/export.dart';
 import '../l10n/app_localizations.dart';
 import 'ai_colleague.dart';
+import 'item_kinds.dart';
 import 'session.dart';
 
 /// 一句最多多长（core-protocol LESSON_TEXT_MAX、LESSON_MATCH_MAX）；记给自己的见 AiMemoryPage
@@ -33,9 +34,12 @@ enum SaidTone { ok, wait, bad }
 
 @immutable
 class Said {
-  const Said(this.tone, this.text);
+  const Said(this.tone, this.text, {this.run});
   final SaidTone tone;
   final String text;
+
+  /// 做的是哪一次；有的能在这里撤回
+  final String? run;
 }
 
 /// 打回以后记没记成：弹层已经关了，在页面上边说（SaidToast）
@@ -46,6 +50,29 @@ class SaidNotifier extends Notifier<Said?> {
   Said? build() => null;
 
   void clear() => state = null;
+
+  /// 做完一件事说一句，能撤回
+  void did(String text, {required String run}) => state = Said(SaidTone.ok, text, run: run);
+
+  Future<void> undo(L l, String run) async {
+    try {
+      final x =
+          (await ref
+                  .read(apiProvider)
+                  .actionRuns
+                  .postWorkspacesActionRunsUndo(
+                    ws: ref.read(authProvider).workspaceId!,
+                    body: UndoRunsRequest(runs: [run]),
+                  ))
+              .items
+              .firstOrNull;
+      ref.invalidate(itemKindsOf);
+      state = x?.state == DidItemState.undone ? Said(SaidTone.ok, l.kindsUndone) : Said(SaidTone.bad, x?.why ?? '');
+    } on Object catch (e) {
+      final f = ApiFailure.from(e);
+      state = Said(SaidTone.bad, f.offline ? l.mLoginServerDown : f.message);
+    }
+  }
 
   /// 没记成不影响打回，只说清楚为什么
   Future<void> always(L l, {required String text, required String projectId, required String ticketId}) async {

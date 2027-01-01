@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api/export.dart' hide Key;
 import '../core/ai_colleague.dart' show decidersText;
+import '../core/item_kinds.dart';
 import '../core/theme.dart';
 import '../core/ticket.dart';
 import '../core/triage.dart';
@@ -79,7 +80,7 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
     if (v is List) return v.map((e) => '$e').join('、');
     final s = '$v';
     if (k == TriageSuggestionViewKey.kind) {
-      return s == 'requirement' ? l.triageKindRequirement : l.triageKindBug;
+      return kindName(ref.read(itemKindsProvider), s);
     }
     if (k == TriageSuggestionViewKey.assignee) {
       final hit = view.assigneeCandidates.where((c) => c.userId == s).firstOrNull;
@@ -130,9 +131,14 @@ class _TicketTriageSectionState extends ConsumerState<TicketTriageSection> {
         }
       case TriageSuggestionViewKey.kind:
         final cur = s.decision?.value?.toString() ?? s.value?.toString() ?? '';
+        final kinds = ref.read(itemKindsProvider)?.items ?? const <ItemKind>[];
+        if (kinds.isEmpty) return;
         final picked = await _showSimplePickSheet(
           title: l.triageChangeTitle(l.triageFieldKind),
-          options: [('bug', l.triageKindBug), ('requirement', l.triageKindRequirement)],
+          options: [
+            for (final k in kinds)
+              if (k.canCreate || k.kind == cur) (k.kind, k.name),
+          ],
           selected: cur,
         );
         if (picked != null && mounted) {

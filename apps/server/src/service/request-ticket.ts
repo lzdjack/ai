@@ -101,11 +101,13 @@ export async function ticketFor(
     r.movedFromTicketId && !r.ticketId ? await takeIdentity(tx, ctx, r.movedFromTicketId) : null;
   // where it was, people may have changed these since: they hold for the next ticket too
   const kept = old
-    ? { kind: old.kind as TicketKind, labels: old.labels }
+    ? { labels: old.labels }
     : { ...(f.kind ? { kind: f.kind } : {}), ...(f.labels ? { labels: f.labels } : {}) };
   const extras: TicketExtras = {
     ...(f.sorted ? { sorted: true } : {}),
-    ...(old ? { replaces: { ticketId: old.id, seqNo: old.seqNo } } : {}),
+    ...(old
+      ? { replaces: { ticketId: old.id, seqNo: old.seqNo, noPrefix: old.noPrefix, kind: old.kind } }
+      : {}),
   };
   let made: MadeTicket;
   if (r.origin === 'collect') {

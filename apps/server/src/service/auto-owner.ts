@@ -63,7 +63,7 @@ export async function findOwner(
     dedupeKey: `ticket_assigned:${t.id}`,
     refType: 'ticket',
     refId: t.id,
-    title: tr('notify.ticket_likely.title', { no: t.externalKey ?? ticketNo(t.seqNo) }),
+    title: tr('notify.ticket_likely.title', { no: t.externalKey ?? ticketNo(t) }),
     body: t.title,
   });
   return userId;

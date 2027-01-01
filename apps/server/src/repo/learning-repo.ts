@@ -36,7 +36,7 @@ const base = (r: Row) => ({
 
 /** 一次最多看这么多条 */
 const RECENT_MAX = 20;
-const NO = sql`coalesce(t.external_key, 'M-' || t.seq_no)`;
+const NO = sql`coalesce(t.external_key, t.no)`;
 
 /** 审核打回的意见；category 为空的是没选分类的 */
 export async function reviewRejections(

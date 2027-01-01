@@ -265,9 +265,9 @@ export async function listRunnerRows(tx: Tx) {
     last_heartbeat_at: Date | null;
     online: boolean;
     running_steps: number;
-    running_tickets: number[];
+    running_tickets: string[];
     running: {
-      seq_no: number | null;
+      no: string | null;
       node_key: string;
       node_kind: string;
       nodes: { key: string; title?: string }[] | null;
@@ -289,13 +289,13 @@ export async function listRunnerRows(tx: Tx) {
              'personal', coalesce(comp.personal, 0),
              'task', coalesce(comp.task, 0)
            ) as running_computers,
-           (select coalesce(array_agg(distinct t.seq_no), '{}') from work_items w
+           (select coalesce(array_agg(distinct t.no) filter (where t.no is not null), '{}') from work_items w
               join flow_instances f on f.id = (w.payload->>'flow_instance_id')::uuid
               join tickets t on t.id = f.ticket_id
              where w.status = 'leased' and w.lease_expires_at > now()
                and w.lease_owner = ${leaseOwner('')} || r.id::text) as running_tickets,
            (select coalesce(json_agg(json_build_object(
-                     'seq_no', t.seq_no, 'node_key', n.node_key, 'node_kind', n.node_kind,
+                     'no', t.no, 'node_key', n.node_key, 'node_kind', n.node_kind,
                      'nodes', f.plan->'nodes') order by n.started_at), '[]') from work_items w
               join node_runs n on n.id = (w.payload->>'node_run_id')::uuid
               join flow_instances f on f.id = n.flow_instance_id
@@ -323,7 +323,7 @@ export async function listRunnerRows(tx: Tx) {
 export async function listRunnerSteps(tx: Tx, runnerId: string, limit: number) {
   const r = await tx.execute<{
     id: string;
-    seq_no: number | null;
+    no: string | null;
     ticket_id: string | null;
     node_key: string;
     node_kind: string;
@@ -333,7 +333,7 @@ export async function listRunnerSteps(tx: Tx, runnerId: string, limit: number) {
     finished_at: Date | null;
     error_raw: string | null;
   }>(sql`
-    select n.id, t.seq_no, t.id as ticket_id, n.node_key, n.node_kind, f.plan, n.status,
+    select n.id, t.no, t.id as ticket_id, n.node_key, n.node_kind, f.plan, n.status,
            n.started_at, n.finished_at, n.error_raw
       from node_runs n
       join flow_instances f on f.id = n.flow_instance_id

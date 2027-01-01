@@ -12,19 +12,19 @@ const num = (v: unknown): number | null => (v === null || v === undefined ? null
 
 /** Executor steps waiting for a runner: how many, and how long the oldest has waited (seconds). */
 export async function queueStats(tx: Tx, kinds: string[]) {
-  const r = await tx.execute<{ n: number; oldest: string | null; seq_no: number | null }>(sql`
+  const r = await tx.execute<{ n: number; oldest: string | null; no: string | null }>(sql`
     with waiting as (
       select run_after, payload from work_items
        where status = 'queued' and run_after <= now() and kind in (${list(kinds)})
     )
     select (select count(*)::int from waiting) as n,
            (select extract(epoch from now() - min(run_after)) from waiting) as oldest,
-           (select t.seq_no from waiting w
+           (select t.no from waiting w
               join flow_instances f on f.id = (w.payload->>'flow_instance_id')::uuid
               join tickets t on t.id = f.ticket_id
-             where w.run_after = (select min(run_after) from waiting) limit 1) as seq_no`);
+             where w.run_after = (select min(run_after) from waiting) limit 1) as no`);
   const x = r.rows[0]!;
-  return { length: x.n, oldestWait: num(x.oldest) ?? 0, oldestTicket: x.seq_no };
+  return { length: x.n, oldestWait: num(x.oldest) ?? 0, oldestTicket: x.no };
 }
 
 /**

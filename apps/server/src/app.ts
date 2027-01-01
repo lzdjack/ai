@@ -38,6 +38,7 @@ import { rememberedRoutes } from './routes/remembered-routes.ts';
 import { teamAgentRoutes } from './routes/team-agent-routes.ts';
 import { triageRoutes } from './routes/triage-routes.ts';
 import { skillRoutes } from './routes/skill-routes.ts';
+import { itemKindRoutes } from './routes/item-kind-routes.ts';
 import { layoutRoutes } from './routes/layout-routes.ts';
 import type { ActionHost } from './actions/define.ts';
 import { localVault } from './service/vault.ts';
@@ -230,6 +231,7 @@ export function buildApp(o: {
   hostRoutes(app, o.db, evidenceDir, o.sources, o.plugins);
   intakeRoutes(app, host, o.accounts, o.sources);
   requestRoutes(app, host, o.accounts, evidenceDir);
+  itemKindRoutes(app, host, o.accounts);
   searchRoutes(app, o.db, o.accounts);
   workflowRoutes(app, host, o.accounts);
   skillRoutes(app, host, o.accounts, o.sources, o.aiTools ?? []);

@@ -2011,7 +2011,7 @@ export async function retestIn(tx: Tx, ctx: ActorCtx, userId: string, t: Ticket,
           ? 'notify.retest_passed.title_prod'
           : 'notify.retest_passed.title',
       {
-        no: ticketNo(t.seqNo),
+        no: ticketNo(t),
         version: version,
       },
     ),
@@ -2141,7 +2141,7 @@ export async function approvalOpened(
     key: `approval_waiting:${nodeRunId}`,
     ticket: t,
     title: tr('notify.approval_waiting.title', {
-      no: ticketNo(t.seqNo),
+      no: ticketNo(t),
       step: approvalName(node),
     }),
   });
@@ -2564,7 +2564,7 @@ async function openMr(
   )
     throw new Error(`not pushed through the Git proxy: ${bot.branch}`);
   const source = port?.branch ?? info.slice.branch;
-  const no = ticketNo(info.t.seqNo);
+  const no = ticketNo(info.t);
   const mr = await o.plugin.openMergeRequest(o.config, o.credential, remote, {
     source,
     target: targetBranch,
@@ -2738,7 +2738,7 @@ async function notifyStep(
       finishedAt: sql`now()`,
     });
   const [env] = await tx.select().from(environments).where(eq(environments.id, task.environmentId));
-  const no = ticketNo(t!.seqNo);
+  const no = ticketNo(t!);
   const version = tasks.map((x) => x.version ?? '').join(' · ');
   const testerId =
     cfgOf((flow.plan as Plan).nodes.find((n) => n.key === 'retest')).tester_id ?? t!.createdBy!;
@@ -2844,7 +2844,7 @@ export async function stepFailed(
       key: `release_relay:${nodeRunId}`,
       ticket: t,
       title: tr('notify.release_relay.title', {
-        no: ticketNo(t.seqNo),
+        no: ticketNo(t),
         repo: error.slice(RELAY.length),
       }),
     });
@@ -2864,7 +2864,7 @@ export async function stepFailed(
       key: `delivery_failed:${nodeRunId}`,
       ticket: t,
       title: tr(o.paused ? 'notify.release_paused.title' : 'notify.delivery_failed.title', {
-        no: ticketNo(t.seqNo),
+        no: ticketNo(t),
       }),
       body: reasonText(error, tr).slice(0, 300),
       severity: env?.envTier === 'production' ? 'critical' : 'normal',

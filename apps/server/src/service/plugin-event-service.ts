@@ -129,7 +129,7 @@ export async function emitNeed(
       workspace_id: ctx.workspaceId,
       project_id: e.projectId,
       ticket_id: t?.id ?? '',
-      ticket_no: t ? ticketNo(t.seqNo) : '',
+      ticket_no: t ? ticketNo(t) : '',
       round_no: t?.currentRound ?? 0,
       repos: [],
       actor: { user_id: e.userId, module_id: null },

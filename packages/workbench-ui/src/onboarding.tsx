@@ -699,7 +699,7 @@ function StepRepos(p: {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<{ id: string; text: string } | null>(null);
   /** 409 repo.in_use: the tickets still changing it, shown in its row */
-  const [inUse, setInUse] = useState<{ id: string; tickets: number[] } | null>(null);
+  const [inUse, setInUse] = useState<{ id: string; tickets: string[] } | null>(null);
   const [undo, setUndo] = useState<{ eventId: string; path: string } | null>(null);
   const rw = p.repos.filter((r) => r.access_mode === 'read_write').length;
   const ro = p.repos.length - rw;
@@ -865,7 +865,7 @@ function RepoLine(p: {
   busy: boolean;
   error: string | null;
   /** tickets not done yet still changing it: it cannot be removed now */
-  inUse: number[] | null;
+  inUse: string[] | null;
   onMode: (m: RepoRow['access_mode']) => void;
   onTune: () => void;
   onRemove: () => void;
@@ -949,7 +949,7 @@ function RepoLine(p: {
             <AlertIcon width={13} height={13} />
             {t('error.repo.in_use', {
               n: p.inUse.length,
-              list: p.inUse.map((x) => `#${x}`).join(t('ob.list_sep')),
+              list: p.inUse.join(t('ob.list_sep')),
             })}
           </div>
         ) : null}

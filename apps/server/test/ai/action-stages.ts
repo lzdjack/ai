@@ -37,6 +37,7 @@ import type { Plan, PlanNode } from '../../src/orchestrator/advance.ts';
 import type { Space } from '../fixtures.ts';
 import { MEMBER_STAGES } from './members-bench.ts';
 import { COLLEAGUE_STAGES } from './colleague-bench.ts';
+import { KIND_STAGES } from './kinds-bench.ts';
 import { ME_STAGES } from './me-bench.ts';
 import { PLUGIN_STAGES } from './plugins-bench.ts';
 import { SETTINGS_STAGES } from './settings-bench.ts';
@@ -529,6 +530,7 @@ export const STAGES: Record<string, Stage> = {
   ...SKILL_STAGES,
   ...ME_STAGES,
   ...COLLEAGUE_STAGES,
+  ...KIND_STAGES,
   'item.send_back': {
     press: onTicket(
       page('review', (t, args) => ({

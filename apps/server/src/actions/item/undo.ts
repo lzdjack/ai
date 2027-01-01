@@ -77,7 +77,7 @@ export function undoItem(list: readonly Action[]) {
       return no && !a ? refusalFrom(() => undoable(tx, userId, t)) : no;
     },
     async run(tx, ctx, userId, t, a) {
-      const item = ticketNo(t.seqNo);
+      const item = ticketNo(t);
       if (a.field) {
         await undoFieldIn(tx, ctx, userId, t, a.field, a.result_id);
         return { item, what: tr(`triage.field.${a.field}`) };

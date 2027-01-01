@@ -47,9 +47,9 @@ export async function refusedCollectors(tx: Tx): Promise<Set<string>> {
  * Tickets not done yet that still change a repository: a round of theirs works on it, or a change
  * request of theirs on it is still open. A repository leaves the workspace only when there are none.
  */
-export async function ticketsChangingRepo(tx: Tx, repoId: string): Promise<number[]> {
-  const r = await tx.execute<{ seq_no: number }>(sql`
-    select t.seq_no from tickets t
+export async function ticketsChangingRepo(tx: Tx, repoId: string): Promise<string[]> {
+  const r = await tx.execute<{ no: string }>(sql`
+    select t.no from tickets t
      where t.deleted_at is null and t.status <> 'done' and t.seq_no is not null
        and (exists (select 1 from round_repo_slices s join rounds r on r.id = s.round_id
                      where r.ticket_id = t.id and s.repo_id = ${repoId})
@@ -57,5 +57,5 @@ export async function ticketsChangingRepo(tx: Tx, repoId: string): Promise<numbe
                      where m.ticket_id = t.id and m.repo_id = ${repoId} and m.state = 'open'
                        and m.deleted_at is null))
      order by t.seq_no`);
-  return r.rows.map((x) => x.seq_no);
+  return r.rows.map((x) => x.no);
 }

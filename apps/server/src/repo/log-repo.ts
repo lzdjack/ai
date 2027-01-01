@@ -98,7 +98,7 @@ export interface LookupIn {
   l: LogLookupRow;
   /** to the microsecond, as the page after it is asked for */
   at: string;
-  seqNo: number | null;
+  no: string | null;
   externalKey: string | null;
   envTier: string | null;
   runnerName: string | null;
@@ -106,7 +106,7 @@ export interface LookupIn {
 }
 
 const LOOKUP = (where: SQL, limit: number) => sql`
-  select l.id, l.created_at::text as at, t.seq_no, t.external_key, e.env_tier, r.name as runner_name, s.module_id
+  select l.id, l.created_at::text as at, t.no, t.external_key, e.env_tier, r.name as runner_name, s.module_id
     from log_lookups l
     join tickets t on t.id = l.ticket_id
     join log_sources s on s.id = l.log_source_id
@@ -133,7 +133,7 @@ export async function lookupsWhere(
   const r = await tx.execute<{
     id: string;
     at: string;
-    seq_no: number | null;
+    no: string | null;
     external_key: string | null;
     env_tier: string | null;
     runner_name: string | null;
@@ -155,7 +155,7 @@ export async function lookupsWhere(
   return r.rows.map((x) => ({
     l: byId.get(x.id)!,
     at: x.at,
-    seqNo: x.seq_no,
+    no: x.no,
     externalKey: x.external_key,
     envTier: x.env_tier,
     runnerName: x.runner_name,

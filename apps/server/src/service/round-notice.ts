@@ -17,7 +17,7 @@ const MERGE_SEC = 30 * 60;
 
 export interface NoticeTicket {
   id: string;
-  seqNo: number | null;
+  no: string | null;
   title: string;
   priority: string;
 }
@@ -41,7 +41,7 @@ export const tellRoundDelivered = (
         : o.failed
           ? 'notify.round_delivered_unchecked.title'
           : 'notify.round_delivered.title',
-      { no: ticketNo(o.ticket.seqNo), n: o.failed },
+      { no: ticketNo(o.ticket), n: o.failed },
     ),
     body: o.ticket.title,
   });
@@ -170,10 +170,10 @@ export const tellRoundStopped = (
     title:
       'missing' in o
         ? tr('notify.round_stopped_missing.title', {
-            no: ticketNo(o.ticket.seqNo),
+            no: ticketNo(o.ticket),
             missing: o.missing.slice(0, 80),
           })
-        : tr('notify.round_needs_help.title', { no: ticketNo(o.ticket.seqNo) }),
+        : tr('notify.round_needs_help.title', { no: ticketNo(o.ticket) }),
     body: 'missing' in o ? o.ticket.title : `${o.ticket.title} · ${o.reason}`,
     // a P1 ticket blocked goes through do-not-disturb (06 §3.7 D10)
     severity: o.ticket.priority === 'P1' ? 'critical' : 'normal',

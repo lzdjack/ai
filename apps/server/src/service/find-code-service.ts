@@ -2,14 +2,12 @@
 // cc-sys 排一次开始、每两秒看一眼结束没有（find_code / find_code_watch）；AI 交的依据核对过才算，有一处像的就建单
 // 开修，一处都没有才问，只问一次。会话的主人就是替他找的那个人，数据库按他看得到的项目挡；收单来的没有主人。
 import {
-  TICKET_KINDS,
   TICKET_PRIORITIES,
   type AiSessionView,
   type IntakeItem,
   type RequestCandidate,
   type RequestQuestion,
   type TeamAgentSettings,
-  type TicketKind,
   type TriageFieldKey,
   type RequestReason,
 } from '@cloudcraft/core-protocol';
@@ -71,7 +69,6 @@ import {
 import {
   completeTriageSubmissionTx,
   fieldLabels,
-  kindLabels,
   ticketFieldSnapshot,
   triageLessonsOf,
 } from './triage-service.ts';
@@ -88,6 +85,7 @@ import {
 } from './same-judge.ts';
 import { DEFAULT_SAME_SETTINGS, type SameSettings } from './same-settings.ts';
 import type { SameCandidate } from '../repo/same-repo.ts';
+import { kindLines, kindSaid, kindsNow, type Kind } from './item-kind-service.ts';
 
 export interface FindCodeSettings {
   /** 一回合最多多久 */
@@ -277,7 +275,7 @@ export async function settleFound(
   const { settings } = await loadTeamAgentSettings(tx, ctx.workspaceId);
   const people = extractSuggestedAssignees(f.calls);
   const { title, severity, assignee, repro_env } = f.fields;
-  const kind = TICKET_KINDS.find((k) => k === f.fields.kind);
+  const kind = await kindSaid(tx, f.fields.kind);
   const priority = TICKET_PRIORITIES.find((p) => p === severity);
   const labels = [...new Set(f.fields.labels ?? [])]
     .filter((l) => settings.labels.includes(l))
@@ -290,7 +288,7 @@ export async function settleFound(
     // 开着时照「直接生效 / 只给建议」的设置走；没开就直接写进单子
     ...(settings.enabled
       ? { sorted: true }
-      : { ...(kind ? { kind } : {}), ...(priority ? { priority } : {}), labels }),
+      : { ...(kind ? { kind: kind.kind } : {}), ...(priority ? { priority } : {}), labels }),
   };
   const made = await ticketFor(tx, ctx, r, await filesOf(tx, r.id), f.best.projectId, { filled });
   if (settings.enabled && made.made)
@@ -342,7 +340,7 @@ async function sortedAs(
   r: RequestRow,
   ticketId: string,
   f: FoundPlace,
-  filled: { kind?: TicketKind; priority?: string; labels: string[]; assigneeId?: string },
+  filled: { kind?: Kind | undefined; priority?: string; labels: string[]; assigneeId?: string },
   o: {
     settings: TeamAgentSettings;
     people: ReadonlyMap<string, string>;
@@ -379,7 +377,7 @@ async function sortedAs(
   // 人填过的、换过来的单上原来就有的不再给建议
   const kept = !!r.movedFromTicketId;
   if (filled.kind && !r.fields.kind && !kept)
-    add('kind', filled.kind, kindLabels()[filled.kind], 'read_ticket');
+    add('kind', filled.kind.kind, filled.kind.name, 'read_ticket');
   if (filled.priority && !r.fields.priority && !kept)
     add('severity', filled.priority, filled.priority, 'read_ticket');
   if (filled.labels.length && !kept) add('labels', filled.labels, filled.labels, 'read_ticket');
@@ -767,6 +765,7 @@ async function prompt(
         ]
       : []),
     `Allowed labels (at most 3): ${settings.labels.join(', ') || '(none)'}`,
+    ...kindLines(await kindsNow(tx)),
     ...(filled.length ? [`Filled in by the person, leave out: ${filled.join(', ')}`] : []),
     ...(lessons.length ? ['What the team taught you (cite the id as ref):', ...lessons] : []),
     `Follow Skill "${skill.name}" (v${skill.version}), the part about finding the code:`,

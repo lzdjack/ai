@@ -14,6 +14,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'phase.dart';
+
 Map<String, Object?> _ticket(
   String id,
   String title, {
@@ -27,6 +29,7 @@ Map<String, Object?> _ticket(
   'no': 'T-$id',
   'title': title,
   'status': status,
+  'phase': phaseOf(status),
   'close_reason': null,
   'priority': 'p2',
   'kind': 'bug',

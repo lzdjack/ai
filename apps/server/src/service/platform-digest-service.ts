@@ -91,7 +91,7 @@ async function remind(tx: Tx, ctx: ActorCtx, now: Date) {
     const named = due.slice(0, NAMED).map((r) =>
       tr('notify.platform_confirm.item', {
         platform: r.platform,
-        no: keyOf(r) ?? ticketNo(r.t.seqNo),
+        no: keyOf(r) ?? ticketNo(r.t),
         title: r.t.title,
       }),
     );

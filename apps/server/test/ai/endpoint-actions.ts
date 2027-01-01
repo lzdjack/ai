@@ -164,6 +164,11 @@ export const ENDPOINTS: Record<string, For> = {
   'PUT ~/layouts/:slot': 'layout.save',
   'DELETE ~/layouts/:slot': 'layout.default',
   'POST ~/layouts/:slot/revert': 'layout.revert',
+  'POST ~/item-kinds': 'kind.add',
+  'PUT ~/item-kinds/:kind': 'kind.edit',
+  'PUT ~/item-kinds/:kind/on': 'kind.switch',
+  'DELETE ~/item-kinds/:kind': 'kind.delete',
+  'POST ~/item-kinds/:kind/revert': 'kind.revert',
   'POST ~/layouts/:slot/preview': no('只是先看看样子，什么都不改'),
 
   // 设置 → 项目

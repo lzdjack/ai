@@ -265,7 +265,7 @@ async function notifyInfoRequestedTx(
     refType: 'ticket',
     refId: ticket.id,
     title: tr('notify.info_requested.title', {
-      no: ticket.externalKey ?? ticketNo(ticket.seqNo),
+      no: ticket.externalKey ?? ticketNo(ticket),
       count: keys.length,
     }),
     body: tr('notify.info_requested.body', { title: ticket.title }),

@@ -7,6 +7,7 @@ import {
   AI_PROACTIVE_STALE_HOURS,
   grants,
   releaseSteps,
+  RESERVED_PREFIXES,
   FindTickets,
   ListReleases,
   TicketStats,
@@ -27,12 +28,15 @@ import type { StoredTriageSuggestion } from '../db/schema/triage.ts';
 import { attentionOf, canOpsHealth } from './attention.ts';
 import { DEFAULT_ATTENTION_SETTINGS, type AttentionSettings } from './attention-settings.ts';
 import { ApiFailure } from './errors.ts';
+import { kindsNow } from './item-kind-service.ts';
 import { fieldNamedFilter } from './source-field-service.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { collectStatus, recentIntake } from './intake-service.ts';
 import type { PluginSettings } from './plugin-event-service.ts';
 import { like } from '../repo/search-repo.ts';
-import { ticketGroups, withinTickets } from '../repo/ticket-repo.ts';
+import { tr } from './i18n.ts';
+import { kindNames } from './item-kind-service.ts';
+import { phaseSql, phasesOf, ticketGroups, withinTickets } from '../repo/ticket-repo.ts';
 import { releaseAsksOf, releaseRows } from './release-list-service.ts';
 import { requestsOpen } from './request-service.ts';
 import { fence, ticketMaterial } from './ticket-material.ts';
@@ -119,26 +123,62 @@ export const inRead = <T>(c: LookupCtx, fn: (tx: Tx) => Promise<T>) =>
 export async function ticketsNamed(tx: Tx | Orm, names: string[]) {
   const out: (typeof tickets.$inferSelect)[] = [];
   const unknown: string[] = [];
+  /** 数字对、开头的字母不对：B-9 其实是 F-9。不当成那一张，由人确认 */
+  const meant: { said: string; no: string; n: number }[] = [];
   for (const raw of names) {
     const name = raw.trim();
-    const no = /^M-(\d{1,9})$/i.exec(name)?.[1];
     const [t] = await tx
       .select()
       .from(tickets)
       .where(
         and(
           isNull(tickets.deletedAt),
-          no ? eq(tickets.seqNo, Number(no)) : sql`lower(${tickets.externalKey}) = lower(${name})`,
+          or(
+            eq(tickets.no, name.toUpperCase()),
+            sql`lower(${tickets.externalKey}) = lower(${name})`,
+          ),
         ),
       )
-      // the same report handed over again is a newer ticket
-      .orderBy(desc(tickets.seqNo))
+      // 外部编号整个一样的先认；the same report handed over again is a newer ticket
+      .orderBy(
+        desc(sql`lower(${tickets.externalKey}) is not distinct from lower(${name})`),
+        desc(tickets.seqNo),
+      )
       .limit(1);
-    if (!t) unknown.push(name);
-    else if (!out.some((x) => x.id === t.id)) out.push(t);
+    if (!t) {
+      unknown.push(name);
+      const near = await sameNumber(tx, name);
+      if (near) meant.push({ said: name, ...near });
+    } else if (!out.some((x) => x.id === t.id)) out.push(t);
   }
-  return { found: out, unknown };
+  return { found: out, unknown, meant };
 }
+
+/** 字母不一样、数字一样的那一张；R 开头的是发布记录，不算 */
+async function sameNumber(tx: Tx | Orm, name: string) {
+  const m = /^([a-z]{1,4})-?(\d{1,9})$/i.exec(name);
+  if (!m || RESERVED_PREFIXES.includes(m[1]!.toUpperCase())) return null;
+  const n = Number(m[2]);
+  const [t] = await tx
+    .select({ no: tickets.no })
+    .from(tickets)
+    .where(and(isNull(tickets.deletedAt), eq(tickets.seqNo, n)));
+  return t?.no ? { no: t.no, n } : null;
+}
+
+/** 说的就是这一张；没有就说没找到，字母不对的说出它其实是哪张 */
+export async function ticketNamed(tx: Tx | Orm, name: string) {
+  const { found, meant } = await ticketsNamed(tx, [name]);
+  if (found[0]) return found[0];
+  throw meant[0] ? otherLetter(meant[0]) : new ApiFailure(404, 'ticket.not_found');
+}
+export const otherLetter = (x: { said: string; no: string; n: number }) =>
+  new ApiFailure(404, 'ticket.other_letter', {
+    ...x,
+    problems: [
+      `There is no ${x.said}; number ${x.n} is ${x.no}. Tell the person so, and use ${x.no} only after they say that is the one.`,
+    ],
+  });
 
 async function rowsOf(
   tx: Tx,
@@ -147,12 +187,17 @@ async function rowsOf(
 ) {
   const mine = await assignedTo(tx, userId);
   const waiting = await releaseAsksOf(tx, userId);
+  const phases = await phasesOf(
+    tx,
+    found.map(({ t }) => t.id),
+  );
   return found.map(({ t, project }) => ({
     id: t.id,
-    no: ticketNo(t.seqNo),
+    no: ticketNo(t),
     external_key: t.externalKey,
     title: t.title,
     status: t.status,
+    phase: phases.get(t.id)!,
     priority: t.priority,
     current_round: t.currentRound,
     project_name: project,
@@ -204,12 +249,11 @@ async function ticketFilters(
           ilike(tickets.title, like(a.text)),
           ilike(tickets.body, like(a.text)),
           ilike(tickets.externalKey, like(a.text)),
-          /^M-\d{1,9}$/i.test(a.text.trim())
-            ? eq(tickets.seqNo, Number(a.text.trim().slice(2)))
-            : undefined,
+          eq(tickets.no, a.text.trim().toUpperCase()),
         )
       : undefined,
     a.status?.length ? inArray(tickets.status, a.status) : undefined,
+    a.phase?.length ? inArray(phaseSql, a.phase) : undefined,
     a.mine ? among(mine) : undefined,
     step === 'review' || step === 'answer'
       ? and(among(mine), eq(tickets.status, step === 'review' ? 'in_review' : 'needs_help'))
@@ -238,16 +282,22 @@ const ticketStats = query<typeof TicketStats>({
   notInTasks: true,
   taints: 'ticket',
   description:
-    'Group visible tickets by project, status or priority. Count arrivals, fixes and rejected rounds in the last within_days days.',
+    'Group visible tickets by project, kind, phase (not started, going on, waiting for a person, done), status or priority. Count arrivals, fixes and rejected rounds in the last within_days days.',
   parameters: TicketStats,
   async data(c, a, { tx, within, values }) {
+    const groups = await ticketGroups(
+      tx,
+      await ticketFilters(tx, c, a, { within, values }),
+      a.group_by,
+      a.within_days,
+    );
+    const words = { phase: 'phase.', status: 'ly.status.' }[a.group_by as string];
+    if (a.group_by === 'kind') {
+      const names = await kindNames(tx);
+      return { groups: groups.map((g) => ({ ...g, label: names.get(g.key) ?? g.key })) };
+    }
     return {
-      groups: await ticketGroups(
-        tx,
-        await ticketFilters(tx, c, a, { within, values }),
-        a.group_by,
-        a.within_days,
-      ),
+      groups: words ? groups.map((g) => ({ ...g, label: tr(words + g.key) })) : groups,
     };
   },
 });
@@ -315,6 +365,7 @@ const findTickets = query<typeof FindTickets>({
         no: r.no,
         ...(r.external_key ? { source_no: r.external_key } : {}),
         title: r.title,
+        phase: r.phase,
         status: r.status,
         priority: r.priority,
         round: r.current_round,
@@ -352,7 +403,7 @@ export async function ticketsAsked(
   const names = [...new Set(words.match(TICKET_NO) ?? [])].slice(0, NAMES_LOOKED);
   if (!names.length && !topicOf) return [];
   return inRead(c, async (tx) => {
-    const { found } = await ticketsNamed(tx, names);
+    const { found, meant } = await ticketsNamed(tx, names);
     if (topicOf && !found.some((t) => t.id === topicOf))
       found.push(
         ...(await tx
@@ -365,7 +416,7 @@ export async function ticketsAsked(
       c.userId,
       found.slice(0, most).map((t) => ({ t, project: null })),
     );
-    return rows.map((r) => {
+    const lines = rows.map((r) => {
       const typed = names.find((n) => n.toLowerCase() === r.external_key?.toLowerCase());
       return [
         `${r.no}${typed ? ` (${typed})` : ''}: status ${r.status}`,
@@ -375,6 +426,15 @@ export async function ticketsAsked(
         ...(r.waiting_on_me ? [`waits for this person: ${r.waiting_on_me}`] : []),
       ].join(', ');
     });
+    if (!meant.length) return lines;
+    // UTF-8 这样的不算：开头要是这个空间用着的字母
+    const letters = new Set((await kindsNow(tx)).map((k) => k.prefix));
+    return [
+      ...lines,
+      ...meant
+        .filter((x) => letters.has(x.said.split('-')[0]!.toUpperCase()))
+        .map((x) => `${x.said}: no such ticket, number ${x.n} is ${x.no}; ask which one is meant`),
+    ];
   });
 }
 
@@ -386,9 +446,7 @@ const readTicket = lookup<typeof ReadTicket>({
   parameters: ReadTicket,
   run: (c, a) =>
     inRead(c, async (tx) => {
-      const { found } = await ticketsNamed(tx, [a.ticket]);
-      const t = found[0];
-      if (!t) throw new ApiFailure(404, 'ticket.not_found');
+      const t = await ticketNamed(tx, a.ticket);
       const [p] = await tx
         .select({ name: projects.name })
         .from(projects)
@@ -409,8 +467,7 @@ const listReleases = query<typeof ListReleases>({
     'Lists the releases this person can see (a ticket round going to the test or production environment, or only merged into main when its workflow ends there) and where each stands.',
   parameters: ListReleases,
   async data(c, a, { tx, within }) {
-    const only = a.ticket ? ((await ticketsNamed(tx, [a.ticket])).found[0]?.id ?? null) : undefined;
-    if (only === null) throw new ApiFailure(404, 'ticket.not_found');
+    const only = a.ticket ? (await ticketNamed(tx, a.ticket)).id : undefined;
     const list = await releaseRows(tx, c.userId, within);
     const hits = list.items.filter(
       (r: ReleaseRow) =>
@@ -470,7 +527,7 @@ const intakeStatus = lookup<typeof IntakeStatus>({
           status: triageResults.status,
           suggestions: triageResults.suggestions,
           errorCode: triageResults.errorCode,
-          seqNo: tickets.seqNo,
+          no: tickets.no,
           externalKey: tickets.externalKey,
           title: tickets.title,
           ticketStatus: tickets.status,
@@ -503,7 +560,7 @@ const intakeStatus = lookup<typeof IntakeStatus>({
       }[] = [];
 
       for (const r of latestByTicket.values()) {
-        const no = ticketNo(r.seqNo);
+        const no = ticketNo(r);
         if (r.status === 'done') {
           triaged++;
           const sugs = (r.suggestions ?? []) as StoredTriageSuggestion[];
@@ -535,7 +592,7 @@ const intakeStatus = lookup<typeof IntakeStatus>({
           channel: infoRequests.channel,
           status: infoRequests.status,
           keys: infoRequests.keys,
-          seqNo: tickets.seqNo,
+          no: tickets.no,
           externalKey: tickets.externalKey,
           title: tickets.title,
         })
@@ -556,7 +613,7 @@ const intakeStatus = lookup<typeof IntakeStatus>({
         if (!waitingMap.has(r.ticketId)) waitingMap.set(r.ticketId, r);
       }
       const waitingReporterTickets = [...waitingMap.values()].map((r) => {
-        const no = ticketNo(r.seqNo);
+        const no = ticketNo(r);
         return {
           ref: `ticket:${no}`,
           no,

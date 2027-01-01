@@ -225,16 +225,18 @@ export function SameTop(
     );
   }
   for (const m of d.maybe_same) {
-    const off = d.can.merge ? undefined : t('same.maybe.no_right');
+    const no = t('same.maybe.no_right');
+    const off = d.can.merge ? undefined : no;
+    const mergeOff = m.can_merge ? off : no;
     lines.push(
       <SameLine
         key={m.ticket_id}
         tone="orange"
         icon={UsersIcon}
         title={t('same.maybe', { title: m.title })}
-        sub={t(off ? 'same.maybe.sub_no_right' : 'same.maybe.sub', { no: m.no })}
+        sub={t(mergeOff ? 'same.maybe.sub_no_right' : 'same.maybe.sub', { no: m.no })}
       >
-        <Act busy={busy} off={off} onClick={() => p.onMerge(m)}>
+        <Act busy={busy} off={mergeOff} onClick={() => p.onMerge(m)}>
           {t('same.merge')}
         </Act>
         <Act busy={busy} off={off} onClick={() => p.onNotSame(m)}>

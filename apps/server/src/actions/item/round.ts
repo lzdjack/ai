@@ -55,7 +55,7 @@ export const retry = defineAction({
   check: (tx, userId, t) => refusalFrom(() => retryable(tx, userId, t)),
   async run(tx, ctx, userId, t, a) {
     await retryIn(tx, ctx, userId, t, a);
-    return { item: ticketNo(t.seqNo) };
+    return { item: ticketNo(t) };
   },
   card: async (_tx, _userId, t, a) =>
     itemCard('item.retry', t, [
@@ -106,7 +106,7 @@ export const reopen = defineAction({
       : null),
   async run(tx, ctx, userId, t, { round, ...a }) {
     await reopenIn(tx, ctx, userId, t, { ...a, round_no: round });
-    return { item: ticketNo(t.seqNo), round: t.currentRound + 1 };
+    return { item: ticketNo(t), round: t.currentRound + 1 };
   },
   card: async (_tx, _userId, t, a) =>
     itemCard('item.reopen', t, [
@@ -134,7 +134,7 @@ export const stop = defineAction({
   check: (tx, userId, t) => refusalFrom(() => stoppable(tx, userId, t.id)),
   async run(tx, ctx, userId, t) {
     await stopIn(tx, ctx, userId, t.id);
-    return { item: ticketNo(t.seqNo), round: t.currentRound };
+    return { item: ticketNo(t), round: t.currentRound };
   },
   card: async (_tx, _userId, t) => itemCard('item.stop', t),
 });
@@ -158,7 +158,7 @@ export const restart = defineAction({
   check: (tx, userId, t) => refusalFrom(() => restartable(tx, userId, t)),
   async run(tx, ctx, userId, t) {
     await restartIn(tx, ctx, userId, t);
-    return { item: ticketNo(t.seqNo), round: t.currentRound + 1 };
+    return { item: ticketNo(t), round: t.currentRound + 1 };
   },
   card: async (_tx, _userId, t) =>
     itemCard('item.restart', t, [
@@ -186,7 +186,7 @@ export const sendToPc = defineAction({
   check: async () => null,
   async run(tx, ctx, userId, t) {
     await sendToPcIn(tx, ctx, userId, t);
-    return { item: ticketNo(t.seqNo) };
+    return { item: ticketNo(t) };
   },
   card: async (_tx, _userId, t) => itemCard('item.send_to_pc', t),
 });

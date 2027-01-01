@@ -2,6 +2,7 @@
 import { Type, type Static } from 'typebox';
 import { ActionState } from './actions.ts';
 import { AttachmentIds, TicketAttachment, TicketFile } from './api-attachments.ts';
+import { TicketKind } from './api-item-kinds.ts';
 import { PluginBadge, PluginCard } from './host-api.ts';
 import { PluginItemData } from './plugin-links.ts';
 import { TicketSourceFields } from './intake.ts';
@@ -34,8 +35,22 @@ export const TICKET_STATUSES = [
   'done',
 ] as const;
 export type TicketStatus = (typeof TICKET_STATUSES)[number];
-export const TICKET_KINDS = ['bug', 'requirement'] as const;
-export type TicketKind = (typeof TICKET_KINDS)[number];
+/** The four stages every kind of item goes through (10 §8.5); fixed, no team adds or renames one. */
+export const ITEM_PHASES = ['todo', 'doing', 'waiting', 'done'] as const;
+export type ItemPhase = (typeof ITEM_PHASES)[number];
+/**
+ * The phase of each status. Only the server reads it (`phaseSql`, repo/ticket-repo.ts), which adds the one
+ * thing the status does not say: whether an approved item's release waits for a person. Others take `phase`.
+ */
+export const PHASE_OF_STATUS: Record<TicketStatus, ItemPhase> = {
+  pending: 'todo',
+  fixing: 'doing',
+  rework: 'doing',
+  approved: 'doing',
+  needs_help: 'waiting',
+  in_review: 'waiting',
+  done: 'done',
+};
 export const ROUND_STATUSES = ['queued', 'fixing', 'needs_help', 'delivered', 'stopped'] as const;
 /** a round still being worked on: the bot has it or waits for help */
 export const ROUND_ACTIVE: readonly (typeof ROUND_STATUSES)[number][] = [
@@ -521,7 +536,8 @@ const TicketFieldFilter = Type.String({ pattern: '^[^:]+:[^:]+:[^:]*$', maxLengt
 /** GET /v1/workspaces/:ws/tickets 查询筛选（AC9d，06 §16.18.2）：按类型或标签筛 */
 export const TicketListQuery = Type.Object(
   {
-    kind: Type.Optional(Type.Enum(TICKET_KINDS)),
+    kind: Type.Optional(TicketKind),
+    phase: Type.Optional(Type.Enum(ITEM_PHASES)),
     label: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
     /**
      * 原单字段（06 §4.8）：`<连接器 id>:<key>:<值 id>`，各段先 encodeURIComponent，可重复；值 id 为空是「没填」。
@@ -541,10 +557,12 @@ export const TicketSummary = Type.Object({
   no: Type.String(),
   title: Type.String(),
   status: Type.Enum(TICKET_STATUSES),
+  /** not started, going on, waiting for a person, or over (10 §8.5) */
+  phase: Type.Enum(ITEM_PHASES),
   /** why it is done: completed, cancelled, no_code_fix; null while it is open */
   close_reason: Nullable(Type.String()),
   priority: Type.String(),
-  kind: Type.Enum(TICKET_KINDS),
+  kind: TicketKind,
   labels: Type.Array(Type.String()),
   current_round: Type.Integer(),
   /** who works on the current round */
@@ -600,14 +618,14 @@ export type TicketSummary = Static<typeof TicketSummary>;
  * What is over is not in it.
  */
 export const isMine = (x: {
-  status: string;
+  phase: ItemPhase;
   is_assignee: boolean;
   waiting_on_me: string | null;
   missing_fixer: boolean;
   waiting_reporter_me?: boolean;
   said_by_me: boolean;
 }) =>
-  x.status !== 'done' &&
+  x.phase !== 'done' &&
   (x.is_assignee ||
     !!x.waiting_on_me ||
     x.missing_fixer ||
@@ -800,6 +818,8 @@ export const MaybeSame = Type.Object({
   no: Type.String(),
   title: Type.String(),
   why: Type.String(),
+  /** 「合到一起」 changes the other one too: false when this person may not edit that kind */
+  can_merge: Type.Boolean(),
 });
 export type MaybeSame = Static<typeof MaybeSame>;
 export const TicketCancelled = Type.Object({
@@ -824,9 +844,11 @@ export const TicketDetail = Type.Object({
   /** who made it, or reported it on its platform when that person is known here */
   created_by_name: Nullable(Type.String()),
   priority: Type.String(),
-  kind: Type.Enum(TICKET_KINDS),
+  kind: TicketKind,
   labels: Type.Array(Type.String()),
   status: Type.Enum(TICKET_STATUSES),
+  /** not started, going on, waiting for a person, or over (10 §8.5) */
+  phase: Type.Enum(ITEM_PHASES),
   close_reason: Nullable(Type.String()),
   project_id: Type.String(),
   current_round: Type.Integer(),

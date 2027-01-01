@@ -12,7 +12,7 @@ import 'session.dart';
 import 'tickets.dart';
 
 /// A field the list can be filtered by, with its options and how many tickets have each.
-typedef FilterField = Items3;
+typedef FilterField = Items4;
 
 /// The values asked for in one field; the names are kept, so the chip reads without the field list.
 @immutable
@@ -30,14 +30,17 @@ class FieldChoice {
 
 @immutable
 class TicketFilter {
-  const TicketFilter({this.kind, this.label, this.fields = const []});
+  const TicketFilter({this.kind, this.phase, this.label, this.fields = const []});
 
   /// 接口和页面配置里写的那种
   TicketFilter.at(ItemFilterAt f)
     : this(
-        kind: switch (f.kind) {
-          ItemFilterAtKind.bug => Kind2.bug,
-          ItemFilterAtKind.requirement => Kind2.requirement,
+        kind: f.kind,
+        phase: switch (f.phase) {
+          ItemFilterAtPhase.todo => Phase.todo,
+          ItemFilterAtPhase.doing => Phase.doing,
+          ItemFilterAtPhase.waiting => Phase.waiting,
+          ItemFilterAtPhase.done => Phase.done,
           _ => null,
         },
         label: f.label,
@@ -51,11 +54,16 @@ class TicketFilter {
             ),
         ],
       );
-  final Kind2? kind;
+
+  /// 哪一种（core/item_kinds.dart）
+  final String? kind;
+
+  /// 没开始、进行中、等人、做完了: the same for every kind
+  final Phase? phase;
   final String? label;
   final List<FieldChoice> fields;
 
-  int get count => (kind == null ? 0 : 1) + (label == null ? 0 : 1) + fields.length;
+  int get count => (kind == null ? 0 : 1) + (phase == null ? 0 : 1) + (label == null ? 0 : 1) + fields.length;
   bool get any => count > 0;
 
   /// the `field` parameters of the ticket list
@@ -64,10 +72,12 @@ class TicketFilter {
       for (final v in f.values.keys) [f.connectorId, f.key, v].map(Uri.encodeComponent).join(':'),
   ];
 
-  TicketFilter withKind(Kind2? k) => TicketFilter(kind: k, label: label, fields: fields);
-  TicketFilter withLabel(String? l) => TicketFilter(kind: kind, label: l, fields: fields);
+  TicketFilter withKind(String? k) => TicketFilter(kind: k, phase: phase, label: label, fields: fields);
+  TicketFilter withPhase(Phase? p) => TicketFilter(kind: kind, phase: p, label: label, fields: fields);
+  TicketFilter withLabel(String? l) => TicketFilter(kind: kind, phase: phase, label: l, fields: fields);
   TicketFilter without(FieldChoice f) => TicketFilter(
     kind: kind,
+    phase: phase,
     label: label,
     fields: [
       for (final x in fields)
@@ -86,6 +96,7 @@ class TicketFilter {
     final had = fields.any((x) => x.id == next.id);
     return TicketFilter(
       kind: kind,
+      phase: phase,
       label: label,
       fields: [
         for (final x in fields)
@@ -97,13 +108,22 @@ class TicketFilter {
 
   @override
   bool operator ==(Object other) =>
-      other is TicketFilter && other.kind == kind && other.label == label && listEquals(other.params, params);
+      other is TicketFilter &&
+      other.kind == kind &&
+      other.phase == phase &&
+      other.label == label &&
+      listEquals(other.params, params);
 
   @override
-  int get hashCode => Object.hash(kind, label, Object.hashAll(params));
+  int get hashCode => Object.hash(kind, phase, label, Object.hashAll(params));
 }
 
-String kindText(L l, Kind2 k) => k == Kind2.requirement ? l.triageKindRequirement : l.triageKindBug;
+String phaseText(L l, Phase p) => switch (p) {
+  Phase.todo => l.phaseTodo,
+  Phase.doing => l.phaseDoing,
+  Phase.waiting => l.phaseWaiting,
+  _ => l.phaseDone,
+};
 
 /// What values say: 支付、退款; the empty one is 没填.
 String valuesText(L l, Iterable<String> texts) => texts.map((x) => x.isEmpty ? l.sfNotFilled : x).join(l.ikSep);
@@ -134,7 +154,13 @@ final _filteredProvider = FutureProvider.autoDispose.family<List<TicketSummary>,
     return (await ref
             .read(apiProvider)
             .tickets
-            .getWorkspacesTickets(ws: ws, kind: f.kind, label: f.label, field: params.isEmpty ? null : params))
+            .getWorkspacesTickets(
+              ws: ws,
+              kind: f.kind,
+              phase: f.phase,
+              label: f.label,
+              field: params.isEmpty ? null : params,
+            ))
         .items;
   } on Object catch (e) {
     throw ApiFailure.from(e);

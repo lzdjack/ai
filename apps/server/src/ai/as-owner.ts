@@ -2,7 +2,7 @@
 import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { aiSessions } from '../db/schema/index.ts';
-import { inRead, ticketsNamed, type LookupCtx } from '../service/assistant-tools.ts';
+import { inRead, ticketNamed, type LookupCtx } from '../service/assistant-tools.ts';
 import type { Joining } from '../service/account-service.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { inWorkspace } from '../service/iam-service.ts';
@@ -101,9 +101,7 @@ export async function sessionOf(d: WorkToolDeps, who: AiToolWho) {
 
 /** 名字对上的、本人看得见的那张单 */
 export async function oneTicket(d: WorkToolDeps, call: AiToolCall, name: string) {
-  const { found } = await inRead(ctxOf(d, call), (tx) => ticketsNamed(tx, [name]));
-  if (!found[0]) throw new ApiFailure(404, 'ticket.not_found');
-  return found[0];
+  return inRead(ctxOf(d, call), (tx) => ticketNamed(tx, name));
 }
 
 export const Refused = (

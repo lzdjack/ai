@@ -38,7 +38,7 @@ it('说了以后对话里带着打开的是哪里；筛选按名字找到标签�
   expect(await b.talk(s, s.userId, filterItems, { label: '紧急' })).toBeNull();
   expect(await opened(s)).toMatchObject({
     page: 'tickets',
-    filter: { scope: 'all', kind: null, label: '紧急', fields: [] },
+    filter: { scope: 'all', kind: null, phase: null, label: '紧急', fields: [] },
   });
   expect(await b.talk(s, s.userId, filterItems, { label: '不急' })).toBe('page.label_not_found');
   expect(await b.talk(s, s.userId, openPage, { page: 'projects', project: '没有的' })).toBe(
@@ -66,6 +66,7 @@ it('地址写进去的，读回来一样', () => {
     filter: {
       scope: 'mine' as const,
       kind: 'bug' as const,
+      phase: 'waiting' as const,
       label: '登录:页',
       fields: [
         {

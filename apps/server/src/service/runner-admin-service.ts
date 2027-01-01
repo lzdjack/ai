@@ -22,7 +22,6 @@ import { changed as encryptionChanged } from './encryption-service.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
 import { issueEnrollToken, newEnrollToken } from './runner-service.ts';
-import { ticketNo } from './ticket-service.ts';
 
 const MANAGE = 'core:workspace:manage';
 
@@ -42,9 +41,9 @@ const summary = (r: Awaited<ReturnType<typeof listRunnerRows>>[number]): RunnerS
   online: r.online,
   drain_mode: r.drain_mode,
   running_steps: r.running_steps,
-  running_tickets: r.running_tickets.map(ticketNo),
+  running_tickets: r.running_tickets,
   running: r.running.map((x) => ({
-    ticket_no: x.seq_no === null ? null : ticketNo(x.seq_no),
+    ticket_no: x.no,
     title: x.nodes?.find((n) => n.key === x.node_key)?.title ?? x.node_kind,
   })),
   drain: r.drain ? { by: r.drain.by, at: iso(r.drain.at)! } : null,
@@ -242,7 +241,7 @@ export function runnerSteps(
     return {
       items: rows.map((x) => ({
         id: x.id,
-        ticket_no: x.seq_no === null ? null : ticketNo(x.seq_no),
+        ticket_no: x.no,
         ticket_id: x.ticket_id,
         title: x.plan.nodes?.find((n) => n.key === x.node_key)?.title ?? x.node_kind,
         status: x.status,

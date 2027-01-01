@@ -186,7 +186,7 @@ Map<TicketGroup, List<TicketRow>> groupTickets(
     (x) =>
         // said by them too, whoever's ticket it is
         (x.isAssignee || x.waitingOnMe != null || x.missingFixer || x.waitingReporterMe == true || x.saidByMe) &&
-        x.status != TicketSummaryStatus.done,
+        x.phase != TicketSummaryPhase.done,
   )) {
     final nofixer = x.missingFixer;
     final waitReporterMe = x.waitingReporterMe == true;

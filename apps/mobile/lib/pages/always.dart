@@ -80,6 +80,14 @@ class _SaidToastState extends ConsumerState<SaidToast> {
       SaidTone.wait => (CupertinoIcons.clock, c.inkOrange),
       SaidTone.bad => (CupertinoIcons.exclamationmark_triangle, c.inkOrange),
     };
-    return CcTopToast(icon: icon, color: color, text: said.text, onTap: clear);
+    return CcTopToast(
+      icon: icon,
+      color: color,
+      text: said.text,
+      onTap: clear,
+      action: said.run == null
+          ? null
+          : (L.of(context).kindsUndo, () => unawaited(ref.read(saidProvider.notifier).undo(L.of(context), said.run!))),
+    );
   }
 }

@@ -31,7 +31,6 @@ import { tr } from './i18n.ts';
 import { inWorkspace } from './iam-service.ts';
 import { namedIn } from './named.ts';
 import type { SecretColumns } from './secrets.ts';
-import { ticketNo } from './ticket-service.ts';
 
 const RECENT = 20;
 const PAGE = 30;
@@ -190,7 +189,7 @@ async function toWire(
     .leftJoin(users, eq(users.id, aiEnvironments.ownerUserId))
     .where(inArray(aiEnvironments.id, envIds));
   const ticketNos = await tx
-    .select({ env: aiTasks.envId, ext: tickets.externalKey, seq: tickets.seqNo })
+    .select({ env: aiTasks.envId, ext: tickets.externalKey, no: tickets.no })
     .from(aiTasks)
     .innerJoin(tickets, eq(tickets.id, aiTasks.workItemId))
     .where(inArray(aiTasks.envId, envIds));
@@ -199,7 +198,7 @@ async function toWire(
   return rows.map((e): AiEgressEvent => {
     const env = envs.find((x) => x.id === e.envId);
     const t = ticketNos.find((x) => x.env === e.envId);
-    const ticket = t ? t.ext || ticketNo(t.seq) || null : null;
+    const ticket = t ? t.ext || t.no : null;
     return {
       id: e.id,
       computer_kind: e.computerKind,

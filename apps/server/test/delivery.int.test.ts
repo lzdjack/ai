@@ -650,6 +650,21 @@ const waitsOnMe = async (id: string, auth?: string) =>
     }[]
   ).find((x) => x.id === id)!.waiting_on_me;
 
+/** Which of the four phases it is in: the detail, the list and the list's filter say the same, whoever asks. */
+async function phaseOf(id: string, auth?: string) {
+  const { phase } = (await call('GET', `${ws()}/tickets/${id}`, undefined, auth)).body as {
+    phase: string;
+  };
+  for (const p of ['todo', 'doing', 'waiting', 'done']) {
+    const { items } = (await call('GET', `${ws()}/tickets?phase=${p}`, undefined, auth)).body as {
+      items: { id: string; phase: string }[];
+    };
+    expect(items.every((x) => x.phase === p)).toBe(true);
+    expect(items.some((x) => x.id === id)).toBe(p === phase);
+  }
+  return phase;
+}
+
 /** The release executor merges: it opens the step's accounts with its release_exec key. */
 async function playMerge(flowId: string, branchHead: (target: string) => void) {
   const s = await take(relAuth, flowId);
@@ -812,6 +827,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     // approved and not released yet: already a release, waiting for its starter
     expect(await releaseRows(id)).toEqual([['test', 'before', 'waiting', true]]);
     expect(await waitsOnMe(id)).toBe('test_request');
+    expect(await phaseOf(id)).toBe('waiting');
     // 原单撤回提醒 (M2k-1): the report was closed on its platform; the release waits for a fixer
     await su.query(
       `update tickets set source_recalled_at = now(), source_recall_kind = 'closed' where id = $1`,
@@ -885,6 +901,7 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     // the serial lock: this task runs, nobody else may release demo-web to test meanwhile
     expect((await view(id)).release_tasks[0]!.status).toBe('running');
     expect(await releaseRows(id)).toEqual([['test', 'releasing', 'running', true]]);
+    expect(await phaseOf(id)).toBe('doing');
     // the report closed while a release is on its way: 取消这张单 waits until it ends
     expect(
       (await call('POST', `${ws()}/tickets/${id}/source-recall`, { decision: 'cancel' })).body.code,
@@ -935,6 +952,9 @@ describe('交付段（P6）：合入测试分支 → 发测试 → 复测 → �
     expect(await waitsOnMe(id)).toBe('retest');
     expect(await releaseRows(id)).toEqual([['test', 'pending_retest', 'waiting', true]]);
     expect(await releaseRows(id, other)).toEqual([['test', 'pending_retest', 'running', false]]);
+    // it waits for a person, whoever that is: the same for someone it does not wait on
+    expect(await phaseOf(id)).toBe('waiting');
+    expect(await phaseOf(id, other)).toBe('waiting');
     expect(
       ((await call('GET', `${ws()}/tickets/${id}/rounds/1`)).body as { retest: unknown }).retest,
     ).toMatchObject({ outcome: 'pending', version: p.version, decided_at: null });

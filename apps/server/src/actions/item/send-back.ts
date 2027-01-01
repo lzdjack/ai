@@ -71,10 +71,10 @@ export const sendBack = defineAction({
   },
   async run(tx, ctx, userId, t, a) {
     const round = await sendBackIn(tx, ctx, userId, t, a);
-    return { item: ticketNo(t.seqNo), round };
+    return { item: ticketNo(t), round };
   },
   card: async (_tx, _userId, t, a) => ({
-    text: tr('ai.card.send_back', { ticket: ticketNo(t.seqNo), round: a.round ?? t.currentRound }),
+    text: tr('ai.card.send_back', { ticket: ticketNo(t), round: a.round ?? t.currentRound }),
     fields: [{ label: tr('ai.card.f.comment'), value: a.comment }],
   }),
 });

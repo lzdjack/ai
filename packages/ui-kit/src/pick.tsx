@@ -1,7 +1,7 @@
 // The design's select (cc-select) with its own menu, used where a native <select> cannot show the
 // option rows of the designs (a name with a sub line, an avatar).
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { ChevronDownIcon } from './icons.tsx';
+import { CheckIcon, ChevronDownIcon } from './icons.tsx';
 
 /** Where a menu hanging under its button fits: below, else above, else on the roomier side with
  *  its height capped to that room (it scrolls). Clipping ancestors (a dialog body) count as edges. */
@@ -29,6 +29,8 @@ export function Pick<K extends string>(p: {
   /** what the closed select shows instead of the chosen option's label (an avatar and a sub line) */
   face?: ReactNode;
   options: readonly (readonly [K, ReactNode])[];
+  /** 能选几个：选着的都打勾，点一下选上或者去掉，菜单留着 */
+  many?: readonly K[];
   /** shown before the chosen option */
   prefix?: string;
   disabled?: boolean;
@@ -84,19 +86,29 @@ export function Pick<K extends string>(p: {
               ...(at.max ? { maxHeight: at.max, overflowY: 'auto', flexWrap: 'nowrap' } : {}),
             }}
           >
-            {p.options.map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                className={`cc-menu-item${k === p.value ? ' is-selected' : ''}`}
-                onClick={() => {
-                  setOpen(false);
-                  if (k !== p.value) p.onChange(k);
-                }}
-              >
-                {label}
-              </button>
-            ))}
+            {p.options.map(([k, label]) => {
+              const on = p.many ? p.many.includes(k) : k === p.value;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  className={`cc-menu-item${on ? ' is-selected' : ''}`}
+                  {...(p.many ? { role: 'checkbox', 'aria-checked': on } : {})}
+                  onClick={() => {
+                    if (p.many) return p.onChange(k);
+                    setOpen(false);
+                    if (!on) p.onChange(k);
+                  }}
+                >
+                  {p.many ? (
+                    <span className="cc-mi-ck">
+                      {on ? <CheckIcon width={12} height={12} /> : null}
+                    </span>
+                  ) : null}
+                  {label}
+                </button>
+              );
+            })}
           </div>
         </>
       ) : null}

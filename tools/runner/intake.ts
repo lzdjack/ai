@@ -63,7 +63,7 @@ await withSim(c, async (simBase) => {
   const ticketOf = (key: string, connector: string) =>
     h.asOwner((tx) =>
       tx
-        .select({ id: T.id, status: T.status, seq_no: T.seqNo })
+        .select({ id: T.id, status: T.status, no: T.no })
         .from(T)
         .where(and(eq(T.externalKey, key), eq(T.connectorId, connector), isNull(T.deletedAt))),
     );
@@ -170,7 +170,7 @@ await withSim(c, async (simBase) => {
       60_000,
     );
     console.log(
-      `· 立即采集：${a.key} → M-${ta!.seq_no}（${ta!.status}），${b.key} → M-${tb!.seq_no}，用时 ${sec(Date.now() - t0)}`,
+      `· 立即采集：${a.key} → ${ta!.no}（${ta!.status}），${b.key} → ${tb!.no}，用时 ${sec(Date.now() - t0)}`,
     );
     const issues = (await call('GET', `${ws}/identity-issues`)).items as Json[];
     const missing = issues.find((i) => i.ticket_id === tb!.id);
@@ -213,7 +213,7 @@ await withSim(c, async (simBase) => {
         },
         60_000,
       );
-      Object.assign(x, { id: t!.id, no: t!.seq_no });
+      Object.assign(x, { id: t!.id, no: t!.no });
     }
     const [into, from] = two as [(typeof two)[0], (typeof two)[0]];
     const { rev } = await call('GET', `${ws}/tickets/${from.id}`);
@@ -228,7 +228,7 @@ await withSim(c, async (simBase) => {
     await call('POST', `${ws}/connectors/${src}/collect`);
     await ran(beforeMerged);
     if ((await ticketOf(from.key, src)).length) fail('合过去的原单再采一次又建了单');
-    console.log(`· 同一个问题：${from.key} 合到 ${into.key} 的 M-${into.no}，再采一次没有另建`);
+    console.log(`· 同一个问题：${from.key} 合到 ${into.key} 的 ${into.no}，再采一次没有另建`);
     ok.push('两张原单合成一张，再采不另建');
 
     // 5. Tita on the same project
@@ -300,7 +300,7 @@ await withSim(c, async (simBase) => {
     )
       fail('Tita 两个负责人没有分成「记给所有者」和「周某待处理」');
     console.log(
-      `· Tita：${String(to.no)} → M-${tt!.seq_no}，林某记给团队所有者，周某进待处理；只在「人工处理」的单没收`,
+      `· Tita：${String(to.no)} → ${tt!.no}，林某记给团队所有者，周某进待处理；只在「人工处理」的单没收`,
     );
     await simPost(`/__sim/tita/work-orders/${String(to.no)}/node`, {
       node: '人工处理',

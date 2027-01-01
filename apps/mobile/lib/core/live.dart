@@ -19,6 +19,7 @@ import '../api/export.dart';
 import 'ai_colleague.dart';
 import 'composer.dart';
 import 'e2e.dart';
+import 'item_kinds.dart';
 import 'item_page.dart';
 import 'layouts.dart';
 import 'local_store.dart';
@@ -190,6 +191,11 @@ class _Link {
         // 团队改了一处页面：事项页的标签、按钮、列表，或者自己搭的内容
         if (row['slot'] == 'item_page') ref.invalidate(itemPageViewProvider);
         ref.read(layoutTurnProvider.notifier).next();
+      case 'item_kinds':
+        // 加了、改了一种事项：筛选、列表和单上写的名字
+        ref.invalidate(itemKindsOf);
+        ref.invalidate(ticketTriageProvider);
+        ref.read(layoutTurnProvider.notifier).next();
       case 'member' when row['user_id'] == me:
         // what the caller may see changed: nothing kept from before is trusted
         await _kept.clearRead(ws);
@@ -203,6 +209,7 @@ class _Link {
   }
 
   void _readAll() {
+    ref.invalidate(itemKindsOf);
     ref.invalidate(itemPageViewProvider);
     ref.invalidate(ticketsProvider);
     ref.invalidate(ticketProvider);

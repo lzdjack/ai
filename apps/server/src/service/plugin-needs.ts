@@ -330,7 +330,7 @@ export async function startNeed(
         tool: cap.name,
         asked_by: manifestOf(x.module).name,
         need: r.need.what,
-        ticket_no: r.ticket ? ticketNo(r.ticket.seqNo) : null,
+        ticket_no: r.ticket ? ticketNo(r.ticket) : null,
       },
     });
   return { job, via, mostMs };

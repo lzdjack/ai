@@ -139,7 +139,7 @@ async function tellStopped(d: WorkToolDeps, call: AiToolCall, taskId: string, mi
     const [t] = await tx
       .select({
         id: tickets.id,
-        seqNo: tickets.seqNo,
+        no: tickets.no,
         title: tickets.title,
         priority: tickets.priority,
       })

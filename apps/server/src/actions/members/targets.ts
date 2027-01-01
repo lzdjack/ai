@@ -209,7 +209,7 @@ export const IDENTITY_ISSUE: TargetKind<typeof identityIssues.$inferSelect & { n
   type: 'identity_issue',
   async find(tx, ref, lock) {
     const q = tx
-      .select({ i: identityIssues, key: tickets.externalKey, seq: tickets.seqNo })
+      .select({ i: identityIssues, key: tickets.externalKey, no: tickets.no })
       .from(identityIssues)
       .innerJoin(tickets, eq(tickets.id, identityIssues.ticketId))
       .where(isNull(identityIssues.deletedAt))
@@ -217,7 +217,7 @@ export const IDENTITY_ISSUE: TargetKind<typeof identityIssues.$inferSelect & { n
     const all = (await (lock ? q.for('update', { of: identityIssues }) : q)).map((x) => ({
       ...x.i,
       name: [
-        x.key ?? ticketNo(x.seq),
+        x.key ?? ticketNo(x),
         x.i.externalDisplay ?? x.i.externalId ?? tr('ik.iss.nobody'),
       ].join(' · '),
     }));

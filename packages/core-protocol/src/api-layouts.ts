@@ -1,7 +1,7 @@
 // 可搭界面（06 §16.19）。查询参数同时供模型、编辑页和服务端校验使用。
 import { Type, type Static } from 'typebox';
 import { UiSpec, LAYOUT_PARTS } from '@cloudcraft/ui-spec';
-import { RELEASE_ASKS, TICKET_STATUSES } from './api-tickets.ts';
+import { ITEM_PHASES, RELEASE_ASKS, TICKET_STATUSES } from './api-tickets.ts';
 import { ItemPage } from './item-page.ts';
 import { Nullable, Page } from './schema-kit.ts';
 /** `item_page` 存的是整个事项页（item-page.ts），别的存一份界面 */
@@ -24,6 +24,12 @@ export const FindTickets = Type.Object({
     }),
   ),
   status: Type.Optional(Type.Array(Type.Union(TICKET_STATUSES.map((s) => Type.Literal(s))))),
+  phase: Type.Optional(
+    Type.Array(Type.Union(ITEM_PHASES.map((s) => Type.Literal(s))), {
+      description:
+        'todo: not started; doing: being worked on; waiting: waits for a person; done: over. The same for every kind of item',
+    }),
+  ),
   mine: Type.Optional(Type.Boolean({ description: 'only tickets the person fixes' })),
   waiting_for_me: Type.Optional(
     Type.Union(
@@ -79,7 +85,7 @@ export const ListReleases = Type.Object({
 });
 export const TicketStats = Type.Object({
   ...FindTickets.properties,
-  group_by: Type.Enum(['project', 'status', 'priority']),
+  group_by: Type.Enum(['project', 'kind', 'phase', 'status', 'priority']),
   within_days: Type.Integer({ minimum: 1, maximum: 90 }),
 });
 const fields = (names: string) =>
@@ -90,7 +96,7 @@ export const LAYOUT_QUERIES = [
     source: 'core',
     parameters: FindTickets,
     shapes: ['count', 'rows'],
-    fields: fields('no title status project round priority needs_help updated_at'),
+    fields: fields('no title phase status project round priority needs_help updated_at'),
   },
   {
     name: 'ticket_stats',

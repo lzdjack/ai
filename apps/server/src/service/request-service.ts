@@ -77,6 +77,13 @@ import { handOnTo, splitsFrom, splitTx } from './same-service.ts';
 import { ticketSummary } from './ticket-service.ts';
 import { canChangeProjectTx, moveTicketProjectTx } from './triage-service.ts';
 import { compareFirst, type SameGate } from './same-judge.ts';
+import {
+  assertCreates,
+  assertCreatesAny,
+  assertEdits,
+  holdKinds,
+  mayEdit,
+} from './item-kind-service.ts';
 
 const PAGE = 50;
 const STATS_DAYS = 30;
@@ -109,7 +116,10 @@ export async function requestable(tx: Tx, userId: string, req: CreateRequest) {
   if (!text && !req.file_ids?.length) throw new ApiFailure(422, 'request.empty');
   await assertMayRequest(tx, userId);
   const asked = req.fields?.project_id;
-  if (asked) await placeIn(tx, userId, asked);
+  const projectId = asked && (await placeIn(tx, userId, asked));
+  // 选了哪一种就要能建那一种；没选的，总要有一种能建
+  if (req.fields?.kind) await assertCreates(tx, userId, req.fields.kind, projectId);
+  else await assertCreatesAny(tx, userId, projectId);
   return text;
 }
 
@@ -134,6 +144,8 @@ export async function createRequestTx(
       return (await requestViews(tx, userId, [had]))[0]!;
     }
   }
+  // 他选好的那一种，提的这会儿不会被停用、删掉
+  if (req.fields?.kind) await holdKinds(tx, ctx.workspaceId);
   const text = await requestable(tx, userId, req);
   const { project_id: asked, ...rest } = req.fields ?? {};
   const fields: RequestFields = {
@@ -318,7 +330,10 @@ export async function answerable(tx: Tx, userId: string, r: Row, req: Said) {
         : 'request.not_asking',
     );
   await mustBeRev(tx, ticketRequests, r, req.rev);
-  return { text, place: req.place && (await placeIn(tx, userId, req.place)) };
+  const place = req.place && (await placeIn(tx, userId, req.place));
+  // 提的时候不知道放哪，在这个项目里不一定有能建的
+  if (place) await assertCreatesAny(tx, userId, place);
+  return { text, place };
 }
 
 /** Where its code is, said by a person: the ticket is made there at once; or a few words to look again with. */
@@ -388,6 +403,8 @@ export async function movable(tx: Tx, userId: string, r: Row, req: Said, lock = 
   }
   if (r.createdBy !== userId && !(await mayCreateIn(tx, userId, t.projectId)))
     throw new ApiFailure(404, 'request.not_found');
+  // 提的人自己也一样：换地方改的是这张单
+  await assertEdits(tx, userId, t);
   await mustBeRev(tx, ticketRequests, r, req.rev);
   await assertMovable(tx, t);
   return { t, place: req.place && (await placeIn(tx, userId, req.place)) };
@@ -844,6 +861,11 @@ export async function requestViews(tx: Tx, userId: string, rows: Row[]): Promise
   const mayMove = new Set<string>();
   for (const id of new Set(seenTickets.map((x) => x.projectId)))
     if (await mayCreateIn(tx, userId, id)) mayMove.add(id);
+  // and only who may change that kind of ticket there
+  const kindAt = (x: { kind: string; projectId: string }) => `${x.kind} ${x.projectId}`;
+  const mayChange = new Map<string, boolean>();
+  for (const x of seenTickets)
+    if (!mayChange.has(kindAt(x))) mayChange.set(kindAt(x), await mayEdit(tx, userId, x));
   const learnt = await placesLearnedFrom(
     tx,
     seenTickets.map((x) => x.id),
@@ -954,6 +976,7 @@ export async function requestViews(tx: Tx, userId: string, rows: Row[]): Promise
           r.status === 'ticketed' &&
           !!ticket &&
           (r.createdBy === userId || mayMove.has(ticket.projectId)) &&
+          !!mayChange.get(kindAt(ticket)) &&
           !['approved', 'done'].includes(ticket.status),
         attach: r.reason === 'not_connected' && manages && !hidden,
         split:

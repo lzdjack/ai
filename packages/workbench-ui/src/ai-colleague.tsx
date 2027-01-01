@@ -1,6 +1,6 @@
 import { DraftCard } from './ai-cards.tsx';
 import { FormCard, type FormWorld } from './ai-form.tsx';
-import { TICKET_FILE_TYPES, UI_SLOTS, type UiSlot } from '@cloudcraft/core-protocol';
+import { checksOf, TICKET_FILE_TYPES, UI_SLOTS, type UiSlot } from '@cloudcraft/core-protocol';
 // AI 同事页（01 §4；定稿图 PC-AI同事、PC-AI同事-话题、PC-空状态-2 第 1 格）：左栏主对话和话题，中间是会话，
 // 右栏是等你决定、来源工作项和记住的要求。会话的读写都在 ai-data.ts，这里只管怎么显示。
 import type {
@@ -1935,7 +1935,7 @@ export function AiColleaguePage(p: {
             head.kind === 'task' && task?.result ? (
               <TaskResultCard
                 result={task.result}
-                bug={task.brief?.work_item?.kind === 'bug'}
+                bug={!!task.brief?.work_item && checksOf(task.brief.work_item.kind) === 'repro'}
                 onOpenTicket={p.onOpenTicket}
               />
             ) : undefined

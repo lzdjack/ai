@@ -75,7 +75,7 @@ const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** The ticket's number, a report's number on its platform, or a link to one of them, as a word of its own. */
 export function namesTicket(text: string, c: SameCandidate): string | null {
   const names = [
-    c.ticket.seqNo === null ? null : `M-${c.ticket.seqNo}`,
+    c.ticket.no,
     c.ticket.id,
     ...c.reports.flatMap((r) => {
       const item = r.item as IntakeItem | null;

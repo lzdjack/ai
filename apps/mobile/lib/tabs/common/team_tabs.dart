@@ -158,7 +158,7 @@ class _DrawnState extends ConsumerState<_Drawn> {
           ),
           if (x == null) Text(l.plEmpty, style: TextStyle(fontSize: 14, color: c.text3)),
           if (x?.text case final text?) Text(text, style: TextStyle(fontSize: 14, color: c.text2, height: 1.55)),
-          for (final f in x?.fields ?? const <Fields2>[])
+          for (final f in x?.fields ?? const <RenderViewResultContentFields>[])
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

@@ -233,7 +233,13 @@ function filterOf(q: URLSearchParams): ItemFilterAt | undefined {
     if (same) same.values.push({ id, text });
     else fields.push({ connector_id, key, name, values: [{ id, text }] });
   }
-  return { scope, kind: q.get('kind') as ItemFilterAt['kind'], label: q.get('label'), fields };
+  return {
+    scope,
+    kind: q.get('kind') as ItemFilterAt['kind'],
+    phase: q.get('phase') as ItemFilterAt['phase'],
+    label: q.get('label'),
+    fields,
+  };
 }
 
 /** the address of a place in the workbench: a ticket, or `cloudcraft://workspaces/<ws>/pages/<page>[?…]` */
@@ -244,6 +250,7 @@ export function openLink(workspaceId: string, at: OpenAt): string {
   if (at.filter) {
     q.set('scope', at.filter.scope);
     if (at.filter.kind) q.set('kind', at.filter.kind);
+    if (at.filter.phase) q.set('phase', at.filter.phase);
     if (at.filter.label) q.set('label', at.filter.label);
     for (const f of at.filter.fields) for (const v of f.values) q.append('field', fieldPart(f, v));
   }

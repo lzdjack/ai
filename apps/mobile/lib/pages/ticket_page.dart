@@ -1096,7 +1096,7 @@ class _DeliveryCard extends StatelessWidget {
             ),
           ],
           const SizedBox(height: 10),
-          for (final x in card.checks.where((x) => x.ok)) CheckLine(x),
+          for (final x in card.checks.where((x) => x.ok)) CheckLine(x.key),
           if (card.repro.noPage case final x?) NoPageLine(noPageLine(l, x), size: 15),
           if (failed.isNotEmpty) ...[
             const SizedBox(height: 8),

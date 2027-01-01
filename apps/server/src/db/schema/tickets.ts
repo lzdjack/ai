@@ -28,7 +28,6 @@ import {
   type RoundLesson,
   type SecondReview,
   type SourceFieldValue,
-  TICKET_KINDS,
   TICKET_STATUSES,
   type SupplementStatus,
   type TicketFile,
@@ -129,8 +128,12 @@ export const tickets = projectTable(
      * the connector still has them picked */
     sourceFields: jsonb().$type<SourceFieldValue[]>().notNull().default([]),
     sourceFieldsAt: timestamp({ withTimezone: true }),
-    /** M-<seq_no>, from workspace_counters */
+    /** 全空间连着排的数字，来自 workspace_counters */
     seqNo: integer(),
+    /** 建单时那种事项的编号开头字母；以后种类换了、字母改了，这张的编号都不变 */
+    noPrefix: text().notNull().default('M'),
+    /** 给人看的编号，例如 M-12；找一张单也按它找 */
+    no: text().generatedAlwaysAs(sql`no_prefix || '-' || seq_no::text`),
     title: text().notNull(),
     body: text().notNull().default(''),
     priority: text().notNull().default('P2'),
@@ -162,6 +165,7 @@ export const tickets = projectTable(
     uniqueIndex('tickets_seq_key')
       .on(t.workspaceId, t.seqNo)
       .where(sql`seq_no is not null`),
+    index('tickets_no_idx').on(t.workspaceId, t.no),
     uniqueIndex('tickets_external_key')
       .on(t.workspaceId, t.connectorId, t.externalId, t.deliveryKey)
       .where(sql`external_id is not null`),
@@ -170,7 +174,6 @@ export const tickets = projectTable(
       .on(t.workspaceId, t.parentRefType, t.parentRefId)
       .where(sql`parent_ref_id is not null`),
     enumCheck('tickets_source_check', 'source_type', ['connector', 'manual', 'system']),
-    enumCheck('tickets_kind_check', 'kind', TICKET_KINDS),
     enumCheck('tickets_status_check', 'status', TICKET_STATUSES),
     enumCheck('tickets_recall_kind_check', 'source_recall_kind', ['recalled', 'closed']),
     check('tickets_repro_env_check', sql`not (repro_without_env and repro_env_code is not null)`),

@@ -98,14 +98,12 @@ export async function layoutTicket(tx: Tx, no: string | undefined, within?: stri
         isNull(tickets.deletedAt),
         sql`${tickets.seqNo} is not null`,
         withinTickets(within),
-        no === undefined
-          ? undefined
-          : eq(tickets.seqNo, /^M-[0-9]{1,9}$/.test(no) ? Number(no.slice(2)) : -1),
+        no === undefined ? undefined : eq(tickets.no, no),
       ),
     )
     .orderBy(desc(tickets.updatedAt))
     .limit(1);
-  return t && { t: t.t, seq: t.t.seqNo, project: t.project };
+  return t && { t: t.t, no: t.t.no, project: t.project };
 }
 /** 工单能按哪些来源字段筛：各个连接器选中的，按名字 */
 export async function sourceFieldNames(tx: Tx) {

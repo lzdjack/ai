@@ -6,6 +6,7 @@ import {
   connectors,
   envAccounts,
   environments,
+  itemKinds,
   logSources,
   moduleConfigs,
   projects,
@@ -35,6 +36,7 @@ export const SOFT_DELETABLE_TABLES: Readonly<Record<SoftDeletable, TenantTable>>
   workflow_templates: workflowTemplates,
   skills,
   ui_layouts: uiLayouts,
+  item_kinds: itemKinds,
   module_configs: moduleConfigs,
   shared_lessons: sharedLessons,
 };

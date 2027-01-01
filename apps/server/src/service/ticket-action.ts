@@ -10,8 +10,8 @@ type Ticket = typeof tickets.$inferSelect;
 type Round = typeof rounds.$inferSelect;
 
 /** What people call a ticket: its number on the platform it was collected from, else ours. */
-export const ticketName = (t: { seqNo: number | null; externalKey: string | null }) =>
-  t.externalKey ?? ticketNo(t.seqNo);
+export const ticketName = (t: { no: string | null; externalKey: string | null }) =>
+  t.externalKey ?? ticketNo(t);
 
 /** How the Bot can be told something about this ticket now; else why not. */
 export async function botWayOf(

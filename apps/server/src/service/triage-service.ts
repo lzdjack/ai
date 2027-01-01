@@ -2,7 +2,6 @@
 // （docs/06 §16.18.1、§16.18.5～.7、§16.18.9、§16.18.10、§16.18.13）。
 import {
   INFO_REQUEST_KEYS,
-  TICKET_KINDS,
   TRIAGE_FIELD_KEYS,
   TRIAGE_NOTE_MAX,
   grants,
@@ -12,7 +11,6 @@ import {
   type IntakeSnapshot,
   type RetriageRequest,
   type TeamAgentSettings,
-  type TicketKind,
   type TicketTriageView,
   type TriageConfidence,
   type TriageDecisionAction,
@@ -25,7 +23,7 @@ import {
   type TriageTrigger,
 } from '@cloudcraft/core-protocol';
 import { dropRefs, plain, refsOf, type UiCalls, type UiSpec } from '@cloudcraft/ui-spec';
-import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import {
   SNAPSHOT_READ,
   withLeaseTx,
@@ -112,6 +110,18 @@ import {
   type TriageCheckContext,
 } from './triage-check.ts';
 import { primaryOf } from '../repo/request-repo.ts';
+import {
+  assertCreates,
+  holdKinds,
+  kindIn,
+  kindLines,
+  kindName,
+  kindNames,
+  kindToMake,
+  mayEdit,
+  kindsNow,
+  usable,
+} from './item-kind-service.ts';
 
 const PERM_ASSIGN = 'core:tickets:assign';
 const PERM_TRIAGE = 'core:tickets:triage';
@@ -152,13 +162,6 @@ export function fieldLabels(): Record<TriageFieldKey, string> {
   };
 }
 
-export function kindLabels(): Record<TicketKind, string> {
-  return {
-    bug: tr('triage.kind.bug'),
-    requirement: tr('triage.kind.requirement'),
-  };
-}
-
 /** 拼接单子的原始文本（用于逐字校验 submit_triage 的 quote） */
 export function rawTicketTextOf(t: typeof tickets.$inferSelect, sourceFields: string): string {
   const parts: string[] = [t.title, t.body, ...t.reproSteps, sourceFields];
@@ -183,19 +186,17 @@ export async function ticketFieldSnapshot(tx: AnyTx, t: typeof tickets.$inferSel
     .where(and(eq(ticketAssignees.ticketId, t.id), isNull(ticketAssignees.deletedAt)))
     .orderBy(asc(ticketAssignees.createdAt))
     .limit(1);
-  const kLabels = kindLabels();
-  const kind = (t.kind === 'requirement' ? 'requirement' : 'bug') as TicketKind;
   return {
     values: {
       project: t.projectId,
-      kind,
+      kind: t.kind,
       severity: t.priority,
       assignee: firstAssignee?.userId ?? null,
       labels: [...t.labels],
     },
     display: {
       project: proj?.name ?? '',
-      kind: kLabels[kind],
+      kind: await kindName(tx, t.kind),
       severity: t.priority,
       assignee: firstAssignee?.name ?? null,
       labels: [...t.labels],
@@ -254,7 +255,7 @@ export async function buildTriageCheckContextTx(
       suggestedAssignees: extractSuggestedAssignees(calls),
       foundSimilarTickets: extractFoundSimilarTickets(calls),
       fieldLabels: fieldLabels(),
-      kindLabels: kindLabels(),
+      kinds: new Map(usable(await kindsNow(tx)).map((k) => [k.kind, k.name])),
       similarTitle: tr('triage.similar.title'),
       cardTitle: tr('triage.card.title'),
     },
@@ -510,10 +511,17 @@ async function applyTriageFieldTx(
     }
 
     case 'kind': {
-      if (typeof value !== 'string' || !(TICKET_KINDS as readonly string[]).includes(value)) {
+      if (typeof value !== 'string') {
         if (isAuto) return false;
         throw new ApiFailure(400, 'triage.invalid_value');
       }
+      await holdKinds(tx, ctx.workspaceId);
+      if (isAuto) {
+        // 中间停用、删掉了，或者提的人不能建这一种的，留着原来的
+        const author = ticket.sourceType === 'manual' ? ticket.createdBy : null;
+        if ((await kindToMake(tx, value, author, ticket.projectId)).kind !== value) return false;
+      } else if (opts.mode === 'undo') kindIn(await kindsNow(tx), value);
+      else await assertCreates(tx, opts.actorUserId!, value, ticket.projectId);
       updatedTicket = await updateRow(tx, ctx, tickets, ticket.id, { kind: value } as never);
       break;
     }
@@ -898,13 +906,15 @@ function buildTriageTurnPrompt(o: {
   lockedKeys: ReadonlySet<TriageFieldKey>;
   rules: { id: string; text: string; match: string | null; projectId: string | null }[];
   settings: TeamAgentSettings;
+  /** 有哪几种、各是什么意思 */
+  kinds: string[];
   skill: { name: string; version: number; body: string };
   trigger: TriageTrigger;
   note: string | null;
   previousSummary: string | null;
 }): string {
   const snap = o.ticket.sourceSnapshot as IntakeSnapshot | null;
-  const no = o.ticket.externalKey ?? ticketNo(o.ticket.seqNo);
+  const no = o.ticket.externalKey ?? ticketNo(o.ticket);
   const comments = (snap?.comments ?? []).slice(-COMMENT_PROMPT_LIMIT).map((c) => ({
     author: c.author,
     at: c.at,
@@ -943,6 +953,7 @@ function buildTriageTurnPrompt(o: {
       : []),
     ...(o.previousSummary ? [`Previous triage summary: ${o.previousSummary}`] : []),
     `Allowed labels (pick at most 3): ${o.settings.labels.join(', ') || '(none)'}`,
+    ...o.kinds,
     `Enabled missing-info keys: ${enabledAsk.join(', ') || '(none)'}`,
     ...(attachments.length
       ? [
@@ -1055,6 +1066,7 @@ async function startTriageRun(
     lockedKeys,
     rules,
     settings,
+    kinds: kindLines(await kindsNow(tx)),
     skill,
     trigger: row.trigger as TriageTrigger,
     note: row.note,
@@ -1404,8 +1416,9 @@ async function buildTicketTriageViewTx(
 ): Promise<TicketTriageView> {
   const ticket = await loadVisibleTicket(tx, ticketId);
   const perms = await permissionsOf(tx, userId, ticket.projectId);
-  const canAssign = grants(perms, PERM_ASSIGN);
-  const canTriage = grants(perms, PERM_TRIAGE);
+  const mayEditKind = await mayEdit(tx, userId, ticket);
+  const canAssign = grants(perms, PERM_ASSIGN) && mayEditKind;
+  const canTriage = grants(perms, PERM_TRIAGE) && mayEditKind;
   const canChangeProject = canAssign && (await canChangeProjectTx(tx, ticket.id));
 
   const { settings } = await loadTeamAgentSettings(tx, ws);
@@ -1478,7 +1491,7 @@ async function buildTicketTriageViewTx(
     const ruleIds = storedList.flatMap((s) => (s.rule_id ? [s.rule_id] : []));
     const ruleMap = await lessonTexts(tx, ruleIds);
 
-    const kLabels = kindLabels();
+    const kLabels = await kindNames(tx);
     const hiddenFieldKeys = new Set<TriageFieldKey>();
     const suggestions: TriageSuggestionView[] = [];
 
@@ -1494,7 +1507,7 @@ async function buildTicketTriageViewTx(
           : s.key === 'assignee' && typeof s.value === 'string'
             ? (userMap.get(s.value) ?? s.value)
             : s.key === 'kind' && typeof s.value === 'string'
-              ? (kLabels[s.value as TicketKind] ?? s.value)
+              ? (kLabels.get(s.value) ?? s.value)
               : s.value;
 
       suggestions.push({
@@ -1566,21 +1579,13 @@ async function buildTicketTriageViewTx(
       .filter((r) => r.startsWith('ticket:'))
       .map((r) => r.slice('ticket:'.length));
     if (refs.length) {
-      const mNos = refs
-        .map((r) => (/^M-(\d+)$/.exec(r) ? Number(/^M-(\d+)$/.exec(r)![1]) : null))
-        .filter((n): n is number => n !== null);
-      const extKeys = refs.filter((r) => !/^M-\d+$/.test(r));
       const matched = await tx
         .select({ id: tickets.id })
         .from(tickets)
         .where(
           and(
             isNull(tickets.deletedAt),
-            mNos.length && extKeys.length
-              ? sql`(${inArray(tickets.seqNo, mNos)} or ${inArray(tickets.externalKey, extKeys)})`
-              : mNos.length
-                ? inArray(tickets.seqNo, mNos)
-                : inArray(tickets.externalKey, extKeys),
+            or(inArray(tickets.no, refs), inArray(tickets.externalKey, refs)),
           ),
         );
       for (const m of matched) similarIds.push(m.id);
@@ -1864,7 +1869,7 @@ export async function fieldName(tx: Tx, key: TriageFieldKey, value: unknown): Pr
   if (value === null || value === undefined) return '';
   if (Array.isArray(value)) return value.join(tr('ob.list_sep'));
   const v = String(value);
-  if (key === 'kind') return kindLabels()[v as TicketKind] ?? v;
+  if (key === 'kind') return kindName(tx, v);
   if (key === 'project') {
     const [p] = await tx.select({ name: projects.name }).from(projects).where(eq(projects.id, v));
     return p?.name ?? '';
@@ -1886,6 +1891,7 @@ export async function fieldValue(
 ): Promise<ChangeTriageFieldRequest['value']> {
   if (typeof said !== 'string') return said;
   if (key === 'labels') return [said];
+  if (key === 'kind') return (await assertCreates(tx, userId, said, t.projectId)).kind;
   if (UUID_RE.test(said)) return said;
   if (key === 'project') return projectNamed(tx, said, 'triage.project');
   if (key === 'assignee') return personNamed(tx, userId, t.projectId, said, 'triage.assignee');

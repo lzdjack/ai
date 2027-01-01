@@ -73,8 +73,9 @@ import { hasText, tr } from './i18n.ts';
 import { publishUnit, unitFits } from './org-service.ts';
 import { assertConnectable } from './workspace-connectors.ts';
 import { inWorkspace, permissionsOf } from './iam-service.ts';
+import { beforePutBack, tellKind } from './item-kind-service.ts';
 import { canDecide, restoredLesson } from './lesson-service.ts';
-import { goneTicket, ticketNo } from './ticket-service.ts';
+import { goneTicket } from './ticket-service.ts';
 import { assertLockedKept, lockedPolicies } from './scoped-config-service.ts';
 import { assertNotInUse, lockConnector } from './source-field-service.ts';
 import { mergedInto } from '../repo/request-repo.ts';
@@ -105,6 +106,7 @@ const TABLES: Record<string, TenantTable> = {
 /** The permission that edits the target; a restore needs it on top of ops_log:restore. */
 const MANAGE: Record<string, string> = {
   ui_layouts: 'core:layouts:manage',
+  item_kinds: 'core:workspace:manage',
   connectors: 'core:connectors:manage',
   ai_settings: 'core:workspace:manage',
   org_units: 'core:members:manage',
@@ -295,7 +297,7 @@ async function stepsOf(tx: Tx, evs: Ev[]): Promise<Map<string, OpLogItem['step']
       id: flowInstances.id,
       plan: flowInstances.plan,
       key: tickets.externalKey,
-      seq: tickets.seqNo,
+      no: tickets.no,
     })
     .from(flowInstances)
     .leftJoin(tickets, eq(tickets.id, flowInstances.ticketId))
@@ -305,7 +307,7 @@ async function stepsOf(tx: Tx, evs: Ev[]): Promise<Map<string, OpLogItem['step']
     const f = flows.find((x) => x.id === s.flow_instance_id);
     const plan = f?.plan as { nodes?: { key: string; title?: string }[] } | undefined;
     out.set(e.id, {
-      ticket_no: f?.key ?? (f?.seq ? ticketNo(f.seq) : null),
+      ticket_no: f?.key ?? f?.no ?? null,
       title: plan?.nodes?.find((n) => n.key === s.node_key)?.title ?? null,
       status: s.status ?? null,
     });
@@ -540,7 +542,15 @@ async function apply(tx: Tx, ctx: ActorCtx, p: Plan): Promise<number> {
   if (ev.revertMode === 'soft_undelete') {
     const patch = await undeletePatch(tx, ev.entityType, p.secret, current);
     const batch = (current.deleteBatchId as string | null) ?? null;
-    await restore(tx, ctx, table, ev.entityId, { revertOf: ev.id, batchId: batch, patch });
+    // 名字、开头字母被别的种类用了，或者已经满了：说清楚是谁占的，不恢复
+    if (ev.entityType === 'item_kinds') await beforePutBack(tx, ctx, current.kind as string);
+    const back = await restore(tx, ctx, table, ev.entityId, {
+      revertOf: ev.id,
+      batchId: batch,
+      patch,
+      ...(ev.entityType === 'item_kinds' && { display: ev.entityDisplay }),
+    });
+    if (ev.entityType === 'item_kinds') await tellKind(tx, ctx, back as never);
     for (const c of p.children)
       await restore(tx, ctx, TABLES[c.type]!, c.row.id as string, {
         batchId: batch,

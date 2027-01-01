@@ -47,6 +47,7 @@ import type { Plan } from '../orchestrator/advance.ts';
 import { tr } from './i18n.ts';
 import { newSession, settled, type Who } from './ai-colleague-service.ts';
 import { joinsSame } from './ai-settings-service.ts';
+import { kindName } from './item-kind-service.ts';
 
 type AnyTx = Tx | Orm;
 type Ticket = typeof tickets.$inferSelect;
@@ -177,8 +178,7 @@ export async function createTask(
     : parent?.workItemId
       ? await tx.select().from(tickets).where(eq(tickets.id, parent.workItemId))
       : [];
-  const workItemKind =
-    parent?.workItemKind ?? (t ? (t.kind === 'requirement' ? 'requirement' : 'bug') : 'none');
+  const workItemKind = parent?.workItemKind ?? t?.kind ?? 'none';
   const workItemId = parent?.workItemId ?? t?.id ?? null;
   let taskId: string;
   try {
@@ -240,7 +240,8 @@ export async function createTask(
           id: t.id,
           no: ticketName(t),
           title: t.title,
-          kind: workItemKind === 'requirement' ? 'requirement' : 'bug',
+          kind: t.kind,
+          kind_name: await kindName(tx, t.kind),
         }
       : null,
     repro: t?.reproSteps.length ? t.reproSteps.map((s, i) => `${i + 1}. ${s}`).join('\n') : null,

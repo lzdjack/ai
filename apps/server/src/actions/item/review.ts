@@ -100,7 +100,7 @@ export const approve = defineAction({
   async run(tx, ctx, userId, t, a, { host, client }) {
     const reg = host.connectors ?? kernelConnectors();
     const round = await approveIn(tx, ctx, userId, t, seenOf(a), withOf(a, client), reg);
-    return { item: ticketNo(t.seqNo), round };
+    return { item: ticketNo(t), round };
   },
   async card(tx, userId, t, a) {
     const { round, failed, acceptance } = await approvable(tx, userId, t, seenOf(a), {
@@ -172,7 +172,7 @@ export const markSeen = defineAction({
     }),
   async run(tx, ctx, userId, t, a) {
     await markSeenIn(tx, ctx, userId, t.id, a.round ?? t.currentRound, a);
-    return { item: ticketNo(t.seqNo), key: a.key, seen: a.seen };
+    return { item: ticketNo(t), key: a.key, seen: a.seen };
   },
   card: async (tx, _userId, t, a) =>
     itemCard('item.mark_seen', t, [
@@ -227,7 +227,7 @@ export const markDoubt = defineAction({
     }),
   async run(tx, ctx, userId, t, a) {
     await markDoubtIn(tx, ctx, userId, t, a.doubt, a, a.round);
-    return { item: ticketNo(t.seqNo), mark: a.mark };
+    return { item: ticketNo(t), mark: a.mark };
   },
   async card(tx, userId, t, a) {
     const { second } = await doubtable(tx, userId, t, a.round);
@@ -257,7 +257,7 @@ export const recheck = defineAction({
   check: (tx, userId, t, a) => refusalFrom(() => doubtable(tx, userId, t, a?.round)),
   async run(tx, ctx, userId, t, a) {
     await recheckIn(tx, ctx, userId, t, a.round);
-    return { item: ticketNo(t.seqNo) };
+    return { item: ticketNo(t) };
   },
   card: async (_tx, _userId, t) => itemCard('item.recheck', t),
 });

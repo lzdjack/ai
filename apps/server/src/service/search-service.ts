@@ -53,7 +53,7 @@ export function search(db: Db, userId: string, ws: string, q: string): Promise<S
       const releases = await searchReleases(tx, words, limit);
       const of = (r: (typeof merges)[number] | (typeof releases)[number]) => ({
         ticket_id: r.ticketId,
-        ticket_no: ticketNo(r.ticketSeqNo),
+        ticket_no: r.ticketNo ?? '',
         ticket_title: r.ticketTitle,
         round_no: r.roundNo,
         repo_path: r.repoPath,
@@ -63,10 +63,11 @@ export function search(db: Db, userId: string, ws: string, q: string): Promise<S
         tickets: page(
           found.map((r) => ({
             id: r.id,
-            no: ticketNo(r.seqNo),
+            no: ticketNo(r),
             external_key: r.externalKey,
             title: r.title,
             status: r.status as TicketHit['status'],
+            phase: r.phase,
             close_reason: r.closeReason,
             current_round: r.currentRound,
             project_name: r.projectName,

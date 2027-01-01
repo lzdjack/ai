@@ -287,8 +287,8 @@ Future<void> showFailure(BuildContext context, ApiFailure f) =>
 
 /// A check that held.
 class CheckLine extends StatelessWidget {
-  const CheckLine(this.x, {super.key});
-  final Checks x;
+  const CheckLine(this.checkKey, {super.key});
+  final String checkKey;
 
   @override
   Widget build(BuildContext context) {
@@ -301,7 +301,7 @@ class CheckLine extends StatelessWidget {
           Icon(CupertinoIcons.checkmark_circle_fill, size: 19, color: c.inkGreen),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(checkLabel(L.of(context), x.key), style: TextStyle(fontSize: 15, color: c.text)),
+            child: Text(checkLabel(L.of(context), checkKey), style: TextStyle(fontSize: 15, color: c.text)),
           ),
         ],
       ),
@@ -854,7 +854,7 @@ class _ApproveSheetState extends ConsumerState<_ApproveSheet> {
               borderRadius: BorderRadius.circular(CcSize.rXl),
               border: Border.all(color: c.stroke),
             ),
-            child: Column(children: [for (final x in ok) CheckLine(x)]),
+            child: Column(children: [for (final x in ok) CheckLine(x.key)]),
           ),
         if (failed.isNotEmpty) ...[
           const SizedBox(height: 14),

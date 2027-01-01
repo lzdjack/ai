@@ -105,7 +105,7 @@ import { pushedThroughProxy } from '../repo/git-push-repo.ts';
 import { lessonTeachers } from '../repo/lessons-repo.ts';
 import { flowsOutOfCredit } from './ai-task-resume.ts';
 import { roundTasks } from './ai-task-service.ts';
-import { nextTicketNo, ticketsRolledBack } from '../repo/ticket-repo.ts';
+import { nextTicketNo, phaseSql, phasesOf, ticketsRolledBack } from '../repo/ticket-repo.ts';
 import {
   mergedInto,
   peopleIn,
@@ -181,6 +181,7 @@ import {
   triageResults,
   type StoredTriageSuggestion,
 } from '../db/schema/index.ts';
+import { holdKinds, kindLives, kindToMake, mayEdit } from './item-kind-service.ts';
 import { grants, RELEASE_UNFINISHED } from '@cloudcraft/core-protocol';
 
 export const ROUND_DELIVER = 'round_deliver';
@@ -201,15 +202,16 @@ interface Material {
   merge?: Record<string, string>;
 }
 
-export const ticketNo = (seq: number | null) => (seq === null ? '' : `M-${seq}`);
+/** 编号在建单时定下，以后不变；还没有编号的是空的 */
+export const ticketNo = (t: { no: string | null }) => t.no ?? '';
 export const ticketSummary = (t: typeof tickets.$inferSelect) => ({
   id: t.id,
-  no: ticketNo(t.seqNo),
+  no: ticketNo(t),
   title: t.title,
   status: t.status,
   close_reason: t.closeReason,
   priority: t.priority,
-  kind: (t.kind === 'requirement' ? 'requirement' : 'bug') as TicketKind,
+  kind: t.kind,
   labels: [...(t.labels ?? [])],
   current_round: t.currentRound,
 });
@@ -397,7 +399,7 @@ export async function startRound(
           },
         }
       : {}),
-    branch: o.branch ?? `fix/${o.project.slug}/${ticketNo(o.ticket.seqNo)}`,
+    branch: o.branch ?? `fix/${o.project.slug}/${ticketNo(o.ticket)}`,
     fresh: o.fresh ?? o.cause === 'new',
     material: {
       title: o.ticket.title,
@@ -571,8 +573,8 @@ export interface TicketExtras {
   labels?: string[];
   /** it was sorted while its code was looked for: the caller hands in the result, which lets round 1 go */
   sorted?: boolean;
-  /** 「不是这里」: the number of the ticket it replaces (already taken off that one), and that ticket's id */
-  replaces?: { ticketId: string; seqNo: number | null };
+  /** 「不是这里」: the number and kind of the ticket it replaces (already taken off that one), and that ticket's id */
+  replaces?: { ticketId: string; seqNo: number | null; noPrefix: string; kind: string };
 }
 
 /** What a person asked for, once its place is known (06 §16.20.1 第 32、42 条). */
@@ -594,6 +596,21 @@ export interface NewTicket extends TicketExtras {
   files?: (typeof requestFiles.$inferSelect)[];
   /** the place was found later: an assignee or environment that does not fit it gives way to the default */
   lenient?: boolean;
+}
+
+/** 是哪一种、编号用哪个字母。换到别处重建的，照原来那张，停用了、改过字母也不变 */
+async function kindOfNew(
+  tx: Tx,
+  ws: string,
+  n: TicketExtras & { projectId: string; kind?: TicketKind },
+  userId: string | null,
+): Promise<{ kind: string; noPrefix: string }> {
+  await holdKinds(tx, ws);
+  const was = n.replaces;
+  // 合走、挪走以后那一种删掉了的，编号照旧，种类换成还在的
+  if (was && (await kindLives(tx, was.kind))) return { kind: was.kind, noPrefix: was.noPrefix };
+  const k = await kindToMake(tx, was ? undefined : n.kind, userId, n.projectId);
+  return { kind: k.kind, noPrefix: was?.noPrefix ?? k.prefix };
 }
 
 /** The ticket with its first round, in the caller's transaction, who has checked that it may be made. */
@@ -645,14 +662,15 @@ export async function createTicket(tx: Tx, ctx: ActorCtx, n: NewTicket) {
       ? null
       : 'waiting_owner';
   const seq = n.replaces?.seqNo ?? (await nextTicketNo(tx, ctx.workspaceId));
+  const kind = await kindOfNew(tx, ctx.workspaceId, n, createdBy);
   const ticket = await insertRow(tx, ctx, tickets, {
     id,
     projectId,
     seqNo: seq,
+    ...kind,
     title: n.title,
     body: n.body,
     priority: n.priority ?? 'P2',
-    kind: n.kind ?? 'bug',
     labels: n.labels ?? [],
     reproSteps: n.reproSteps ?? [],
     reproEnvCode: envCode ?? null,
@@ -780,6 +798,7 @@ export async function createCollectedTicket(tx: Tx, ctx: ActorCtx, c: CollectedT
         ? 'waiting_owner'
         : null;
   const seq = c.replaces?.seqNo ?? (await nextTicketNo(tx, ctx.workspaceId));
+  const kind = await kindOfNew(tx, ctx.workspaceId, c, null);
   const ticket = await insertRow(tx, ctx, tickets, {
     projectId: project.id,
     sourceType: 'connector',
@@ -796,10 +815,10 @@ export async function createCollectedTicket(tx: Tx, ctx: ActorCtx, c: CollectedT
     sourceFieldsAt: c.item.fields?.length ? new Date() : null,
     reproEnvCode: c.envCode,
     seqNo: seq,
+    ...kind,
     title: c.item.title.slice(0, 120),
     body: c.item.snapshot.body,
     priority: c.priority,
-    kind: c.kind ?? 'bug',
     labels: c.labels ?? [],
     status: queueReason ? 'pending' : 'fixing',
     currentRound: 1,
@@ -859,7 +878,7 @@ export function notifyNewTicket(
     refType: 'ticket',
     refId: t.id,
     title: tr('notify.ticket_assigned.title', {
-      no: t.externalKey ?? ticketNo(t.seqNo),
+      no: t.externalKey ?? ticketNo(t),
       title: t.title,
     }),
   });
@@ -1667,11 +1686,13 @@ export const listTickets = (db: Db, userId: string, ws: string, query?: TicketLi
 export async function ticketRows(tx: Tx, userId: string, query?: TicketListQuery) {
   const filters = [isNull(tickets.deletedAt)];
   if (query?.kind) filters.push(eq(tickets.kind, query.kind));
+  if (query?.phase) filters.push(eq(phaseSql, query.phase));
   if (query?.label) filters.push(sql`${query.label} = any(${tickets.labels})`);
   filters.push(...(await fieldFilters(tx, query?.field)));
   const rows = await tx
     .select({
       t: tickets,
+      phase: phaseSql,
       reporter: users.displayName,
       reason: rounds.helpReason,
       startedAt: rounds.createdAt,
@@ -1832,6 +1853,7 @@ export async function ticketRows(tx: Tx, userId: string, query?: TicketListQuery
   return {
     items: rows.map((r) => ({
       ...ticketSummary(r.t),
+      phase: r.phase,
       // collected: who reported it on the platform (created_by is the fixer found, 06 §4.4)
       reporter_name: r.t.connectorId
         ? ((r.t.sourceSnapshot as IntakeSnapshot | null)?.reporter ?? null)
@@ -1873,7 +1895,7 @@ export async function ticketRows(tx: Tx, userId: string, query?: TicketListQuery
 /** 404; or, put with another ticket the reader sees, where it is now (§16.22 第 19 条). */
 export async function goneTicket(tx: Tx, id: string) {
   const [was, into] = await withAllProjects(tx, async () => {
-    const [t] = await tx.select({ no: tickets.seqNo }).from(tickets).where(eq(tickets.id, id));
+    const [t] = await tx.select({ no: tickets.no }).from(tickets).where(eq(tickets.id, id));
     return [t, await mergedInto(tx, id)] as const;
   });
   const [seen] = into
@@ -1882,8 +1904,8 @@ export async function goneTicket(tx: Tx, id: string) {
   return seen
     ? new ApiFailure(409, 'ticket.merged', {
         ticket_id: into!.id,
-        no: ticketNo(into!.seqNo),
-        was: ticketNo(was?.no ?? null),
+        no: ticketNo(into!),
+        was: was?.no ?? '',
       })
     : new ApiFailure(404, 'ticket.not_found');
 }
@@ -1893,6 +1915,7 @@ async function maybeSameOf(
   tx: Tx,
   t: typeof tickets.$inferSelect,
   first: RequestRow | undefined,
+  userId: string,
 ): Promise<TicketDetail['maybe_same']> {
   const maybe = first?.same?.maybe ?? [];
   if (!maybe.length || t.status === 'approved' || t.status === 'done') return [];
@@ -1909,10 +1932,14 @@ async function maybeSameOf(
         isNull(tickets.deletedAt),
       ),
     );
-  return maybe.flatMap((m) => {
+  const out: TicketDetail['maybe_same'] = [];
+  for (const m of maybe) {
     const o = rows.find((x) => x.id === m.ticket_id);
-    return o ? [{ ticket_id: o.id, no: ticketNo(o.seqNo), title: o.title, why: m.why }] : [];
-  });
+    if (!o) continue;
+    const can_merge = await mayEdit(tx, userId, o);
+    out.push({ ticket_id: o.id, no: ticketNo(o), title: o.title, why: m.why, can_merge });
+  }
+  return out;
 }
 
 /** Said after what waits to be reviewed was handed in. */
@@ -2112,7 +2139,7 @@ export function ticketDetail(
           : null;
       return {
         id: t.id,
-        no: ticketNo(t.seqNo),
+        no: ticketNo(t),
         title: t.title,
         body: t.body,
         attachments: t.attachments,
@@ -2122,9 +2149,10 @@ export function ticketDetail(
           ? await reopenFacts(tx, t, latest)
           : null,
         priority: t.priority,
-        kind: (t.kind === 'requirement' ? 'requirement' : 'bug') as TicketKind,
+        kind: t.kind,
         labels: [...(t.labels ?? [])],
         status: t.status as TicketDetail['status'],
+        phase: (await phasesOf(tx, [t.id])).get(t.id)!,
         close_reason: t.closeReason,
         project_id: t.projectId,
         current_round: t.currentRound,
@@ -2149,14 +2177,15 @@ export function ticketDetail(
             ? await afterApprove(tx, userId, t, latest)
             : null,
         platform_confirms: confirms,
-        maybe_same: await maybeSameOf(tx, t, reports[0]),
+        maybe_same: await maybeSameOf(tx, t, reports[0], userId),
         late_reports: t.status === 'in_review' ? lateReports(latest, reports) : [],
         cancelled: await cancelledOf(tx, t),
         can: {
           merge:
             !!reports.length &&
             !['approved', 'done'].includes(t.status) &&
-            grants(await permissionsOf(tx, userId, t.projectId), 'core:tickets:cancel'),
+            grants(await permissionsOf(tx, userId, t.projectId), 'core:tickets:cancel') &&
+            (await mayEdit(tx, userId, t)),
         },
         source_recall: await sourceRecallOf(tx, t),
         ...working,
@@ -2386,7 +2415,7 @@ export async function sendToPcIn(tx: Tx, ctx: ActorCtx, userId: string, t: Ticke
     dedupeKey: `send_to_pc:${crypto.randomUUID()}`,
     refType: 'ticket',
     refId: t.id,
-    title: tr('notify.send_to_pc.title', { no: ticketNo(t.seqNo), round: t.currentRound }),
+    title: tr('notify.send_to_pc.title', { no: ticketNo(t), round: t.currentRound }),
     body: t.title,
     alwaysPush: true,
   });
@@ -2600,7 +2629,7 @@ export async function reopenIn(
 export const eventSubject = (t: typeof tickets.$inferSelect) => ({
   project_id: t.projectId,
   ticket_id: t.id,
-  ticket_no: ticketNo(t.seqNo),
+  ticket_no: ticketNo(t),
 });
 
 /** The reviewed flow's human step is over. */
@@ -2863,7 +2892,7 @@ const raiseToHighRisk = (tx: Tx, ctx: ActorCtx, roundId: string) =>
 
 const noticeOf = (t: typeof tickets.$inferSelect): NoticeTicket => ({
   id: t.id,
-  seqNo: t.seqNo,
+  no: t.no,
   title: t.title,
   priority: t.priority,
 });
