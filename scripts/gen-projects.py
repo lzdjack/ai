@@ -216,7 +216,7 @@ for _k, _p in {"bug": "appr", "need": "appr", "plan": "appr", "ship": "att", "d1
 
 # 项目：(编号, 名字, 谁能看, 和 AI 同事的对话)。第一个每人自带，能看到自己有权限的所有项目
 PROJECTS = [
-    dict(id="mine", n="我的事情", d="看得到所有项目", log=[
+    dict(id="mine", n="全局 AI", d="看得到所有项目", log=[
         {"ai": "<p>早上好，有 2 件要你处理：</p><ul><li>考勤：部门筛选失效，赵磊复测通过，可以发布了</li><li>薪酬：工资条打不开，缺一个测试账号</li></ul>", "k": ["ship", "stop"]},
         {"me": "审批里点分组就卡死，帮我修一下", "pic": 1}, {"ai": "<p>这是「审批」的事，我在那边开了任务，先把卡住重现一遍。</p>", "k": ["bug"]},
         {"ai": "<p>修好了，等你看一眼。原因是每点一次分组，都会把全公司的人重新加载一遍；现在只加载你点的那一组。</p>", "see": "bug"},
@@ -273,7 +273,7 @@ def side():
 
 
 def res(mine):
-    """右栏「资料」：项目的规矩、记住的、代码、文件、谁能看；我的事情放跨项目的那几样"""
+    """右栏「资料」：项目的规矩、记住的、代码、文件、谁能看；全局 AI 放跨项目的那几样"""
     fi = lambda ic, n, d: f'<div class="fi"><span class="ib">{I(ic, 16)}</span><div class="grow" style="min-width:0"><div class="w6 ell">{n}</div><div class="f12 t3 ell">{d}</div></div></div>'
     gh = lambda t, act="改": f'<div class="gh"><span class="grow">{t}</span>{f'<button class="cc-btn cc-btn-ghost cc-btn-xs" data-act="soon">{act}</button>' if act else ""}</div>'
     who = lambda n, g, t, d: f'<div class="fi">{avatar(n, g, "green", 34, 12 if len(n) == 1 else 11)}<div class="grow"><div class="w6">{t}</div><div class="f12 t3">{d}</div></div></div>'
@@ -301,7 +301,7 @@ def everyone():
         tr += (f'<tr{open_}><td><div class="row g10">{avatar(who[0], who[1], {"b": "blue", "o": "orange", "t": "teal", "r": "red", "g": "green"}[c], 30, 10)}<span class="w6 ell">{t}</span></div></td><td>{pj}</td><td>{tag}</td>'
                f'<td{" class=warn" if fix == "还没人" else ""}>{fix}</td><td><span class="cc-tag cc-tag-{c}">{st}</span></td><td class="t3">{tm}</td></tr>')
     sel = lambda n: f'<button class="cc-btn cc-btn-sec cc-btn-sm" data-act="soon">{n}{I("chevd", 13, 2.2)}</button>'
-    return f'''<header class="hd"><button class="cc-icon-btn" data-act="small" aria-label="回到我的事情">{I("chevl", 19, 2.2)}</button><h2 class="f16 w7" style="white-space:nowrap">全部任务</h2><span class="f13 t3" style="white-space:nowrap">你能看到的 23 件</span><span class="grow"></span>
+    return f'''<header class="hd"><button class="cc-icon-btn" data-act="small" aria-label="回到全局 AI">{I("chevl", 19, 2.2)}</button><h2 class="f16 w7" style="white-space:nowrap">全部任务</h2><span class="f13 t3" style="white-space:nowrap">你能看到的 23 件</span><span class="grow"></span>
   {sel("项目")}{sel("来源")}{sel("状态")}{sel("谁在修")}<label class="cc-search" style="width:190px;height:32px">{I("search", 14)}<input aria-label="搜任务" placeholder="搜任务"></label></header>
   <div class="sc all"><table class="cc-table"><thead><tr><th>什么事</th><th style="width:80px">项目</th><th style="width:90px">来源</th><th style="width:90px">谁在修</th><th style="width:190px">到哪了</th><th style="width:100px">更新</th></tr></thead><tbody>{tr}</tbody></table></div>'''
 
@@ -366,7 +366,7 @@ def dialogs():
     return ship + new
 
 
-TPL = {"check": CK(), "chevr": I("chevr", 14, 2.2), "x": I("x", 12, 2.4), "pic": shot("150px", 92), "code": code(), "ev": evidence(), "logs": logs(), "rel": release(), "relok": release(True), "orb": ORB, "inbox": I("inbox", 17), "res-mine": res(True), "res-appr": res(False),
+TPL = {"check": CK(), "chevr": I("chevr", 14, 2.2), "x": I("x", 12, 2.4), "pic": shot("150px", 92), "code": code(), "ev": evidence(), "logs": logs(), "rel": release(), "relok": release(True), "orb": ORB, "glob": I("spark", 17), "res-mine": res(True), "res-appr": res(False),
        **{f"av-{k}-{s}": avatar(x["who"][0], x["who"][1], c, 34, 11 if len(x["who"][0]) > 1 else 13) for k, x in TASKS.items() for s, c in DOT.items()},
        **{f"avq-{k}": avatar(x["who"][0], x["who"][1], "green", 30, 10).replace('<i style="background:var(--green)"></i>', "") for k, x in TASKS.items() if x["src"]},
        **{f"av-new-{s}": avatar(ME[0], ME[1], c, 34, 13) for s, c in DOT.items()}, **{f"{f}-{k}": x[f] for k, x in TASKS.items() for f in ("body", "dec", "tail")},
@@ -385,7 +385,7 @@ function step(x){if(x.st==='ask')return x.sub;return x.at>=x.steps.length?x.step
 function show(id,on){$(id).classList.toggle('hide',!on)}
 function draw(){
   var p=P(),log=p.log,mi=cur==='mine';
-  $('#pjs').innerHTML=pjs.map(function(q){var n=mineOf(q.id).filter(function(k){return isw(tasks[k])}).length;return'<button class="pr'+(q.id===cur?' on':'')+'" data-pj="'+q.id+'" title="'+esc(q.n)+'"><span class="tile">'+(q.id==='mine'?T('inbox'):esc(q.n[0]))+'</span><span class="grow" style="min-width:0"><b class="ell">'+esc(q.n)+'</b><em class="ell">'+esc(q.d)+'</em></span>'+(n?'<span class="cnt">'+n+'</span>':'')+'</button>'+(q.id==='mine'?'<div class="psep"></div>':'')}).join('');
+  $('#pjs').innerHTML=pjs.map(function(q){var n=mineOf(q.id).filter(function(k){return isw(tasks[k])}).length;return'<button class="pr'+(q.id===cur?' on':'')+'" data-pj="'+q.id+'" title="'+esc(q.n)+'"><span class="tile">'+(q.id==='mine'?T('glob'):esc(q.n[0]))+'</span><span class="grow" style="min-width:0"><b class="ell">'+esc(q.n)+'</b><em class="ell">'+esc(q.d)+'</em></span>'+(n?'<span class="cnt">'+n+'</span>':'')+'</button>'+(q.id==='mine'?'<div class="psep"></div>':'')}).join('');
   $('#pjn').textContent=p.n;$('#pjd').textContent=mi?'你和 AI 同事的对话 · 不用选项目，它会分过去':'你和 AI 同事的对话 · 只有你看得到';show('#news',mi);show('#allb',mi&&pane==='tasks');
   $('#say input').placeholder=mi?'什么事都能说，或贴张截图':'说说「'+p.n+'」的事，或贴张截图';
   var nb=mineOf('mine').filter(function(k){return isw(tasks[k])}).length,d=$('.dki.on b');d.textContent=nb;d.classList.toggle('hide',!nb);

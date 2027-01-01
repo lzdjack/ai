@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""项目 移动端三板（docs/10 §17，01 §10.28）：打开就是「我的事情」里和 AI 同事的对话，点左上角换项目，右上角进任务；点任务先看结果，细的从「打开」里进。
-m-projects：我的事情、换项目、项目对话、任务、资料、新建项目；m-projects-task：看 Bug 结果、看需求结果、看计划、停下了、打开菜单、看代码；m-projects-ship：进行中、确认发布、发布进度。
+"""项目 移动端三板（docs/10 §17，01 §10.28）：打开就是「全局 AI」里和 AI 同事的对话，点左上角换项目，右上角进任务；点任务先看结果，细的从「打开」里进。
+m-projects：全局 AI、换项目、项目对话、任务、资料、新建项目；m-projects-task：看 Bug 结果、看需求结果、看计划、停下了、打开菜单、看代码；m-projects-ship：进行中、确认发布、发布进度。
 任务数据和 PC 共用 gen-projects.py 的 TASKS，零件在 se_parts_m.py。
 用法：python3 scripts/gen-mobile-projects.py
 """
@@ -23,7 +23,7 @@ RING = "border:1px solid color-mix(in srgb,var(--orange) 45%,var(--stroke))"
 ORB = f'<span class="orb" style="width:26px;height:26px;border-radius:50%;margin-top:1px;flex:none;display:flex;align-items:center;justify-content:center">{I("spark", 12, st="color:#fff")}</span>'
 
 
-def head(name="我的事情", n=5):
+def head(name="全局 AI", n=5):
     return f'''<div class="pad"><div class="row g10" style="height:48px;margin-top:4px"><span class="row g6" style="font-size:22px;font-weight:700;min-height:44px">{name}{I("chevd",17,2.2,"color:var(--text-3)")}</span><span class="grow"></span>
   <span class="chip glass" style="height:44px;border-radius:22px;padding:0 15px;font-size:14.5px;color:var(--text)">{I("list",16)}任务<b style="min-width:20px;height:20px;border-radius:10px;padding:0 5px;box-sizing:border-box;background:var(--btn-pri-bg);color:#fff;font-size:12px;display:inline-flex;align-items:center;justify-content:center">{n}</b></span></div></div>'''
 
@@ -126,7 +126,7 @@ TAB = tabbar_pj(901)
 MINE = (me(T["bug"]["say"]) + aim("这是「审批」的事，我在那边开了任务。", tl("bug")) + aim("修好了，等你看一眼。我在浏览器里测过，原来的测试也都通过。", see(), first=False)
         + me(T["run"]["say"]) + aim("这是「目标」里的两件事，我分开同时修。", tl("run"), tl("run2")) + me("所有项目里，还有哪些在等我？") + aim("5 件：审批 3 件，考勤 1 件，薪酬 1 件。最急的是考勤那件，就等你点发布。"))
 p1 = phone(head() + feed(MINE, 108, 170) + say("什么事都能说，或贴张截图", bottom=106) + TAB)
-p2 = phone(nav("我的事情", "任务", '<span class="lnk" style="font-size:15px;font-weight:600;justify-self:end;padding-right:6px">全部任务</span>') + feed(f'<div class="col" style="gap:16px;padding-top:6px">{LISTS}</div>', 104, 24, False))
+p2 = phone(nav("全局 AI", "任务", '<span class="lnk" style="font-size:15px;font-weight:600;justify-self:end;padding-right:6px">全部任务</span>') + feed(f'<div class="col" style="gap:16px;padding-top:6px">{LISTS}</div>', 104, 24, False))
 p3 = phone(top("bug", "等你处理", "b") + feed(me(T["bug"]["say"]) + done(4) + box(sect("修好了，看一眼", SHOTS, True), sect("什么原因", txt("每点一次分组都重新加载全公司的人，来回循环就卡死了。现在只加载你点的那一组。")),
            sect("检查过的", checks("点任意分组，1 秒内出来", "改之前不通过，改之后通过", "原有 214 个测试都通过"))), 176, 184, False) + act("通过后自动发到测试环境，通知王芳复测", "通过", pc.FIXPH, "M-106"))
 p4 = phone(top("need", "等你处理", "b") + feed(box(sect("做了什么", txt("审批单列表右上角多了「导出」，按你当前筛选的结果导出。"), True), sect("我替你定的 · 2 件", mine("导出成 Excel", "和考勤导出一样") + mine("不带附件，只写附件名", "带附件单子多时要等几分钟")),
@@ -155,13 +155,13 @@ GAP = '<div style="height:8px;margin:0 -20px;background:var(--fill)"></div>'
 
 
 def pjrow(ch, n, d, cnt=0, on=False, first=False):
-    tile = I("inbox", 18) if ch == "" else ch
+    tile = I("spark", 18) if ch == "" else ch
     num = f'<b style="min-width:22px;height:22px;border-radius:11px;padding:0 6px;box-sizing:border-box;background:var(--btn-pri-bg);color:#fff;font-size:12.5px;display:flex;align-items:center;justify-content:center;flex:none">{cnt}</b>' if cnt else ""
     return (f'<div class="row g12" style="min-height:60px;{"" if first else "border-top:1px solid var(--hair)"}"><span style="width:38px;height:38px;border-radius:11px;display:flex;align-items:center;justify-content:center;flex:none;font-size:16px;font-weight:700;color:var(--ink-blue);background:color-mix(in srgb,var(--blue) 13%,transparent)">{tile}</span>'
             f'<div class="grow" style="min-width:0"><div class="ell" style="font-size:16px;font-weight:600">{n}</div><div class="f12 t3 ell" style="margin-top:1px">{d}</div></div>{I("check",18,2.6,"color:var(--ink-blue)") if on else ""}{num}</div>')
 
 
-q3 = phone(head() + feed(MINE, 108, 170), sheet("项目", '<div style="height:6px"></div>' + pjrow("", "我的事情", "看得到所有项目", 5, on=True, first=True) + pjrow("审", "审批", "你、王芳", 3) + pjrow("考", "考勤", "你、赵磊、李娜", 1) + pjrow("目", "目标", "只有你") + pjrow("薪", "薪酬", "你、王芳", 1) + li("plus", "新建项目")
+q3 = phone(head() + feed(MINE, 108, 170), sheet("项目", '<div style="height:6px"></div>' + pjrow("", "全局 AI", "看得到所有项目", 5, on=True, first=True) + pjrow("审", "审批", "你、王芳", 3) + pjrow("考", "考勤", "你、赵磊、李娜", 1) + pjrow("目", "目标", "只有你") + pjrow("薪", "薪酬", "你、王芳", 1) + li("plus", "新建项目")
                        + GAP + li("bell", "动态", right="3 条没看", first=True) + li("book", "资料", "规矩、定时、我的电脑")))
 pj1 = phone(head("审批", 3) + feed(me("审批单能导出吗，加一个。考勤那边是导出成什么的？") + aim("我查了「考勤」项目，那边导出的是 Excel，这边照着做。", tl("need"))
                                  + aim('导出做好了，等你看一眼。你没说的两处，我先这么定：<ul style="margin:4px 0 0;padding-left:20px"><li>导出成 Excel，和考勤一样</li><li>不带附件，只写附件名</li></ul>', see(), first=False), 108, 170, False) + say("说说「审批」的事，或贴张截图", bottom=106) + TAB.replace("pj901", "pj902"))
@@ -201,6 +201,6 @@ PUB = dict(steps=[("合回主分支", "14:12"), ("重新打包", "1 分 12 秒")
 q6 = phone(page("ship", "发布") + feed(rel("考勤服务", "2.31.0 → 2.31.1", "发布中", "t", steps(PUB).replace("background:var(--fill);padding:6px 14px", "padding:0")) + rel("考勤前端", "2.17.4 → 2.17.5", "等着", "n", '<div class="t2" style="font-size:14px;line-height:1.55">等考勤服务生效了再发。服务没发成功，这个就不发。</div>')
            + box(sect("一起发出去的", txt("别人的 4 个提交"), True), sect("发完通知", txt("李娜、赵磊，还有你"))), 140, 96, False) + say("想补充什么？直接说", "TK-20862"))
 
-board("m-projects", "移动端 · 项目与对话", [(p1, "我的事情", "打开就是这里"), (q3, "换项目", "点左上角的名字"), (pj1, "项目里的对话", "还是同一个 AI 同事"), (p2, "任务", "要你处理的在最上面"), (pj2, "资料", "规矩、代码、谁能看"), (pj3, "新建项目", "只有名字必填")], 2756)
+board("m-projects", "移动端 · 项目与对话", [(p1, "全局 AI", "打开就是这里"), (q3, "换项目", "点左上角的名字"), (pj1, "项目里的对话", "还是同一个 AI 同事"), (p2, "任务", "要你处理的在最上面"), (pj2, "资料", "规矩、代码、谁能看"), (pj3, "新建项目", "只有名字必填")], 2756)
 board("m-projects-task", "移动端 · 项目 · 看任务", [(p3, "看结果", "前后对比，一个「通过」"), (p4, "替你定的", "没说清的能改"), (q1, "先看计划", "点头才动代码"), (p5, "停下了", "缺账号就地补"), (q4, "打开", "细的都在这里"), (q5, "看代码", "看完返回结果")], 2756)
 board("m-projects-ship", "移动端 · 项目 · 进行中与发布", [(q2, "进行中", "随时插一句"), (p6, "确认发布", "先看清会影响谁"), (q6, "发布进度", "先服务，再前端")], 1454)
