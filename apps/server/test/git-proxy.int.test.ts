@@ -28,6 +28,7 @@ import { createTask, taskBranch } from '../src/service/ai-task-service.ts';
 import { signAccessToken } from '../src/service/auth-crypto.ts';
 import { localVault } from '../src/service/vault.ts';
 import { issueEnrollToken } from '../src/service/runner-service.ts';
+import { newAiSession } from './ai/seed.ts';
 import * as aiStep from './ai-step.ts';
 import { createTestDb, type TestDb } from './db.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
@@ -431,6 +432,20 @@ describe('任务工作区经 Git 代理（AC6-2）', () => {
         { new_sha: head, outcome: 'refused', node_run_id: null },
       ]);
       expect(git.head('demo/web', g.branch)).toBe(head);
+
+      // 只认任务自己的会话：换成全局 AI 的，拿着同一把令牌也推不了（docs/10 §17.16 第 8 条）
+      const own = (await su.query('select session_id from ai_tasks where id = $1', [taskId]))
+        .rows[0].session_id as string;
+      const as = (sessionId: string) =>
+        su.query('update ai_tasks set session_id = $2 where id = $1', [taskId, sessionId]);
+      await as((await newAiSession(db, A, 'main')).sessionId);
+      fs.writeFileSync(path.join(d, 'global.txt'), 'global\n');
+      await run(d, ['add', '.']);
+      await run(d, ['commit', '-qm', 'global']);
+      expect(await push(d, {})).not.toBe('ok');
+      expect(git.head('demo/web', g.branch)).toBe(head);
+      await as(own);
+      expect(await push(d, {})).toBe('ok');
 
       // 任务做完：电脑里的令牌不再认
       await su.query(`update ai_tasks set status = 'done' where id = $1`, [taskId]);
