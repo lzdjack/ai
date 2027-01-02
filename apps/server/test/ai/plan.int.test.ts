@@ -27,7 +27,7 @@ import { createDb, withWorkspaceTx, type Db } from '../../src/db/client.ts';
 import { notifications, type Notifications } from '../../src/realtime/notifications.ts';
 import {
   aiCommand,
-  listAiSessions,
+  openProjectSession,
   readAiSession,
 } from '../../src/service/ai-colleague-service.ts';
 import { requestCheck } from '../../src/service/ai-node-service.ts';
@@ -388,11 +388,11 @@ describe('没点头以前改不了代码', () => {
   });
 
   it('AI 没填，人话里说了照样拦；说不用看的不拦', async () => {
-    const main = (await listAiSessions(db, A)).items.find((x) => x.kind === 'main')!.id;
+    const here = (await openProjectSession(db, A, A.projectId)).id;
     const open = async (title: string, words: string) => {
       const args = { title, goal: '导出加一列', repos: ['demo/web'] };
-      await say(main, words, { calls: [[{ name: 'start_task', args }]], say: title });
-      const d = await settled(main, title);
+      await say(here, words, { calls: [[{ name: 'start_task', args }]], say: title });
+      const d = await settled(here, title);
       const made = d.items.findLast((x) => x.tool?.name === 'start_task')!.task_session_id!;
       return (await detail(made)).task.plan;
     };

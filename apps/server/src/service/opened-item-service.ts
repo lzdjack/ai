@@ -2,23 +2,25 @@
 // 或者提的一个问题（以后变成一张单）；子任务不算。怎么样了只由 itemStates 现算，不信 AI 说的；cc-sys 定时扫一遍，
 // 和上次看到的不一样才说。更新记录和投进对话在同一个事务，所以重启、几个进程同时扫，都不漏、不重复。登记的等待
 // （wait-service.ts）也在这一遍里看到没到。
-import type {
-  AiMergeLeft,
-  AiOpenedRef,
-  AiOpenedState,
-  AiReport,
-  AiReportItem,
-  AiReportWait,
-  AiSessionView,
-  AiTaskState,
-  AiWaitUntil,
-  DeliveryCard,
+import {
+  isTalk,
+  type AiMergeLeft,
+  type AiOpenedRef,
+  type AiOpenedState,
+  type AiReport,
+  type AiReportItem,
+  type AiReportWait,
+  type AiSessionView,
+  type AiTaskState,
+  type AiWaitUntil,
+  type DeliveryCard,
 } from '@cloudcraft/core-protocol';
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { postAiInbox } from '../ai/inbox.ts';
 import type { AiWaker } from '../ai/wake.ts';
-import { withWorkspaceTx, type Db, type Tx } from '../db/client.ts';
+import { withAllProjects, withWorkspaceTx, type Db, type Tx } from '../db/client.ts';
 import {
+  aiHandoffs,
   aiInbox,
   aiOpenedItems,
   aiSessions,
@@ -30,9 +32,11 @@ import {
   tickets,
 } from '../db/schema/index.ts';
 import { mergedInto, type RequestRow } from '../repo/request-repo.ts';
+import { seenProject } from '../repo/ai-session-repo.ts';
 import { decisionsOf } from './ai-task-resume.ts';
 import { tasksNow } from './ai-task-service.ts';
 import { taskMerged, ticketMerged, type Merged, type OpenedRef } from './merged-into.ts';
+import { handoffBehind, movePlaced, onlyNotes } from './handoff-service.ts';
 import { filesOf, requestTitle } from './request-ticket.ts';
 import { isUsable } from './round-notice.ts';
 import { ticketNo } from './ticket-service.ts';
@@ -54,16 +58,31 @@ const TELLS: readonly AiOpenedState[] = ['asking', 'stuck', 'ready', 'done', 'dr
 /** 不会再变的 */
 const OVER: readonly AiOpenedState[] = ['done', 'dropped'];
 
-/** 记下这件事是哪段对话开的，和开它在同一个事务；只有主对话和话题会记 */
-export async function noteOpened(tx: Tx, workspaceId: string, sessionId: string, ref: OpenedRef) {
+/**
+ * 记下这件事是哪段对话开的，和开它在同一个事务；只有和人说话的对话会记。`from` 是照哪句话开的：那句是从别处交过来的，
+ * 交过来的那段对话也列出这一件（§17.16 第 12 条）；并到了别的那件的，接着算在原来那次名下
+ */
+export async function noteOpened(
+  tx: Tx,
+  workspaceId: string,
+  sessionId: string,
+  ref: OpenedRef,
+  from: { entryId?: number | null; handoffId?: string | null } = {},
+) {
   const [s] = await tx
     .select({ kind: aiSessions.kind })
     .from(aiSessions)
     .where(eq(aiSessions.id, sessionId));
-  if (s?.kind !== 'main' && s?.kind !== 'topic') return;
+  if (!s || !isTalk(s.kind)) return;
   await tx
     .insert(aiOpenedItems)
-    .values({ workspaceId, sessionId, refType: ref.type, refId: ref.id })
+    .values({
+      workspaceId,
+      sessionId,
+      refType: ref.type,
+      refId: ref.id,
+      handoffId: from.handoffId ?? (await handoffBehind(tx, sessionId, from.entryId)),
+    })
     .onConflictDoNothing();
 }
 
@@ -383,13 +402,76 @@ async function freeSession(tx: Tx, sessionId: string): Promise<string | null> {
   return s && !s.queued && !view?.turn && !view?.queued.length ? s.durable : null;
 }
 
-/** 看一段对话开的事和登记的等待；投了一条的答要叫醒的写入单位 */
-async function reportOne(tx: Tx, sessionId: string): Promise<string | null> {
+/**
+ * 这段项目对话读不到了，就是人离开了那个项目（§17.16 第 3 条）：登记的等待取消。开过的事都留着，回来了再说。
+ * 对话那一行这时在数据库里就看不到，所以放开项目范围去改
+ */
+const dropWaits = (tx: Tx, sessionId: string) =>
+  withAllProjects(tx, () =>
+    tx
+      .update(commitments)
+      .set({ status: 'cancelled', endedAt: sql`now()` as never, updatedAt: sql`now()` as never })
+      .where(and(eq(commitments.sessionId, sessionId), eq(commitments.status, 'waiting'))),
+  );
+
+/** 因为交过来的话开的那几件：在交过来的那段对话里写一行，不叫 AI 回答（§17.16 第 14 条）；答要叫醒的写入单位 */
+async function tellHandedFrom(
+  tx: Tx,
+  here: typeof aiSessions.$inferSelect,
+  told: { row: typeof aiOpenedItems.$inferSelect; item: ItemNow }[],
+): Promise<string[]> {
+  const handed = told.filter((x) => x.row.handoffId);
+  const project = handed.length && here.projectId ? await seenProject(tx, here.projectId) : null;
+  if (!project) return [];
+  const wake: string[] = [];
+  const from = await tx
+    .select({ id: aiHandoffs.id, sessionId: aiSessions.id, durable: aiSessions.durableSessionId })
+    .from(aiHandoffs)
+    .innerJoin(aiSessions, eq(aiSessions.id, aiHandoffs.fromSessionId))
+    .where(
+      and(
+        inArray(
+          aiHandoffs.id,
+          handed.map((x) => x.row.handoffId!),
+        ),
+        isNull(aiSessions.deletedAt),
+      ),
+    );
+  for (const { sessionId, durable } of new Map(from.map((f) => [f.sessionId, f])).values()) {
+    const ids = from.flatMap((f) => (f.sessionId === sessionId ? [f.id] : []));
+    const mine = handed.filter((x) => ids.includes(x.row.handoffId!));
+    const report: AiReport = {
+      items: mine.map((x) => reportLine(x.item)),
+      wait: null,
+      brief: true,
+      project: { ...project, session_id: here.id },
+    };
+    const [{ row, item }] = mine as [(typeof mine)[number]];
+    await postAiInbox(tx, {
+      sessionId,
+      kind: 'record',
+      clientMsgId: `brief:${row.id}:${item.mark}:${item.state}`,
+      payload: { report },
+    });
+    wake.push(durable);
+  }
+  return wake;
+}
+
+/** 看一段对话开的事和登记的等待；答要叫醒的写入单位 */
+async function reportOne(tx: Tx, sessionId: string): Promise<string[]> {
   // 别的进程正在看这段对话：让它看，两样才合得成一条
   const { rows: lock } = await tx.execute<{ mine: boolean }>(
     sql`select pg_try_advisory_xact_lock(hashtext('cc:report'), hashtext(${sessionId})) as mine`,
   );
-  if (!lock[0]!.mine) return null;
+  if (!lock[0]!.mine) return [];
+  const [here] = await tx.select().from(aiSessions).where(eq(aiSessions.id, sessionId));
+  if (!here) {
+    await dropWaits(tx, sessionId);
+    return [];
+  }
+  // 项目只是删了的先不动，恢复以后接着看
+  if (here.projectId && !(await seenProject(tx, here.projectId))) return [];
   const rows = await tx
     .select()
     .from(aiOpenedItems)
@@ -403,7 +485,8 @@ async function reportOne(tx: Tx, sessionId: string): Promise<string | null> {
     .orderBy(asc(commitments.createdAt), asc(commitments.id))
     .for('update', { skipLocked: true });
   const durable = rows.length || waits.length ? await freeSession(tx, sessionId) : null;
-  if (!durable) return null;
+  if (!durable) return [];
+  const wake: string[] = [];
   const refOf = (r: (typeof rows)[number]) => ({ type: r.refType, id: r.refId }) as AiOpenedRef;
   const now = await itemStates(tx, [...rows.map(refOf), ...waits.flatMap(waitRefs)]);
   for (const w of waits) {
@@ -428,7 +511,9 @@ async function reportOne(tx: Tx, sessionId: string): Promise<string | null> {
       .update(commitments)
       .set({ status: over.result, endedAt: sql`now()` as never, updatedAt: sql`now()` as never })
       .where(eq(commitments.id, over.w.id));
-  const told: { row: string; item: ItemNow }[] = [];
+  /** 只查和分派的对话：不是等到了的只写一行，不叫 AI 回答 */
+  const notes = onlyNotes(here.kind);
+  const told: { row: (typeof rows)[number]; item: ItemNow }[] = [];
   for (const r of rows) {
     const x = now.get(refKey(refOf(r)));
     const at = { updatedAt: sql`now()` };
@@ -441,12 +526,21 @@ async function reportOne(tx: Tx, sessionId: string): Promise<string | null> {
       await save({ closedAt: sql`now()` as never });
       continue;
     }
+    // 认出是哪个项目、建了单：交到那个项目的对话里，以后那边说（§17.16 第 15 条）
+    if (notes && r.refType === 'request' && x.ticket_id) {
+      const to = await movePlaced(tx, here, r, x.ticket_id);
+      if (to) {
+        wake.push(to);
+        continue;
+      }
+    }
     if (x.state === r.state && x.mark === r.mark) continue;
     const tell = TELLS.includes(x.state);
     if (tell && told.length >= AT_ONCE) continue;
-    if (tell) told.push({ row: r.id, item: x });
+    if (tell) told.push({ row: r, item: x });
     // 它不用再看了，接着看留下的那件
-    if (tell && x.into) await noteOpened(tx, r.workspaceId, sessionId, x.into);
+    if (tell && x.into)
+      await noteOpened(tx, r.workspaceId, sessionId, x.into, { handoffId: r.handoffId });
     await save({
       state: x.state,
       mark: x.mark,
@@ -455,7 +549,8 @@ async function reportOne(tx: Tx, sessionId: string): Promise<string | null> {
     });
   }
   const [first] = told;
-  if (!first && !over) return null;
+  if (!first && !over) return wake;
+  wake.push(...(await tellHandedFrom(tx, here, told)));
   // 等的每一件现在到哪了都写上；看不到的不写
   const waited = over ? waitRefs(over.w).flatMap((r) => now.get(refKey(r)) ?? []) : [];
   // 提的问题和给它的单开的任务，是同一张单：只写一行
@@ -470,16 +565,17 @@ async function reportOne(tx: Tx, sessionId: string): Promise<string | null> {
   const report: AiReport = {
     items,
     wait: over ? { id: over.w.id, next: over.w.next, result: over.result } : null,
+    ...(notes && !over ? { brief: true as const } : {}),
   };
   await postAiInbox(tx, {
     sessionId,
-    kind: 'material',
+    kind: report.brief ? 'record' : 'material',
     clientMsgId: over
       ? `wait:${over.w.id}`
-      : `report:${first!.row}:${first!.item.mark}:${first!.item.state}`,
+      : `report:${first!.row.id}:${first!.item.mark}:${first!.item.state}`,
     payload: { report },
   });
-  return durable;
+  return [...wake, durable];
 }
 
 /** cc-sys 定时调用。一段对话一个事务，以对话主人的身份看；一段出错不耽误别的 */
@@ -498,12 +594,12 @@ export async function runReports(
     for (let x = rows.pop(); x; x = rows.pop()) {
       const { workspace_id: workspaceId, session_id: sessionId, user_id: userId } = x;
       try {
-        const durable = await withWorkspaceTx(
+        const wake = await withWorkspaceTx(
           db,
           { userId, workspaceId, clientSource: 'system_sync' },
           (tx) => reportOne(tx, sessionId),
         );
-        if (durable) waker?.wake(durable);
+        for (const durable of wake) waker?.wake(durable);
       } catch (e) {
         onError?.(e);
       }

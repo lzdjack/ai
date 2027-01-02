@@ -7,6 +7,7 @@ import type { TurnEvent } from '@cloudcraft/sdk';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { Action } from '../../src/actions/define.ts';
 import { parametersOf } from '../../src/ai/action-tools.ts';
+import { globalMay } from '../../src/ai/global-rules.ts';
 import { tr } from '../../src/service/i18n.ts';
 import {
   actionBench,
@@ -37,6 +38,8 @@ export function useBench(): () => ActionBench {
 export const args = (e: Action['examples'][number]) => e.args as Record<string, unknown>;
 
 const PAGE = '页面上的按钮';
+/** 全局 AI、拿钥匙说的做不了这件（docs/10 §17.16 第 9 条） */
+const NOT_HERE = 'ai.global_only_looks';
 /** 页面上看的那一份里有「大约什么时候轮到」，每次读都不一样 */
 /** 每次都不一样的：时间，和里面带着过期时间的凭据 */
 const noTime = (body: unknown) =>
@@ -127,6 +130,12 @@ const checkDone = (actions: readonly Action[]) =>
           events = r.events;
           return r.refused;
         });
+        // 拿钥匙说的和全局 AI 一样：动代码、合并、发布这些做不了，什么都没改（docs/10 §17.16 第 8 条）
+        if (!globalMay(a)) {
+          expect(bySdk).toEqual({ refused: NOT_HERE, changes: {} });
+          expect(await b.runs(s)).toEqual([]);
+          return;
+        }
         expect(bySdk.refused).toBeNull();
         expect(differences(byTalk.changes, bySdk.changes)).toEqual([]);
         expect(await b.runs(s)).toMatchObject([
@@ -294,7 +303,9 @@ const checkDone = (actions: readonly Action[]) =>
         }
         const { key } = await b.newKey(s, who);
         const nothing = await b.watching(s, async () => {
-          expect((await b.sdk(key, a, b.argsOf(s, a, e))).refused).toBe(talked.refused);
+          expect((await b.sdk(key, a, b.argsOf(s, a, e))).refused).toBe(
+            globalMay(a) ? talked.refused : NOT_HERE,
+          );
           for (const { press } of b.waysToPress(a)) await press(s, who, a, b.argsOf(s, a, e));
           return null;
         });
@@ -388,7 +399,7 @@ const checkForms = (actions: readonly Action[]) =>
         }
         const { key } = await b.newKey(s, s.userId);
         const bySdk = await b.watching(s, async () => (await b.sdk(key, a, told)).refused);
-        expect(bySdk).toEqual({ refused: null, changes: {} });
+        expect(bySdk).toEqual({ refused: globalMay(a) ? null : NOT_HERE, changes: {} });
         expect(await b.runs(s)).toEqual([]);
         const [card, ...rest] = await b.forms(s);
         expect(rest).toHaveLength(b.waysToTalk(a).length - 1);
@@ -456,7 +467,9 @@ const checkForms = (actions: readonly Action[]) =>
         const nothing = await b.watching(s, async () => {
           const no = await b.talk(s, who, a, b.argsOf(s, a, e));
           expect(no).not.toBeNull();
-          expect((await b.sdk(key, a, b.argsOf(s, a, e))).refused).toBe(no);
+          expect((await b.sdk(key, a, b.argsOf(s, a, e))).refused).toBe(
+            globalMay(a) ? no : NOT_HERE,
+          );
           const pressed = b.refusal(await press(s, who, a, b.argsOf(s, a, e)));
           expect(sameNo(pressed)).toBe(sameNo(no));
           return null;

@@ -4226,6 +4226,56 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/ai/projects/{id}/session": {
+      "post": {
+        "operationId": "postWorkspacesAiProjectsByIdSession",
+        "tags": [
+          "ai"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiProjectSession"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspaces/{ws}/ai/routine-results": {
       "get": {
         "operationId": "getWorkspacesAiRoutineResults",
@@ -21077,9 +21127,6 @@
           },
           {
             "$ref": "#/components/schemas/AiCommandSelectAttempt"
-          },
-          {
-            "$ref": "#/components/schemas/AiCommandFork"
           }
         ],
         "discriminator": {
@@ -21091,42 +21138,7 @@
             "stop_and_send": "#/components/schemas/AiCommandStopAndSend",
             "stop_all": "#/components/schemas/AiCommandStopAll",
             "regenerate": "#/components/schemas/AiCommandRegenerate",
-            "select_attempt": "#/components/schemas/AiCommandSelectAttempt",
-            "fork": "#/components/schemas/AiCommandFork"
-          }
-        }
-      },
-      "AiCommandFork": {
-        "type": "object",
-        "required": [
-          "type",
-          "client_msg_id",
-          "session_id",
-          "entry_id",
-          "new_session_id"
-        ],
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "fork"
-            ]
-          },
-          "client_msg_id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "session_id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "entry_id": {
-            "type": "integer"
-          },
-          "new_session_id": {
-            "type": "string",
-            "format": "uuid"
+            "select_attempt": "#/components/schemas/AiCommandSelectAttempt"
           }
         }
       },
@@ -22344,6 +22356,70 @@
           }
         }
       },
+      "AiHandedFrom": {
+        "type": "object",
+        "required": [
+          "kind",
+          "name",
+          "session_id",
+          "about"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "main",
+              "outside",
+              "project"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "about": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "AiHandoff": {
+        "type": "object",
+        "required": [
+          "id",
+          "project",
+          "session_id",
+          "about",
+          "items"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project": {
+            "$ref": "#/components/schemas/PolicyProject"
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "about": {
+            "type": "string",
+            "nullable": true
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiReportItem"
+            }
+          }
+        }
+      },
       "AiItem": {
         "type": "object",
         "required": [
@@ -22375,6 +22451,12 @@
             "items": {
               "$ref": "#/components/schemas/AiRef"
             }
+          },
+          "handed_from": {
+            "$ref": "#/components/schemas/AiHandedFrom"
+          },
+          "recorded": {
+            "type": "boolean"
           },
           "masked": {
             "type": "boolean"
@@ -22446,6 +22528,9 @@
           },
           "report": {
             "$ref": "#/components/schemas/AiReport"
+          },
+          "handoff": {
+            "$ref": "#/components/schemas/AiHandoff"
           },
           "change": {
             "$ref": "#/components/schemas/AiFileChange"
@@ -23085,6 +23170,18 @@
           }
         }
       },
+      "AiProjectSession": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
       "AiQuestion": {
         "type": "object",
         "required": [
@@ -23335,6 +23432,30 @@
               }
             ],
             "nullable": true
+          },
+          "brief": {
+            "type": "boolean"
+          },
+          "project": {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "session_id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "session_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
           }
         }
       },
@@ -23458,7 +23579,8 @@
               "required": [
                 "key",
                 "label",
-                "text"
+                "text",
+                "enforced"
               ],
               "properties": {
                 "key": {
@@ -23469,6 +23591,9 @@
                 },
                 "text": {
                   "type": "string"
+                },
+                "enforced": {
+                  "type": "boolean"
                 }
               }
             }
@@ -24236,10 +24361,12 @@
           "kind": {
             "enum": [
               "main",
+              "project",
+              "outside",
+              "about",
               "topic",
               "task",
               "routine_run",
-              "scratch",
               "triage"
             ],
             "type": "string"
@@ -24257,6 +24384,9 @@
             "type": "string",
             "format": "uuid",
             "nullable": true
+          },
+          "project": {
+            "$ref": "#/components/schemas/PolicyProject"
           },
           "about": {
             "type": "object",

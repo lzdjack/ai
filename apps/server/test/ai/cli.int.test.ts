@@ -5,8 +5,8 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { cliLoginNumber, type AccessKeyList, type CliLogin } from '@cloudcraft/core-protocol';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
-import { sendBack } from '../../src/actions/item/send-back.ts';
-import { toTest } from '../../src/actions/release/to-test.ts';
+import { moveProject } from '../../src/actions/item/triage.ts';
+import { drop } from '../../src/actions/request/follow.ts';
 import { actionBench, type ActionBench, type DemoSpace } from './action-bench.ts';
 import { asksIn, comeBack, computer, CTRL_C, ENTER } from './cli-bench.ts';
 import { asked, type Script } from './model.ts';
@@ -24,8 +24,9 @@ afterAll(async () => {
   await b?.stop();
 });
 
-const BACK = sendBack.examples[0]!.args as Record<string, unknown>;
-const TEST = toTest.examples[0]!.args as Record<string, unknown>;
+// 拿钥匙说的只查和分派（docs/10 §17.16 第 8 条），用两件它做得了的：直接做的，和要先确认的
+const MOVE = moveProject.examples[0]!.args as Record<string, unknown>;
+const DROP = drop.examples[1]!.args as Record<string, unknown>;
 const words = (s: Script) => JSON.stringify(s);
 const answer = (say: string) => words({ calls: [], say });
 const question = words({
@@ -208,12 +209,12 @@ it('换一个云匠登录：旧钥匙只发给旧地址作废；退出要服务�
 }, 60_000);
 
 it('说一句、接着说、带文件、一直聊、喊停；写错了是 1', async () => {
-  const { s, cli, home } = await signedIn(sendBack);
-  const did = await cli([b.wordsOf(sendBack, BACK)]);
+  const { s, cli, home } = await signedIn(moveProject);
+  const did = await cli([b.wordsOf(moveProject, MOVE)]);
   expect(did).toMatchObject({ exit: 0, out: expect.stringMatching(/✓ 做成了：.*M-/) });
   expect(await b.runs(s)).toMatchObject([{ said_via: 'sdk', confirmed: false }]);
-  // 再打回一次做不成
-  expect((await cli([b.wordsOf(sendBack, BACK)])).exit).toBe(1);
+  // 没有这张单，做不成
+  expect((await cli([b.wordsOf(moveProject, { ...MOVE, item: 'M-999' })])).exit).toBe(1);
 
   const log = path.join(home, 'error.log');
   fs.writeFileSync(log, 'ERROR 登录失败');
@@ -222,7 +223,7 @@ it('说一句、接着说、带文件、一直聊、喊停；写错了是 1', as
     out: '看过了\n',
   });
   expect(asked.at(-1)!.messages.join('\n')).toContain('ERROR 登录失败');
-  expect(asked.at(-1)!.messages.join('\n')).toContain('send_back');
+  expect(asked.at(-1)!.messages.join('\n')).toContain(moveProject.id);
   const before = asked.at(-1)!.messages.length;
   await cli([answer('新话题')]);
   expect(asked.at(-1)!.messages.length).toBeLessThan(before);
@@ -244,8 +245,8 @@ it('说一句、接着说、带文件、一直聊、喊停；写错了是 1', as
 
   // 从另一个窗口喊停；没有在做的也算停了
   expect(await cli(['stop'])).toMatchObject({ exit: 0, err: expect.stringContaining('没有') });
-  const w = await signedIn(toTest);
-  const waiting = w.cli(['--wait', b.wordsOf(toTest, TEST)]);
+  const w = await signedIn(drop);
+  const waiting = w.cli(['--wait', b.wordsOf(drop, DROP)]);
   await b.until('the card', async () => {
     const { rows } = await b.su.query('select 1 from ai_approvals where workspace_id = $1', [
       w.s.workspaceId,
@@ -274,7 +275,7 @@ it('说一句、接着说、带文件、一直聊、喊停；写错了是 1', as
 }, 90_000);
 
 it('要确认的：有人看着才问，按 y 才做；没有人看着不替人点，退出 2；--wait 等本人在别处点', async () => {
-  const say = b.wordsOf(toTest, TEST);
+  const say = b.wordsOf(drop, DROP);
   const cardOf = async (s: DemoSpace) =>
     (
       await b.su.query<{ id: string }>(
@@ -292,7 +293,7 @@ it('要确认的：有人看着才问，按 y 才做；没有人看着不替人�
     );
 
   // 按别的键再问一次；提前按的 y 不算
-  const yes = await signedIn(toTest);
+  const yes = await signedIn(drop);
   const did = await yes.cli([say], {
     keys: [
       ['n 不做：', ENTER],
@@ -302,17 +303,17 @@ it('要确认的：有人看着才问，按 y 才做；没有人看着不替人�
   });
   expect(did).toMatchObject({ exit: 0, unpressed: 0 });
   expect(await b.runs(yes.s)).toMatchObject([{ said_via: 'sdk', confirmed: true }]);
-  // 已经发过了：一开始就做不成，没有卡，也不能算做成
+  // 已经撤掉了：一开始就做不成，没有卡，也不能算做成
   expect(await yes.cli([say])).toMatchObject({
     exit: 1,
     out: expect.stringContaining('– 没有做'),
   });
 
-  const no = await signedIn(toTest);
+  const no = await signedIn(drop);
   expect((await no.cli([say], { keys: [['n 不做：', `n${ENTER}`]] })).exit).toBe(1);
   expect(await b.runs(no.s)).toEqual([]);
 
-  const { s, cli } = await signedIn(toTest);
+  const { s, cli } = await signedIn(drop);
   const left = await cli(['--json', say]);
   expect(left.exit).toBe(2);
   expect(JSON.parse(left.out)).toMatchObject({
@@ -326,7 +327,7 @@ it('要确认的：有人看着才问，按 y 才做；没有人看着不替人�
   await ownerSays(s, 'approved');
   await b.until('it to be done', async () => (await b.runs(s)).length === 1);
 
-  const w = await signedIn(toTest);
+  const w = await signedIn(drop);
   const waited = w.cli(['--json', '--wait', say]);
   await ownerSays(w.s, 'approved');
   const { exit, out, err } = await waited;
@@ -336,17 +337,17 @@ it('要确认的：有人看着才问，按 y 才做；没有人看着不替人�
   expect(JSON.parse(out)).toMatchObject({
     ok: true,
     actions: [{ outcome: 'done' }],
-    links: [{ link: expect.stringContaining('cloudcraft://') }],
+    links: [],
   });
   expect(err).not.toBe('');
 
   // 正在问的时候，本人在手机上点了
-  const e = await signedIn(toTest);
+  const e = await signedIn(drop);
   const both = await e.cli([say], { keys: [['n 不做：', () => ownerSays(e.s, 'approved')]] });
   expect(both).toMatchObject({ exit: 0, err: expect.stringContaining('别处') });
 
   // 问的时候按 Ctrl+C：不做，停下
-  const c = await signedIn(toTest);
+  const c = await signedIn(drop);
   expect((await c.cli([say], { keys: [['n 不做：', CTRL_C]] })).exit).toBe(1);
   expect(await b.runs(c.s)).toEqual([]);
 }, 120_000);

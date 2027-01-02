@@ -6,23 +6,32 @@ import { TICKET_KINDS } from './ticket-kinds.ts';
 export const AI_AGENT_KINDS = ['personal', 'team'] as const;
 export const AI_AGENT_STATUSES = ['active', 'disabled'] as const;
 
+/**
+ * 会话种类（docs/10 §17.16 第 1 条）：main 全局 AI，每人每个空间一段；project 一个人在一个项目里的对话；outside 拿登录
+ * 钥匙从别的程序说的；about Skill 和开工向导里的，只在那两处看得到；topic 是还没换掉的旧页面开的话题
+ */
 export const AI_SESSION_KINDS = [
   'main',
+  'project',
+  'outside',
+  'about',
   'topic',
   'task',
   'routine_run',
-  'scratch',
   'triage',
 ] as const;
 export type AiSessionKind = (typeof AI_SESSION_KINDS)[number];
+/** 和人说话的几种：能登记等待、记下从这里开的事、先查好再答；任务、定时、分诊照自己的说明做 */
+export const AI_TALK_KINDS = ['main', 'project', 'outside', 'about', 'topic'] as const;
+export const isTalk = (kind: string): boolean =>
+  (AI_TALK_KINDS as readonly string[]).includes(kind);
 /**
  * AI 的活分两队（docs/10 §12.8）：talk 有人在等着看回答，work 没人在等（修单、定时、分配负责人、找代码）。两队各有
  * 各的位子，后一队再忙也不占前一队的
  */
 export const AI_QUEUES = ['talk', 'work'] as const;
 export type AiQueue = (typeof AI_QUEUES)[number];
-export const queueOf = (kind: AiSessionKind): AiQueue =>
-  kind === 'task' || kind === 'routine_run' || kind === 'triage' ? 'work' : 'talk';
+export const queueOf = (kind: AiSessionKind): AiQueue => (isTalk(kind) ? 'talk' : 'work');
 /** 模型用量是为了什么（docs/10 §12.5）：对话、修单和别的任务、定时、分配负责人、找代码、核对、总结团队经验 */
 export const AI_USAGE_SOURCES = [
   'talk',
@@ -43,8 +52,8 @@ export const AI_TRUST = ['trusted', 'untrusted'] as const;
 export const AI_INBOX_CHANNELS = ['app', 'pc', 'mobile', 'sdk'] as const;
 export type AiInboxChannel = (typeof AI_INBOX_CHANNELS)[number];
 /**
- * regenerate：从那句话之前分叉出新版本重答；select：换到另一个版本；fork：从某一条起开一个新话题（§16.2 D7）。
- * 这三种改的是话题看哪条对话、或者要分叉记录，只有持有会话的 worker 能做，所以也走收件箱。
+ * regenerate：从那句话之前分叉出新版本重答；select：换到另一个版本（§16.2 D7）。这两种改的是会话看哪条对话，只有持有
+ * 会话的 worker 能做，所以也走收件箱。record：云匠写一条进记录，不叫 AI 回答（docs/10 §17.16 第 14、15 条）。
  */
 export const AI_INBOX_KINDS = [
   'message',
@@ -55,7 +64,7 @@ export const AI_INBOX_KINDS = [
   'withdraw',
   'regenerate',
   'select',
-  'fork',
+  'record',
 ] as const;
 export type AiInboxKind = (typeof AI_INBOX_KINDS)[number];
 export const AI_INBOX_STATUSES = [
@@ -249,19 +258,10 @@ export const AI_REF_KINDS = [
 /** 开工向导的步骤 */
 export const AI_SETUP_STEPS = ['connect', 'repos', 'envs', 'check'] as const;
 
-/**
- * 「从这里分叉」开出的新话题，第一条就是它（§16.2 D7）：写明这条对话属于哪个话题、从哪个话题分出来，并把原话题
- * 里已经做过的、会改东西的调用列给模型，免得它在新话题里再做一遍。
- */
+/** 以前「从这里分叉」开出的话题，第一条就是它，写明这条对话属于哪个话题。现在不再写，只为读得对那时留下的记录 */
 export const AI_FORK_ENTRY = 'cc.fork';
 /** 根对话的第一条，模型看不到：有了它，第一句话也有「前一条」，重答能从它分叉 */
 export const AI_START_ENTRY = 'cc.start';
-export interface AiFork {
-  [k: string]: unknown;
-  session_id: string;
-  from_session_id: string;
-  done: { tool: string; outcome: AiCallOutcome }[];
-}
 
 export const AI_ENV_KINDS = ['personal', 'task', 'verify', 'scratch', 'device'] as const;
 export const AI_ENV_HOLDER_KINDS = ['session', 'check', 'human_takeover'] as const;

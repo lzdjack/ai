@@ -21,6 +21,7 @@ import {
   createAiTopic,
   ensureMain,
   listAiSessions,
+  openProjectSession,
   readAiSession,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
@@ -40,6 +41,8 @@ let A: Who;
 let P: Who;
 /** A 自己的空间 */
 let own = '';
+/** 空间里的那个项目 */
+let projectId = '';
 let server: ReturnType<typeof buildApp>;
 let worker: AiWorker;
 let workerDb: Db;
@@ -54,6 +57,7 @@ beforeAll(async () => {
   waker = aiWaker(db);
   const S = await seedSpace(db, 'personal');
   A = { userId: S.userId, workspaceId: S.workspaceId };
+  projectId = S.projectId;
   own = await db.orm.transaction(
     async (tx) =>
       (await createWorkspace(tx, A.userId, { kind: 'personal', slug: 'own', name: '我的' }))
@@ -205,19 +209,23 @@ describe('个性化', () => {
   it('「给 AI 的说明」页面上写的就是模型收到的：固定规则一条不少，改了「怎么做」下一次就照新的', async () => {
     const page = async (role: string) =>
       (await listAiRoles(db, [], A.userId, A.workspaceId)).items.find((x) => x.role === role)!;
-    const lines = (r: Awaited<ReturnType<typeof page>>) => [
+    /** `not`：这种对话里没有的那几组，全局 AI 和项目对话各有一组自己的 */
+    const lines = (r: Awaited<ReturnType<typeof page>>, ...not: string[]) => [
       r.body!,
       // 这一条只在写了个性化时带上，先查好单子那条只在说到某张单时带上（work.int.test.ts），那句「主动检查」只在它跑的时候带上；拿登录钥匙来说话时才有的那几条在 access-keys 里看
       ...r.groups
+        .filter((g) => !not.includes(g.key))
         .flatMap((g) => g.rules)
         .filter((x) => !['personal', 'proactive', 'ahead', 'found'].includes(x.key))
         .map((x) => x.text)
         .filter((x) => !Object.values(KEY_RULES).some((k) => k.text === x)),
     ];
-    const topic = (await createAiTopic(db, A, {})).id;
+    const { id: inProject } = await openProjectSession(db, A, projectId);
     const before = await page('colleague');
-    const first = await heard(A, topic);
-    for (const x of lines(before)) expect(first).toContain(x);
+    const first = await heard(A, inProject);
+    for (const x of lines(before, 'global')) expect(first).toContain(x);
+    const global = await heard(A, await mainOf(A));
+    for (const x of lines(before, 'project')) expect(global).toContain(x);
 
     for (const [stage, body] of [
       ['colleague', '每次先说结论，再说依据'],
@@ -234,7 +242,7 @@ describe('个性化', () => {
     await su.query(`update ai_sessions set kind = 'routine_run' where id = $1`, [run]);
     const got = await heard(A, run);
     for (const role of ['colleague', 'routine'])
-      for (const x of lines(await page(role))) expect(got).toContain(x);
+      for (const x of lines(await page(role), 'global', 'project')) expect(got).toContain(x);
     expect(got).not.toContain(before.body!);
     expect(await heard(A, (await createAiTopic(db, A, {})).id)).not.toContain('定时的结果只写三行');
   });

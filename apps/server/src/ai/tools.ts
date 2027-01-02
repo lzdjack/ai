@@ -60,10 +60,12 @@ import type { ModelGateway } from '../service/model-proxy.ts';
 import { backupUnexamined, fastReviewer, gatewayOf } from '../service/ai-settings-service.ts';
 import { countUsage } from '../service/ai-usage-service.ts';
 import { tellLater } from './card-notice.ts';
+import { mayHere, ONLY_LOOKS } from './global-rules.ts';
 import { KEY_BLOCK, opens, underKey, type SessionKey } from './key-rules.ts';
 import { OutletRefusedError, resumeClaim, throughOutlet, type LeftOpen } from './outlet.ts';
 import type { ToolCards } from './read.ts';
-import { ASKED_KINDS } from './refs.ts';
+import type { SpokenLine } from '../service/handoff-service.ts';
+import { ASKED_KINDS, askOf, saidIn } from './refs.ts';
 import { withAiSessionTx, type AiSessionLease } from './sessions.ts';
 import type { AiWorkerSettings } from './settings.ts';
 import type { FixedRule } from './role-rules.ts';
@@ -115,6 +117,8 @@ export interface AiToolCall extends AiToolWho {
   calls?: ReadonlyMap<string, TurnCall>;
   /** 这一回合人说的话（`needsSaid` 的工具才有） */
   said?: string;
+  /** 同上，一句一条，带着附件和它在会话记录里的编号 */
+  lines?: SpokenLine[];
   /** 这次调用是怎么来的（`needsSource` 的工具才有），记进操作记录 */
   source?: CallSource;
   /** 这次调用过了审查、规则或人的确认；直接做的和没认定的（`asked: 'submit'`）没有 */
@@ -188,6 +192,8 @@ export interface AiTool {
   env?(who: AiToolWho): Promise<string | null>;
   /** 一个工具管很多件事的：这次做的是哪件；登录钥匙按件勾（key-rules.ts）。不写就是工具自己 */
   does?(args: object): string;
+  /** 做的是操作清单里的哪一个；做插件功能时没有 */
+  op?(args: object): { id: string; looks?: boolean } | undefined;
   /** 确认卡上的「要做什么」，按参数生成 */
   describe(args: object, who: AiToolWho): string | Promise<string>;
   /** 确认卡上分行写的：发到、内容、第几轮……；label 已经是给人看的话 */
@@ -217,6 +223,7 @@ export const defineAiTool = <P extends object>(
     | 'parameters'
     | 'describe'
     | 'does'
+    | 'op'
     | 'run'
     | 'halt'
     | 'refuse'
@@ -227,6 +234,7 @@ export const defineAiTool = <P extends object>(
     parameters: ToolRegistration<P>['parameters'];
     describe(args: ToolArgs<P>, who: AiToolWho): string | Promise<string>;
     does?(args: ToolArgs<P>): string;
+    op?(args: ToolArgs<P>): ReturnType<NonNullable<AiTool['op']>>;
     fields?(args: ToolArgs<P>, who: AiToolWho): AiCardField[] | Promise<AiCardField[]>;
     refuse?(args: ToolArgs<P>, who: AiToolWho): Promise<string | null>;
     classify?(args: ToolArgs<P>, who: AiToolWho): ActionClass | Promise<ActionClass>;
@@ -241,6 +249,8 @@ export interface AiToolSession {
   ownerUserId: string | null;
   kind: AiSessionKind;
   taskId: string | null;
+  /** 项目对话：哪个项目 */
+  projectId: string | null;
   /** 工作项话题：关于哪张单 */
   workItemId: string | null;
   /** 关于一份 Skill 或开工向导的话题 */
@@ -448,7 +458,7 @@ export function toolRegistration(t: AiTool, d: ToolDeps): ToolRegistration {
               turn,
               signal,
               ...(t.needsCalls ? { calls: sofar?.calls } : {}),
-              ...(t.needsSaid ? { said: sofar?.said } : {}),
+              ...(t.needsSaid ? { said: sofar?.said, lines: sofar?.lines } : {}),
               ...(source ? { source } : {}),
               ...(approvalId === undefined ? {} : { approved: true }),
             });
@@ -558,6 +568,9 @@ async function decide(
   const session = await d.session(api.conversationId);
   const at = { sessionId: session.id, callKey: String(api.taskId) };
   const inTx = <T>(fn: (tx: Orm) => Promise<T>) => withAiSessionTx(d.db, d.lease, fn, d.settings);
+  // 只查和分派的对话动不了手，点过的卡也放不过去（docs/10 §17.16 第 8 条）
+  const reads = async () => (await classOf(tool, args, whoOf(session, d))).tier === 'read';
+  if (!(await mayHere(session, tool, args, reads))) return { block: ONLY_LOOKS };
   // 说了先看计划、还没点头：会改东西的全拦，点了确认卡也不放（docs/10 §17.15 第 12 条）
   if (
     session.kind === 'task' &&
@@ -957,12 +970,13 @@ async function turnSoFar(
   durableSessionId: string,
   conversationId: number,
   first: number | undefined,
-): Promise<{ calls: Map<string, TurnCall>; said: string }> {
+): Promise<{ calls: Map<string, TurnCall>; said: string; lines: SpokenLine[] }> {
   const calls = new Map<string, TurnCall>();
   const said: string[] = [];
-  if (first === undefined) return { calls, said: '' };
+  const lines: SpokenLine[] = [];
+  if (first === undefined) return { calls, said: '', lines };
   const rows = await tx
-    .select({ record: aiRecordEntries.record })
+    .select({ id: aiRecordEntries.id, record: aiRecordEntries.record })
     .from(aiRecordEntries)
     .where(
       and(
@@ -972,14 +986,16 @@ async function turnSoFar(
       ),
     )
     .orderBy(aiRecordEntries.id);
-  for (const { record } of rows) {
-    const m = (record as EntryRecord).model?.[0];
-    if (m?.role === 'user' && (record as EntryRecord).kind !== AI_REPORT_ENTRY)
-      said.push(textOf(m.content));
+  for (const x of rows) {
+    const record = x.record as EntryRecord;
+    const m = record.model?.[0];
+    if (m?.role === 'user' && record.kind !== AI_REPORT_ENTRY) said.push(saidIn(record));
+    const ask = askOf(record);
+    if (ask && !ask.handoff?.recorded) lines.push({ entryId: x.id, ask });
     if (m?.role === 'toolResult')
       calls.set(m.toolCallId, { tool: m.toolName, ok: !m.isError, text: textOf(m.content) });
   }
-  return { calls, said: said.join('\n\n') };
+  return { calls, said: said.join('\n\n'), lines };
 }
 
 /** 这一回合已经改了几处：结果里写着改了什么、又真做成了的；要改很多处的那一问人点过没有 */

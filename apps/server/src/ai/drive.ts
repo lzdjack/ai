@@ -12,7 +12,6 @@ import {
   ProviderDoc,
   section,
   sessionModels,
-  ToolResultEntry,
   type Conversation,
   type ConversationId,
   type EntryId,
@@ -21,25 +20,23 @@ import {
   type TaskId,
 } from '@cloudcraft/durable-session';
 import {
-  AI_FORK_ENTRY,
   AI_REPORT_ENTRY,
   AI_START_ENTRY,
   AI_WORKFLOW_MATERIAL_ENTRY,
-  type AiCallOutcome,
-  type AiFork,
   type AiRef,
   type AiReport,
   type AiTaskBrief,
   type AiSessionKind,
   type AiTurnEndReason,
 } from '@cloudcraft/core-protocol';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { Db, Orm } from '../db/client.ts';
-import { aiOutletClaims, aiSessions, userChanges } from '../db/schema/index.ts';
+import { aiSessions } from '../db/schema/index.ts';
 import { APPROVAL_KEY, ApprovalSettled, conversationsOf } from './approvals.ts';
 import { blockBreaker, sameCallBreaker, turnClock } from './breaker.ts';
 import type { AiReviewer } from './guard.ts';
 import { backgroundHook } from './context.ts';
+import { given } from './global-rules.ts';
 import { offers } from './key-rules.ts';
 import {
   inboxByClientId,
@@ -57,8 +54,6 @@ import {
   type AiSessionLease,
 } from './sessions.ts';
 import type { ModelStreams, TurnOf } from './models.ts';
-import { outcomeOf } from './outlet.ts';
-import type { ToolCards } from './read.ts';
 import type { AiWorkerSettings } from './settings.ts';
 import { coreTools } from './core-tools.ts';
 import {
@@ -69,7 +64,7 @@ import {
 } from './role-rules.ts';
 import { inWorkspace } from '../service/iam-service.ts';
 import { resolveStageSkill } from '../service/skill-stages.ts';
-import { askInput, type Ask } from './refs.ts';
+import { askInput, type Ask, type HandedOver } from './refs.ts';
 import { reportText } from './report.ts';
 import { briefInput } from './task-brief.ts';
 import { stepDoor } from './step-door.ts';
@@ -83,8 +78,9 @@ import {
   type AiToolSession,
 } from './tools.ts';
 import { afterTaskTurn, tellTicket } from '../service/ai-task-resume.ts';
-import { endReason, entriesSince, submissionOf, USED_UP, writeTurnEnd } from './turn-end.ts';
+import { endReason, submissionOf, USED_UP, writeTurnEnd } from './turn-end.ts';
 import { countAnswer } from './usage.ts';
+import { seenProject } from '../repo/ai-session-repo.ts';
 import { usedUp } from '../service/ai-usage-service.ts';
 import { SessionView, type Generating } from './view.ts';
 import { AI_DELTA_CHANNEL, aiChanged } from './wake.ts';
@@ -175,7 +171,7 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
     if (!found) throw new Error(`no session for conversation ${conversationId}`);
     return found;
   }
-  /** 重答、换版本、分叉以后会话和对话的对应变了，重新读 */
+  /** 重答、换版本以后会话和对话的对应变了，重新读 */
   const forget = () => sessions.clear();
 
   /** 熔断要停的回合；停止流程只在循环里走，钩子里只登记 */
@@ -330,9 +326,9 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
         const remove =
           session.kind === 'task'
             ? notInTasks
-            : key
-              ? registrations.filter((_, i) => !offers(key, tools[i]!))
-              : [];
+            : registrations.filter(
+                (_, i) => !given(session, tools[i]!) || (key && !offers(key, tools[i]!)),
+              );
         const offered = new Set(agent.tools.map((t) => t.name));
         const sameTools = registrations.every((t) => offered.has(t.name) !== remove.includes(t));
         if (agent.maxTurns !== maxTurns || !sameTools)
@@ -354,6 +350,9 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
       const liveOf = (conversationId: ConversationId): Promise<LiveState | undefined> =>
         harness.snapshot(LiveDoc, conversationId, ctx);
       const overTime = turnClock(s, inTx);
+      /** 正在答着就看不到这个项目了（离开了、项目删了）：停下（docs/10 §17.16 第 3 条） */
+      const projectGone = async ({ session: { projectId } }: Open) =>
+        !!projectId && !(await inTx((tx) => seenProject(tx, projectId)));
 
       /** 上一个回合没答完就结束了：留一条说明 */
       const noteEnd = async ({ conversation, session }: Open, why?: AiTurnEndReason) => {
@@ -395,8 +394,6 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
           noteEnd,
           stopTurn,
           rebind,
-          forget,
-          durableSessionId: id,
         });
 
       // 根对话不一定还有会话看着它（重答以后主对话改看分出来的那条），只打开各会话现在绑定的
@@ -429,7 +426,8 @@ export function driveAiSession(lease: AiSessionLease, d: DriveDeps): Drive {
           trips.delete(conversationId);
           if (live?.run && tripped) await stopTurn(x, tripped);
           else if (live?.run) {
-            if (await overTime(x.conversation, x.session, live.run, ctx))
+            if (await projectGone(x)) await stopTurn(x, 'stopped');
+            else if (await overTime(x.conversation, x.session, live.run, ctx))
               await stopTurn(x, 'time_limit');
           } else await noteEnd(x);
           await x.view.write(ctx);
@@ -531,9 +529,7 @@ function isLeaseLost(e: unknown): boolean {
 
 interface InputDeps {
   harness: Harness;
-  durableSessionId: string;
   rebind(sessionId: string, from: ConversationId, to: ConversationId): Promise<void>;
-  forget(): void;
   inTx<T>(fn: (tx: Orm) => Promise<T>): Promise<T>;
   open(id: ConversationId): Promise<Open>;
   liveOf(id: ConversationId): Promise<LiveState | undefined>;
@@ -566,6 +562,7 @@ async function handleInput(m: QueuedInput, takenBack: boolean, d: InputDeps): Pr
   const payload = m.payload as {
     text?: string;
     refs?: AiRef[];
+    handoff?: HandedOver;
     brief?: AiTaskBrief;
     material_follows?: boolean;
     round_no?: number;
@@ -606,6 +603,22 @@ async function handleInput(m: QueuedInput, takenBack: boolean, d: InputDeps): Pr
       }
       return CONSUMED;
     }
+    case 'record': {
+      if (await submissionOf(conversation, m.id, ctx)) return CONSUMED;
+      // 正在回答时 pi-durable 先放着，这一步结束再写进去
+      const { content, entry } = payload.report
+        ? materialInput(payload)
+        : askInput({ text: payload.text ?? '', refs: payload.refs, handoff: payload.handoff });
+      await conversation.submit(
+        {
+          type: 'write',
+          requestId: m.id,
+          entry: { ...entry!, model: [{ role: 'user', content, timestamp: Date.now() }] },
+        },
+        ctx,
+      );
+      return CONSUMED;
+    }
     case 'message':
     case 'steer': {
       const known = await submissionOf(conversation, m.id, ctx);
@@ -644,7 +657,11 @@ async function handleInput(m: QueuedInput, takenBack: boolean, d: InputDeps): Pr
               ? briefInput(payload.brief)
               : payload.hidden
                 ? materialInput(payload)
-                : askInput({ text: payload.text ?? '', refs: payload.refs })),
+                : askInput({
+                    text: payload.text ?? '',
+                    refs: payload.refs,
+                    handoff: payload.handoff,
+                  })),
             requestId: m.id,
             whenBusy: m.kind === 'steer' ? 'steer' : 'followUp',
             // 停止只停正在做的；排队的留着，等下一条消息一起处理，或者由用户撤回
@@ -667,8 +684,6 @@ async function handleInput(m: QueuedInput, takenBack: boolean, d: InputDeps): Pr
       return withdraw(m, payload.client_msg_id ?? '', x, d);
     case 'regenerate':
       return run ? { status: 'rejected', reason: 'busy' } : regenerate(m, x, d);
-    case 'fork':
-      return fork(m, x, d);
     case 'select': {
       if (run) return { status: 'rejected', reason: 'busy' };
       const to = (m.payload as { conversation_id: number }).conversation_id as ConversationId;
@@ -757,134 +772,6 @@ async function regenerate(m: QueuedInput, x: Open, d: InputDeps): Promise<Settle
     );
   }
   return CONSUMED;
-}
-
-/**
- * 从这里分叉（§16.2 D7）：到这一条为止的内容开成一个新话题，第一条写明它属于哪个话题、原话题里已经做过哪些会改东西
- * 的事。新话题的编号是客户端起的，建好以后发 session_created；崩溃后再来，已经写过分叉条目的就接着建话题那一行。
- */
-async function fork(m: QueuedInput, x: Open, d: InputDeps): Promise<Settled> {
-  const { entry_id, new_session_id } = m.payload as { entry_id: number; new_session_id: string };
-  const exists = await d.inTx((tx) =>
-    tx.select({ id: aiSessions.id }).from(aiSessions).where(eq(aiSessions.id, new_session_id)),
-  );
-  if (exists.length) return CONSUMED;
-  const started = await d.inTx((tx) =>
-    tx.execute<{ conversation_id: string }>(sql`
-      select conversation_id from ai_record_entries
-      where durable_session_id = ${d.durableSessionId}::uuid and record ->> 'kind' = ${AI_FORK_ENTRY}
-        and record -> 'data' ->> 'session_id' = ${new_session_id} limit 1`),
-  );
-  let conversationId =
-    started.rows[0] && (Number(started.rows[0].conversation_id) as ConversationId);
-  if (!conversationId) {
-    const done = await doneBefore(x.conversation, entry_id, d);
-    const branch = await x.conversation.fork(
-      entry_id as EntryId,
-      { ownership: { kind: 'ownerless' } },
-      ctx,
-    );
-    const data: AiFork = { session_id: new_session_id, from_session_id: m.sessionId, done };
-    const lines = [
-      'This topic was forked from an earlier conversation; nothing on the computer was copied.',
-      ...(done.length ? ['Already carried out there, do not repeat without checking:'] : []),
-      ...done.map((c) => `- ${c.tool}: ${c.outcome}`),
-    ];
-    await branch.submit(
-      {
-        type: 'write',
-        requestId: `${AI_FORK_ENTRY}:${new_session_id}`,
-        entry: {
-          kind: AI_FORK_ENTRY,
-          data: JSON.parse(JSON.stringify(data)) as never,
-          model: [
-            {
-              role: 'user',
-              content: `<system_note>\n${lines.join('\n')}\n</system_note>`,
-              timestamp: Date.now(),
-            },
-          ],
-        },
-      },
-      ctx,
-    );
-    conversationId = branch.id;
-  }
-  await d.inTx(async (tx) => {
-    const [from] = await tx.select().from(aiSessions).where(eq(aiSessions.id, m.sessionId));
-    if (!from) return;
-    await tx.insert(aiSessions).values({
-      id: new_session_id,
-      workspaceId: from.workspaceId,
-      durableSessionId: from.durableSessionId,
-      conversationId: Number(conversationId),
-      ownerUserId: from.ownerUserId,
-      agentProfileId: from.agentProfileId,
-      kind: 'topic',
-      title: from.title,
-      parentSessionId: from.id,
-      forkedFromEntry: entry_id,
-      workItemId: from.workItemId,
-      aboutKind: from.aboutKind,
-      aboutId: from.aboutId,
-    });
-    if (from.ownerUserId)
-      await tx.insert(userChanges).values({
-        workspaceId: from.workspaceId,
-        userId: from.ownerUserId,
-        kind: 'session_created',
-        refId: new_session_id,
-      });
-  });
-  d.forget();
-  return CONSUMED;
-}
-
-/** 到这一条为止做过的、会改东西的调用 */
-async function doneBefore(
-  conversation: Conversation,
-  upTo: number,
-  d: InputDeps,
-): Promise<{ tool: string; outcome: AiCallOutcome }[]> {
-  const found = await entriesSince(
-    (q, limit, cursor, c) =>
-      conversation.entries({ ...q, maxEntryId: upTo as EntryId }, limit, cursor, c),
-    undefined,
-    ctx,
-  );
-  const results = found
-    .filter((e) => ToolResultEntry.is(e) && e.byTaskId !== undefined)
-    .reverse()
-    .map((e) => ({
-      callKey: String(e.byTaskId),
-      tool: (e.model?.[0] as { toolName?: string }).toolName ?? '',
-      said: (e.model?.[0] as { details?: ToolCards }).details,
-    }));
-  if (!results.length) return [];
-  const claims = await d.inTx((tx) =>
-    tx
-      .select({
-        callKey: aiOutletClaims.callKey,
-        effect: aiOutletClaims.effectClass,
-        status: aiOutletClaims.status,
-        resultRef: aiOutletClaims.resultRef,
-      })
-      .from(aiOutletClaims)
-      .where(
-        and(
-          eq(aiOutletClaims.durableSessionId, d.durableSessionId),
-          inArray(
-            aiOutletClaims.callKey,
-            results.map((r) => r.callKey),
-          ),
-        ),
-      ),
-  );
-  return results.flatMap(({ callKey, tool, said }) => {
-    const c = claims.find((x) => x.callKey === callKey);
-    if (!c || c.effect === 'read') return [];
-    return [{ tool, outcome: outcomeOf(c, said) }];
-  });
 }
 
 /** 一条通知最多 8000 字节；中文一个字 3 字节，再留出转义和别的字段 */

@@ -6,6 +6,7 @@ import type { AiTool } from '../../src/ai/tools.ts';
 import {
   aiWorkerSettings,
   computerSettings,
+  codeLookSettings,
   findCodeSettings,
   logLookupSettings,
   triageSettings,
@@ -24,6 +25,7 @@ export function examTools(
     logs: logLookupSettings(c),
     computer: computerSettings(c).tools,
     vault: work.vault,
+    codeLook: codeLookSettings(c),
     findCode: {
       db: work.db,
       vault: work.vault,

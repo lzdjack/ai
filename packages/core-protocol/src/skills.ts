@@ -282,7 +282,15 @@ export const AiRoleGroup = Type.Object({
   key: Type.String(),
   /** 一个岗位分几种场合时，这是哪一种 */
   title: Type.Union([Type.String(), Type.Null()]),
-  rules: Type.Array(Type.Object({ key: Type.String(), label: Type.String(), text: Type.String() })),
+  rules: Type.Array(
+    Type.Object({
+      key: Type.String(),
+      label: Type.String(),
+      text: Type.String(),
+      /** 系统也拦着，关不掉 */
+      enforced: Type.Boolean(),
+    }),
+  ),
   tools: Type.Array(
     Type.Object({ name: Type.String(), label: Type.String(), text: Type.String() }),
   ),

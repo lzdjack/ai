@@ -21,7 +21,7 @@ import {
   aiCommand,
   createAiTopic,
   decideAiCard,
-  listAiSessions,
+  openProjectSession,
   readAiSession,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
@@ -58,6 +58,7 @@ let token = '';
 const errors: unknown[] = [];
 const sources = testSources();
 let vaultServer: Server | undefined;
+let projectId = '';
 let vault: Vault;
 const { settings } = testAccounts();
 const plugins: PluginSettings = {
@@ -90,6 +91,7 @@ beforeAll(async () => {
   su = new pg.Pool({ connectionString: t.superUrl, max: 2 });
   const S = await seedSpace(db, 'work-plugins');
   A = { userId: S.userId, workspaceId: S.workspaceId };
+  projectId = S.projectId;
   stopPlugins = await servePlugins(db, sources, [PLUGIN]);
   server = buildApp({
     db,
@@ -200,8 +202,9 @@ const callsMade = () =>
 
 describe('AI 同事用插件的功能', () => {
   it('找到功能和参数，放行的只读功能马上跑，会改东西的先确认', async () => {
-    const main = (await listAiSessions(db, A)).items.find((x) => x.kind === 'main')!;
-    await say(main.id, {
+    // 会改东西的功能在项目对话里才能用（docs/10 §17.16 第 8 条）
+    const talk = await openProjectSession(db, A, projectId);
+    await say(talk.id, {
       calls: [
         [{ name: 'find_action', args: { text: '查看状态，请人确认' } }],
         [{ name: 'do_action', args: { action: STATUS, ticket: 'M-7' } }],
@@ -210,7 +213,7 @@ describe('AI 同事用插件的功能', () => {
         [{ name: 'do_action', args: { action: `${ID}.nope`, ticket: 'M-7' } }],
       ],
     });
-    await ended(main.id, 1);
+    await ended(talk.id, 1);
     const seen = lastAsked();
     expect(seen).toContain(STATUS);
     expect(seen).toContain('"confirms_first":true');
@@ -222,7 +225,7 @@ describe('AI 同事用插件的功能', () => {
 
     // 流程里免确认只管流程：AI 同事用同一个工具，照样先出卡
     await ok('PUT', `/modules/${ID}/no-confirm`, { tools: { ask: true } });
-    await say(main.id, {
+    await say(talk.id, {
       calls: [
         [{ name: 'do_action', args: { action: ASK, ticket: 'M-7', arguments: { key: 'k1' } } }],
       ],
@@ -230,7 +233,7 @@ describe('AI 同事用插件的功能', () => {
     const card = await until('a card', async () => {
       const { rows } = await su.query<{ view: AiSessionView }>(
         'select view from ai_session_views where session_id = $1',
-        [main.id],
+        [talk.id],
       );
       const v = rows[0]?.view;
       return v?.turn?.state === 'waiting' && v.approvals[0];
@@ -247,10 +250,10 @@ describe('AI 同事用插件的功能', () => {
       }),
     );
     waker.wake(
-      (await su.query('select durable_session_id from ai_sessions where id = $1', [main.id]))
+      (await su.query('select durable_session_id from ai_sessions where id = $1', [talk.id]))
         .rows[0].durable_session_id,
     );
-    await ended(main.id, 2);
+    await ended(talk.id, 2);
     expect(lastAsked()).toContain('已请人确认');
     expect(await callsMade()).toHaveLength(before + 1);
   });

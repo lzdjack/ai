@@ -1,10 +1,11 @@
 // 登记等待（docs/10 §17.13 第 17～23 条）：「这三件都好了再发测试」「明天上午提醒我」。这里登记、取消、列出来；到没到由
 // cc-sys 和自动回报同一遍看（opened-item-service.ts）。一条等待属于一段对话，只有对话的主人看得到。
-import type { AiOpenedRef, AiWait, AiWaitList } from '@cloudcraft/core-protocol';
+import { isTalk, type AiOpenedRef, type AiWait, type AiWaitList } from '@cloudcraft/core-protocol';
 import { and, asc, count, eq, isNull, sql } from 'drizzle-orm';
 import type { Db, Tx } from '../db/client.ts';
 import { aiOpenedItems, aiSessions, commitments } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
+import { inSeenProject } from '../repo/ai-session-repo.ts';
 import { ticketNamed } from './assistant-tools.ts';
 import { ApiFailure } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
@@ -104,13 +105,13 @@ async function waitedFor(
   return (await itemStates(tx, [ref])).get(refKey(ref))!;
 }
 
-/** 只有主对话和话题能登记，条数有上限 */
+/** 只有和人说话的对话能登记，条数有上限 */
 async function roomIn(tx: Tx, sessionId: string, max: number) {
   const [session] = await tx
     .select({ kind: aiSessions.kind })
     .from(aiSessions)
     .where(and(eq(aiSessions.id, sessionId), isNull(aiSessions.deletedAt)));
-  if (session?.kind !== 'main' && session?.kind !== 'topic') throw new NotFoundError();
+  if (!session || !isTalk(session.kind)) throw new NotFoundError();
   const [x] = await tx
     .select({ n: count() })
     .from(commitments)
@@ -181,6 +182,7 @@ export const waitsOf = (tx: Tx, userId: string, sessionId?: string) =>
     .where(
       and(
         eq(aiSessions.ownerUserId, userId),
+        inSeenProject,
         eq(commitments.status, 'waiting'),
         sessionId ? eq(commitments.sessionId, sessionId) : undefined,
       ),
@@ -221,6 +223,7 @@ export const listWaits = (
           eq(aiSessions.id, sessionId),
           eq(aiSessions.ownerUserId, who.userId),
           isNull(aiSessions.deletedAt),
+          inSeenProject,
         ),
       );
     if (!s) throw new NotFoundError();

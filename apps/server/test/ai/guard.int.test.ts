@@ -30,7 +30,7 @@ import { notifications, type Notifications } from '../../src/realtime/notificati
 import {
   aiCommand,
   decideAiCard,
-  listAiSessions,
+  createAiTopic,
   readAiSession,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
@@ -50,7 +50,8 @@ let waker: AiWaker;
 /** 在电脑上点「只放这一次」 */
 let A: Who;
 let B: Who;
-let main: string;
+/** 一个话题：全局 AI 里没登记的工具一律不能做（docs/10 §17.16 第 9 条），这里的几个假工具在它里面试 */
+let talk: string;
 let worker: AiWorker;
 let workerDb: Db;
 let notes: Notifications;
@@ -164,7 +165,7 @@ beforeAll(async () => {
     streams: () => scriptedModel,
     onError: (e) => errors.push(e),
   });
-  main = (await listAiSessions(db, A)).items.find((x) => x.kind === 'main')!.id;
+  talk = (await createAiTopic(db, A, {})).id;
 });
 afterEach(() => {
   expect(errors.splice(0).slice(0, 3)).toEqual([]);
@@ -187,7 +188,7 @@ async function until<T>(what: string, get: () => Promise<T | undefined | false |
   }
 }
 
-const read = () => readAiSession(db, A, main, {});
+const read = () => readAiSession(db, A, talk, {});
 const answersOf = (d: Awaited<ReturnType<typeof read>>) =>
   d.items.filter((x) => x.kind === 'assistant' && !x.aborted).length;
 let n = 0;
@@ -199,7 +200,7 @@ async function say(script: Script) {
     A,
     {
       type: 'send',
-      session_id: main,
+      session_id: talk,
       mode: 'auto',
       text: JSON.stringify(script),
       client_msg_id: `g${++n}`,
@@ -405,7 +406,7 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
     await ended(before);
     await turn({ calls: [[{ name: 'look', args: { what: 'x' } }]] });
 
-    const g = await aiSessionGuard(db, A.userId, A.workspaceId, main, since);
+    const g = await aiSessionGuard(db, A.userId, A.workspaceId, talk, since);
     expect(g.today).toEqual({ direct: 1, auto_review: 0, people: 1, blocked: 0 });
     expect(g.settled[0]).toMatchObject({
       id: c.id,
@@ -414,7 +415,7 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
       decided_via: 'pc',
       outcome: 'succeeded',
     });
-    await expect(aiSessionGuard(db, B.userId, B.workspaceId, main, since)).rejects.toMatchObject({
+    await expect(aiSessionGuard(db, B.userId, B.workspaceId, talk, since)).rejects.toMatchObject({
       code: 'common.not_found',
     });
   });
@@ -468,7 +469,7 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
         title: 'AI 同事等你确认',
         body: '有一个往外发内容的动作，24 小时内有效。',
         ref_type: 'ai_session',
-        ref_id: main,
+        ref_id: talk,
         kind: 'ai_approval',
       },
     });
@@ -593,7 +594,7 @@ describe('AI 同事调用工具前的五层判断', { timeout: 30_000 }, () => {
     bounce = null;
     expect(sent.slice(mails)).toHaveLength(3);
     expect(lastAsked()).toContain('an earlier change in this same step was not made');
-    const { settled } = await aiSessionGuard(db, A.userId, A.workspaceId, main, new Date(0));
+    const { settled } = await aiSessionGuard(db, A.userId, A.workspaceId, talk, new Date(0));
     expect(settled.find((x) => x.description === 'mail five@x')).toMatchObject({
       status: 'voided',
       void_reason: 'earlier_failed',

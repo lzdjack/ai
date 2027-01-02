@@ -7,7 +7,7 @@ import {
   levelOf,
   placedRepos,
   remoteKey,
-  type RequestRow,
+  type PlaceScope,
 } from '../repo/find-code-repo.ts';
 import { reposOf } from './ai-access-service.ts';
 import {
@@ -57,11 +57,11 @@ const KEEP_MS = 5 * 60_000;
 export function remotePlaces(s: SourceSettings) {
   const kept = new Map<string, { at: number; items: Promise<Listed> }>();
 
-  async function scopes(tx: Tx, r: RequestRow): Promise<Scope[]> {
-    const granted = await grantedConnectors(tx, r.scopeUserId);
+  async function scopes(tx: Tx, who: PlaceScope): Promise<Scope[]> {
+    const granted = await grantedConnectors(tx, who.userId);
     if (!granted.length) return [];
     const types = await connectorsIn(tx, s);
-    const excluded = new Set(r.place?.excluded);
+    const excluded = new Set(who.excluded);
     const out: Scope[] = [];
     for (const c of granted) {
       if (!listsRepos(types, c.pluginId)) continue;

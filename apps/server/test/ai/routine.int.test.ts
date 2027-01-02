@@ -13,6 +13,7 @@ import type { UiSpec } from '@cloudcraft/ui-spec';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { pressCard } from '../../src/ai/card-press.ts';
+import { handoffTools } from '../../src/ai/handoff-tools.ts';
 import { routineTools } from '../../src/ai/routine-tools.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { aiWaker, type AiWaker } from '../../src/ai/wake.ts';
@@ -27,6 +28,7 @@ import {
   decideAiCard,
   ensureMain,
   listAiSessions,
+  openProjectSession,
   readAiSession,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
@@ -44,7 +46,7 @@ import { createTestDb, type TestDb } from '../db.ts';
 import { seedSpace, testSources } from '../fixtures.ts';
 import { setSkillStage } from '../skills.ts';
 import type { Script } from './model.ts';
-import { asked, scriptedModel } from './model.ts';
+import { asked, onText, scriptedModel } from './model.ts';
 import { DEFAULT_ATTENTION_SETTINGS } from '../../src/service/attention-settings.ts';
 
 let t: TestDb;
@@ -90,6 +92,7 @@ beforeAll(async () => {
     tools: [
       ...work,
       ...layoutTools(deps, 2000),
+      ...handoffTools(deps),
       ...routineTools(deps, () => work.map((x) => x.name)),
     ],
     reviewer: null,
@@ -507,6 +510,12 @@ describe('AI 同事的定时', () => {
     await button('do_action', { action: 'item.send_back', item: '$item.id' });
     expect(await press()).toMatchObject({ outcome: 'fill', action: 'item.send_back' });
     await button('tell_bot', { ticket: '$item.id', round: 1, instruction: 'x' });
+    // 让 AI 改代码的按钮，全局 AI 做不了：点的那一下原样交给那个项目，在那边出确认卡（docs/10 §17.16 第 8、11 条）
+    onText.script = (text) =>
+      text.includes('card_button="补充"') && !text.includes('passed on to this project unchanged')
+        ? { calls: [[{ name: 'hand_to_project', args: { project: projectA } }]], say: 'Handed.' }
+        : undefined;
+    const here = await openProjectSession(db, A, projectA);
     await aiCommand(
       db,
       A,
@@ -521,13 +530,15 @@ describe('AI 同事的定时', () => {
       waker,
     );
     const ask = await until('the button card', async () => {
-      const d = await readAiSession(db, A, main.id, {});
+      const d = await readAiSession(db, A, here.id, {});
       return d.turn?.state === 'waiting' && d.approvals[0];
     });
+    onText.script = undefined;
     expect(ask.description).toContain('M-7');
     expect(lastAsked()).toContain('card_button="补充" run="tell_bot"');
     await decideAiCard(db, A, ask.id, { decision: 'denied' }, 'pc', waker);
-    await until('the turn', async () => !(await readAiSession(db, A, main.id, {})).turn);
+    for (const id of [here.id, main.id])
+      await until('the turn', async () => !(await readAiSession(db, A, id, {})).turn);
     // 别人的卡、卡上没有的那一块，都点不了
     await ensureMain(db, O);
     const mainO = (await listAiSessions(db, O)).items.find((x) => x.kind === 'main')!;

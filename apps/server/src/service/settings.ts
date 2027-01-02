@@ -34,6 +34,7 @@ import type { SecondReviewSettings } from './second-review-service.ts';
 import type { ModuleSettings } from './module-service.ts';
 import type { SourceSettings } from './source-service.ts';
 import type { SameSettings } from './same-settings.ts';
+import type { CodeLookSettings } from '../ai/code-tools.ts';
 import type { FindCodeSettings } from './find-code-service.ts';
 import type { TriageSettings } from './triage-service.ts';
 
@@ -286,6 +287,12 @@ export const triageSettings = (c: Config): TriageSettings => ({
   maxResubmit: c.CC_TRIAGE_MAX_RESUBMIT,
   failureStreak: c.CC_TRIAGE_FAILURE_STREAK,
   notifyIntervalMin: c.CC_TRIAGE_NOTIFY_INTERVAL_MIN,
+});
+
+/** 对话里看代码的上限（10 §17.16 第 16 条）。 */
+export const codeLookSettings = (c: Config): CodeLookSettings => ({
+  maxSearches: c.CC_AI_CODE_MAX_SEARCHES,
+  maxReads: c.CC_AI_CODE_MAX_READS,
 });
 
 /** 自己找代码的上限（06 §16.20.1 第 35、44 条）。 */

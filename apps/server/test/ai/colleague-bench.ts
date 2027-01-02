@@ -145,6 +145,7 @@ const jobs = async (x: Ready) => {
         ticket: null,
         acceptance: [],
         constraints: [],
+        projectId: x.s.projectId,
         repoPaths: [],
         paths: [],
         aiNotes: null,

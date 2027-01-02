@@ -417,10 +417,11 @@ const remembered = (r: Reader): SQL => sql`
      and not exists (select 1 from shared_lessons w where w.id = m.lesson_id and w.status = 'pending'
                         and w.deleted_at is null)
   union all
-  select 'rule', c.id, c.text, null, null, null, s.title, c.scope = 'session', null, null, false, 'chat', null,
+  select 'rule', c.id, c.text, null, null, null, coalesce(s.title, sp.name), c.scope = 'session', null, null, false, 'chat', null,
          '{}'::uuid[], null, c.created_at, false, false, c.expires_at, c.rev, c.updated_at
     from constraints c
     left join ai_sessions s on s.id = c.session_id
+    left join projects sp on sp.id = s.project_id and sp.deleted_at is null
    where c.owner_user_id = ${r.userId}::uuid and c.deleted_at is null
      and (c.expires_at is null or c.expires_at > now())`;
 

@@ -486,6 +486,7 @@ export const conversationsOf = (tx: Orm, durableSessionId: string) =>
       ownerUserId: aiSessions.ownerUserId,
       kind: aiSessions.kind,
       taskId: aiSessions.taskId,
+      projectId: aiSessions.projectId,
       workItemId: aiSessions.workItemId,
       aboutKind: aiSessions.aboutKind,
       aboutId: aiSessions.aboutId,

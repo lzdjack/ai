@@ -1,6 +1,6 @@
 // AI 同事底座的表（docs/06 §16.3）。对话和工具的记录由 pi-durable 定格式，存在 ai_record_* 一组表里，只有
 // 存储适配包（packages/durable-session）读写；其余业务变化写各自的表。二期才用的字段（团队同事身份、
-// ai_inbox 的 channel / on_behalf_of、forked_from_entry）一期一起建。
+// ai_inbox 的 channel / on_behalf_of）一期一起建。
 //
 // 都不进操作记录（audit: false）：会话记录本身就是 AI 的记录，做过什么、谁点的头、拦了什么在 action_runs、ai_approvals、
 // ai_blocked_actions。
@@ -180,8 +180,8 @@ export const aiDurableSessions = workspaceTable(
 );
 
 /**
- * 会话：主对话、话题、任务、定时运行、草稿、分诊。指到 pi-durable 里的一条对话；分叉出来的话题和原话题共用
- * 一个写入单位。个人会话只有本人读得到；团队同事的会话 owner_user_id 为空，空间里都读得到。
+ * 会话：全局 AI、项目对话、别的程序说的、Skill 和向导里的、话题、任务、定时运行、分诊。指到 pi-durable 里的一条对话；
+ * 以前分叉出来的话题和原话题共用一个写入单位。个人会话只有本人读得到；团队同事的会话 owner_user_id 为空，空间里都读得到。
  */
 export const aiSessions = workspaceTable(
   'ai_sessions',
@@ -192,10 +192,12 @@ export const aiSessions = workspaceTable(
     ownerUserId: uuid().references(() => users.id),
     agentProfileId: uuid().notNull(),
     kind: text().notNull(),
-    /** 话题的名字：用户起的，或者第一句话；主对话、任务为空 */
+    /** 话题的名字：用户起的，或者第一句话；主对话、项目对话、任务为空 */
     title: text(),
+    /** 项目对话是哪个项目的（docs/10 §17.16 第 2 条）；别的种类为空 */
+    projectId: uuid(),
     parentSessionId: uuid(),
-    /** 分叉自父会话的哪一条 */
+    /** 以前「从这里分叉」开的话题，分叉自父会话的哪一条；现在不再写 */
     forkedFromEntry: big(),
     /** 哪张事项（ai_tasks.work_item_kind 说是哪一种）；没有工作项为空 */
     workItemId: uuid(),
@@ -223,6 +225,8 @@ export const aiSessions = workspaceTable(
     enumCheck('ai_sessions_about_kind_check', 'about_kind', AI_ABOUT_KINDS),
     check('ai_sessions_about_check', sql`(about_kind is null) = (about_id is null)`),
     enumCheck('ai_sessions_status_check', 'status', AI_SESSION_STATUSES),
+    check('ai_sessions_project_check', sql`(kind = 'project') = (project_id is not null)`),
+    sameWs('ai_sessions_project_fk', t.workspaceId, t.projectId, projects),
     sameWs('ai_sessions_durable_fk', t.workspaceId, t.durableSessionId, aiDurableSessions),
     sameWs('ai_sessions_agent_fk', t.workspaceId, t.agentProfileId, aiAgentProfiles),
     sameWs('ai_sessions_parent_fk', t.workspaceId, t.parentSessionId, aiSessions),
@@ -236,17 +240,21 @@ export const aiSessions = workspaceTable(
     uniqueIndex('ai_sessions_main_key')
       .on(t.workspaceId, t.ownerUserId)
       .where(sql`kind = 'main' and deleted_at is null`),
+    // 一个人在一个项目里只有一段对话，两个窗口同时打开也一样
+    uniqueIndex('ai_sessions_project_key')
+      .on(t.workspaceId, t.ownerUserId, t.projectId)
+      .where(sql`kind = 'project'`),
     // 工作项话题：同一个人、同一张单只有一个，从单子页再点进来回到它（分叉出来的不算）
     uniqueIndex('ai_sessions_work_item_key')
       .on(t.workspaceId, t.ownerUserId, t.workItemId)
       .where(
         sql`kind = 'topic' and work_item_id is not null and parent_session_id is null and deleted_at is null`,
       ),
-    // 一份 Skill、一个空间的向导，同一个人也只有一个话题
+    // 一份 Skill、一个空间的向导，同一个人也只有一段
     uniqueIndex('ai_sessions_about_key')
       .on(t.workspaceId, t.ownerUserId, t.aboutKind, t.aboutId)
       .where(
-        sql`kind = 'topic' and about_kind is not null and parent_session_id is null and deleted_at is null`,
+        sql`kind = 'about' and about_kind is not null and parent_session_id is null and deleted_at is null`,
       ),
     uniqueIndex('ai_sessions_triage_key')
       // 找代码按谁的权限找就是谁的会话（§16.20.1 第 38 条）：请别人来看是另一条
@@ -258,8 +266,16 @@ export const aiSessions = workspaceTable(
       .where(sql`kind = 'triage' and deleted_at is null`),
     index('ai_sessions_owner_idx').on(t.workspaceId, t.ownerUserId, t.kind),
   ],
-  // 找代码用掉的 token、停下来问过几次只经数据库函数给合计（app_find_code_tokens、app_request_stats）
-  { audit: false, definerAccess: true, ownerColumn: 'owner_user_id', ownerNullable: true },
+  // 找代码用掉的 token、停下来问过几次只经数据库函数给合计（app_find_code_tokens、app_request_stats）。
+  // 看不到项目的人读不到那个项目的对话
+  {
+    audit: false,
+    definerAccess: true,
+    ownerColumn: 'owner_user_id',
+    ownerNullable: true,
+    mixedProject: true,
+    heldBy: 'durable_session_id',
+  },
 );
 
 // ---------- pi-durable 的记录 ----------
@@ -455,7 +471,8 @@ export const aiInbox = workspaceTable(
   },
   (t) => [
     enumCheck('ai_inbox_channel_check', 'channel', AI_INBOX_CHANNELS),
-    enumCheck('ai_inbox_kind_check', 'kind', AI_INBOX_KINDS),
+    // fork 是以前「从这里分叉」留下的，代码不再写
+    enumCheck('ai_inbox_kind_check', 'kind', [...AI_INBOX_KINDS, 'fork']),
     enumCheck('ai_inbox_status_check', 'status', AI_INBOX_STATUSES),
     sameWs('ai_inbox_session_fk', t.workspaceId, t.sessionId, aiSessions),
     unique('ai_inbox_client_msg_key').on(t.sessionId, t.clientMsgId),
@@ -728,6 +745,11 @@ export const aiTasks = workspaceTable(
   {
     workItemKind: text().$type<(typeof AI_WORK_ITEM_KINDS)[number]>().notNull(),
     workItemId: uuid(),
+    /**
+     * 没有单号的任务是哪个项目的（docs/10 §17.16 第 4 条），建任务时必填；带单号的看单子的项目，这里为空。加这一列
+     * 以前建的也为空
+     */
+    projectId: uuid(),
     parentTaskId: uuid(),
     workflowInstanceId: uuid(),
     nodeRunId: uuid(),
@@ -773,6 +795,8 @@ export const aiTasks = workspaceTable(
     enumCheck('ai_tasks_kind_check', 'kind', AI_TASK_KINDS),
     enumCheck('ai_tasks_work_item_kind_check', 'work_item_kind', AI_WORK_ITEM_KINDS),
     enumCheck('ai_tasks_status_check', 'status', AI_TASK_STATUSES),
+    check('ai_tasks_project_check', sql`project_id is null or work_item_id is null`),
+    sameWs('ai_tasks_project_fk', t.workspaceId, t.projectId, projects),
     sameWs('ai_tasks_parent_fk', t.workspaceId, t.parentTaskId, aiTasks),
     sameWs('ai_tasks_session_fk', t.workspaceId, t.sessionId, aiSessions),
     sameWs('ai_tasks_env_fk', t.workspaceId, t.envId, aiEnvironments),
@@ -783,7 +807,13 @@ export const aiTasks = workspaceTable(
       ),
   ],
   // 环境控制器按任务结束的时间回收它的工作区（sys_computers_expired）
-  { audit: false, ownerColumn: 'owner_user_id', definerAccess: true },
+  {
+    audit: false,
+    ownerColumn: 'owner_user_id',
+    definerAccess: true,
+    mixedProject: true,
+    heldBy: 'session_id',
+  },
 );
 
 /** 验收检查（§16.12）：Bug 的验收检查就是复现检查（kind=repro） */
@@ -1026,6 +1056,29 @@ export const aiOfferAnswers = workspaceTable(
 );
 
 /**
+ * 交给项目（docs/10 §17.16 第 11、12 条）：人在一段对话里说的哪句话，原样交到了本人在哪个项目里的对话。同一句话交给
+ * 同一个项目只有一条。
+ */
+export const aiHandoffs = workspaceTable(
+  'ai_handoffs',
+  {
+    fromSessionId: uuid().notNull(),
+    /** 交过去的最后一句，在原来那段对话的记录里是哪一条 */
+    fromEntryId: big().notNull(),
+    toSessionId: uuid().notNull(),
+    /** AI 加的一句：说的是其中哪一件 */
+    about: text(),
+  },
+  (t) => [
+    sameWs('ai_handoffs_from_fk', t.workspaceId, t.fromSessionId, aiSessions),
+    sameWs('ai_handoffs_to_fk', t.workspaceId, t.toSessionId, aiSessions),
+    unique('ai_handoffs_key').on(t.fromSessionId, t.fromEntryId, t.toSessionId),
+    index('ai_handoffs_to_idx').on(t.workspaceId, t.toSessionId),
+  ],
+  { audit: false, within: { table: 'ai_sessions', column: 'from_session_id' } },
+);
+
+/**
  * 从对话里开的事（docs/10 §17.13）：哪段对话开的、上次看到它怎么样。和开那件事在同一个事务里记；cc-sys 定时比一比，
  * 变了就往那段对话投一条。`mark` 是第几轮，状态一样、轮次变了也算变了。
  */
@@ -1040,11 +1093,17 @@ export const aiOpenedItems = workspaceTable(
     reportedAt: ts(),
     /** 不用再看了：完了、不做了、看不到了、太久没动静 */
     closedAt: ts(),
+    /** 因为哪句交过来的话开的；开它的那段对话照样细说，交过来的那段只写一行 */
+    handoffId: uuid(),
   },
   (t) => [
     enumCheck('ai_opened_items_ref_type_check', 'ref_type', AI_OPENED_KINDS),
     enumCheck('ai_opened_items_state_check', 'state', AI_OPENED_STATES),
     sameWs('ai_opened_items_session_fk', t.workspaceId, t.sessionId, aiSessions),
+    sameWs('ai_opened_items_handoff_fk', t.workspaceId, t.handoffId, aiHandoffs),
+    index('ai_opened_items_handoff_idx')
+      .on(t.workspaceId, t.handoffId)
+      .where(sql`handoff_id is not null`),
     unique('ai_opened_items_key').on(t.workspaceId, t.sessionId, t.refType, t.refId),
     index('ai_opened_items_open_idx')
       .on(t.workspaceId, t.sessionId)

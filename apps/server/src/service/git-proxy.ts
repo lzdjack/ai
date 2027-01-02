@@ -60,6 +60,7 @@ import {
 } from '../db/schema/index.ts';
 import { insertRow } from '../db/write.ts';
 import type { Plan } from '../orchestrator/advance.ts';
+import { inTaskSession } from '../ai/global-rules.ts';
 import { planLocked } from '../repo/plan-repo.ts';
 import { getNodeRunWithFlow, lockHeldLease } from '../repo/runner-repo.ts';
 import { codeMoved } from './code-fetch-queue.ts';
@@ -243,6 +244,8 @@ async function taskRepoOf(tx: Tx, taskId: string, repoId: string) {
     .from(aiTasks)
     .where(and(eq(aiTasks.id, taskId), eq(aiTasks.status, 'active')));
   if (!task?.branch || !task.repos.includes(repoId)) return null;
+  // 只认任务自己的会话：别的对话改不了代码（docs/10 §17.16 第 8 条）
+  if (!(await inTaskSession(tx, task.sessionId))) return null;
   // the project the pushes are recorded under: the work item's when the repo is in it, else the first
   const rows = await tx
     .select({ repo: repos, secretId: connectors.secretId, projectId: repoTargets.projectId })
@@ -258,7 +261,8 @@ async function taskRepoOf(tx: Tx, taskId: string, repoId: string) {
         .from(tickets)
         .where(eq(tickets.id, task.workItemId))
     : [];
-  const row = rows.find((r) => r.projectId === item?.projectId) ?? rows[0]!;
+  const mine = item?.projectId ?? task.projectId;
+  const row = rows.find((r) => r.projectId === mine) ?? rows[0]!;
   const policy: GitPushPolicy = {
     // 说了先看计划、还没点头：只能拉（docs/10 §17.15 第 13 条）。并到别处去的，系统要先把以前写的推上去
     branches: !task.mergeInto && (await planLocked(tx, task.id)) ? [] : [task.branch],

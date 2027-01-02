@@ -5,7 +5,7 @@ import type { McpToolResult } from '@cloudcraft/core-protocol';
 import { inFolder, insidePath } from '@cloudcraft/kernel-git/search';
 import type { ActorCtx, Db, Tx } from '../db/client.ts';
 import { withAiSessionTx } from '../ai/sessions.ts';
-import { placeForSession, requestForSession } from '../repo/find-code-repo.ts';
+import { placeForSession, scopeOfSession } from '../repo/find-code-repo.ts';
 import {
   readCode,
   searchCode,
@@ -202,8 +202,8 @@ export function localVault(
     };
   };
   const furtherFor = async (tx: Tx, a: VaultSession) => {
-    const x = await requestForSession(tx, a.session.id);
-    return x ? remote.scopes(tx, x.row) : [];
+    const who = await scopeOfSession(tx, a.session.id);
+    return who ? remote.scopes(tx, who) : [];
   };
   /** the attached place it is, or where to look for it among those not attached */
   const placeOf = (as: AsSession, a: VaultCodeAsk) =>

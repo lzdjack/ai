@@ -63,7 +63,7 @@ import { createTestDb, type TestDb } from './db.ts';
 import { seedSpace, testAccounts, testSources, type Space } from './fixtures.ts';
 import { runnerKeys, viaGitProxy } from './runner-rpc.ts';
 import { newTicket } from './new-ticket.ts';
-import { createAiTopic } from '../src/service/ai-colleague-service.ts';
+import { createAiTopic, openProjectSession } from '../src/service/ai-colleague-service.ts';
 import { addSkillVersion } from './skills.ts';
 
 const TOKEN = 'glpat-ticket-test-0001';
@@ -2322,12 +2322,12 @@ describe('修复中补一句（M2e，06 §16.2 D6）', () => {
     };
     const roundOf = async (n = 1) =>
       ((await call('GET', `${ws()}/tickets/${id}`)).body.rounds as Round[])[n - 1]!;
-    const tell = (round: number, instruction: string, userId = A.userId) =>
-      aiTool(
-        'tell_bot',
-        { ticket: created.no, round, instruction },
-        { userId, workspaceId: A.workspaceId },
-      );
+    // 让 AI 改代码在项目对话里说（docs/10 §17.16 第 8 条）
+    const tell = async (round: number, instruction: string, userId = A.userId) => {
+      const who = { userId, workspaceId: A.workspaceId };
+      const { id: here } = await openProjectSession(db, who, A.projectId);
+      return aiTool('tell_bot', { ticket: created.no, round, instruction }, who, here);
+    };
 
     // ---- while it works: the words go to the task, and show as read ----
     // 像密码的存之前就遮住：单子上、给任务的话里都没有原文
@@ -4205,11 +4205,16 @@ describe('AI 同事查单、打回（AC3e）', () => {
     const waiting = (await aiTool('find_tickets', { waiting_for_me: 'review' })).text;
     expect(waiting).toContain('导出按钮没反应');
 
-    const back = { item: no, round: 1, comment: '只展开在用的分组' };
-    expect((await aiTool('send_back', back, member)).text).toContain('review.not_assignee');
-    expect((await aiTool('send_back', { ...back, round: 2 })).text).toContain('review.stale');
-    expect((await aiTool('send_back', back)).text).toContain('Done: item.send_back');
-    expect((await aiTool('send_back', back)).text).toContain('review.not_in_review');
+    // 打回要在项目的对话里做
+    const sendBack = async (round: number, who: typeof member = A) => {
+      const talk = await openProjectSession(db, who, A.projectId);
+      const back = { item: no, round, comment: '只展开在用的分组' };
+      return (await aiTool('send_back', back, who, talk.id)).text;
+    };
+    expect(await sendBack(1, member)).toContain('review.not_assignee');
+    expect(await sendBack(2)).toContain('review.stale');
+    expect(await sendBack(1)).toContain('Done: item.send_back');
+    expect(await sendBack(1)).toContain('review.not_in_review');
     const after = (await call('GET', `${ws()}/tickets/${id}`)).body;
     expect(after).toMatchObject({ status: 'fixing', current_round: 2 });
   }, 60_000);

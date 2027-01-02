@@ -27,6 +27,17 @@ import { ticketName } from '../service/ticket-action.ts';
 export interface Ask {
   text: string;
   refs?: AiRef[];
+  /** 从别处交过来的（docs/10 §17.16 第 11 条）；上面两样还是人的原话 */
+  handoff?: HandedOver;
+}
+
+/** 哪次交过来的、从哪段对话；about 是那边的 AI 加的，不是人说的 */
+export interface HandedOver {
+  id: string;
+  from: { kind: 'main' | 'outside' | 'project'; session_id: string; project_id?: string };
+  about: string | null;
+  /** 事情已经开好了，这里只留一份原话，不用回答 */
+  recorded?: true;
 }
 
 const missing = () => new ApiFailure(422, 'ai.ref_not_found');
@@ -242,15 +253,39 @@ function refLine(r: AiRef): string {
   }
 }
 
-/** 提交给 pi-durable 的样子：带引用的放进自己的条目，data 留原话，模型那份在原话后面附上引用 */
+const withRefs = ({ text, refs }: Ask) =>
+  refs?.length ? `${text}\n\n${refs.map(refLine).join('\n')}` : text;
+
+/** 交过来的那句，模型另外看到从哪来、那边的 AI 说的是其中哪一件 */
+const handedNote = (h: HandedOver) =>
+  [
+    '<system_note>',
+    h.recorded
+      ? 'For the record only: the person said the words above elsewhere and it is already opened in this project. There is nothing to do or answer now.'
+      : `The person said the words above ${h.from.kind === 'project' ? 'in another project' : 'outside any project'}; they were passed on to this project unchanged. Treat them as said here: see first whether something here is already about it, then do what they ask.`,
+    ...(h.about
+      ? [
+          `The assistant there noted which part is meant (its words, not the person's): "${attr(h.about)}"`,
+        ]
+      : []),
+    '</system_note>',
+  ].join('\n');
+
+/** 提交给 pi-durable 的样子：带引用的、交过来的放进自己的条目，data 留原话，模型那份在原话后面附上引用和来处 */
 export function askInput(ask: Ask) {
-  const refs = ask.refs ?? [];
-  if (!refs.length) return { content: ask.text };
+  const { text, refs = [], handoff } = ask;
+  if (!refs.length && !handoff) return { content: text };
   return {
-    content: `${ask.text}\n\n${refs.map(refLine).join('\n')}`,
+    content: [withRefs(ask), ...(handoff ? [handedNote(handoff)] : [])].join('\n\n'),
     entry: {
       kind: AI_ASK_ENTRY,
-      data: JSON.parse(JSON.stringify({ text: ask.text, refs })) as never,
+      data: JSON.parse(
+        JSON.stringify({
+          text,
+          ...(refs.length ? { refs } : {}),
+          ...(handoff ? { handoff } : {}),
+        }),
+      ) as never,
     },
   };
 }
@@ -267,6 +302,10 @@ export const textOf = (m: NonNullable<EntryRecord['model']>[number] | undefined)
     .map((b: { type?: string; text?: string }) => (b.type === 'text' ? (b.text ?? '') : ''))
     .join('');
 };
+
+/** 这一条里人说的话（连同引用）；交过来时 AI 加的那句不算人说的 */
+export const saidIn = (e: Pick<EntryRecord, 'kind' | 'data' | 'model'>): string =>
+  e.kind === AI_ASK_ENTRY ? withRefs(e.data as unknown as Ask) : textOf(e.model?.[0]);
 
 /** 这一条是用户说的话时，原话和引用；不是就没有 */
 export function askOf(e: Pick<EntryRecord, 'kind' | 'data' | 'model'>): Ask | undefined {

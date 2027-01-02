@@ -21,7 +21,6 @@ import {
   aiSessions,
   aiTasks,
   evidences,
-  repoTargets,
   reviews,
   rounds,
   ticketRequests,
@@ -156,6 +155,8 @@ async function openTicket(tx: Tx, t: Ticket, saving: boolean) {
     refuse('ticket.merge_closed');
 }
 
+const projectOf = (p: Piece) => (p.type === 'ticket' ? p.ticket.projectId : p.task.projectId);
+
 /** `saving`：停掉的那件正在保存代码，到要停的时候再查一遍 */
 async function open(tx: Tx, { gone, kept }: Pair, saving = false): Promise<void> {
   for (const p of [gone, kept])
@@ -171,18 +172,9 @@ async function open(tx: Tx, { gone, kept }: Pair, saving = false): Promise<void>
   const parent = (p: Piece) => (p.type === 'task' ? p.task.parentTaskId : null);
   if (parent(gone) !== parent(kept)) refuse('task.merge_other_parent');
   if (pieceReady(gone) && pieceReady(kept)) refuse('task.merge_in_review');
-  if (kept.type !== 'ticket' || gone.type !== 'task' || !gone.task.repos.length) return;
-  const here = await tx
-    .selectDistinct({ id: repoTargets.repoId })
-    .from(repoTargets)
-    .where(
-      and(
-        eq(repoTargets.projectId, kept.ticket.projectId),
-        inArray(repoTargets.repoId, gone.task.repos),
-        isNull(repoTargets.deletedAt),
-      ),
-    );
-  if (here.length < new Set(gone.task.repos).size) refuse('task.merge_other_project');
+  // 子任务跟着拆它的那件，自己不记项目
+  const [from, to] = [projectOf(gone), projectOf(kept)];
+  if (from && to && from !== to) refuse('task.merge_other_project');
 }
 
 /** 两张单按编号的顺序锁住，锁完是现在的样子 */

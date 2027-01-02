@@ -421,6 +421,7 @@ it('给 AI 的说明：每个岗位、每条固定规则、每个工具都有两
     logs: {} as never,
     computer: {} as never,
     vault,
+    codeLook: { maxSearches: 1, maxReads: 1 },
     findCode: { db } as never,
     triage: { db } as never,
   });

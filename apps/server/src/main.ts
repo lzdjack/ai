@@ -44,6 +44,7 @@ import {
   secondReviewSettings,
   moduleSettings,
   sourceSettings,
+  codeLookSettings,
   findCodeSettings,
   logLookupSettings,
   sameSettings,
@@ -116,6 +117,7 @@ const toolSet = (vault: Vault) => {
     logs: logLookupSettings(c),
     computer: computerSettings(c).tools,
     vault,
+    codeLook: codeLookSettings(c),
     findCode: { db, vault, evidenceDir, proxy, find, leaseSettings, connectors },
     triage: { db, triage: triageSettings(c), leaseSettings, connectors },
   });

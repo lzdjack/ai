@@ -1009,6 +1009,13 @@
       "when": 1798841050625,
       "tag": "0143_yummy_dragon_man",
       "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "7",
+      "when": 1798872218848,
+      "tag": "0144_hesitant_harpoon",
+      "breakpoints": true
     }
   ]
 }

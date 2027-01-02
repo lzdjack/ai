@@ -1,4 +1,4 @@
-// AI 同事的会话和命令（docs/06 §16.2 D1、D7，§16.9）：每人每空间一个主对话，话题各占一个写入单位；上行命令都变成
+// AI 同事的会话和命令（docs/06 §16.2 D1、D7，§16.9）：每人每空间一段全局 AI 的对话、每个项目一段，各占一个写入单位；上行命令都变成
 // 收件箱里的一条，由持有会话的 worker 去做，这里只核对、登记、给回执。读会话记录走 ai/read.ts，以本人身份只读。
 import type { LayoutContext } from '../service/layout-resolve.ts';
 import {
@@ -12,6 +12,7 @@ import {
   type AiCommand,
   type AiConstraint,
   type AiConstraintList,
+  type AiProjectSession,
   type AiReceipt,
   type AiRef,
   type AiSessionDetail,
@@ -44,9 +45,16 @@ import {
   users,
 } from '../db/schema/index.ts';
 import { NotFoundError } from '../db/write.ts';
+import {
+  inSeenProject,
+  projectSessionOf,
+  seenProject,
+  sessionTitle,
+} from '../repo/ai-session-repo.ts';
 import { aiLine } from '../repo/ai-usage-repo.ts';
 import { keyIn, spendMessage, spendRoom, type KeyWho } from './access-key-service.ts';
 import { ApiFailure } from './errors.ts';
+import { fillHandoffs } from './handoff-service.ts';
 import { fillForms } from './ai-form-service.ts';
 import { fillLookups } from './log-lookup-service.ts';
 import { inWorkspace, readInWorkspace } from './iam-service.ts';
@@ -80,8 +88,8 @@ export interface Who {
   key?: string;
 }
 
-/** 列表里出现的会话种类；定时、草稿、分诊的会话不在这里 */
-const LISTED: AiSessionKind[] = ['main', 'topic', 'task'];
+/** 列表里出现的会话种类；定时、分诊的不在这里，Skill 和向导里的只在那两处看 */
+const LISTED: AiSessionKind[] = ['main', 'project', 'outside', 'about', 'topic', 'task'];
 
 type SessionRow = typeof aiSessions.$inferSelect;
 type AnyTx = Tx | Orm;
@@ -111,6 +119,7 @@ export async function newSession(
     title?: string | null;
     about?: About;
     taskId?: string;
+    projectId?: string;
     accessKeyId?: string;
     show?: AiShow;
   },
@@ -130,6 +139,7 @@ export async function newSession(
       kind: o.kind,
       title: o.title ?? null,
       taskId: o.taskId ?? null,
+      projectId: o.projectId ?? null,
       accessKeyId: o.accessKeyId ?? null,
       show: o.show ?? null,
       ...o.about,
@@ -168,6 +178,30 @@ export async function ensureMain(db: Db, who: Who): Promise<void> {
   });
 }
 
+/** 本人在一个项目里的对话，没有就建（docs/10 §17.16 第 2 条）；看不到这个项目和它不存在一样 */
+export async function projectSession(tx: AnyTx, who: Who, projectId: string): Promise<SessionRow> {
+  if (!(await seenProject(tx, projectId))) throw new NotFoundError();
+  const had = await projectSessionOf(tx, who.userId, projectId);
+  if (had) return had;
+  // 两个窗口同时打开：串行建，另一个等这里提交了再看
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(hashtext('cc:ai_project'), hashtext(${who.userId + projectId}))`,
+  );
+  return (
+    (await projectSessionOf(tx, who.userId, projectId)) ??
+    newSession(tx, who, { kind: 'project', projectId })
+  );
+}
+
+export const openProjectSession = (
+  db: Db,
+  who: Who,
+  projectId: string,
+): Promise<AiProjectSession> =>
+  inWorkspace(db, who.userId, who.workspaceId, async (tx) => ({
+    id: (await projectSession(tx, who, projectId)).id,
+  }));
+
 /**
  * 快照里的确认卡以确认卡表为准：答过、过期、作废的卡在 worker 重写快照之前就不再下发（06 §16.10），
  * 不然刚答完的卡会随下一次推送闪回来。卡都没了而快照还写着在等卡，回合就是接着在跑。
@@ -205,11 +239,14 @@ function summary(
   row: SessionRow,
   view: AiSessionView | null | undefined,
   task: AiTaskSummary | null = null,
+  /** 现在叫什么：项目对话用项目的名字 */
+  name: string | null = row.title,
 ): AiSessionSummary {
   return {
     id: row.id,
     kind: row.kind as AiSessionKind,
-    title: row.title,
+    title: name,
+    ...(row.projectId ? { project: { id: row.projectId, name: name ?? '' } } : {}),
     parent_session_id: row.parentSessionId,
     work_item_id: row.workItemId,
     about: row.aboutKind
@@ -229,13 +266,13 @@ function summary(
 
 const PAGE = 100;
 
-/** 主对话在最前，其余按最近活动；游标是上一页最后一条的「时间|编号」 */
+/** 全局 AI 在最前，其余按最近活动；游标是上一页最后一条的「时间|编号」 */
 export async function listAiSessions(db: Db, who: Who, cursor?: string): Promise<AiSessionList> {
   await ensureMain(db, who);
   return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const [at, id] = cursor ? cursor.split('|') : [];
     const rows = await tx
-      .select({ s: aiSessions, view: aiSessionViews.view })
+      .select({ s: aiSessions, view: aiSessionViews.view, name: sessionTitle })
       .from(aiSessions)
       .leftJoin(aiSessionViews, eq(aiSessionViews.sessionId, aiSessions.id))
       .where(
@@ -244,6 +281,7 @@ export async function listAiSessions(db: Db, who: Who, cursor?: string): Promise
           inArray(aiSessions.kind, LISTED),
           eq(aiSessions.status, 'active'),
           isNull(aiSessions.deletedAt),
+          inSeenProject,
           at
             ? sql`(${aiSessions.kind} <> 'main' and (${aiSessions.updatedAt}, ${aiSessions.id}) < (${at}::timestamptz, ${id}::uuid))`
             : undefined,
@@ -266,7 +304,7 @@ export async function listAiSessions(db: Db, who: Who, cursor?: string): Promise
       new Map(items.flatMap((x, i) => (x.s.kind === 'task' ? [[x.s.id, views[i] ?? null]] : []))),
     );
     return {
-      items: items.map((x, i) => summary(x.s, views[i], tasks.get(x.s.id))),
+      items: items.map((x, i) => summary(x.s, views[i], tasks.get(x.s.id), x.name)),
       has_more: rows.length > PAGE,
       next_cursor: rows.length > PAGE && last ? `${last.updatedAt.toISOString()}|${last.id}` : null,
     };
@@ -300,14 +338,14 @@ async function aboutOf(
     : null;
 }
 
-/** 钥匙自己的对话：用钥匙的名字叫，归本人，本人在列表里看得到 */
+/** 拿登录钥匙说的话：用钥匙的名字叫，归本人，本人在列表里看得到；和全局 AI 一样只查和分派 */
 async function keyTopic(db: Db, who: KeyWho, req: CreateAiTopicRequest): Promise<AiSessionSummary> {
   await spendRoom(db, who, 'session');
   return inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
     const key = await keyIn(tx, who.key);
     if (!key) throw new ApiFailure(401, 'auth.unauthenticated');
     const row = await newSession(tx, who, {
-      kind: 'topic',
+      kind: 'outside',
       title: key.name,
       accessKeyId: key.id,
       ...(req.show ? { show: req.show } : {}),
@@ -332,13 +370,15 @@ export async function openTopic(
       fresh: true,
     };
   const { workItemId, aboutKind, aboutId } = of.about;
+  // Skill 和开工向导里的是 about，只在那两处看得到（docs/10 §17.16 第 1 条）
+  const kind = aboutKind ? 'about' : 'topic';
   const mine = async () => {
     const [had] = await tx
       .select()
       .from(aiSessions)
       .where(
         and(
-          eq(aiSessions.kind, 'topic'),
+          eq(aiSessions.kind, kind),
           eq(aiSessions.ownerUserId, who.userId),
           workItemId
             ? eq(aiSessions.workItemId, workItemId)
@@ -357,7 +397,7 @@ export async function openTopic(
   const raced = await mine();
   if (raced) return { row: raced, fresh: false };
   const row = await newSession(tx, who, {
-    kind: 'topic',
+    kind,
     title: req.title ?? of.title,
     about: of.about,
   });
@@ -366,9 +406,10 @@ export async function openTopic(
 
 /** 列表里的一行：刚开的，或者原来就有的那个 */
 export const readAiTopic = (db: Db, who: Who, id: string): Promise<AiSessionSummary> =>
-  readInWorkspace(db, who, async (r) =>
-    summary(await sessionRow(r, who, id), (await liveState(r, id)).view),
-  );
+  readInWorkspace(db, who, async (r) => {
+    const row = await sessionRow(r, who, id);
+    return summary(row, (await liveState(r, id)).view, null, await nameOf(r.orm, row));
+  });
 
 export async function createAiTopic(
   db: Db,
@@ -382,7 +423,13 @@ export async function createAiTopic(
   return readAiTopic(db, who, row.id);
 }
 
-/** 以本人身份读会话行：别人的会话、团队同事会话（owner_user_id 为空）、已删的、钥匙拿来问别的会话的都当不存在 */
+const nameOf = async (tx: AnyTx, row: SessionRow) =>
+  row.projectId ? ((await seenProject(tx, row.projectId))?.name ?? null) : row.title;
+
+/**
+ * 以本人身份读会话行：别人的会话、团队同事会话（owner_user_id 为空）、已删的、现在看不到的项目里的、钥匙拿来问别的会话的
+ * 都当不存在
+ */
 async function sessionRow(r: Reader, who: Who, sessionId: string): Promise<SessionRow> {
   const [row] = await r.orm
     .select()
@@ -393,6 +440,7 @@ async function sessionRow(r: Reader, who: Who, sessionId: string): Promise<Sessi
         eq(aiSessions.ownerUserId, who.userId),
         who.key ? eq(aiSessions.accessKeyId, who.key) : undefined,
         isNull(aiSessions.deletedAt),
+        inSeenProject,
       ),
     );
   if (!row) throw new NotFoundError();
@@ -496,11 +544,12 @@ export async function readAiSession(
     await fillTaught(r.orm, who.userId, t);
     await fillLookups(r.orm, who.userId, t);
     await fillForms(r.orm, who.userId, t);
+    await fillHandoffs(r.orm, who.userId, t);
     await fillUndos(r.orm, t);
     const live = await liveState(r, sessionId);
     const tasks = await taskSummaries(r.orm, new Map([[sessionId, live.view]]));
     return {
-      session: summary(row, live.view, tasks.get(sessionId)),
+      session: summary(row, live.view, tasks.get(sessionId), await nameOf(r.orm, row)),
       turn: live.turn,
       last_end: live.last_end,
       queued: live.queued,
@@ -552,7 +601,7 @@ const rejected = (clientMsgId: string, reason: AiReceipt['reason']): AiReceipt =
   reason,
 });
 
-/** 拿钥匙的只能说话、喊停和收回；重答、换版本、分叉、停下本人别的会话都不行 */
+/** 拿钥匙的只能说话、喊停和收回；重答、换版本、停下本人别的会话都不行 */
 function needKeyCommand(cmd: AiCommand) {
   if (!['send', 'stop', 'stop_and_send', 'withdraw'].includes(cmd.type))
     throw new ApiFailure(403, 'auth.forbidden');
@@ -570,7 +619,7 @@ async function needKeyRefs(r: Reader, keyId: string, cmd: AiCommand) {
 
 /**
  * 上行命令：核对过就在收件箱登记一条，提交后叫醒 worker。同一个客户端编号再来一次得到 duplicate，不再登记。
- * 重答、换版本、分叉要先读会话记录：这一轮是不是只读过、前一条是哪条、换到哪个版本，算好放进这一条里。
+ * 重答、换版本要先读会话记录：这一轮是不是只读过、前一条是哪条、换到哪个版本，算好放进这一条里。
  */
 export async function aiCommand(
   db: Db,
@@ -692,22 +741,6 @@ export async function aiCommand(
         });
         break;
       }
-      case 'fork': {
-        const storage = await readStorage(r, who.workspaceId, row.durableSessionId);
-        const page = await storage.scanEntries(
-          { conversationId: row.conversationId as never, maxEntryId: cmd.entry_id as never },
-          1,
-          undefined,
-        );
-        if (Number(page.items[0]?.id) !== cmd.entry_id)
-          return { row, reject: 'not_found' as const };
-        posts.push({
-          kind: 'fork',
-          payload: { entry_id: cmd.entry_id, new_session_id: cmd.new_session_id },
-          clientMsgId: id,
-        });
-        break;
-      }
     }
     return { row, posts };
   });
@@ -797,6 +830,7 @@ export const waitingCardsOf = (tx: Tx, userId: string) =>
         sql`${aiApprovals.expiresAt} > clock_timestamp()`,
         eq(aiSessions.ownerUserId, userId),
         isNull(aiSessions.deletedAt),
+        inSeenProject,
       ),
     )
     .orderBy(desc(aiApprovals.createdAt));
@@ -937,7 +971,7 @@ export async function listAiConstraints(
   return readInWorkspace(db, who, async (r) => {
     if (sessionId) await sessionRow(r, who, sessionId);
     const rows = await r.orm
-      .select({ c: constraints, title: aiSessions.title })
+      .select({ c: constraints, title: sessionTitle })
       .from(constraints)
       .leftJoin(aiSessions, eq(aiSessions.id, constraints.sessionId))
       .where(

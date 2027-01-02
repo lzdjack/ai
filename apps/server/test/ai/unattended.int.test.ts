@@ -44,7 +44,7 @@ import { notifications, type Notifications } from '../../src/realtime/notificati
 import {
   aiCommand,
   decideAiCard,
-  listAiSessions,
+  createAiTopic,
   readAiSession,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
@@ -752,7 +752,7 @@ describe('修单中途不停', () => {
     expect(ran).toEqual(['make', 'make']);
     expect(d.rounds[0]!.later).toEqual([]);
 
-    const main = (await listAiSessions(db, D)).items.find((x) => x.kind === 'main')!.id;
+    const main = (await createAiTopic(db, D, {})).id;
     mains.add(
       (
         await su.query<{ id: string }>(
@@ -769,7 +769,7 @@ describe('修单中途不停', () => {
         session_id: main,
         mode: 'auto',
         text: JSON.stringify({
-          calls: [[{ name: 'post_comment', args: { text: '主对话里的' } }]],
+          calls: [[{ name: 'post_comment', args: { text: '话题里的' } }]],
         }),
         client_msg_id: 'main-1',
       } as never,
@@ -779,9 +779,9 @@ describe('修单中途不停', () => {
       'a card',
       async () => (await readAiSession(db, D, main, {})).approvals[0],
     );
-    expect(posted).not.toContain('主对话里的');
+    expect(posted).not.toContain('话题里的');
     await decideAiCard(db, D, card.id, { decision: 'approved' }, 'pc', waker);
-    await until('the comment', async () => posted.includes('主对话里的'));
+    await until('the comment', async () => posted.includes('话题里的'));
   });
 });
 

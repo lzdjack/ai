@@ -1,7 +1,9 @@
 // AI 会话用的整套工具。干活的进程和「给 AI 的说明」那一页（docs/06 §16.26）建的是同一套，页面列的就是模型看到的。
+import { codeTools, type CodeLookSettings } from './code-tools.ts';
 import { computerLink } from './computer-tools.ts';
 import { coreTools } from './core-tools.ts';
 import { findCodeTools, type FindCodeToolDeps } from './find-code-tools.ts';
+import { handoffTools } from './handoff-tools.ts';
 import { layoutTools } from './layout-tools.ts';
 import { logTools } from './log-tools.ts';
 import { recallTools } from './recall-tools.ts';
@@ -19,6 +21,7 @@ export interface ToolSetDeps {
   computer: Parameters<typeof computerLink>[1];
   vault: NonNullable<Parameters<typeof computerLink>[2]>;
   findCode: FindCodeToolDeps;
+  codeLook: CodeLookSettings;
   triage: TriageToolDeps;
 }
 
@@ -30,6 +33,8 @@ export function aiToolSet(d: ToolSetDeps): AiTool[] {
     ...workTools(work),
     ...layoutTools(work, d.layout.timeoutMs, d.layout.viewTimeoutMs),
     ...taskTools(work),
+    ...handoffTools(work),
+    ...codeTools(work, d.codeLook),
     ...routineTools(work, () => all.filter((t) => !t.triageOnly).map((t) => t.name)),
     ...recallTools(work, d.taskRecallMax),
     ...logTools(work, d.logs),

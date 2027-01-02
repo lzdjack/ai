@@ -12,6 +12,7 @@ import { and, eq, inArray } from 'drizzle-orm';
 import type { Orm } from '../db/client.ts';
 import { aiApprovals, aiBlockedActions } from '../db/schema/index.ts';
 import { redact } from '../db/write.ts';
+import { saidIn } from './refs.ts';
 import { entriesSince } from './turn-end.ts';
 
 export interface StepCall {
@@ -89,7 +90,7 @@ export async function turnSaid(
   let backup = false;
   for (const e of entries) {
     const m = e.model?.[0];
-    if (m?.role === 'user' && e.kind !== AI_REPORT_ENTRY) said.unshift(textOf(m.content));
+    if (m?.role === 'user' && e.kind !== AI_REPORT_ENTRY) said.unshift(saidIn(e));
     const asked = askedIn(e, callId);
     if (asked) {
       rationale =

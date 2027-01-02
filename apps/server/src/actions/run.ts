@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { canonicalJson, type ActionState } from '@cloudcraft/core-protocol';
 import { and, desc, eq, ne, sql } from 'drizzle-orm';
 import { Value } from 'typebox/value';
+import { needMay } from '../ai/global-rules.ts';
 import { guardOf, offActionsOf, taintOf } from '../ai/guard.ts';
 import type { Db, Tx } from '../db/client.ts';
 import type { ClientSource, LoginClient, SpokenVia } from '../db/events.ts';
@@ -223,6 +224,7 @@ export async function runAction(
       if (via.clientSource === 'ai') {
         if ((await offActionsOf(tx)).includes(a.id)) throw new ApiFailure(403, 'ai.action_off');
         if (!a.looks && (await guardOf(tx)).read_only) throw new ApiFailure(403, 'ai.read_only');
+        if (via.turn) await needMay(tx, via.turn.sessionId, a);
       }
       const target = await a.on.find(tx, saidOf(a, args), true);
       const no = await refusalOf(tx, who.userId, a, target, args);

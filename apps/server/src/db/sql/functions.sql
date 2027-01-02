@@ -1434,6 +1434,8 @@ begin
     (case when s.owner_user_id is null
        then (select coalesce(array_agg(p.id), '{}') from projects p where p.workspace_id = s.workspace_id)
        else app_resolve_visibility(s.owner_user_id, s.workspace_id) end)::text, true);
+  -- the holder keeps reaching its own session and task rows after the owner left the project (security.ts heldBy)
+  perform set_config('app.held_ai_session_id', p_session::text, true);
 end $$;
 
 -- Outlet claim (§16.5 step 4): every outlet with a side effect (executor gateway, plugin host, Git
@@ -1625,6 +1627,9 @@ language sql stable security definer set search_path = public, pg_temp as $$
     select 1 from ai_outlet_claims c
     join ai_durable_sessions d on d.id = c.durable_session_id and d.workspace_id = c.workspace_id
     join ai_environments e on e.id = c.env_id and e.workspace_id = c.workspace_id
+    -- 只有能动手的对话能用电脑（docs/10 §17.16 第 8 条，ai/global-rules.ts）
+    join ai_sessions s on s.id = c.session_id and s.access_key_id is null
+      and s.kind in ('project', 'about', 'topic', 'task')
     where c.workspace_id = p_workspace and c.env_id = p_env and c.durable_session_id = p_durable_session
       and c.call_key = p_call and c.lease_token = p_token and c.status in ('claimed', 'in_doubt')
       and d.lease_token = p_token and d.lease_owner is not null
