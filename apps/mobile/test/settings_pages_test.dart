@@ -196,7 +196,13 @@ class _Server implements HttpClientAdapter {
             'key': 'colleague',
             'title': null,
             'rules': [
-              {'key': 'release', 'label': '不能审核、合入、发布', 'text': 'You cannot approve'},
+              {
+                'key': 'release',
+                'label': '不能审核、合入、发布',
+                'text': 'You cannot approve',
+                'enforced': false,
+              },
+              {'key': 'looks', 'label': '只查和分派', 'text': 'Only looks', 'enforced': true},
             ],
             'tools': [
               {'name': 'find_tickets', 'label': '查工单', 'text': 'Searches'},
@@ -216,7 +222,7 @@ class _Server implements HttpClientAdapter {
             'key': 'reviewer',
             'title': null,
             'rules': [
-              {'key': 'format', 'label': '只回答放不放行', 'text': 'Answer'},
+              {'key': 'format', 'label': '只回答放不放行', 'text': 'Answer', 'enforced': false},
             ],
             'tools': <Object>[],
           },
@@ -422,6 +428,7 @@ void main() {
     expect(find.text('先说结论'), findsOneWidget);
     expect(find.text('照「AI 同事（团队版）」第 2 版'), findsOneWidget);
     expect(find.text('不能审核、合入、发布'), findsOneWidget);
+    expect(find.text('只查和分派（系统会拦）'), findsOneWidget);
     expect(find.text('查工单'), findsOneWidget);
     expect(find.text('You cannot approve'), findsNothing);
   });
