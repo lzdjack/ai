@@ -28,7 +28,7 @@ Future<void> openAbout(BuildContext context, WidgetRef ref, NoticeTarget a, {req
   void push(Widget page) => unawaited(nav.push(CupertinoPageRoute<void>(builder: (_) => page)));
   switch ((a.refType, a.refId)) {
     case ('ticket', final String id):
-      push(TicketPage(id: id, onUnbuilt: onUnbuilt, tab: a.release ? 'release' : 'chat'));
+      push(TicketPage(id: id, onUnbuilt: onUnbuilt));
     case ('request', final String id):
       push(RequestPage(id: id, onUnbuilt: onUnbuilt));
     case ('ai_session', final String id):
@@ -38,6 +38,8 @@ Future<void> openAbout(BuildContext context, WidgetRef ref, NoticeTarget a, {req
         ref.read(shellTabProvider.notifier).select(CcTab.ai);
       } else if (s?.project?.id case final project? when s!.kind == AiSessionSummaryKind.project) {
         goProject(ProviderScope.containerOf(context, listen: false), nav, project);
+      } else if (s?.kind == AiSessionSummaryKind.task) {
+        await openTaskSession(context, id, onUnbuilt: onUnbuilt);
       } else {
         openAiSession(nav, id, kind: s?.kind, onUnbuilt: onUnbuilt);
       }

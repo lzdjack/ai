@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ai_colleague.dart' show AiRefused;
+import '../core/change.dart' show roundProvider;
+import '../core/evidence.dart' show ImagePair, imagePairs;
 import '../core/logs.dart';
 import '../core/presence.dart';
 import '../core/session.dart';
@@ -17,6 +19,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import '../tabs/common/evidence_parts.dart' show EvidenceImage;
 import 'ai_colleague_parts.dart' show aicError;
 import 'review_dock.dart' show FailedChecks, NoPageLine;
 
@@ -67,10 +70,13 @@ class _Panel extends StatelessWidget {
 }
 
 class _Section extends StatelessWidget {
-  const _Section({required this.title, required this.children, this.first = false});
+  const _Section({required this.title, required this.children, this.first = false, this.big = false});
   final String title;
   final List<Widget> children;
   final bool first;
+
+  /// 整张卡的第一句
+  final bool big;
 
   @override
   Widget build(BuildContext context) {
@@ -85,9 +91,11 @@ class _Section extends StatelessWidget {
         children: [
           Text(
             title,
-            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text3),
+            style: big
+                ? TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: c.text)
+                : TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text3),
           ),
-          const SizedBox(height: 3),
+          SizedBox(height: big ? 8 : 3),
           ...children,
         ],
       ),
@@ -352,11 +360,19 @@ class _LaterState extends ConsumerState<_Later> {
 /// What the round came to. When no code has to change the conclusion has its own card, and this only holds what was
 /// settled and what waits for a nod.
 class ResultCard extends ConsumerWidget {
-  const ResultCard({super.key, required this.d, required this.round, required this.onCode, required this.onLog});
+  const ResultCard({
+    super.key,
+    required this.d,
+    required this.round,
+    required this.onCode,
+    required this.onLog,
+    required this.onEvidence,
+  });
   final TicketDetail d;
   final TicketRound round;
   final VoidCallback onCode;
   final VoidCallback onLog;
+  final VoidCallback onEvidence;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -364,6 +380,8 @@ class ResultCard extends ConsumerWidget {
     final c = context.cc;
     final card = round.delivery!;
     final noCode = card.diagnosis != null;
+    // 审过以后只能看
+    final waiting = resultRound(d) == round;
     final failed = card.failedChecks ?? const <FailedCheck>[];
     final changes = ref.watch(resultChangesProvider(d.id));
     final files = changeOf(card).files;
@@ -381,40 +399,44 @@ class ResultCard extends ConsumerWidget {
           );
     final sections = <Widget Function(bool first)>[
       if (!noCode) ...[
+        if (waiting || card.screenshots.isNotEmpty)
+          (first) => _Section(
+            title: failed.isNotEmpty
+                ? l.mTkResultUnchecked(failed.length)
+                : waiting
+                ? l.mTkResult
+                : l.mTkResultDone,
+            first: first,
+            big: true,
+            children: [if (card.screenshots.isNotEmpty) ResultShot(id: d.id, round: round.roundNo, onOpen: onEvidence)],
+          ),
+        if (card.rootCause.trim().isNotEmpty)
+          (first) => _Section(
+            title: l.mTkWhy,
+            first: first,
+            children: [Text(card.rootCause, style: say)],
+          ),
         (first) => _Section(
-          title: l.wbResultWhat,
+          title: l.mTkDid,
           first: first,
           children: [
-            for (final x in [card.rootCause, card.summary])
-              if (x.trim().isNotEmpty) Text(x, style: say),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: onCode,
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: CcSize.mTouch),
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    l.mTkFilesSee(files),
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.inkBlue),
+            if (card.summary.trim().isNotEmpty) Text(card.summary, style: say),
+            if (files > 0)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onCode,
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: CcSize.mTouch),
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      l.mTkFilesSee(files),
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.inkBlue),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
-        ),
-        (first) => _Section(
-          title: l.wbResultChecked,
-          first: first,
-          children: [
-            for (final x in resultChecks(l, round)) _Checked(x),
-            if (card.repro.noPage case final x?) NoPageLine(noPageLine(l, x)),
-            ?unseen,
-            if (failed.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              FailedChecks(failed, note: l.wbCheckFailedWhy, onLog: onLog),
-            ],
           ],
         ),
       ],
@@ -428,7 +450,9 @@ class ResultCard extends ConsumerWidget {
                 key: ValueKey('${card.deliveryDigest}$i'),
                 d: x,
                 to: changes[i],
-                onChange: d.isAssignee ? (to) => ref.read(resultChangesProvider(d.id).notifier).put(i, to) : null,
+                onChange: waiting && d.isAssignee
+                    ? (to) => ref.read(resultChangesProvider(d.id).notifier).put(i, to)
+                    : null,
               ),
           ],
         ),
@@ -444,6 +468,20 @@ class ResultCard extends ConsumerWidget {
               ),
           ],
         ),
+      if (!noCode)
+        (first) => _Section(
+          title: l.wbResultChecked,
+          first: first,
+          children: [
+            for (final x in resultChecks(l, round)) _Checked(x),
+            if (card.repro.noPage case final x?) NoPageLine(noPageLine(l, x)),
+            ?unseen,
+            if (failed.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              FailedChecks(failed, note: l.wbCheckFailedWhy, onLog: onLog),
+            ],
+          ],
+        ),
       if (round.later.isNotEmpty)
         (first) => _Section(
           title: l.wbResultLater(round.later.length),
@@ -455,6 +493,65 @@ class ResultCard extends ConsumerWidget {
     final alone = noCode ? unseen : null;
     if (sections.isEmpty && alone == null) return const SizedBox.shrink();
     return _Panel(children: [for (final (i, s) in sections.indexed) s(i == 0), ?alone]);
+  }
+}
+
+/// 修之前和修好后的同一张图：点上面的两个字切换，点图看大图和别的证据
+class ResultShot extends ConsumerStatefulWidget {
+  const ResultShot({super.key, required this.id, required this.round, required this.onOpen});
+  final String id;
+  final int round;
+  final VoidCallback onOpen;
+
+  @override
+  ConsumerState<ResultShot> createState() => _ResultShotState();
+}
+
+class _ResultShotState extends ConsumerState<ResultShot> {
+  var _after = true;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final images = ref.watch(roundProvider((id: widget.id, no: widget.round))).value?.record.images;
+    final pairs = images == null ? const <ImagePair>[] : imagePairs(images, l);
+    final pair = pairs.where((x) => x.before != null && x.after != null).firstOrNull ?? pairs.firstOrNull;
+    if (pair == null) return const SizedBox.shrink();
+    final both = pair.before != null && pair.after != null;
+    final shown = both ? (_after ? pair.after! : pair.before!) : pair.after ?? pair.before!;
+    final evidence = shown.evidenceId;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        if (both)
+          CcSegmented<bool>(
+            items: [(false, Text(l.mTkBefore)), (true, Text(l.mTkAfter))],
+            value: _after,
+            onChanged: (v) => setState(() => _after = v),
+          ),
+        Semantics(
+          button: true,
+          label: l.mTkPageEvidence,
+          child: GestureDetector(
+            onTap: widget.onOpen,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(CcSize.rXl),
+              child: SizedBox(
+                height: 180,
+                width: double.infinity,
+                child: evidence == null || shown.purged
+                    ? ColoredBox(
+                        color: context.cc.fill,
+                        child: const Center(child: Icon(CupertinoIcons.photo)),
+                      )
+                    : EvidenceImage(evidence),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -540,28 +637,6 @@ class _HaltedCardState extends ConsumerState<HaltedCard> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final x in h.done)
-          Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(
-              color: c.glass2,
-              borderRadius: BorderRadius.circular(CcSize.rXl),
-              border: Border.all(color: c.stroke),
-            ),
-            child: Row(
-              children: [
-                Icon(CupertinoIcons.checkmark_alt, size: 16, color: c.inkGreen),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    x,
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
-                  ),
-                ),
-              ],
-            ),
-          ),
         _Panel(
           line: tint(c.orange, .4),
           children: [

@@ -524,7 +524,7 @@ class _SkillEditPageState extends ConsumerState<SkillEditPage> {
 
   /// the last thing asked about this Skill, when it came back with a suggestion not put aside
   ({int id, AiSuggestion card})? _suggestion(String sid) {
-    final topic = ref.watch(aboutTopicProvider(AiAbout.skill(sid)));
+    final topic = ref.watch(skillTopicProvider(sid));
     if (topic == null) return null;
     final last = askedAbout(
       ref.watch(aiSessionProvider(topic)),

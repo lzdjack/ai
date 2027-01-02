@@ -498,8 +498,6 @@ void main() {
     expect(find.text(_l.requestFoundSure('考勤')), findsOneWidget);
     expect(find.text(_l.requestByPicture('补卡失败，请稍后重试')), findsOneWidget);
     expect(find.text('src/attendance/patch.ts:88'), findsOneWidget);
-    expect(find.text(_l.mReqFixingFor(3)), findsOneWidget);
-    expect(find.text(_l.wbTabChat), findsNothing);
   });
 
   testWidgets('自己填更多: only what was chosen is said', (tester) async {

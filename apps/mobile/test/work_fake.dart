@@ -1,5 +1,5 @@
-// 测试里的假服务端都只会回单子列表；任务列表（GET …/work）由这里照单子列表回，分组照状态粗分：真的规则在服务端
-// （apps/server/src/service/work-service.ts），手机只照着显示。
+// 测试里的假服务端都只会回单子；任务列表（GET …/work）和点开一件任务（GET …/work/:type/:id）由这里照单子回，分组和主按钮
+// 照状态粗分：真的规则在服务端（apps/server/src/service/work-service.ts、work-detail-service.ts），手机只照着显示。
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -68,12 +68,111 @@ String _group(Map<String, Object?> t) => switch (t['status']) {
   _ => t['question_open'] == true || t['waiting_on_me'] != null ? 'needs_you' : 'going',
 };
 
+typedef Foot = ({String? note, Map<String, Object?> words, String? action, Map<String, Object?> args});
+
+Foot workFoot({
+  String? note,
+  Map<String, Object?> words = const {},
+  String? action,
+  Map<String, Object?> args = const {},
+}) => (note: note, words: words, action: action, args: args);
+
+Map<String, Object?> workDetail(
+  Map<String, Object?> row, {
+  Foot? foot,
+  Map<String, Object?>? say = const {'kind': 'project', 'id': 'p1'},
+  String hint = 'work.say.wrong',
+  String? session,
+  List<Map<String, Object?>> children = const [],
+  List<Map<String, Object?>> said = const [],
+}) => {
+  'row': row,
+  'session_id': session,
+  'foot': {
+    'note': foot?.note == null ? null : {'key': foot!.note, 'params': foot.words},
+    'action': foot?.action,
+    'args': foot?.args ?? const <String, Object?>{},
+  },
+  'say': say == null
+      ? null
+      : {
+          'to': {'ref': null, ...say},
+          'hint': {'key': hint, 'params': <String, Object?>{}},
+        },
+  'children': children,
+  'said': said,
+};
+
 class WithWork implements HttpClientAdapter {
-  WithWork(this.inner);
+  WithWork(this.inner, {this.details = const {}});
   final HttpClientAdapter inner;
+
+  /// 点开一件任务时回什么，按 `ticket/1`；没写的照单子回
+  final Map<String, Map<String, Object?>> details;
+
+  Future<Map<String, Object?>> _read(RequestOptions o, String path) async {
+    final r = await inner.fetch(o.copyWith(path: path), null, null);
+    return r.statusCode == 200 ? jsonDecode(await utf8.decodeStream(r.stream)) as Map<String, Object?> : const {};
+  }
+
+  /// 照单子回：在等审核的能通过，审过的看发布走到哪，计划写好了的能点头
+  Future<Map<String, Object?>> _detail(RequestOptions o, String base, String id, Map<String, Object?> t) async {
+    final task = t['round_task'] as Map<String, Object?>?;
+    final session = task?['session_id'] as String?;
+    final can = [
+      for (final a in t['actions']! as List)
+        if ((a as Map)['can'] == true) a['id'],
+    ];
+    final planned = task?['plan'] == 'waiting' && t['is_assignee'] == true;
+    final next = t['status'] == 'approved' ? await _read(o, '$base/tickets/$id/delivery') : const <String, Object?>{};
+    final may = (next['can'] as Map?) ?? const <String, Object?>{};
+    final asked = task?['state'] == 'asking' || t['status'] == 'needs_help';
+    return workDetail(
+      workRow(
+        id: id,
+        no: t['no'] as String?,
+        title: t['title']! as String,
+        by: t['created_by_name'] as String?,
+        group: asked ? 'needs_you' : _group(t),
+        line: t['status'] == 'fixing' ? 'work.line.doing' : 'work.line.review',
+      ),
+      session: session,
+      foot: planned
+          ? workFoot(action: 'task.agree_plan', args: const {'task': 'k1', 'version': 1}, note: 'work.note.plan')
+          : t['status'] == 'in_review' && can.contains('item.send_back')
+          ? workFoot(action: 'item.approve', args: {'item': id})
+          : may['retest'] == true
+          ? workFoot(
+              action: 'release.retest',
+              args: {'item': id, 'release_task_id': ((next['release_tasks']! as List).first as Map)['id']},
+            )
+          : may['release_prod'] == true
+          ? workFoot(action: 'release.to_production', args: {'item': id}, note: 'work.note.production')
+          : null,
+      say: session != null && t['status'] == 'fixing'
+          ? {'kind': 'task', 'id': session}
+          : const {'kind': 'project', 'id': 'p1'},
+      hint: t['status'] == 'in_review' ? 'work.say.wrong' : 'work.say.more',
+    );
+  }
+
+  ResponseBody _json(int status, Object body) => ResponseBody.fromString(
+    jsonEncode(body),
+    status,
+    headers: {
+      Headers.contentTypeHeader: [Headers.jsonContentType],
+    },
+  );
 
   @override
   Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? body, Future<void>? cancel) async {
+    if (RegExp(r'^(.*)/work/(ticket|task)/([\w-]+)$').firstMatch(o.path) case final m? when o.method == 'GET') {
+      if (details['${m[2]}/${m[3]}'] case final d?) return _json(200, d);
+      final t = m[2] == 'task' ? const <String, Object?>{} : await _read(o, '${m[1]}/tickets/${m[3]}');
+      return t.isEmpty
+          ? _json(404, {'code': 'work.not_found', 'message': '这件任务不在了'})
+          : _json(200, await _detail(o, m[1]!, m[3]!, t));
+    }
     if (o.method != 'GET' || !o.path.endsWith('/work')) return inner.fetch(o, body, cancel);
     final r = await inner.fetch(o.copyWith(path: o.path.replaceFirst(RegExp(r'work$'), 'tickets')), body, cancel);
     if (r.statusCode != 200) return r;

@@ -20,6 +20,7 @@ import 'push.dart' show newUuid;
 import 'session.dart';
 import 'tickets.dart';
 import 'work.dart';
+import 'work_detail.dart';
 
 /// at most this much waits on the phone: things written, and their files together
 const outboxLimit = 50;
@@ -481,7 +482,7 @@ class OutboxNotifier extends Notifier<List<Queued>> {
         await remove(x.id);
         if (!_is(owner)) return;
         if (x.draft == null) {
-          ref.invalidate(workItemTopicProvider(x.ticket!));
+          ref.invalidate(workDetailProvider(ticketWork(x.ticket!)));
         } else {
           ref.invalidate(ticketsProvider);
           ref.invalidate(workProvider);
@@ -508,10 +509,11 @@ class OutboxNotifier extends Notifier<List<Queued>> {
     }
   }
 
-  /// A question to the AI goes to the caller's work-item topic (06 §16.9); the AI refusing it is no network error.
+  /// Said about a ticket: where it goes is the server's to say once there is network (docs/10 §17.16 第 25 条); the
+  /// AI refusing it is no network error.
   Future<void> _ask(Queued x) async {
     try {
-      await askAboutTopic(ref, AiAbout.workItem(x.ticket!), x.text, refs: x.refs, as: x.id);
+      await sayAbout(ref, ticketWork(x.ticket!), x.text, refs: x.refs, as: x.id);
     } on AiRefused {
       throw ApiFailure(_aiRefused, '');
     }

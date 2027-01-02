@@ -7,7 +7,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ai_colleague.dart' show aiSessionsProvider;
-import '../core/release.dart' show waitingReleaseProvider;
 import '../core/session.dart';
 import '../core/work.dart';
 import '../l10n/app_localizations.dart';
@@ -38,13 +37,14 @@ Future<void> openWorkRow(BuildContext context, WorkRow row, {required VoidCallba
   return openWork(context, row.ref, project: row.project?.id, onUnbuilt: onUnbuilt);
 }
 
-/// [project]、[session]（那件事的对话）知道就给，不知道的问一次服务端
+/// [project]、[session]（那件事的对话）知道就给，不知道的问一次服务端；[child]：先展开拆出去的哪一件
 Future<void> openWork(
   BuildContext context,
   WorkRef at, {
   String? project,
   String? session,
   String? tab,
+  String? child,
   required VoidCallback onUnbuilt,
 }) async {
   final app = ProviderScope.containerOf(context, listen: false);
@@ -82,12 +82,10 @@ Future<void> openWork(
   }
   switch (at.type) {
     case WorkRefType.ticket:
-      // 审完以后轮到他的（复测、合入、发布）在「发布」标签里做
-      final on = tab ?? (app.read(waitingReleaseProvider(at.id)) == null ? 'chat' : 'release');
       unawaited(
         nav.push(
           CupertinoPageRoute<void>(
-            builder: (_) => TicketPage(id: at.id, onUnbuilt: onUnbuilt, tab: on),
+            builder: (_) => TicketPage(id: at.id, onUnbuilt: onUnbuilt, tab: tab ?? 'chat', child: child),
           ),
         ),
       );
@@ -109,14 +107,22 @@ Future<void> openTaskSession(
   final s = app.read(aiSessionsProvider).value?.where((x) => x.id == session).firstOrNull;
   final task = s?.task;
   final of = ticket ?? task?.workItemId ?? s?.workItemId;
-  final at = task != null
-      ? WorkRef(type: WorkRefType.task, id: task.id)
-      : of != null
+  // 是一张单子的，开那张单子，拆出去的那一件在里面展开
+  final at = of != null
       ? WorkRef(type: WorkRefType.ticket, id: of)
+      : task != null
+      ? WorkRef(type: WorkRefType.task, id: task.id)
       : null;
   if (at == null) {
     openAiSession(Navigator.of(context), session, kind: AiSessionSummaryKind.task, onUnbuilt: onUnbuilt);
     return Future.value();
   }
-  return openWork(context, at, project: project ?? s?.project?.id, session: session, onUnbuilt: onUnbuilt);
+  return openWork(
+    context,
+    at,
+    project: project ?? s?.project?.id,
+    session: session,
+    child: session,
+    onUnbuilt: onUnbuilt,
+  );
 }

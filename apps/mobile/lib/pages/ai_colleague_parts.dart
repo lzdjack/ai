@@ -523,7 +523,7 @@ String refLabel(AiRef r, L l) {
       return x.endLine != null ? l.aiRefCodeLines(file, x.line!, x.endLine!) : l.aiRefCodeLine(file, x.line!);
     }
     if (r.kind == AiRefKind.log) return l.aiRefLog(r.attemptNo ?? 1, r.stepTitle ?? r.stepKey ?? '');
-    if (const [AiRefKind.skill, AiRefKind.cardAction, AiRefKind.page].contains(r.kind)) return r.title ?? '';
+    if (r.kind != AiRefKind.setup) return r.title ?? r.ticketNo ?? '';
     return switch (r.setupStep) {
       AiRefSetupStep.repos => l.aiRefSetup(2, l.obS2Name),
       AiRefSetupStep.envs => l.aiRefSetup(3, l.obS3Name),
@@ -538,7 +538,9 @@ String refLabel(AiRef r, L l) {
     AiRefKind.skill => l.aiRefKindSkill,
     AiRefKind.cardAction => l.aiRefKindCardAction,
     AiRefKind.page => l.aiRefKindPage,
-    _ => l.aiRefKindSetup,
+    AiRefKind.ticket || AiRefKind.task => l.mTkTask,
+    AiRefKind.setup => l.aiRefKindSetup,
+    _ => '',
   };
   return [kind, place(), if (r.roundNo != null) l.aiRefRound(r.roundNo!)].where((x) => x.isNotEmpty).join(' · ');
 }
@@ -1313,6 +1315,7 @@ class AicFeed extends ConsumerStatefulWidget {
     this.bottom = 0,
     this.task,
     this.taskResult,
+    this.head,
     this.tail,
     this.onUnbuilt,
     this.project,
@@ -1339,6 +1342,9 @@ class AicFeed extends ConsumerStatefulWidget {
 
   /// under the conversation, before the running answer: a task's result card
   final Widget? tail;
+
+  /// 对话最上面：做到哪一步、拆出去的几件
+  final Widget? head;
 
   /// the main conversation: an empty one says who the AI colleague is
   final bool hello;
@@ -2027,13 +2033,18 @@ class _AicFeedState extends ConsumerState<AicFeed> {
         colors: const [Color(0x00000000), Color(0xFF000000)],
         stops: [4 / r.height, 24 / r.height],
       ).createShader(r),
-      child: ListView.separated(
-        controller: _scroll,
-        reverse: true,
-        padding: EdgeInsets.fromLTRB(18, 24, 18, widget.bottom + (waits ? aicWaitH : 0)),
-        itemCount: flow.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 10),
-        itemBuilder: (_, i) => flow[flow.length - 1 - i],
+      // 有 [head] 的从上往下读：话少的时候贴着上边
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ListView.separated(
+          controller: _scroll,
+          reverse: true,
+          shrinkWrap: widget.head != null,
+          padding: EdgeInsets.fromLTRB(18, widget.head == null ? 24 : 8, 18, widget.bottom + (waits ? aicWaitH : 0)),
+          itemCount: flow.length + (widget.head == null ? 0 : 1),
+          separatorBuilder: (_, _) => const SizedBox(height: 10),
+          itemBuilder: (_, i) => i == flow.length ? widget.head! : flow[flow.length - 1 - i],
+        ),
       ),
     );
   }
@@ -2284,8 +2295,12 @@ class AicInputBar extends StatelessWidget {
     required this.button,
     this.focusNode,
     this.plain = false,
+    this.lead,
   });
   final TextEditingController controller;
+
+  /// 输入框最左边：说的是哪件
+  final Widget? lead;
   final FocusNode? focusNode;
   final String placeholder;
   final int maxLength;
@@ -2309,6 +2324,7 @@ class AicInputBar extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
+            if (lead != null) ...[lead!, const SizedBox(width: 8)],
             Expanded(
               child: CupertinoTextField(
                 controller: controller,

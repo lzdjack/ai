@@ -1,4 +1,4 @@
-// 一种事项的页面长什么样（docs/10 §8.1～§8.3）：标签、按钮、列表和「工单信息」放哪几样、怎么排。和电脑读同一份配置：
+// 一种事项的页面长什么样（docs/10 §8.1～§8.3）：标签、按钮、列表和「任务信息」放哪几样、怎么排。和电脑读同一份配置：
 // 团队改过的从服务端读，没读到时用默认的那份（`pnpm mobile:gen` 从 packages/core-protocol/src/item-page.ts 生成），
 // 怎么读也照抄那里。手机上不能拖着搭，说一句话就能改。
 import 'dart:convert';
@@ -24,6 +24,9 @@ bool isMyTab(String id) => id.startsWith('my.');
 
 /// 「对话」去不掉：没有它就找不到 AI（docs/10 §8.3）
 const keptTabs = ['chat'];
+
+/// 「任务信息」里去不掉的：等人做的事一直看得到（item-page.ts KEPT_SIDE）
+const keptSide = ['result', 'complete', 'progress', 'next', 'reopen'];
 
 /// 按空间读：换了空间不会先显示上一个空间的样子
 final itemPageViewProvider = FutureProvider.family<ItemPageView?, String?>((ref, ws) async {

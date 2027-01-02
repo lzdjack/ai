@@ -14,6 +14,7 @@ import '../../core/evidence.dart';
 import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../core/ticket.dart';
+import '../../core/work_detail.dart';
 import '../../gen/tokens.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/page_parts.dart';
@@ -201,7 +202,7 @@ class _PreviewPageState extends ConsumerState<PreviewPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) => _show(_lineKey));
     }
     // what the ticket's AI said of the picked line, asked on the change page
-    final topic = ref.watch(workItemTopicProvider(widget.id));
+    final topic = ref.watch(workTalkProvider(ticketWork(widget.id)));
     final view = topic == null ? null : ref.watch(aiSessionProvider(topic));
     final loc = picked == null ? null : locationOf(file.repo, file.path, file.status, picked);
     final answer = view == null || loc == null

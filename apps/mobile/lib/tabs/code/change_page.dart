@@ -4,6 +4,8 @@
 // how to change them, in one input that goes to 本单 AI, and go with the send-back. A file is marked seen when gone
 // through (what lets the phone approve L2 when the project allows it). The rules follow the computer's code tab
 // (packages/workbench-ui/src/tabs/code/ticket-code.tsx).
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,17 +17,21 @@ import '../../core/change.dart';
 import '../../core/session.dart';
 import '../../core/theme.dart';
 import '../../core/ticket.dart';
+import '../../core/work_detail.dart';
 import '../../gen/tokens.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/page_parts.dart';
 import '../../ui/widgets.dart';
 import '../../pages/ai_colleague_parts.dart' show AicCard;
 import '../../pages/ai_parts.dart';
+import '../../pages/task_parts.dart';
+import '../../pages/task_tabs.dart';
+import '../../pages/work_dock.dart';
 import 'preview_page.dart';
 import '../../pages/review_dock.dart';
 
 class ChangePage extends ConsumerStatefulWidget {
-  const ChangePage({super.key, required this.id, this.file, this.back, required this.onUnbuilt, required this.onLog});
+  const ChangePage({super.key, required this.id, this.file, this.back, required this.onUnbuilt});
   final String id;
 
   /// the page under this one, by name; the ticket otherwise
@@ -34,9 +40,6 @@ class ChangePage extends ConsumerStatefulWidget {
   /// the file to open on (`<repo>/<path>`, as a source of 本单 AI names it); the first one otherwise
   final String? file;
   final VoidCallback onUnbuilt;
-
-  /// the ticket under this page turned to 日志
-  final VoidCallback onLog;
 
   @override
   ConsumerState<ChangePage> createState() => _ChangePageState();
@@ -129,9 +132,12 @@ class _ChangePageState extends ConsumerState<ChangePage> {
     final async = _key == null ? null : ref.watch(roundProvider(_key!));
     final view = async?.value;
     final nav = CcNavBar(
-      back: widget.back ?? l.wbListTitle,
-      title: l.mCodeTitle,
-      trailing: CcNavButton(icon: CupertinoIcons.ellipsis, onTap: () => showTicketMenu(context, ref, widget.id)),
+      back: widget.back ?? l.mTkBack,
+      title: l.mTkPageCode,
+      trailing: CcNavButton(
+        icon: CupertinoIcons.ellipsis,
+        onTap: () => unawaited(showPageMenu(context, ref, widget.id, tab: 'code', name: l.mTkPageCode)),
+      ),
     );
     if (view == null) {
       return CcPushedPage(
@@ -265,27 +271,18 @@ class _ChangePageState extends ConsumerState<ChangePage> {
     }
 
     return CcPushedPage(
-      child: Stack(
+      child: Column(
         children: [
-          Column(
-            children: [
-              nav,
-              Expanded(
-                child: ListView(padding: EdgeInsets.fromLTRB(16, 2, 16, reviewDockRoom(d)), children: body),
+          nav,
+          Expanded(
+            child: DockedPage(
+              builder: (room) => ListView(padding: EdgeInsets.fromLTRB(16, 2, 16, room), children: body),
+              dock: WorkDock(
+                at: ticketWork(widget.id),
+                placeholder: l.mTkSayCode,
+                onSent: () => unawaited(Navigator.of(context).maybePop()),
+                onLog: () => openTaskTab(context, widget.id, 'log', onUnbuilt: widget.onUnbuilt),
               ),
-            ],
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: ReviewDock(
-              id: widget.id,
-              onSent: () => Navigator.of(context).maybePop(),
-              onLog: () {
-                widget.onLog();
-                Navigator.of(context).maybePop();
-              },
             ),
           ),
         ],
@@ -617,7 +614,7 @@ class _LineCardState extends ConsumerState<_LineCard> {
 
   Future<void> _send(String q) async {
     final words = q.trim();
-    final topic = ref.read(workItemTopicProvider(widget.id));
+    final topic = ref.read(workTalkProvider(ticketWork(widget.id)));
     final busy = topic != null && ref.read(aiSessionProvider(topic)).detail?.turn != null;
     if (words.isEmpty || busy || _sending) return;
     setState(() {
@@ -625,7 +622,7 @@ class _LineCardState extends ConsumerState<_LineCard> {
       _error = null;
     });
     try {
-      await ref.read(workItemTopicProvider(widget.id).notifier).ask(words, refs: [_ref]);
+      await ref.read(workTalkProvider(ticketWork(widget.id)).notifier).ask(words, refs: [_ref]);
       _text.clear();
     } on ApiFailure catch (f) {
       if (mounted) setState(() => _error = f.offline ? L.of(context).mLoginServerDown : f.message);
@@ -645,7 +642,7 @@ class _LineCardState extends ConsumerState<_LineCard> {
     final gone = widget.lines.every((x) => x.newNo == null);
     final on = ref.watch(attachedProvider(id)) == loc;
     final me = ref.watch(authProvider).me?.displayName ?? '';
-    final topic = ref.watch(workItemTopicProvider(id));
+    final topic = ref.watch(workTalkProvider(ticketWork(id)));
     final view = topic == null ? null : ref.watch(aiSessionProvider(topic));
     final d = view?.detail;
     final talk = view == null ? const <AiAsked>[] : askedAbout(view, _here);

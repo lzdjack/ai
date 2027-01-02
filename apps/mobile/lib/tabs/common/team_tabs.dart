@@ -20,8 +20,7 @@ import '../tab_card.dart';
 
 TabCard builtTab(PlacedEntry e) => TabCard(
   id: e.id,
-  label: (_, _) => e.name ?? '',
-  menu: (_) => e.name ?? '',
+  label: (_) => e.name ?? '',
   view: (at) => Padding(
     key: ValueKey('${at.id}/${e.id}'),
     padding: const EdgeInsets.only(top: 12),
@@ -44,8 +43,9 @@ class _Built extends ConsumerWidget {
 
 TabCard pluginTab(PluginPage p) => TabCard(
   id: p.placeId,
-  label: (_, _) => p.view.title,
-  menu: (_) => p.view.title,
+  label: (_) => p.view.title,
+  icon: CupertinoIcons.square_stack_3d_up,
+  from: p.view.moduleName,
   fills: p.onPhone && p.view.ui != null,
   view: (at) => p.onPhone && p.view.ui != null
       ? _Theirs(key: ValueKey('${at.id}/${p.key}'), page: p, at: at)

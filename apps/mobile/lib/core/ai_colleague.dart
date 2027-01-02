@@ -572,69 +572,46 @@ final aiSessionsProvider = FutureProvider.autoDispose<List<AiSessionSummary>>((r
   return all;
 });
 
-/// What a topic is about: a ticket (06 §16.9 工作项话题), a Skill, or the setup wizard (06 §16.1). One topic per
-/// person and thing (ai-data.ts useAboutTopic).
-@immutable
-class AiAbout {
-  const AiAbout.workItem(String id) : workItemId = id, skillId = null;
-  const AiAbout.skill(String id) : skillId = id, workItemId = null;
-  final String? workItemId;
-  final String? skillId;
-
-  bool matches(AiSessionSummary s) =>
-      s.parentSessionId == null &&
-      (workItemId != null ? s.workItemId == workItemId : s.about?.kind.json == 'skill' && s.about?.skillId == skillId);
-
-  CreateAiTopicRequest get request => CreateAiTopicRequest(workItemId: workItemId, skillId: skillId);
-
-  @override
-  bool operator ==(Object other) => other is AiAbout && other.workItemId == workItemId && other.skillId == skillId;
-  @override
-  int get hashCode => Object.hash(workItemId, skillId);
-}
-
-/// The caller's topic of a thing. Opening the thing finds the one there is and makes none; the first question makes
+/// The caller's topic of a Skill (ai-data.ts useAboutTopic). Opening it finds the one there is and makes none; the first question makes
 /// it and sends itself into it.
-final aboutTopicProvider = NotifierProvider.autoDispose.family<AboutTopicNotifier, String?, AiAbout>(
-  AboutTopicNotifier.new,
+final skillTopicProvider = NotifierProvider.autoDispose.family<SkillTopicNotifier, String?, String>(
+  SkillTopicNotifier.new,
 );
 
-/// A ticket's topic (06 §16.9).
-NotifierProvider<AboutTopicNotifier, String?> workItemTopicProvider(String workItemId) =>
-    aboutTopicProvider(AiAbout.workItem(workItemId));
-
-class AboutTopicNotifier extends Notifier<String?> {
-  AboutTopicNotifier(this.about);
-  final AiAbout about;
+class SkillTopicNotifier extends Notifier<String?> {
+  SkillTopicNotifier(this.skillId);
+  final String skillId;
 
   @override
   String? build() {
     final all = ref.watch(aiSessionsProvider).value;
-    return all?.where(about.matches).firstOrNull?.id ?? stateOrNull;
+    return all
+            ?.where((s) => s.parentSessionId == null && s.about?.kind.json == 'skill' && s.about?.skillId == skillId)
+            .firstOrNull
+            ?.id ??
+        stateOrNull;
   }
 
   Future<void> ask(String text, {List<AiRef> refs = const [], String? as}) async {
     final id = state;
     if (id != null) return ref.read(aiSessionProvider(id).notifier).send(text, refs: refs, as: as);
-    final made = await askAboutTopic(ref, about, text, refs: refs, as: as);
+    final String made;
+    try {
+      made =
+          (await ref
+                  .read(apiProvider)
+                  .ai
+                  .postWorkspacesAiSessions(
+                    ws: ref.read(authProvider).workspaceId!,
+                    body: CreateAiTopicRequest(skillId: skillId),
+                  ))
+              .id;
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    }
+    await tellSession(ref, made, text, refs: refs, as: as);
     if (ref.mounted) state = made;
   }
-}
-
-/// Asks in the caller's topic of a thing, making it first if there is none yet (the server hands back the one there
-/// is); also what was written without network, once there is some (core/outbox.dart). [as]: the number it goes under;
-/// sent again under the same one it is taken once. The topic's id.
-Future<String> askAboutTopic(Ref ref, AiAbout about, String text, {List<AiRef> refs = const [], String? as}) async {
-  final ws = ref.read(authProvider).workspaceId!;
-  final ai = ref.read(apiProvider).ai;
-  final String made;
-  try {
-    made = (await ai.postWorkspacesAiSessions(ws: ws, body: about.request)).id;
-  } on Object catch (e) {
-    throw ApiFailure.from(e);
-  }
-  await tellSession(ref, made, text, refs: refs, as: as);
-  return made;
 }
 
 /// Says [text] in the session [id].
@@ -794,8 +771,14 @@ final class TopicLookup extends TopicEntry {
 
 /// The caller's work-item topic as the end of the ticket's conversation (ticket-map.ts topicFlow): what was asked,
 /// one answer per question (of its steps only the logs it looked at, the others are the AI 同事 page's to show), the answer on its way, cards and what waits
-/// to be read.
-List<TopicEntry> topicFlow(AiSessionView v, L l) {
+/// to be read. [only]: asked of every item in order, the part of a longer conversation that is about one thing (docs/10
+/// §17.16 第 25 条); [queued]: whether words still waiting are about it.
+List<TopicEntry> topicFlow(
+  AiSessionView v,
+  L l, {
+  bool Function(AiItem x)? only,
+  bool Function(List<AiRef>? refs)? queued,
+}) {
   final d = v.detail;
   if (d == null) return const [];
   final now = DateTime.now();
@@ -812,7 +795,14 @@ List<TopicEntry> topicFlow(AiSessionView v, L l) {
     out.add(answer = TopicAnswer(state, text, when));
   }
 
+  // still about it at the end: what comes next is too
+  var on = true;
   for (final x in d.items) {
+    on = only?.call(x) ?? true;
+    if (!on) {
+      answer = null;
+      continue;
+    }
     switch (x.kind) {
       case AiItemKind.user:
         answer = null;
@@ -832,11 +822,13 @@ List<TopicEntry> topicFlow(AiSessionView v, L l) {
       default:
     }
   }
-  if (d.turn != null) out.add(TopicAnswer(TopicAnswerState.pending, v.streaming?.text ?? '', ''));
-  for (final c in d.approvals) {
-    out.add(TopicCard(c));
+  if (on && d.turn != null) out.add(TopicAnswer(TopicAnswerState.pending, v.streaming?.text ?? '', ''));
+  if (on || queued == null) {
+    for (final c in d.approvals) {
+      out.add(TopicCard(c));
+    }
   }
-  for (final q in d.queued) {
+  for (final q in d.queued.where((q) => queued?.call(q.refs) ?? true)) {
     out.add(
       TopicAsked(
         q.text,
@@ -846,7 +838,7 @@ List<TopicEntry> topicFlow(AiSessionView v, L l) {
       ),
     );
   }
-  for (final s in v.sent) {
+  for (final s in queued == null ? v.sent : const <AiSent>[]) {
     if (!d.queued.any((x) => x.clientMsgId == s.clientMsgId)) out.add(TopicAsked(s.text, l.aicSending, dim: true));
   }
   return out;

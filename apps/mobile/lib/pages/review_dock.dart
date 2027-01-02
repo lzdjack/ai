@@ -1,18 +1,14 @@
-// The review dock at the bottom of a ticket (定稿图 `移动端`, `移动端-审核与排队` screens 1–2, `移动端-代码与审核`
-// screens 1–3): 打回 and 审核通过 over 本单 AI, with their sheets. Shared by the conversation and the change page.
-// An L2 change is approved on a computer, or on the phone once every file is marked seen when the project allows it
+// What a review needs beyond the one button at the bottom (work_dock.dart; 定稿图 `移动端-审核与排队`, `移动端-代码与审核`):
+// the sheet of a pass with checks that did not hold or an L2 change, the sheet of 打回, 发到 PC, and the small parts the
+// pages of a ticket share. An L2 change is approved on a computer, or on the phone when the project allows it
 // (01 §16.4 item 2); the server holds to both.
 
 import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
-import '../core/composer.dart';
-import '../core/ai_colleague.dart';
 import '../core/attachments.dart';
 import '../core/change.dart';
-import '../core/outbox.dart';
-import '../core/push.dart' show newUuid;
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/ticket.dart';
@@ -20,208 +16,8 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
-import 'ai_colleague_parts.dart' show refLabel;
 import 'always.dart';
 import 'attachment_parts.dart';
-import 'outbox_parts.dart';
-
-/// 打回 / 审核通过 for the round in review, and 本单 AI under them.
-class ReviewDock extends ConsumerStatefulWidget {
-  const ReviewDock({super.key, required this.id, required this.onLog, this.onSent, this.talk = true});
-  final String id;
-
-  /// 本单 AI under the buttons; without it only what the review needs
-  final bool talk;
-
-  /// 日志 of the round in review
-  final VoidCallback onLog;
-
-  /// 本单 AI took a question or an answer: a page without the conversation goes back to it, where the answer shows
-  final VoidCallback? onSent;
-
-  @override
-  ConsumerState<ReviewDock> createState() => _ReviewDockState();
-}
-
-class _ReviewDockState extends ConsumerState<ReviewDock> {
-  var _busy = false;
-  String? _error;
-
-  Future<void> _approve(TicketRound r, {required bool l2}) async {
-    if (!l2 && r.delivery!.checks.every((x) => x.ok)) {
-      setState(() {
-        _busy = true;
-        _error = null;
-      });
-      try {
-        await ref.read(ticketProvider(widget.id).notifier).review(approve: true);
-      } on ApiFailure catch (f) {
-        if (mounted) {
-          final l = L.of(context);
-          final msg = f.offline ? l.mLoginServerDown : f.message;
-          setState(() => _error = l.ticketActionReviewFailed(msg));
-        }
-        await ref.read(ticketProvider(widget.id).notifier).reload();
-      } finally {
-        if (mounted) setState(() => _busy = false);
-      }
-      return;
-    }
-    await showCupertinoModalPopup<void>(
-      context: context,
-      builder: (sheet) => _ApproveSheet(
-        id: widget.id,
-        round: r,
-        l2: l2,
-        onLog: () {
-          Navigator.of(sheet).pop();
-          widget.onLog();
-        },
-        onSendBack: () {
-          Navigator.of(sheet).pop();
-          final l = L.of(context);
-          showRejectSheet(context, widget.id, r, words: failedChecksDraft(l, r.delivery!.failedChecks ?? const []));
-        },
-      ),
-    );
-  }
-
-  /// 按改的再做一遍: everything changed of 替你定的 goes back as one opinion, one new round
-  Future<void> _redo(String comment) async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await ref.read(ticketProvider(widget.id).notifier).review(approve: false, comment: comment);
-    } on ApiFailure catch (f) {
-      if (mounted) {
-        final l = L.of(context);
-        setState(() => _error = l.ticketActionReviewFailed(f.offline ? l.mLoginServerDown : f.message));
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l = L.of(context);
-    final c = context.cc;
-    // what the send-back takes along lives as long as the ticket is open
-    ref.watch(attachedProvider(widget.id));
-    final d = ref.watch(ticketProvider(widget.id)).value;
-    final r = d == null ? null : reviewable(d);
-    final changes = ref.watch(resultChangesProvider(widget.id));
-    final noCode = r?.delivery?.diagnosis != null;
-    final pass = noCode
-        ? l.wbDiagnosisClose
-        : d?.afterApprove?.goes == AfterApproveGoes.main
-        ? l.wbResultApproveMain
-        : l.wbResultApprove;
-    final l2 = r?.delivery?.riskLevel == RiskLevel.l2;
-    final unlock = l2 && d!.mobileL2Approve;
-    // without network a review would land on a ticket that may have moved on: both wait (定稿图 `移动端-离线` screen 2)
-    final online = ref.watch(onlineProvider);
-    // without a round waiting for review only 本单 AI is left
-    final Widget approve = r == null
-        ? const SizedBox.shrink()
-        : !online
-        ? _LockedButton(l.mOfflineReviewLocked, icon: CupertinoIcons.wifi_slash)
-        : changes.isNotEmpty
-        ? CcPrimaryButton(
-            label: l.wbResultRedo,
-            busy: _busy,
-            onPressed: () => _redo(redoText(l, r.delivery!.decisions, changes)),
-          )
-        : !l2
-        ? CcPrimaryButton(
-            icon: CupertinoIcons.checkmark_alt,
-            label: pass,
-            busy: _busy,
-            onPressed: () => _approve(r, l2: false),
-          )
-        : !unlock
-        ? _LockedButton(l.mTkL2Locked)
-        : CcPrimaryButton(
-            icon: CupertinoIcons.checkmark_alt,
-            label: pass,
-            busy: _busy,
-            onPressed: () => _approve(r, l2: true),
-          );
-    // with the keyboard up only 本单 AI stays, over the keyboard (01 §16.4)
-    final typing = MediaQuery.viewInsetsOf(context).bottom > 0;
-    if (typing && !widget.talk) return const SizedBox.shrink();
-    // under the result only (定稿图 screen 2); elsewhere the buttons keep to themselves
-    final after = r == null || noCode || widget.talk
-        ? null
-        : changes.isNotEmpty
-        ? l.wbResultAfterRedo(changes.length)
-        : afterApproveText(l, d!);
-    return Padding(
-      padding: EdgeInsets.fromLTRB(10, 0, 10, typing ? 8 : 22),
-      child: CcGlass(
-        blur: true,
-        shadow: true,
-        radius: CcSize.mBarR,
-        padding: const EdgeInsets.all(10),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (r != null && !typing) ...[
-              if (after != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    after,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12, color: c.text2, height: 1.5),
-                  ),
-                ),
-              Row(
-                children: [
-                  Expanded(
-                    flex: 5,
-                    child: online
-                        ? TintButton(
-                            icon: CupertinoIcons.arrow_uturn_left,
-                            label: noCode ? l.wbDiagnosisRecheck : l.wbResultReject,
-                            onTap: _busy ? null : () => showRejectSheet(context, widget.id, r),
-                          )
-                        : _LockedButton(l.mTkReject, icon: CupertinoIcons.arrow_uturn_left),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(flex: 9, child: approve),
-                ],
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 8),
-                CcToast(
-                  icon: CupertinoIcons.exclamationmark_circle_fill,
-                  iconColor: c.inkRed,
-                  text: _error!,
-                  danger: true,
-                ),
-              ],
-              if (widget.talk) const SizedBox(height: 10),
-            ],
-            if (widget.talk) _AiComposer(id: widget.id, onSent: widget.onSent),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// How much room the dock takes over the page's content.
-double reviewDockRoom(TicketDetail? d, {bool talk = true}) {
-  final r = d == null ? null : reviewable(d);
-  return !talk
-      ? 144
-      : r == null
-      ? 110
-      : 172;
-}
 
 /// 「发到 PC」, and what came of it in a dialog.
 Future<void> sendToPc(BuildContext context, WidgetRef ref, String id) async {
@@ -232,34 +28,6 @@ Future<void> sendToPc(BuildContext context, WidgetRef ref, String id) async {
   } on ApiFailure catch (f) {
     if (context.mounted) await showFailure(context, f);
   }
-}
-
-/// The 「…」 menu of a ticket: what can be done with it beyond the dock.
-Future<void> showTicketMenu(
-  BuildContext context,
-  WidgetRef ref,
-  String id, {
-  List<(String, VoidCallback)> more = const [],
-
-  /// a line under what there is to choose
-  String? note,
-}) async {
-  final l = L.of(context);
-  final pick = await showCupertinoModalPopup<int>(
-    context: context,
-    builder: (context) => CupertinoActionSheet(
-      message: note == null ? null : Text(note),
-      actions: [
-        for (final (i, x) in more.indexed)
-          CupertinoActionSheetAction(onPressed: () => Navigator.of(context).pop(i + 1), child: Text(x.$1)),
-        CupertinoActionSheetAction(onPressed: () => Navigator.of(context).pop(0), child: Text(l.mTkSendToPc)),
-      ],
-      cancelButton: CupertinoActionSheetAction(onPressed: () => Navigator.of(context).pop(), child: Text(l.mkCancel)),
-    ),
-  );
-  if (pick == null || !context.mounted) return;
-  if (pick > 0) return more[pick - 1].$2();
-  await sendToPc(context, ref, id);
 }
 
 /// A line of text in a dialog with 好的.
@@ -489,8 +257,8 @@ class TintButton extends StatelessWidget {
 }
 
 /// `.cc-m-btn-locked`: a button that cannot be pressed yet, with why on it.
-class _LockedButton extends StatelessWidget {
-  const _LockedButton(this.label, {this.icon = CupertinoIcons.lock});
+class LockedButton extends StatelessWidget {
+  const LockedButton(this.label, {super.key, this.icon = CupertinoIcons.lock});
   final String label;
   final IconData icon;
 
@@ -517,233 +285,6 @@ class _LockedButton extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// `.cbar`: 本单 AI at the bottom. It answers the Bot's open question when the caller fixes the ticket, and asks
-/// the ticket's AI otherwise (the computer's composer, ticket-view.tsx).
-class _AiComposer extends ConsumerStatefulWidget {
-  const _AiComposer({required this.id, this.onSent});
-  final String id;
-  final VoidCallback? onSent;
-
-  @override
-  ConsumerState<_AiComposer> createState() => _AiComposerState();
-}
-
-class _AiComposerState extends ConsumerState<_AiComposer> {
-  final _text = TextEditingController();
-  final _focus = FocusNode();
-  var _sending = false;
-
-  /// the AI changed the ticket while this was being written
-  var _touched = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _text.addListener(() => setState(() => _touched = _touched && _text.text.trim().isNotEmpty));
-  }
-
-  @override
-  void dispose() {
-    _text.dispose();
-    _focus.dispose();
-    super.dispose();
-  }
-
-  /// Without network the words wait under the conversation and go out once there is one (core/outbox.dart).
-  Future<void> _queue(String v, String id, List<AiRef> refs) async {
-    final refused = await ref.read(outboxProvider.notifier).put(widget.id, v, id: id, refs: refs);
-    if (!mounted) return;
-    if (refused != null) return showFailure(context, ApiFailure('outbox.refused', keepRefusal(L.of(context), refused)));
-    _sent();
-  }
-
-  void _sent() {
-    _text.clear();
-    _focus.unfocus();
-    ref.read(composerRefProvider(widget.id).notifier).put(null);
-  }
-
-  Future<void> _send() async {
-    final v = _text.text.trim();
-    if (v.isEmpty || _sending) return;
-    final id = newUuid();
-    final refs = [?ref.read(composerRefProvider(widget.id))];
-    if (!ref.read(onlineProvider)) return _queue(v, id, refs);
-    setState(() => _sending = true);
-    try {
-      final d = ref.read(ticketProvider(widget.id)).value;
-      if (d != null && haltedOf(d)?.session != null) {
-        // the task that stopped listens: this is its answer
-        await ref.read(ticketProvider(widget.id).notifier).answerHalted(v);
-      } else {
-        // the caller's work-item topic (06 §16.9), the same conversation as on the AI 同事 page
-        await ref.read(workItemTopicProvider(widget.id).notifier).ask(v, refs: refs, as: id);
-      }
-      _sent();
-      widget.onSent?.call();
-    } on ApiFailure catch (f) {
-      // the network went as it was sent: it waits like the rest
-      if (f.offline) {
-        await _queue(v, id, refs);
-        return;
-      }
-      if (mounted) await showFailure(context, f);
-    } finally {
-      if (mounted) setState(() => _sending = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l = L.of(context);
-    final c = context.cc;
-    // words put in from the page: 「我来人工复现」, 「发给 Bot」; only the input of the page on top takes them (the
-    // ticket's own stays as it was under the change page)
-    ref.listen(composerDraftProvider(widget.id), (_, v) {
-      if (v == null || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
-      _text.value = TextEditingValue(
-        text: v,
-        selection: TextSelection.collapsed(offset: v.length),
-      );
-      _focus.requestFocus();
-      ref.read(composerDraftProvider(widget.id).notifier).taken();
-    });
-    final at = ref.watch(composerRefProvider(widget.id));
-    ref.listen(composerRefProvider(widget.id), (_, x) {
-      if (x != null && (ModalRoute.of(context)?.isCurrent ?? true)) _focus.requestFocus();
-    });
-    ref.listen(aiEditsProvider(widget.id), (_, _) {
-      if (_text.text.trim().isNotEmpty) setState(() => _touched = true);
-    });
-    final d = ref.watch(ticketProvider(widget.id)).value;
-    final placeholder = d == null ? null : composerPlaceholder(d, l);
-    final online = ref.watch(onlineProvider);
-    final blocked = _sending || placeholder == null;
-    final canSend = !blocked && _text.text.trim().isNotEmpty;
-    return Container(
-      constraints: const BoxConstraints(minHeight: CcSize.mTouch),
-      padding: const EdgeInsets.only(left: 6, right: 4, top: 4, bottom: 4),
-      decoration: BoxDecoration(
-        color: c.glass2,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: c.stroke),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (_touched)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(8, 4, 8, 6),
-              child: Row(
-                children: [
-                  Icon(CupertinoIcons.sparkles, size: 12, color: c.text3),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(l.wbAiTouched, style: TextStyle(fontSize: 12, color: c.text3)),
-                  ),
-                ],
-              ),
-            ),
-          if (at != null)
-            Row(
-              children: [
-                const SizedBox(width: 4),
-                Icon(CupertinoIcons.square_stack_3d_up, size: 13, color: c.inkBlue),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    refLabel(at, l),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13, color: c.text2),
-                  ),
-                ),
-                Semantics(
-                  button: true,
-                  label: l.uisTakeOff(at.title ?? ''),
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => ref.read(composerRefProvider(widget.id).notifier).put(null),
-                    child: SizedBox.square(
-                      dimension: CcSize.mTouch,
-                      child: Icon(CupertinoIcons.xmark, size: 13, color: c.text3),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Container(
-                height: 32,
-                margin: const EdgeInsets.only(bottom: 2),
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(10)),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 20,
-                      height: 20,
-                      decoration: BoxDecoration(color: c.purple, borderRadius: BorderRadius.circular(6)),
-                      child: const Icon(CupertinoIcons.sparkles, size: 12, color: Color(0xFFFFFFFF)),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      l.mTkAi,
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: c.text),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: CupertinoTextField(
-                  controller: _text,
-                  focusNode: _focus,
-                  placeholder: !online ? l.mOfflinePlaceholder : (placeholder ?? l.mTkAiPlaceholder),
-                  placeholderStyle: TextStyle(fontSize: 15, color: c.text3, overflow: TextOverflow.ellipsis),
-                  style: TextStyle(fontSize: 15, color: c.text),
-                  decoration: null,
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
-                  minLines: 1,
-                  // the placeholder keeps to one line (it takes as many as the field may)
-                  maxLines: _text.text.isEmpty ? 1 : 4,
-                  maxLength: 2000,
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: (_) => _send(),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Semantics(
-                button: true,
-                label: l.wbAiSend,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: canSend ? _send : null,
-                  child: Container(
-                    width: 36,
-                    height: 36,
-                    decoration: BoxDecoration(
-                      color: canSend ? c.btnPriBg : tint(c.btnPriBg, .45),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: _sending
-                        ? const CupertinoActivityIndicator(color: Color(0xFFFFFFFF), radius: 8)
-                        : const Icon(CupertinoIcons.arrow_up, size: 18, color: Color(0xFFFFFFFF)),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
       ),
     );
   }
@@ -786,6 +327,31 @@ class _SheetHead extends StatelessWidget {
     );
   }
 }
+
+/// 通过 with checks that did not hold, or an L2 change approved on the phone ([l2]): what is ticked before it goes.
+Future<void> showApproveSheet(
+  BuildContext context,
+  String id,
+  TicketRound round, {
+  required bool l2,
+  required VoidCallback onLog,
+}) => showCupertinoModalPopup<void>(
+  context: context,
+  builder: (sheet) => _ApproveSheet(
+    id: id,
+    round: round,
+    l2: l2,
+    onLog: () {
+      Navigator.of(sheet).pop();
+      onLog();
+    },
+    onSendBack: () {
+      Navigator.of(sheet).pop();
+      final l = L.of(context);
+      showRejectSheet(context, id, round, words: failedChecksDraft(l, round.delivery!.failedChecks ?? const []));
+    },
+  ),
+);
 
 /// 审核通过 with checks that did not hold: the box 「我知道有 N 项检查没过，仍然通过」 has to be ticked first.
 class _ApproveSheet extends ConsumerStatefulWidget {
@@ -901,7 +467,7 @@ class _ApproveSheetState extends ConsumerState<_ApproveSheet> {
             onPressed: _approve,
           )
         else
-          _LockedButton(l.mTkAckLocked),
+          LockedButton(l.mTkAckLocked),
         if (_error != null) CcErrorText(_error!),
         const SizedBox(height: 10),
         Center(

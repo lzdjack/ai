@@ -1,11 +1,8 @@
 // The input at the bottom of a ticket on the phone (定稿图 `移动端-代码与审核`, `移动端-审核与排队`): words put into it
-// from elsewhere on the page, and what it says before anything is typed. What is asked goes to the caller's topic
-// of the ticket (core/ai_colleague.dart).
+// from elsewhere on the page, and what the next question points at. Where it goes is core/work_detail.dart's.
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
-import '../l10n/app_localizations.dart';
-import 'ticket.dart';
 
 /// Words put into the input at the bottom from elsewhere on the page (「发给 Bot」): the input takes
 /// them, puts the cursor after them and clears this.
@@ -51,10 +48,4 @@ class AiEditsNotifier extends Notifier<int> {
   int build() => 0;
 
   void one() => state++;
-}
-
-/// What the input at the bottom says before anything is typed: it asks the ticket's AI.
-String composerPlaceholder(TicketDetail d, L l) {
-  final fixing = d.status == TicketDetailStatus.fixing || queued(d);
-  return fixing ? l.mTkAiPlaceholderMore : l.mTkAiPlaceholder;
 }

@@ -31,6 +31,9 @@ import 'package:cloudcraft/tabs/common/evidence_parts.dart' show EvidenceImage;
 import 'package:cloudcraft/pages/review_dock.dart' show TintButton;
 import 'package:cloudcraft/pages/night_parts.dart';
 import 'package:cloudcraft/pages/shell_page.dart' show shellTabProvider;
+import 'package:cloudcraft/pages/task_parts.dart' show OpenPill;
+import 'package:cloudcraft/pages/work_parts.dart' show DataLine;
+import 'package:cloudcraft/ui/page_parts.dart' show CcSheet;
 import 'package:cloudcraft/main.dart' show noRetry;
 import 'package:cloudcraft/ui/tab_bar.dart';
 import 'package:cloudcraft/ui/widgets.dart';
@@ -640,15 +643,16 @@ class TicketServer implements HttpClientAdapter {
   /// what the phone sent: route and body
   final posts = <(String, Map<Object?, Object?>)>[];
 
-  /// the caller's topic of ticket 5 (06 §16.9): what was asked with references and what came back
+  /// the caller's conversation of the project: what was asked with references and what came back
   final topic = <Map<String, Object?>>[];
   final cards = <Map<String, Object?>>[];
   Map<String, Object?> _session() => {
     'id': 's5',
-    'kind': 'topic',
+    'kind': 'project',
     'title': null,
     'parent_session_id': null,
-    'work_item_id': '5',
+    'project': {'id': 'p1', 'name': '审批'},
+    'work_item_id': null,
     'about': null,
     'turn_state': 'idle',
     'pending_cards': cards.length,
@@ -991,10 +995,7 @@ class TicketServer implements HttpClientAdapter {
         'has_more': false,
       });
     }
-    if (route == 'POST /v1/workspaces/ws1/ai/sessions') {
-      posts.add(('/ai/sessions', body));
-      return _json(200, _session());
-    }
+    if (route == 'POST /v1/workspaces/ws1/ai/projects/p1/session') return _json(200, {'id': 's5'});
     if (route == 'POST /v1/workspaces/ws1/ai/commands') {
       posts.add(('/ai/commands', body));
       if (body['type'] == 'send') _asked(body);
@@ -1152,12 +1153,48 @@ Future<L> _start(WidgetTester tester, TicketServer server) async {
 
 Future<void> _open(WidgetTester tester, String title) => openWorkNamed(tester, title);
 
-/// Beside a result the menu leads to what the tabs lead to.
-Future<void> _pickMenu(WidgetTester tester, String label) async {
+/// 右上角「打开」里的一项
+Future<void> _pick(WidgetTester tester, String label) async {
+  await tester.tap(find.byType(OpenPill));
+  await _settle(tester);
+  await tester.tap(find.descendant(of: find.byType(CcSheet), matching: find.text(label)));
+  await _settle(tester);
+}
+
+/// 「打开」里有哪几项
+Future<List<String>> _openList(WidgetTester tester) async {
+  await tester.tap(find.byType(OpenPill));
+  await _settle(tester);
+  final names = [for (final x in tester.widgetList<DataLine>(find.byType(DataLine))) x.title];
+  await tester.tapAt(const Offset(200, 60));
+  await _settle(tester);
+  return names;
+}
+
+/// 任务信息里的一个操作
+Future<void> _act(WidgetTester tester, L l, String label) async {
+  await _pick(tester, l.mAicTaskInfo);
+  final row = find.text(label);
+  for (var i = 0; i < 20 && row.evaluate().isEmpty; i++) {
+    await tester.drag(find.byType(CustomScrollView).last, const Offset(0, -300));
+    await tester.pump();
+  }
+  await _see(tester, row.first);
+  await tester.tap(row.first);
+  await _settle(tester);
+}
+
+/// 一页右上角的「…」
+Future<void> _pageMenu(WidgetTester tester, String label) async {
   await tester.tap(find.byIcon(CupertinoIcons.ellipsis));
   await _settle(tester);
   await tester.tap(find.text(label));
   await _settle(tester);
+}
+
+Future<void> _see(WidgetTester tester, Finder f) async {
+  await tester.ensureVisible(f);
+  await tester.pump();
 }
 
 Future<void> _back(WidgetTester tester) async {
@@ -1239,27 +1276,17 @@ void main() {
     await _open(tester, '补卡提交后一直转圈');
 
     double top(Finder f) => tester.getTopLeft(f).dy;
-    // every page read, each in its round, the first one first
-    final steps = find.text(l.wbStepFix);
-    expect(top(find.text(l.logsSearched('上一轮搜的'))), lessThan(top(steps.first)));
+    // every page read, those of this round only, the first one first
+    expect(find.text(l.logsSearched('上一轮搜的')), findsNothing);
     expect(top(find.text('还是转')), lessThan(top(find.text(l.logsSearched('/attendance/patch')))));
     expect(top(find.text(l.logsSearched('/attendance/patch'))), lessThan(top(find.text(l.logsSearched('没有这句')))));
     final offline = find.text(l.logsNotLookedWhy(l.logsWhyOffline('Windows 笔记本')));
-    expect(top(offline), lessThan(top(steps.last)));
     expect(find.text(l.logsGoOn), findsOneWidget);
     // read to the end, stopped before the end, only the latest: three different things
     expect(find.textContaining('\n${l.logsNone}'), findsOneWidget);
     expect(find.textContaining('\n${l.logsNoneUnfinished}'), findsOneWidget);
-    expect(find.textContaining('\n${l.logsFoundLatest(100)}'), findsOneWidget);
-    expect(find.text(l.logsRawOpen), findsNWidgets(2));
+    expect(find.text(l.logsRawOpen), findsOneWidget);
     expect(find.text(l.mLogsHidden), findsNothing);
-
-    // what the server says of one that is gone
-    await tester.tap(find.text(l.logsRawOpen).first);
-    await _settle(tester);
-    expect(find.text('这条查日志的记录已经不在了'), findsOneWidget);
-    await tester.tapAt(const Offset(200, 60));
-    await _settle(tester);
 
     await tester.tap(find.text(l.logsRawOpen).last);
     await _settle(tester);
@@ -1276,13 +1303,18 @@ void main() {
     await tester.tapAt(const Offset(200, 60));
     await _settle(tester);
 
-    // 工单信息: every one, in one line each
-    await tester.tap(find.text('补卡提交后一直转圈').last);
-    await _settle(tester);
+    // 任务信息: every one, in one line each
+    await _pick(tester, l.mAicTaskInfo);
     expect(find.text(l.logsRailWords), findsOneWidget);
     expect(find.text(l.logsN(2)), findsOneWidget);
     expect(find.text(l.logsNone), findsOneWidget);
     expect(offline, findsOneWidget);
+    // 经过: each round's look in its own round
+    await tester.tap(find.text(l.mTkRounds(2)));
+    await _settle(tester);
+    expect(top(find.text(l.logsSearched('上一轮搜的'))), lessThan(top(find.text(l.wbStepFix).first)));
+    expect(top(find.text(l.logsSearched('上一轮搜的'))), lessThan(top(find.text('还是转'))));
+    await _back(tester);
     await _back(tester);
 
     // someone who may not read it: no way in, said once under those in a row
@@ -1315,8 +1347,11 @@ void main() {
     server.lookups['21'] = [_lookup('d', 'd', 'none', ago: 5), _lookup('c', 'c', 'offline', ago: 6)];
     final own = _lookup('e', '话题里搜的', 'found', found: 3, raw: true);
     server.lookups['5'] = [own];
+    const refs = [
+      {'kind': 'work_item', 'id': '5', 'no': 'M-5', 'title': '切换分组时取消旧请求'},
+    ];
     server.topic.addAll([
-      {'id': 1, 'seq': 1, 'kind': 'user', 'text': '服务器报了什么？', 'at': _now},
+      {'id': 1, 'seq': 1, 'kind': 'user', 'text': '服务器报了什么？', 'at': _now, 'refs': refs},
       {'id': 2, 'seq': 2, 'kind': 'assistant', 'text': '先看看日志。', 'at': _now},
       {
         'id': 3,
@@ -1357,20 +1392,24 @@ void main() {
     // L1, every check passed: one tap
     await _open(tester, '分组切换后列表卡住');
     // what it came to is all there, before the conversation; nothing was settled for them, so nothing says so
-    expect(find.text(l.wbResultWhat), findsOneWidget);
+    expect(find.text(l.mTkResult), findsOneWidget);
+    expect(find.text(l.mTkWhy), findsOneWidget);
+    expect(find.text(l.mTkDid), findsOneWidget);
     expect(find.text('切换分组时旧请求晚返回，覆盖新数据'), findsOneWidget);
     expect(find.text(l.wbResultChecked), findsOneWidget);
     expect(find.text(l.wbResultDecided(0)), findsNothing);
-    expect(find.text(l.mTkTabLog), findsNothing);
-    await tester.tap(find.text(l.wbResultApprove));
+    await tester.tap(find.text(l.workDoItemApprove));
     await _settle(tester);
     expect(server.posts.last.$1, '/review');
     expect(server.posts.last.$2, containsPair('decision', 'approve'));
     expect(server.posts.last.$2, containsPair('delivery_digest', 'digest-1'));
     expect(server.posts.last.$2, containsPair('review_rev', 3));
     // its test release went through by itself: the next step is the caller's, said where the status stands
-    expect(find.text('${l.relListRetestYou} ›'), findsOneWidget);
-    expect(find.text(l.mTkReject), findsNothing);
+    expect(find.widgetWithText(CcPrimaryButton, l.workDoReleaseRetest), findsOneWidget);
+    await tester.tap(find.text(l.workDoReleaseRetest));
+    await _settle(tester);
+    expect(server.posts.last.$1, '/delivery/retest');
+    expect(server.posts.last.$2, containsPair('release_task_id', 'rt1'));
     await _back(tester);
 
     // L1 with a check that did not hold: the card says so and leads to the log, the send-back takes it along, and the
@@ -1378,7 +1417,7 @@ void main() {
     await _open(tester, '管理员切到销售部会卡');
     expect(find.text(l.wbCheckFailedTypecheck), findsOneWidget);
     expect(find.text(l.wbCheckFailedWhy), findsOneWidget);
-    await tester.tap(find.text(l.wbResultApprove));
+    await tester.tap(find.text(l.workDoItemApprove));
     await _settle(tester);
     await tester.tap(find.text(l.wbApproveSendBack));
     await _settle(tester);
@@ -1388,7 +1427,7 @@ void main() {
     );
     await tester.tap(find.text(l.obCancel));
     await _settle(tester);
-    await tester.tap(find.text(l.wbResultApprove));
+    await tester.tap(find.text(l.workDoItemApprove));
     await _settle(tester);
     expect(find.text(l.wbApproveFailed(1)), findsOneWidget);
     expect(find.text(l.mTkAckLocked), findsOneWidget);
@@ -1402,15 +1441,14 @@ void main() {
     await _settle(tester);
     expect(server.posts.length, sent + 1);
     expect(server.posts.last.$2, containsPair('accept_failed_checks', true));
-    expect(find.text(l.wbStatusApproved(1)), findsOneWidget);
+    expect(find.text(l.workDoItemApprove), findsNothing);
     await _back(tester);
 
     // L2: approved on a computer; sent back from here with a reason
     await _open(tester, '改了登录鉴权');
     expect(find.text(l.mTkL2Locked), findsOneWidget);
-    expect(find.text(l.wbResultApprove), findsNothing);
-    await tester.tap(find.text(l.mTkReject));
-    await _settle(tester);
+    expect(find.text(l.workDoItemApprove), findsNothing);
+    await _act(tester, l, l.mTkReject);
     await tester.tap(find.text(l.wbRejectCatStillBroken));
     await tester.enterText(find.byType(CupertinoTextField).last, '管理员切到销售部还是会卡');
     await tester.pump();
@@ -1419,7 +1457,8 @@ void main() {
     expect(server.posts.last.$2, containsPair('decision', 'reject'));
     expect(server.posts.last.$2, containsPair('comment', '管理员切到销售部还是会卡'));
     expect(server.posts.last.$2, containsPair('reject_category', 'still_broken'));
-    expect(find.text(l.wbStatusRework(1)), findsOneWidget);
+    await _back(tester);
+    expect(find.textContaining('管理员切到销售部还是会卡'), findsNothing);
     await _back(tester);
 
     // every call to the workspace said it came from the phone
@@ -1445,8 +1484,7 @@ void main() {
     expect(find.text('撤回后要清掉草稿缓存'), findsOneWidget);
     expect(find.text(l.rememberedByLeft('周宁')), findsOneWidget);
 
-    await tester.tap(find.text(l.mTkReject));
-    await _settle(tester);
+    await _act(tester, l, l.mTkReject);
     final box = find.widgetWithText(CcCheckbox, l.wbRejectAlways('审批'));
     expect(tester.widget<CcCheckbox>(box).onChanged, isNull);
     await tester.enterText(find.byType(CupertinoTextField).last, '用组件库里现成的日期选择');
@@ -1477,10 +1515,10 @@ void main() {
 
     // the project lets the phone approve L2: files marked seen are not counted, 审核通过 is there
     await _open(tester, '切换分组时取消旧请求');
-    expect(find.text(l.wbResultApprove), findsOneWidget);
+    expect(find.text(l.workDoItemApprove), findsOneWidget);
     await tester.tap(find.text(l.mTkFilesSee(2)));
     await _settle(tester);
-    expect(find.text(l.mCodeTitle), findsOneWidget);
+    expect(find.text(l.mTkPageCode), findsOneWidget);
     expect(find.text('GroupPicker.tsx'), findsOneWidget);
     expect(find.text('1 / 2'), findsOneWidget);
 
@@ -1497,11 +1535,15 @@ void main() {
     expect(find.text(l.mTkAttachedNote), findsOneWidget);
 
     // each file marked seen; one the snapshot did not hold says why
+    await tester.drag(find.byType(ListView).last, const Offset(0, -600));
+    await _settle(tester);
     await tester.tap(find.text(l.mCodeSeenFile));
     await _settle(tester);
     expect(server.posts.last.$1, '/rounds/1/marks');
     expect(server.posts.last.$2, {'kind': 'file', 'key': 'demo-web/src/GroupPicker.tsx', 'seen': true});
     expect(find.text(l.mCodeSeenCount(2, 1)), findsOneWidget);
+    await tester.drag(find.byType(ListView).last, const Offset(0, 900));
+    await _settle(tester);
     await tester.tap(find.text('1 / 2'));
     await _settle(tester);
     await tester.tap(find.text('src/list.ts'));
@@ -1512,7 +1554,7 @@ void main() {
     expect(find.text(l.mCodeSeenCount(2, 2)), findsOneWidget);
 
     // 审核通过 asks to confirm the L2 change once more
-    await tester.tap(find.text(l.wbResultApprove));
+    await tester.tap(find.text(l.workDoItemApprove));
     await _settle(tester);
     expect(find.text(l.mTkL2Ack(2)), findsOneWidget);
     expect(find.text(l.mTkAckLocked), findsOneWidget);
@@ -1535,7 +1577,7 @@ void main() {
     // 打回 takes the line along
     await tester.tap(find.text(l.mTkReject));
     await _settle(tester);
-    expect(find.text('GroupPicker.tsx:45–47'), findsOneWidget);
+    expect(find.text('GroupPicker.tsx:45–47'), findsWidgets);
     await tester.enterText(find.byType(CupertinoTextField).last, '第 45 行之后加载态没收起来');
     await tester.pump();
     await tester.tap(find.text(l.wbRejectSubmit));
@@ -1568,8 +1610,6 @@ void main() {
     expect(find.text(l.rvCodeAskPh), findsOneWidget);
     await tester.tap(find.text(l.rvCodeWhyLine));
     await _settle(tester);
-    final made = server.posts[server.posts.length - 2];
-    expect((made.$1, made.$2['work_item_id']), ('/ai/sessions', '5'));
     expect(server.posts.last.$1, '/ai/commands');
     expect(sent()['text'], l.rvCodeWhyLine);
     final ref = (sent()['refs']! as List).single as Map;
@@ -1614,8 +1654,7 @@ void main() {
 
     // the round stopped at its fix: the log opens on the error, and the Bot is sent back to it with a note
     await _open(tester, '筛选条件保存后丢失');
-    await tester.tap(find.text(l.mTkTabLog));
-    await _settle(tester);
+    await _pick(tester, l.mTkPageLog);
     expect(find.text('收单 · 复现'), findsOneWidget);
     expect(find.text(l.mLogErrorTitle), findsOneWidget);
     expect(find.text(l.rvLogExit(1)), findsOneWidget);
@@ -1631,10 +1670,11 @@ void main() {
     expect(server.posts.last.$2, {'note': '用管理员账号复现'});
     expect(find.text(l.mLogRetry), findsNothing);
     await _back(tester);
+    await _back(tester);
 
     // the evidence: a shot marked seen on its card, then the one after the fix in the large view, sent back with it
     await _open(tester, '切换分组时取消旧请求');
-    await _pickMenu(tester, l.mTkMenuEvidence);
+    await _pick(tester, l.mTkPageEvidence);
     expect(find.text(l.wbDeliveryUnseen), findsNWidgets(2));
     await tester.tap(find.text(l.wbDeliveryUnseen).first);
     await _settle(tester);
@@ -1665,6 +1705,7 @@ void main() {
     expect(server.posts.last.$2, containsPair('attachment_ids', ['img2']));
     await tester.tap(find.text(l.mPvBackEvidence));
     await _settle(tester);
+    await _back(tester);
     await _back(tester);
 
     // the whole file from a picked line, the line taken along with the send-back from there
@@ -1713,9 +1754,8 @@ void main() {
     // 进入工单 › → the ticket's 发布 tab says the same; with nothing to do there, the review dock stays
     await tester.tap(find.text('${l.mRelOpenTicket} ›'));
     await _settle(tester);
-    await _pickMenu(tester, l.mTkMenuRelease);
+    await _pick(tester, l.mTkPageRelease);
     expect(find.text(l.relEnvTagRetestPassed), findsWidgets);
-    expect(find.text(l.wbResultApprove), findsOneWidget);
     expect(server.clients, {'mobile'});
   });
 
@@ -1815,12 +1855,12 @@ void main() {
   });
 
   for (final (goes, who, says, button) in [
-    ('test', '周岚', lookupL(const Locale('zh')).wbResultAutoTest('周岚'), lookupL(const Locale('zh')).wbResultApprove),
+    ('test', '周岚', lookupL(const Locale('zh')).wbResultAutoTest('周岚'), lookupL(const Locale('zh')).workDoItemApprove),
     (
       'test_review',
       '周岚',
       lookupL(const Locale('zh')).wbResultAutoTestReview,
-      lookupL(const Locale('zh')).wbResultApprove,
+      lookupL(const Locale('zh')).workDoItemApprove,
     ),
     ('main', null, lookupL(const Locale('zh')).wbResultAutoMain, lookupL(const Locale('zh')).wbResultApproveMain),
   ]) {
@@ -1851,7 +1891,8 @@ void main() {
       });
     final l = await _start(tester, server);
     await _open(tester, '导出按钮没反应');
-    expect(find.text(l.wbStatusTaskAsking), findsWidgets);
+    expect(find.text(l.workGroupNeedsYou), findsWidgets);
+    expect(find.byType(CupertinoTextField), findsOneWidget);
   });
 
   testWidgets('a plan waits for the nod (PJ5): the ticket says so, who answers for it gets a way to the plan', (
@@ -1867,9 +1908,9 @@ void main() {
     server.put(ticket(true));
     final l = await _start(tester, server);
     await _open(tester, '导出按钮没反应');
-    expect(find.text(l.wbStatusPlanWaiting), findsWidgets);
     expect(find.text(l.wbPlanWaiting), findsOneWidget);
-    expect(find.text(l.wbPlanOpen), findsOneWidget);
+    expect(find.text(l.workNotePlan), findsOneWidget);
+    expect(find.widgetWithText(CcPrimaryButton, l.workDoTaskAgreePlan), findsOneWidget);
   });
 
   testWidgets('a result on the phone: changed twice is one new round, a thing left alone is done on its own', (
@@ -1894,8 +1935,6 @@ void main() {
     await _open(tester, '工资页人名换行');
     expect(find.text(l.wbResultDecided(2)), findsOneWidget);
     expect(find.text(l.wbResultLater(1)), findsOneWidget);
-    // no input until it is asked for
-    expect(find.byType(CupertinoTextField), findsNothing);
 
     await tester.tap(find.text(l.wbResultDo));
     await _settle(tester);
@@ -1908,11 +1947,11 @@ void main() {
     await _settle(tester);
     await tester.tap(find.text(l.wbResultChange));
     await _settle(tester);
-    await tester.enterText(find.byType(CupertinoTextField), '什么都不写');
+    await tester.enterText(find.widgetWithText(CupertinoTextField, l.wbResultChangePh), '什么都不写');
     await tester.pump();
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await _settle(tester);
-    expect(find.text(l.wbResultApprove), findsNothing);
+    expect(find.text(l.workDoItemApprove), findsNothing);
     final sent = server.posts.length;
     await tester.tap(find.text(l.wbResultRedo));
     await _settle(tester);
@@ -1967,7 +2006,7 @@ void main() {
       // the AI left it out and nothing else proved the fix: no test is claimed, its words are said, it can be asked for
       await _open(tester, '导出缺一列');
       expect(find.text(l.wbNoPageAiSkipped(why)), findsOneWidget);
-      await _pickMenu(tester, l.mTkMenuEvidence);
+      await _pick(tester, l.mTkPageEvidence);
       expect(find.text(l.rvEvTestedNone), findsWidgets);
       expect(find.text(l.rvEvTestedTitle), findsNothing);
       expect(find.text(why), findsOneWidget);
@@ -1975,11 +2014,12 @@ void main() {
       expect(find.text(l.wbNoPagePlan), findsNothing);
       expect(find.text(l.rvEvVerdictUntested), findsOneWidget);
       await _back(tester);
+      await _back(tester);
 
       // it ran and showed nothing: the pictures stay, a gray row says so, a recording that was not made says why
       await _open(tester, '列表多一行');
       expect(find.text(l.wbNoPageLine(l.wbNoPageNotBefore)), findsOneWidget);
-      await _pickMenu(tester, l.mTkMenuEvidence);
+      await _pick(tester, l.mTkPageEvidence);
       expect(find.text(l.rvEvTestedTitle), findsOneWidget);
       expect(find.text(l.rvPvNoVideoEncodeFailed), findsOneWidget);
       expect(find.text(l.rvEvVideoTag(l.rvEvTagBefore, '0:08')), findsOneWidget);
@@ -1998,10 +2038,11 @@ void main() {
       await tester.tapAt(const Offset(20, 20));
       await _settle(tester);
       await _back(tester);
+      await _back(tester);
 
       // the environment did not open: sending the round back would not help
       await _open(tester, '弹窗关不掉');
-      await _pickMenu(tester, l.mTkMenuEvidence);
+      await _pick(tester, l.mTkPageEvidence);
       expect(find.text(l.wbNoPageEnv), findsNWidgets(2));
       expect(find.text(l.mEvAskGo), findsNothing);
     },
@@ -2014,7 +2055,6 @@ void main() {
       );
     final l = await _start(tester, server);
     await _open(tester, '工资页导不出来');
-    expect(find.text(l.wbStatusMissing('工资页的测试账号')), findsOneWidget);
     expect(find.text(l.mHaltNeed('工资页的测试账号')), findsOneWidget);
     expect(find.textContaining('stopped'), findsNothing);
     await tester.tap(find.text(l.wbHaltSkip));
@@ -2072,8 +2112,7 @@ void main() {
 
     // 打回 with a photo: uploaded as soon as it is taken, then sent back by its id
     await _open(tester, '改了登录鉴权');
-    await tester.tap(find.text(l.mTkReject));
-    await _settle(tester);
+    await _act(tester, l, l.mTkReject);
     expect(find.text(l.mAttTitle(attachmentsPerMessage)), findsOneWidget);
     await tester.tap(find.text(l.mAttCamera));
     await _settle(tester);
@@ -2098,9 +2137,10 @@ void main() {
 
     // the release was taken off production: it says so, but there is nothing to open it in
     await _open(tester, '改了登录鉴权');
-    await _pickMenu(tester, l.mTkMenuRelease);
+    await _pick(tester, l.mTkPageRelease);
     expect(find.text(l.relRbTitle('正式环境', 'v1.4.2')), findsOneWidget);
     expect(detail, findsNothing);
+    await _back(tester);
     await _back(tester);
 
     // a plugin that rolls back is on: 「看回滚详情」 opens its page in the extension slot on this rollback
@@ -2108,7 +2148,7 @@ void main() {
     app.invalidate(pluginViewsProvider);
     await _settle(tester);
     await _open(tester, '改了登录鉴权');
-    await _pickMenu(tester, l.mTkMenuRelease);
+    await _pick(tester, l.mTkPageRelease);
     expect(detail, findsOneWidget);
     await tester.tap(detail);
     await _settle(tester);
@@ -2136,18 +2176,17 @@ void main() {
     final l = await _start(tester, server);
     final app = ProviderScope.containerOf(tester.element(find.byType(CcApp)));
     await _open(tester, '分组切换后列表卡住');
-    await _pickMenu(tester, '费用');
-    expect(find.text(l.wbTabRelease), findsNothing);
+    expect(await _openList(tester), ['过程', l.mAicTaskInfo, '客户信息', '费用']);
+    await _pick(tester, '费用');
     expect(find.text(l.mPluginDesktopBody('费用')), findsOneWidget);
+    await _back(tester);
 
-    await tester.tap(find.text('客户信息'));
-    await _settle(tester);
+    await _pick(tester, '客户信息');
     expect(find.text('这位客户'), findsOneWidget);
     await tester.tap(find.text(l.uisAll));
     await _settle(tester);
     expect(find.text(l.uisLess), findsOneWidget);
 
-    // 菜单：用团队改过的名字；说一句话改、指着问
     server
       ..pageNo = 4
       ..page = {
@@ -2159,13 +2198,13 @@ void main() {
       };
     app.invalidate(itemPageViewProvider);
     await _settle(tester);
-    expect(find.text('客户信息'), findsNothing);
+    expect(find.text('这位客户'), findsNothing);
     expect(find.text(l.ipTabGone('客户信息', 4)), findsOneWidget);
-    await _pickMenu(tester, '过程');
-    expect(find.text(l.ipTabGone('客户信息', 4)), findsNothing);
+    await _back(tester);
+    expect(await _openList(tester), ['过程', l.mAicTaskInfo]);
   });
 
-  testWidgets('a tab the team took off: not in the bar, still there when something leads to it', (tester) async {
+  testWidgets('a tab the team took off: not listed, still there when something leads to it', (tester) async {
     final server = TicketServer()
       ..page = {
         ...defaultItemPage,
@@ -2175,10 +2214,10 @@ void main() {
           {'id': 'log', 'name': '过程', 'off': true},
         ],
       };
-    await _start(tester, server);
+    final l = await _start(tester, server);
     final app = ProviderScope.containerOf(tester.element(find.byType(CcApp)));
     await _open(tester, '分组切换后列表卡住');
-    expect(find.text('过程'), findsNothing);
+    expect(await _openList(tester), [l.mTkPageEvidence, l.mAicTaskInfo]);
     unawaited(
       Navigator.of(tester.element(find.byType(TicketPage))).push(
         CupertinoPageRoute<void>(
@@ -2192,24 +2231,20 @@ void main() {
     app.invalidate(itemPageViewProvider);
     await _settle(tester);
     expect(find.text('过程'), findsOneWidget);
+    await _back(tester);
+    await _back(tester);
+    await _back(tester);
 
-    // Bot 停下来等人，要在里面接着做：不用点也在
-    unawaited(
-      Navigator.of(tester.element(find.byType(TicketPage).last)).push(
-        CupertinoPageRoute<void>(
-          builder: (_) => TicketPage(id: '6', onUnbuilt: () {}),
-        ),
-      ),
-    );
-    await _settle(tester);
-    expect(find.text('过程'), findsOneWidget);
+    // Bot 停下来等人，要在里面接着做：去掉了也列出来
+    await _open(tester, '筛选条件保存后丢失');
+    expect(await _openList(tester), ['过程', l.mAicTaskInfo]);
   });
 
   testWidgets('a plugin tab without a page of its own: its lines and buttons, on this ticket', (tester) async {
     final server = TicketServer()..linesPlugin = true;
     await _start(tester, server);
     await _open(tester, '分组切换后列表卡住');
-    await _pickMenu(tester, '测试状态');
+    await _pick(tester, '测试状态');
     expect(find.text('1 一切正常'), findsOneWidget);
     expect(find.text('环境'), findsOneWidget);
     await tester.tap(find.text('查看状态'));
@@ -2223,9 +2258,9 @@ void main() {
     final server = TicketServer();
     final l = await _start(tester, server);
     await _open(tester, '分组切换后列表卡住');
-    await _pickMenu(tester, l.mTkMenuLog);
-    await _pickMenu(tester, l.ipPointHint);
-    expect(find.textContaining(l.mTkTabLog), findsWidgets);
+    await _pick(tester, l.mTkPageLog);
+    await _pageMenu(tester, l.ipPointHint);
+    expect(find.textContaining('M-1 · ${l.mTkPageLog}'), findsOneWidget);
     await tester.enterText(find.byType(CupertinoTextField).last, '这里为什么失败');
     await tester.pump();
     await tester.tap(find.byIcon(CupertinoIcons.arrow_up).last);

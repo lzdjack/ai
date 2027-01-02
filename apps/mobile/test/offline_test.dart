@@ -23,6 +23,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'work_fake.dart';
+
 final _now = DateTime.now().toUtc().toIso8601String();
 
 Map<String, Object?> _summary(String id, String title) => {
@@ -159,20 +161,11 @@ class _Server implements HttpClientAdapter {
     calls.add(route);
     final body = o.data is Map ? o.data as Map : const {};
     sent.add('$route ${body['answer'] ?? body['text'] ?? ''}'.trim());
-    // a question to the AI: the caller's topic about the ticket first, then the words into it (06 §16.9)
-    if (route == 'POST /v1/workspaces/ws1/ai/sessions' && body['work_item_id'] == '1') {
-      return _json(200, {
-        'id': 's1',
-        'kind': 'topic',
-        'title': null,
-        'parent_session_id': null,
-        'work_item_id': '1',
-        'turn_state': 'idle',
-        'pending_cards': 0,
-        'created_at': '2026-12-13T08:00:00Z',
-        'updated_at': '2026-12-13T08:00:00Z',
-      });
+    // a question to the AI: where it goes first, then the words into it (docs/10 §17.16 第 25 条)
+    if (route == 'GET /v1/workspaces/ws1/work/ticket/1') {
+      return _json(200, workDetail(workRow(id: '1', no: 'M-1', title: '分组切换后列表卡住')));
     }
+    if (route == 'POST /v1/workspaces/ws1/ai/projects/p1/session') return _json(200, {'id': 's1'});
     if (route == 'POST /v1/workspaces/ws1/ai/commands' && body['text'] == '先别改了') {
       return _json(409, {'code': 'ai.topic_busy', 'message': '这个话题正在处理别的消息'});
     }
@@ -577,12 +570,12 @@ void main() {
         return left.length == 1 && (left.single as Map)['state'] == 'failed';
       });
       expect(server.sent.where((x) => x.startsWith('POST /v1/workspaces/ws1/')), [
-        // each one finds the caller's topic of the ticket first (made once, found after)
-        'POST /v1/workspaces/ws1/ai/sessions',
+        // each one goes to the caller's conversation of the project
+        'POST /v1/workspaces/ws1/ai/projects/p1/session',
         'POST /v1/workspaces/ws1/ai/commands 先别改了',
-        'POST /v1/workspaces/ws1/ai/sessions',
+        'POST /v1/workspaces/ws1/ai/projects/p1/session',
         'POST /v1/workspaces/ws1/ai/commands 用部门负责人试试',
-        'POST /v1/workspaces/ws1/ai/sessions',
+        'POST /v1/workspaces/ws1/ai/projects/p1/session',
         'POST /v1/workspaces/ws1/ai/commands 第 49 行为什么直接 return？',
       ]);
       final left = app.read(outboxProvider).single;

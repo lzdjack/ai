@@ -205,14 +205,14 @@ void main() {
     expect(find.text(l.ntConfirmApproved('小刘')), findsOneWidget);
     expect(find.text('确认回滚正式环境'), findsNothing);
 
-    // a row: read, the sheet closed, the ticket on its 发布 for a failed release
+    // a row: read, the sheet closed, the task itself (docs/10 §17.16 第 40 条)
     await tester.tap(find.text(l.ntTabAllN(4)));
     await _settle(tester);
     await tester.tap(find.text('发布失败'));
     await _settle(tester);
     expect(server.calls, contains('POST $_ws/notifications/n1/read'));
     final page = tester.widget<TicketPage>(find.byType(TicketPage));
-    expect((page.id, page.tab), ('3', 'release'));
+    expect((page.id, page.tab), ('3', 'chat'));
 
     // 全部已读: no counts left, 待我处理 is empty
     Navigator.of(tester.element(find.byType(TicketPage))).pop();

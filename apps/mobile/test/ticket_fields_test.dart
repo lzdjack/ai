@@ -1,6 +1,6 @@
 // 工单自定义字段 on the phone (CF1d, 06 §4.8 items 7 and 11, 01 §10.19), against a stand-in server: the list asked for
 // with what is chosen (and with nothing when nothing is), what 没填 and a field's own characters look like in the
-// request, the badge and the whole list left alone; 工单信息 with the fields of the report, and without the group for
+// request, the badge and the whole list left alone; 任务信息 with the fields of the report, and without the group for
 // a ticket that has none.
 import 'dart:async';
 import 'dart:convert';
@@ -14,6 +14,7 @@ import 'package:cloudcraft/l10n/app_localizations.dart';
 import 'package:cloudcraft/main.dart' show noRetry;
 import 'package:cloudcraft/pages/ticket_filter_sheet.dart';
 import 'package:cloudcraft/ui/widgets.dart';
+import 'package:cloudcraft/pages/task_parts.dart' show OpenPill;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -319,19 +320,20 @@ void main() {
     expect(tester.widget<FilterButton>(find.byType(FilterButton)).onTap, isNull);
   });
 
-  testWidgets('工单信息: the fields of the report; a ticket without any has no such group', (tester) async {
+  testWidgets('任务信息: the fields of the report; a ticket without any has no such group', (tester) async {
     final server = _Server();
     final (_, l) = await _start(tester, server);
     Future<void> open(String title) async {
       await tester.tap(find.text(title));
       await _settle(tester);
-      await tester.tap(find.text(title).last);
+      await tester.tap(find.byType(OpenPill));
       await _settle(tester);
-      expect(find.text(l.mTiTitle), findsOneWidget);
+      await tester.tap(find.text(l.mAicTaskInfo));
+      await _settle(tester);
     }
 
     await open('付款后订单一直显示未付');
-    expect(find.text('SHOP-3320 · P1'), findsOneWidget);
+    expect(find.textContaining(RegExp('SHOP-3320 · .+ · P1')), findsOneWidget);
     expect(find.text('林某'), findsOneWidget);
     expect(find.text(l.wbRailSourceFields), findsOneWidget);
     expect(find.text('支付、退款'), findsOneWidget);

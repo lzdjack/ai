@@ -15,15 +15,10 @@ ItemPage _page(Map<String, Object?> j) => ItemPage.fromJson((jsonDecode(jsonEnco
 
 void main() {
   final l = lookupL(const Locale('zh'));
-  List<String> labels(ItemPage page) => [for (final (e, x) in tabBar(page)) x.text(l, e, null)];
+  List<String> labels(ItemPage page) => [for (final (e, x) in tabBar(page)) x.text(l, e)];
 
   test('the default page: the five tabs in the order they have always had', () {
-    expect(labels(defaultPage), [l.wbTabChat, l.mTkTabCode(0), l.mTkTabEvidence(0), l.mTkTabLog, l.wbTabRelease]);
-    // 菜单里没有「对话」和「改动」
-    expect(
-      [for (final (_, x) in tabBar(defaultPage)) ?x.menu?.call(l)],
-      [l.mTkMenuEvidence, l.mTkMenuLog, l.mTkMenuRelease],
-    );
+    expect(labels(defaultPage), [l.wbTabChat, l.mTkPageCode, l.mTkPageEvidence, l.mTkPageLog, l.mTkPageRelease]);
   });
 
   test('what the team put there: its order and names; the conversation stays, what has no card is passed over', () {
@@ -36,7 +31,7 @@ void main() {
         {'id': 'evidence'},
       ],
     });
-    expect(labels(page), [l.wbTabChat, '截图 0', '过程']);
+    expect(labels(page), [l.wbTabChat, '截图', '过程']);
   });
 
   test('off is not shown, except the conversation; a tab they built and a plugin’s stand where they were put', () {
@@ -72,12 +67,12 @@ void main() {
     });
     expect(
       [
-        for (final (e, x) in tabBar(page, [plugin('one'), plugin('two')])) x.text(l, e, null),
+        for (final (e, x) in tabBar(page, [plugin('one'), plugin('two')])) x.text(l, e),
       ],
-      ['客户信息', l.wbTabChat, 'two 的标签', l.mTkTabEvidence(0), '费用'],
+      ['客户信息', l.wbTabChat, 'two 的标签', l.mTkPageEvidence, '费用'],
     );
     // 插件停用了：位置还在配置里，先不显示
-    expect(labels(page), ['客户信息', l.wbTabChat, l.mTkTabEvidence(0)]);
+    expect(labels(page), ['客户信息', l.wbTabChat, l.mTkPageEvidence]);
   });
 
   test('a date a month back or more reads month first', () {
