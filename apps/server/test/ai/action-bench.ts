@@ -770,6 +770,8 @@ export async function actionBench(o: BenchOptions = {}) {
         .replace(UUID, (id) => known.get(id.toLowerCase()) ?? '<编号>')
         .replaceAll(s.slug, '<空间>')
         .replace(/\bown-[0-9a-f]{8}\b/g, '<插件>')
+        // 任务分支用任务编号的前 8 位起名
+        .replace(/\bfix\/ai-[0-9a-f]{8}\b/g, '<任务分支>')
         .replace(/"custom_[0-9a-f]{8}"/g, '"<角色>"')
         .replace(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d[^"\\]*/g, '<时间>')
         // 操作记录的名字只写到分钟，两次做可能跨过一分钟

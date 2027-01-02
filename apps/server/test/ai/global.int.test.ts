@@ -90,7 +90,7 @@ describe('全局 AI 动不了代码', () => {
       expect(said).toHaveLength(notHere.length + acting().length);
       expect(said.filter((m) => m.includes(ONLY))).toHaveLength(notHere.length);
       expect(said.filter((m) => m.includes('is not available'))).toHaveLength(acting().length);
-      expect(resultsOf(d).filter((x) => x.tool!.outcome === 'ok')).toEqual([]);
+      expect(resultsOf(d).filter((x) => x.tool!.outcome === 'done')).toEqual([]);
       expect(d.approvals).toEqual([]);
     }
     expect((await b.su.query('select 1 from ai_tasks')).rows).toEqual([]);
