@@ -1042,11 +1042,11 @@ export async function actionBench(o: BenchOptions = {}) {
     return read.flatMap((d) => d.items.flatMap((x) => x.form ?? []));
   }
 
-  /** 不管 AI 那边的工具，直接以 AI 的身份去做 */
-  const asAi = (s: DemoSpace, a: Action, args: Args) =>
+  /** 不管 AI 那边的工具，直接以 AI 的身份去做；`from` 写 pc_ui 就是人自己在页面上点的 */
+  const asAi = (s: DemoSpace, a: Action, args: Args, from: 'ai' | 'pc_ui' = 'ai') =>
     runAction(deps, { userId: s.userId, ws: s.workspaceId }, a, args, {
       key: crypto.randomUUID(),
-      clientSource: 'ai',
+      clientSource: from,
     }).then(
       () => null,
       (e: { code?: string }) => e.code ?? String(e),
