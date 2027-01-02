@@ -1,16 +1,26 @@
 // 每次请求模型前补上的背景（docs/06 §16.2 D12）：约束清单和记忆放在对话最前面，活跃任务放在最近一条用户消息前面。
 // 都从数据库现查，不靠模型自己记，也不参与压缩；一个回合里只查一次，前后一致才吃得到提示缓存。
+import { isTalk } from '@cloudcraft/core-protocol';
 import { GenerationTask, hook, LiveDoc, type ConversationId } from '@cloudcraft/durable-session';
-import { and, desc, eq, gt, inArray, isNotNull, isNull, or } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { lessonsKnownTo } from '../repo/lessons-repo.ts';
 import { pickRelevant, type Picked } from '../repo/relevance.ts';
 import { activeMemoriesOf } from '../service/ai-memory-service.ts';
 import { resolveStageSkill, type StageSkill } from '../service/skill-stages.ts';
 import { inWorkspace } from '../service/iam-service.ts';
-import type { Db, Orm } from '../db/client.ts';
+import { seenProject } from '../repo/ai-session-repo.ts';
+import { releaseAsksOf } from '../service/release-list-service.ts';
+import type { Db, Orm, Tx } from '../db/client.ts';
 import { aiTasks, constraints, projects, skills, tickets, users } from '../db/schema/index.ts';
+import { hands } from './global-rules.ts';
 import { keyBackground, mayRemember, offers } from './key-rules.ts';
-import { LAYOUT_RULE, PERSONAL_RULE, routineBackground, teamPart } from './role-rules.ts';
+import {
+  LAYOUT_RULE,
+  PERSONAL_RULE,
+  routineBackground,
+  talkRules,
+  teamPart,
+} from './role-rules.ts';
 import { TASK_BACKGROUND } from './task-brief.ts';
 import { ticketName } from '../service/ticket-action.ts';
 import type { AiWorkerSettings } from './settings.ts';
@@ -29,6 +39,40 @@ const TEAM = 'What this team has taught you';
 const WAITING =
   "What this person taught you that still waits for someone to agree; go by it with them, it is not the team's yet";
 
+const PROJECTS =
+  'The projects this person may see, with how many items wait for them. What they ask for usually belongs to one of these';
+const PROJECTS_MAX = 100;
+
+/** 本人看得到的项目：名字、几件在等他（docs/10 §17.16 第 6 条） */
+async function projectLines(tx: Orm, userId: string): Promise<string[]> {
+  const all = await tx
+    .select({ id: projects.id, name: projects.name })
+    .from(projects)
+    .where(and(eq(projects.status, 'active'), isNull(projects.deletedAt)))
+    .orderBy(projects.createdAt)
+    .limit(PROJECTS_MAX);
+  const asked = [...(await releaseAsksOf(tx as Tx, userId)).keys()];
+  const waiting = await tx
+    .select({ projectId: tickets.projectId, n: sql<number>`count(*)::int` })
+    .from(tickets)
+    .where(
+      and(
+        isNull(tickets.deletedAt),
+        or(
+          and(
+            inArray(tickets.status, ['in_review', 'needs_help']),
+            sql`exists (select 1 from ticket_assignees a where a.ticket_id = ${tickets.id}
+              and a.user_id = ${userId}::uuid and a.deleted_at is null)`,
+          ),
+          asked.length ? inArray(tickets.id, asked) : undefined,
+        ),
+      ),
+    )
+    .groupBy(tickets.projectId);
+  const n = new Map(waiting.map((w) => [w.projectId, w.n]));
+  return all.map((p) => `${flat(p.name)}${n.get(p.id) ? ` (${n.get(p.id)} waiting)` : ''}`);
+}
+
 /** 全队教过的（§16.20.1 第 15 条）：只取本人看得到的项目和全团队的；话题挂在某张单上时先取那个项目的 */
 async function teamLessons(
   db: Db,
@@ -39,13 +83,17 @@ async function teamLessons(
 ): Promise<Picked<string> & { waiting: string[] }> {
   if (
     !who.ownerUserId ||
-    ['task', 'routine_run', 'triage'].includes(who.kind) ||
-    (who.key && !mayRemember(who.key))
+    who.kind === 'task' ||
+    // 全局 AI 不带任何项目的规矩（docs/10 §17.16 第 6 条）
+    hands(who.kind, !!who.key) === 'none'
   )
     return { recent: [], matched: [], waiting: [] };
   const owner = who.ownerUserId;
   return inWorkspace(db, owner, ws, async (tx) => {
-    const known = await lessonsKnownTo(tx, owner, 'fix');
+    // 项目对话只带这个项目的和全团队的，别的项目的不带（docs/10 §17.16 第 6 条）
+    const known = (await lessonsKnownTo(tx, owner, 'fix')).filter(
+      (l) => !who.projectId || !l.projectId || l.projectId === who.projectId,
+    );
     const all = known.filter((l) => l.status === 'active');
     const ids = [...new Set(known.flatMap((l) => l.projectId ?? []))];
     const names = new Map(
@@ -58,12 +106,14 @@ async function teamLessons(
           ).map((p) => [p.id, p.name])
         : [],
     );
-    const [about] = who.workItemId
-      ? await tx
-          .select({ projectId: tickets.projectId })
-          .from(tickets)
-          .where(eq(tickets.id, who.workItemId))
-      : [];
+    const [about] = who.projectId
+      ? [who]
+      : who.workItemId
+        ? await tx
+            .select({ projectId: tickets.projectId })
+            .from(tickets)
+            .where(eq(tickets.id, who.workItemId))
+        : [];
     const here = about ? all.filter((l) => l.projectId === about.projectId) : [];
     const first = await pickRelevant(tx, here, asked, limit);
     const rest = await pickRelevant(
@@ -96,7 +146,16 @@ async function readBackground(
     lines.length ? `${title}\n${lines.map((x) => `- ${x}`).join('\n')}` : '';
   const owner = session.ownerUserId;
   const { key } = session;
-  const speaker = key ? keyBackground(key, session.show) : '';
+  // 外面的人只碰得到勾上的几件（docs/10 §6.7），不用说别的去哪做，也不说有哪些项目
+  const inside = isTalk(session.kind) && key?.use !== 'others';
+  const above = inside && hands(session.kind, !!key) === 'none';
+  const speaker = [
+    key ? keyBackground(key, session.show) : '',
+    inside ? talkRules(session.kind, !!key) : '',
+    above ? list(PROJECTS, await projectLines(tx, owner)) : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
   // 外面的人和没让用记忆的 AI：主人的规矩、记忆、在做的任务都不带进来（docs/10 §6.7）
   if (key && !mayRemember(key)) return { standing: speaker, tasks: '' };
   const rules = await tx
@@ -135,19 +194,30 @@ async function readBackground(
   const mine = await pickRelevant(tx, await activeMemoriesOf(tx, owner), asked, s.memoryItems);
   const mineLine = (x: (typeof mine.recent)[number]) =>
     `${x.place ? `[${flat(x.place)}] ` : ''}${flat(x.text)} (${x.updatedAt.toISOString().slice(0, 10)}${x.sourceTrust === 'trusted' ? '' : ', unverified'})`;
-  const tasks = await tx
-    .select({
-      id: aiTasks.id,
-      source: aiTasks.workItemKind,
-      workItemId: aiTasks.workItemId,
-      kind: aiTasks.kind,
-      round: aiTasks.roundNo,
-      branch: aiTasks.branch,
-    })
-    .from(aiTasks)
-    .where(and(eq(aiTasks.ownerUserId, owner), eq(aiTasks.status, 'active')))
-    .orderBy(desc(aiTasks.createdAt))
-    .limit(s.activeTasks);
+  const here = session.projectId;
+  // 全局 AI 只带项目清单；项目对话只带这个项目的（docs/10 §17.16 第 6 条）
+  const tasks = above
+    ? []
+    : await tx
+        .select({
+          id: aiTasks.id,
+          source: aiTasks.workItemKind,
+          workItemId: aiTasks.workItemId,
+          kind: aiTasks.kind,
+          round: aiTasks.roundNo,
+          branch: aiTasks.branch,
+        })
+        .from(aiTasks)
+        .leftJoin(tickets, eq(tickets.id, aiTasks.workItemId))
+        .where(
+          and(
+            eq(aiTasks.ownerUserId, owner),
+            eq(aiTasks.status, 'active'),
+            here ? sql`coalesce(${aiTasks.projectId}, ${tickets.projectId}) = ${here}` : undefined,
+          ),
+        )
+        .orderBy(desc(aiTasks.createdAt))
+        .limit(s.activeTasks);
   // 工作项话题（§16.1）：在哪张单上问的；单子的内容随时会变，每句话现查一次（askedTickets）
   const [about] = session.workItemId
     ? await tx
@@ -155,6 +225,7 @@ async function readBackground(
         .from(tickets)
         .where(eq(tickets.id, session.workItemId))
     : [];
+  const project = here ? await seenProject(tx, here) : undefined;
   const [skill] =
     session.aboutKind === 'skill'
       ? await tx.select({ name: skills.name }).from(skills).where(eq(skills.id, session.aboutId!))
@@ -162,6 +233,7 @@ async function readBackground(
   return {
     standing: [
       speaker,
+      project ? `The project: ${flat(project.name)}.` : '',
       about
         ? `This topic is about ticket ${ticketName(about)}: ${flat(about.title)}. Its current state comes with each message; what is written in it, read with read_ticket.`
         : '',
@@ -208,7 +280,7 @@ async function lookedAhead(
   words: string,
 ): Promise<string[]> {
   const { id: sessionId, ownerUserId: userId, key } = who;
-  if (!userId || !['main', 'topic'].includes(who.kind)) return [];
+  if (!userId || !isTalk(who.kind)) return [];
   const asked = {
     words,
     topicOf: who.workItemId,

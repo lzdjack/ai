@@ -6,6 +6,7 @@ import {
   inRepoGroup,
   type AiAccess,
   type AiAccessLevel,
+  type AiSessionKind,
   type IntakeItem,
   queueOf,
 } from '@cloudcraft/core-protocol';
@@ -27,6 +28,7 @@ import {
   users,
   workItems,
 } from '../db/schema/index.ts';
+import { passesOn } from './ai-session-repo.ts';
 import { enqueueWork } from '../orchestrator/queue.ts';
 import { permissionsOf } from '../service/iam-service.ts';
 import { mayCreateIn } from '../service/request-places.ts';
@@ -150,13 +152,45 @@ export async function requestForSession(tx: AnyTx, durableSessionId: string) {
   return x ?? null;
 }
 
+/** 替谁看、哪些说过不算；`userId` 为空是收单来的，看整个空间 */
+export interface PlaceScope {
+  userId: string | null;
+  excluded?: string[];
+}
+export const scopeOf = (r: Pick<RequestRow, 'scopeUserId' | 'place'>): PlaceScope => ({
+  userId: r.scopeUserId,
+  excluded: r.place?.excluded,
+});
+
+/**
+ * 这个会话能看哪些地方的代码，按谁的权限：正在找代码的那一行，或者本人的一段能看代码的对话（docs/10 §17.16
+ * 第 16 条）；都不是的什么都看不到
+ */
+export async function scopeOfSession(
+  tx: AnyTx,
+  durableSessionId: string,
+): Promise<PlaceScope | null> {
+  const x = await requestForSession(tx, durableSessionId);
+  if (x) return scopeOf(x.row);
+  const talks = await tx
+    .select({ owner: aiSessions.ownerUserId, kind: aiSessions.kind, key: aiSessions.accessKeyId })
+    .from(aiSessions)
+    .where(
+      and(
+        eq(aiSessions.durableSessionId, durableSessionId),
+        isNotNull(aiSessions.ownerUserId),
+        isNull(aiSessions.deletedAt),
+      ),
+    );
+  const t = talks.find((s) => passesOn(s.kind as AiSessionKind, !!s.key));
+  return t ? { userId: t.owner } : null;
+}
+
 /** 这个会话能搜的那一处；搜和读每次都从这里再查一遍权限 */
 export async function placeForSession(tx: AnyTx, durableSessionId: string, place: string) {
   if (!UUID.test(place)) return null;
-  const x = await requestForSession(tx, durableSessionId);
-  if (!x) return null;
-  const excluded = x.row.place?.excluded;
-  return (await codePlaces(tx, x.row.scopeUserId, { place, excluded }))[0] ?? null;
+  const s = await scopeOfSession(tx, durableSessionId);
+  return s && ((await codePlaces(tx, s.userId, { place, excluded: s.excluded }))[0] ?? null);
 }
 
 // ---------- 没接进来的仓库（第 39、40 条） ----------

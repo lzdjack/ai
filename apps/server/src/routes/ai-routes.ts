@@ -13,6 +13,7 @@ import {
   AiFeedList,
   AiFeedQuery,
   AiOfferList,
+  AiProjectSession,
   AiProactiveConfig,
   AnswerAiOfferRequest,
   AnsweredAiOffer,
@@ -63,6 +64,7 @@ import {
   readAiConstraint,
   readAiTopic,
   listAiSessions,
+  openProjectSession,
   readAiLine,
   readAiSession,
 } from '../service/ai-colleague-service.ts';
@@ -123,6 +125,12 @@ export function aiRoutes(
     `${B}/sessions`,
     { schema: { params: Ws, querystring: Cursor, response: { 200: AiSessionList } } },
     async (req) => listAiSessions(db, who(req), (req.query as Static<typeof Cursor>).cursor),
+  );
+  // 只认登录的人：拿钥匙的程序碰不到项目对话
+  app.post(
+    `${B}/projects/:id/session`,
+    { schema: { params: One, response: { 200: AiProjectSession } } },
+    async (req) => openProjectSession(db, who(req), idOf(req)),
   );
   app.post(
     `${B}/sessions`,

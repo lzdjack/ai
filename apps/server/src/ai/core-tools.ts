@@ -57,10 +57,12 @@ const historyTool = (inTx: <T>(fn: (tx: Orm) => Promise<T>) => Promise<T>) =>
       // 会话事务以会话主人的身份跑，隔离策略只放出主人自己的记录
       const rows = await inTx(async (tx) => {
         const r = await tx.execute<{ record: EntryRecord; kind: string; title: string | null }>(sql`
-          select e.record, s.kind, s.title
+          select e.record, s.kind, coalesce(s.title, p.name) as title
           from ai_record_entries e
           join ai_sessions s on s.durable_session_id = e.durable_session_id and s.deleted_at is null
+          left join projects p on p.id = s.project_id and p.deleted_at is null
           where s.owner_user_id = nullif(current_setting('app.current_user_id', true), '')::uuid
+            and (s.project_id is null or p.id is not null)
             and e.record ->> 'kind' = any(${sql.param([...ASKED_KINDS, 'pi.assistant', 'pi.tool-result'])}::text[])
             and e.record -> 'model' -> 0 ->> 'toolName' is distinct from ${SEARCH_LOGS}
             and e.record::text ilike ${like}
@@ -73,7 +75,7 @@ const historyTool = (inTx: <T>(fn: (tx: Orm) => Promise<T>) => Promise<T>) =>
         const asked = askOf(x.record);
         const hit = snippet(asked?.text ?? textOf(x.record.model?.[0]), a.query);
         if (!hit) continue;
-        const where = x.kind === 'main' ? 'main conversation' : `topic "${x.title ?? ''}"`;
+        const where = placeOf(x);
         const who = asked ? 'person' : x.record.kind === 'pi.assistant' ? 'you' : 'material';
         lines.push(`[${where}] ${who}: ${hit}`);
         if (lines.length >= (a.limit ?? 10)) break;
@@ -81,6 +83,11 @@ const historyTool = (inTx: <T>(fn: (tx: Orm) => Promise<T>) => Promise<T>) =>
       return { text: lines.length ? lines.join('\n') : 'No matches.' };
     },
   });
+
+const placeOf = (x: { kind: string; title: string | null }) =>
+  x.kind === 'main'
+    ? 'main conversation'
+    : `${x.kind === 'project' ? 'project' : 'topic'} "${x.title ?? ''}"`;
 
 export const coreTools = (inTx: <T>(fn: (tx: Orm) => Promise<T>) => Promise<T>): AiTool[] => [
   topicTool,

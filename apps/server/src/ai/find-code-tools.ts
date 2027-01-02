@@ -16,7 +16,9 @@ import {
   recentTitles,
   reportText,
   requestForSession,
+  scopeOf,
   type CodePlace,
+  type PlaceScope,
   type RequestRow,
 } from '../repo/find-code-repo.ts';
 import {
@@ -99,8 +101,8 @@ export interface FindCodeToolDeps {
 }
 
 const PLACES_MAX = 200;
-const HITS_MAX = 20;
-const READ_MAX = 200;
+export const HITS_MAX = 20;
+export const READ_MAX = 200;
 const BODY_MAX = 24_000;
 const COMMENTS_MAX = 50;
 const COMMENT_CHARS = 1_000;
@@ -108,9 +110,16 @@ const ACCEPTED = 'Accepted.';
 /** 会话已经不替这一行找了（换了人、已经落定）：和不存在一样 */
 const GONE = { text: 'This report is no longer being looked into. Stop here.' };
 /** 不存在的、没权限的、说过不是这里的，说同一句话（第 38 条） */
-const NO_SUCH_PLACE = { text: 'There is no such place. Only those list_code_places lists.' };
+export const NO_SUCH_PLACE = { text: 'There is no such place. Only those list_code_places lists.' };
 
-const place = str({ minLength: 1, maxLength: 60, description: 'the place, as listed' });
+export const place = str({ minLength: 1, maxLength: 60, description: 'the place, as listed' });
+
+export const readArgs = obj({
+  place,
+  path: str({ minLength: 1, maxLength: 500 }),
+  from: int({ minimum: 1 }),
+  to: int({ minimum: 1 }),
+});
 
 const common = {
   version: '1',
@@ -130,7 +139,10 @@ const inFind = <T>(
   });
 
 /** 没接进来的、他能看的那些（第 39 条）；凭据宿主先判他能不能管项目，不能的是空的 */
-const remoteOf = async (d: FindCodeToolDeps, call: AiToolCall): Promise<RemoteList> => {
+const remoteOf = async (
+  d: Pick<FindCodeToolDeps, 'vault'>,
+  call: AiToolCall,
+): Promise<RemoteList> => {
   try {
     const { ws, session } = askOf(call, '');
     return await d.vault.remotePlaces({ ws, session });
@@ -152,6 +164,78 @@ const asPlace = (r: RemotePlace): CodePlace => ({
 
 const placesOf = (tx: Tx, r: RequestRow) =>
   codePlaces(tx, r.scopeUserId, { excluded: r.place?.excluded });
+
+/** 能看的已经接进来的那些，带上最近几张单的标题 */
+export async function placesShown(tx: Tx, who: PlaceScope) {
+  const all = (await codePlaces(tx, who.userId, who)).slice(0, PLACES_MAX);
+  const recent = await recentTitles(tx, [...new Set(all.map((p) => p.projectId))]);
+  return all.map((p) => ({
+    place: p.place,
+    project_id: p.projectId,
+    project: p.projectName,
+    repository: p.repoPath,
+    ...(p.packageDir === '.' ? {} : { folder: p.packageDir }),
+    recent_tickets: recent.get(p.projectId) ?? [],
+  }));
+}
+
+/** 加上还没接进来的，名字最像的在前 */
+export async function placesText(
+  d: Pick<FindCodeToolDeps, 'vault'>,
+  call: AiToolCall,
+  places: Awaited<ReturnType<typeof placesShown>>,
+  words: string,
+): Promise<string> {
+  const remote = await remoteOf(d, call);
+  const near = likeness(words.toLowerCase());
+  const more = remote.items
+    .map((r) => ({ r, near: near(`${r.path} ${r.name} ${r.description ?? ''}`) }))
+    .sort((a, b) => b.near - a.near || (a.r.path < b.r.path ? -1 : 1))
+    .slice(0, PLACES_MAX - places.length)
+    .map(({ r }) => ({
+      place: r.place,
+      connected: false,
+      repository: r.path,
+      ...(r.description ? { description: r.description.slice(0, 200) } : {}),
+      ...(r.searchable ? {} : { searchable: false }),
+    }));
+  return fencedJson({
+    places: [...places, ...more],
+    ...(remote.complete ? {} : { [NOT_ALL_LISTED]: true }),
+  });
+}
+
+/** 在一处搜；搜不了、没有这个地方，也答一句话 */
+export async function searchText(
+  d: Pick<FindCodeToolDeps, 'vault'>,
+  call: AiToolCall,
+  a: { place: string; query: string },
+): Promise<{ text: string }> {
+  const r = await orAway(d.vault.searchPlace(askOf(call, a.place), a.query, HITS_MAX));
+  if (!r) return NO_SUCH_PLACE;
+  if (r === 'names_only')
+    return {
+      text: 'This repository is not connected yet and cannot be searched. Go by its name and description, or read one of its files with read_code.',
+    };
+  return {
+    text: fencedJson({
+      place: a.place,
+      query: a.query,
+      ...(r.looked ? { looked: true, items: r.items } : { looked: false, why: r.reason }),
+    }),
+  };
+}
+
+/** 读一个文件的几行 */
+export async function readText(
+  d: Pick<FindCodeToolDeps, 'vault'>,
+  call: AiToolCall,
+  a: { place: string; path: string; from: number; to: number },
+): Promise<{ text: string }> {
+  const to = Math.min(Math.max(a.to, a.from), a.from + READ_MAX - 1);
+  const r = await orAway(d.vault.readPlace(askOf(call, a.place), a.path, a.from, to));
+  return r ? { text: fencedJson({ place: a.place, ...r }) } : NO_SUCH_PLACE;
+}
 
 const askOf = (call: AiToolCall, at: string) => ({
   ws: call.workspaceId,
@@ -340,40 +424,12 @@ const listPlaces = (d: FindCodeToolDeps) =>
     taints: 'ticket',
     describe: () => LIST_PLACES_TOOL,
     run: async (_a, call) => {
-      const known = await inFind(d, call, async (tx, r) => {
-        const all = (await placesOf(tx, r)).slice(0, PLACES_MAX);
-        const recent = await recentTitles(tx, [...new Set(all.map((p) => p.projectId))]);
-        const places = all.map((p) => ({
-          place: p.place,
-          project_id: p.projectId,
-          project: p.projectName,
-          repository: p.repoPath,
-          ...(p.packageDir === '.' ? {} : { folder: p.packageDir }),
-          recent_tickets: recent.get(p.projectId) ?? [],
-        }));
-        return { places, words: reportText(r).toLowerCase() };
-      });
+      const known = await inFind(d, call, async (tx, r) => ({
+        places: await placesShown(tx, scopeOf(r)),
+        words: reportText(r),
+      }));
       if (!known) return GONE;
-      const { places, words } = known;
-      const remote = await remoteOf(d, call);
-      const near = likeness(words);
-      const more = remote.items
-        .map((r) => ({ r, near: near(`${r.path} ${r.name} ${r.description ?? ''}`) }))
-        .sort((a, b) => b.near - a.near || (a.r.path < b.r.path ? -1 : 1))
-        .slice(0, PLACES_MAX - places.length)
-        .map(({ r }) => ({
-          place: r.place,
-          connected: false,
-          repository: r.path,
-          ...(r.description ? { description: r.description.slice(0, 200) } : {}),
-          ...(r.searchable ? {} : { searchable: false }),
-        }));
-      return {
-        text: fencedJson({
-          places: [...places, ...more],
-          ...(remote.complete ? {} : { [NOT_ALL_LISTED]: true }),
-        }),
-      };
+      return { text: await placesText(d, call, known.places, known.words) };
     },
   });
 
@@ -423,19 +479,7 @@ const searchPlace = (d: FindCodeToolDeps) => {
       const seen = new Set(made.map((s) => s.place));
       if (!seen.has(a.place) && seen.size >= cfg.maxRepos)
         return { text: `Already searched ${seen.size} places, no more may be opened.` };
-      const r = await orAway(d.vault.searchPlace(askOf(call, a.place), a.query, HITS_MAX));
-      if (!r) return NO_SUCH_PLACE;
-      if (r === 'names_only')
-        return {
-          text: 'This repository is not connected yet and cannot be searched. Go by its name and description, or read one of its files with read_code.',
-        };
-      return {
-        text: fencedJson({
-          place: a.place,
-          query: a.query,
-          ...(r.looked ? { looked: true, items: r.items } : { looked: false, why: r.reason }),
-        }),
-      };
+      return searchText(d, call, a);
     },
   });
 };
@@ -445,20 +489,11 @@ const readPlace = (d: FindCodeToolDeps) =>
     ...common,
     name: READ_CODE_TOOL,
     description: `Read lines from..to (at most ${READ_MAX}) of one file of a place's default branch.`,
-    parameters: obj({
-      place,
-      path: str({ minLength: 1, maxLength: 500 }),
-      from: int({ minimum: 1 }),
-      to: int({ minimum: 1 }),
-    }),
+    parameters: readArgs,
     effect: 'read',
     taints: 'ticket',
     describe: (a) => a.path,
-    run: async (a, call) => {
-      const to = Math.min(Math.max(a.to, a.from), a.from + READ_MAX - 1);
-      const r = await orAway(d.vault.readPlace(askOf(call, a.place), a.path, a.from, to));
-      return r ? { text: fencedJson({ place: a.place, ...r }) } : NO_SUCH_PLACE;
-    },
+    run: (a, call) => readText(d, call, a),
   });
 
 const suggestAssignees = (d: FindCodeToolDeps) =>

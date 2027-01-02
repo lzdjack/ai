@@ -5,6 +5,7 @@ import {
   REQUEST_TEXT_MAX,
 } from '@cloudcraft/core-protocol';
 import { Type } from 'typebox';
+import { projectOfSession } from '../../repo/ai-session-repo.ts';
 import { sameGate } from '../../service/same-judge.ts';
 import { createRequestTx, requestable, seenNow } from '../../service/request-service.ts';
 import { wantsPlan } from '../../service/plan-words.ts';
@@ -63,12 +64,21 @@ export const newRequest = defineAction({
   prepare: (host) => sameGate(host.find?.same, host.proxy),
   async run(tx, ctx, userId, _t, a, { prepared, spoken }) {
     const origin = ctx.clientSource === 'ai' ? 'chat' : 'manual';
-    const { plan_first: asked, ...req } = a;
+    const { plan_first: asked, ...said } = a;
+    // 在项目对话里说的就是这个项目的，不用找（docs/10 §17.16 第 5 条）
+    const here = spoken && (await projectOfSession(tx, spoken.sessionId));
+    const req = here ? { ...said, fields: { ...said.fields, project_id: here } } : said;
     const planFirst = asked === true || wantsPlan(a.text ?? '') || wantsPlan(spoken?.said ?? '');
     const made = await createRequestTx(tx, ctx, userId, req, origin, prepared, planFirst);
     // 在对话里说的，到哪了回那段对话说；页面上点的自己看得到
     if (spoken)
-      await noteOpened(tx, ctx.workspaceId, spoken.sessionId, { type: 'request', id: made.id });
+      await noteOpened(
+        tx,
+        ctx.workspaceId,
+        spoken.sessionId,
+        { type: 'request', id: made.id },
+        { entryId: spoken.entryId },
+      );
     return seenNow(made);
   },
   card: (_tx, _userId, _t, a) =>

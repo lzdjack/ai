@@ -145,6 +145,16 @@ drop trigger if exists cc_append_only on ai_feed_items;
 drop trigger if exists cc_visible_to_creator on ai_feed_items;
 drop trigger if exists cc_audit_probe on ai_feed_items;
 
+-- ai_handoffs (workspace)
+alter table ai_handoffs enable row level security;
+alter table ai_handoffs force row level security;
+drop policy if exists cc_tenant on ai_handoffs;
+create policy cc_tenant on ai_handoffs using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and exists (select 1 from ai_sessions p where p.id = ai_handoffs.from_session_id)) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and exists (select 1 from ai_sessions p where p.id = ai_handoffs.from_session_id));
+drop policy if exists cc_definer on ai_handoffs;
+drop trigger if exists cc_append_only on ai_handoffs;
+drop trigger if exists cc_visible_to_creator on ai_handoffs;
+drop trigger if exists cc_audit_probe on ai_handoffs;
+
 -- ai_inbox (workspace)
 alter table ai_inbox enable row level security;
 alter table ai_inbox force row level security;

@@ -38,6 +38,7 @@ import {
   READ_ONLY,
 } from '../ai/guard.ts';
 import { NotFoundError, recordEvent, updateRow } from '../db/write.ts';
+import { inSeenProject, sessionTitle } from '../repo/ai-session-repo.ts';
 import { canEdit, rowToChange } from './ai-settings-service.ts';
 import { codeHostsOf } from './egress-proxy.ts';
 import { ApiFailure } from './errors.ts';
@@ -293,7 +294,7 @@ async function blockedRows(
   ];
   // 会话只有主人看得见：别人的被拦记录不带对话标题
   const rows = await tx
-    .select({ b, title: aiSessions.title, user: users.displayName })
+    .select({ b, title: sessionTitle, user: users.displayName })
     .from(b)
     .leftJoin(aiSessions, eq(aiSessions.id, b.sessionId))
     .leftJoin(users, eq(users.id, b.ownerUserId))
@@ -446,7 +447,7 @@ export function aiBlockedItem(
   return inWorkspace(db, userId, ws, async (tx) => {
     const admin = await canEdit(tx, userId);
     const [r] = await tx
-      .select({ b: aiBlockedActions, title: aiSessions.title, user: users.displayName })
+      .select({ b: aiBlockedActions, title: sessionTitle, user: users.displayName })
       .from(aiBlockedActions)
       .leftJoin(aiSessions, eq(aiSessions.id, aiBlockedActions.sessionId))
       .leftJoin(users, eq(users.id, aiBlockedActions.ownerUserId))
@@ -481,6 +482,7 @@ export async function aiSessionGuard(
           eq(aiSessions.id, sessionId),
           eq(aiSessions.ownerUserId, userId),
           isNull(aiSessions.deletedAt),
+          inSeenProject,
         ),
       );
     if (!own) throw new NotFoundError();

@@ -23,6 +23,7 @@ import type { AccountSettings } from '../service/account-service.ts';
 import { verifyAccessToken } from '../service/auth-crypto.ts';
 import { ApiFailure } from '../service/errors.ts';
 import { localeOf, tr, type Locale } from '../service/i18n.ts';
+import { globalMay } from '../ai/global-rules.ts';
 import { keyOf } from './key-auth.ts';
 
 const Ws = Type.Object({ ws: Type.String({ format: 'uuid' }) });
@@ -31,7 +32,7 @@ const Item = Type.Object({
   id: Type.String({ format: 'uuid' }),
 });
 
-/** 新建钥匙时能勾的事：查工单，和操作清单里的每一个 */
+/** 新建钥匙时能勾的事：查工单，和操作清单里拿钥匙说话能做的（docs/10 §17.16 第 9 条）；勾了也做不了的不列 */
 const keyChoices = (locale: Locale): AccessKeyChoice[] => [
   {
     id: READ_TICKETS,
@@ -39,7 +40,7 @@ const keyChoices = (locale: Locale): AccessKeyChoice[] => [
     confirms: false,
     reads: true,
   },
-  ...ACTIONS.map((a) => ({
+  ...ACTIONS.filter((a) => globalMay(a)).map((a) => ({
     id: a.id,
     title: titleOf(a.id, locale),
     confirms: a.level === 'confirm',

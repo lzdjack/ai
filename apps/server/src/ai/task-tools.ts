@@ -16,6 +16,8 @@ import { aiTasks, tickets } from '../db/schema/index.ts';
 import { roundAsks, stepsOf } from '../repo/ai-task-repo.ts';
 import { inRead } from '../service/assistant-tools.ts';
 import { requestCheck, submitAcceptance } from '../service/ai-node-service.ts';
+import { projectOfSession } from '../repo/ai-session-repo.ts';
+import { ApiFailure } from '../service/errors.ts';
 import { createTask, pushedThisRound } from '../service/ai-task-service.ts';
 import { DEFAULT_FIND_SETTINGS, moveByAi } from '../service/find-code-service.ts';
 import { tr } from '../service/i18n.ts';
@@ -69,7 +71,7 @@ const startTask = (d: WorkToolDeps) =>
     notInTasks: true,
     version: '1',
     description:
-      "Open a task for a code change that should land in a repository: a requirement, a bug, or something the person asked for here. The task gets its own session and its own computer, and runs as the person's work, with them as its owner; you work on it there. The system writes the task brief from the ticket and what you give here; put only what the person said or the ticket says into acceptance and constraints, and your own additions into notes. Only from the main conversation or a topic, when the person asks for it.",
+      "Open a task for a code change that should land in a repository: a requirement, a bug, or something the person asked for here. The task gets its own session and its own computer, and runs as the person's work, with them as its owner; you work on it there. The system writes the task brief from the ticket and what you give here; put only what the person said or the ticket says into acceptance and constraints, and your own additions into notes. In a project's conversation it is always a task of this project, in its repositories; what belongs to another project is handed there with hand_to_project.",
     parameters: obj({
       title: str({ minLength: 1, maxLength: 80 }),
       goal: str({ minLength: 1, maxLength: 4000 }),
@@ -77,7 +79,7 @@ const startTask = (d: WorkToolDeps) =>
       repos: opt(
         arr(str({ minLength: 1, maxLength: 200 }), {
           maxItems: 5,
-          description: "repository paths; leave out to use the ticket's project repositories",
+          description: 'repository paths; leave out to use the repositories of the project',
         }),
       ),
       acceptance: lines({ maxItems: 10 }),
@@ -108,6 +110,9 @@ const startTask = (d: WorkToolDeps) =>
         const ticket = a.ticket ? await oneTicket(d, call, a.ticket) : null;
         const { userId, ws } = ownerOf(call);
         const { sessionId, taskId } = await acting(d, call, async (tx, ctx) => {
+          const here = await projectOfSession(tx, call.sessionId);
+          if (here && ticket && ticket.projectId !== here)
+            throw new ApiFailure(409, 'task.other_project');
           if (ticket && (a.plan_first === true || wantsPlan(call.said ?? '')))
             await planFirstOn(tx, ctx, ticket.id, true);
           const made = await createTask(
@@ -117,6 +122,8 @@ const startTask = (d: WorkToolDeps) =>
               title: a.title,
               goal: a.goal,
               ticket,
+              fromSessionId: call.sessionId,
+              projectId: here,
               acceptance: a.acceptance ?? [],
               constraints: a.constraints ?? [],
               repoPaths: a.repos ?? [],
@@ -126,7 +133,13 @@ const startTask = (d: WorkToolDeps) =>
               planFirst: a.plan_first === true || wantsPlan(call.said ?? ''),
             },
           );
-          await noteOpened(tx, ws, call.sessionId, { type: 'task', id: made.taskId });
+          await noteOpened(
+            tx,
+            ws,
+            call.sessionId,
+            { type: 'task', id: made.taskId },
+            { entryId: call.lines?.at(-1)?.entryId },
+          );
           return made;
         });
         return {
@@ -317,6 +330,7 @@ const splitTask = (d: WorkToolDeps) =>
                     title: p.title,
                     goal: p.goal,
                     ticket: null,
+                    fromSessionId: call.sessionId,
                     acceptance: p.acceptance ?? [],
                     constraints: [],
                     repoPaths: [],

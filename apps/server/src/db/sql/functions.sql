@@ -1625,6 +1625,9 @@ language sql stable security definer set search_path = public, pg_temp as $$
     select 1 from ai_outlet_claims c
     join ai_durable_sessions d on d.id = c.durable_session_id and d.workspace_id = c.workspace_id
     join ai_environments e on e.id = c.env_id and e.workspace_id = c.workspace_id
+    -- 只有能动手的对话能用电脑（docs/10 §17.16 第 8 条，ai/global-rules.ts）
+    join ai_sessions s on s.id = c.session_id and s.access_key_id is null
+      and s.kind in ('project', 'about', 'topic', 'task')
     where c.workspace_id = p_workspace and c.env_id = p_env and c.durable_session_id = p_durable_session
       and c.call_key = p_call and c.lease_token = p_token and c.status in ('claimed', 'in_doubt')
       and d.lease_token = p_token and d.lease_owner is not null

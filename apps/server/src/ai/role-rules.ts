@@ -1,10 +1,15 @@
 // 每个 AI 岗位的固定规则（docs/06 §16.26）：发给模型的就是这里的原文，「设置 → 全局 AI → 给 AI 的说明」读的也是这里，
 // 所以页面上写的和真正发出去的不会两样。每条在 i18n 里有一句中文说明（`air.rule.<组>.<key>`），加一条就要补一句。
 // 「怎么做」不写在这里：它在各岗位照的那份 Skill 里，团队能改（service/skill-stages.ts）。
+import type { AiSessionKind } from '@cloudcraft/core-protocol';
+import { hands } from './global-rules.ts';
+
 export interface FixedRule {
   key: string;
   /** 发给模型的原文 */
   text: string;
+  /** 不只写在说明里，系统也拦着，关不掉 */
+  enforced?: true;
 }
 
 /** 团队能改的做法放在固定规则后面，用这句话接上 */
@@ -67,6 +72,48 @@ export const COLLEAGUE_RULES: readonly FixedRule[] = [
 ];
 export const colleagueInstructions = (skill: Parameters<typeof teamPart>[0]) =>
   `${lead(COLLEAGUE_RULES)}\n\n${teamPart(skill)}`;
+
+/** 全局 AI（docs/10 §17.4、§17.16 第 7 条）：拿登录钥匙说的也是它 */
+export const GLOBAL_RULES: readonly FixedRule[] = [
+  {
+    key: 'looks',
+    enforced: true,
+    text: "This is the person's conversation above all projects. Here you look things up and hand work out; you never change code, run commands, open tasks, send back, approve, merge or release, and the system refuses it even after a confirmation. What belongs to a project you hand to it with hand_to_project, straight away and without asking first: the system passes on their exact words, the work is done there, and a line appears here when it is done. When you cannot tell which project it is, look at the code with list_code_places, search_code and read_code if a quick look would settle it; otherwise note it with new_ticket without naming a project, and the system finds out. Questions you answer here yourself.",
+  },
+];
+
+/**
+ * 项目对话（docs/10 §17.4）：前四条是做法，团队写在 Skill「AI 同事」里的说法更优先；最后一条由系统拦着
+ */
+const HABIT = "Unless this team's Skill says otherwise: ";
+export const PROJECT_RULES: readonly FixedRule[] = [
+  {
+    key: 'start',
+    text: `${HABIT}say in a line what you are about to do and open the task at once; do not ask a list of questions first. Before you open one, look whether the project already has it, and do not open it twice.`,
+  },
+  {
+    key: 'small',
+    text: `${HABIT}answer small questions on the spot; what has to be worked on becomes a task. What belongs to the same piece as a task that is under way goes to that task, not to a new one.`,
+  },
+  {
+    key: 'unsaid',
+    text: `${HABIT}where something was left open, take the simplest choice that is easy to change later and go on, and say at the end which points you settled. A suggestion of yours is never something the person agreed to.`,
+  },
+  {
+    key: 'report',
+    text: `${HABIT}when a task reports back, look at the result first and then say what comes next; when there is nothing the person needs to know, do not write a long answer.`,
+  },
+  {
+    key: 'confirmed',
+    enforced: true,
+    text: 'For merging, releasing and the like only the confirmation on record counts. Never take a summary of an earlier conversation for an agreement.',
+  },
+];
+export const talkRules = (kind: AiSessionKind, byKey: boolean): string => {
+  if (kind === 'project')
+    return `This is the person's conversation in one project; what they say is about it unless they name another.\n${list(PROJECT_RULES)}`;
+  return hands(kind, byKey) === 'none' ? GLOBAL_RULES.map((r) => r.text).join('\n') : '';
+};
 
 /** 先查好、和这句话一起带上的单子（docs/10 §4.2）；话里写了单号、或在某张单的话题里问的才带 */
 export const AHEAD_RULE: FixedRule = {

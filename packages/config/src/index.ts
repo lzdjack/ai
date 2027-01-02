@@ -299,6 +299,9 @@ export const ConfigSchema = Type.Object({
   CC_TRIAGE_MAX_RESUBMIT: Type.Integer({ minimum: 0, maximum: 10, default: 2 }),
   CC_TRIAGE_FAILURE_STREAK: Type.Integer({ minimum: 1, maximum: 50, default: 3 }),
   CC_TRIAGE_NOTIFY_INTERVAL_MIN: Type.Integer({ minimum: 1, maximum: 1440, default: 60 }),
+  // 对话里看代码（10 §17.16 第 16 条）：人说一句，最多搜几次、读几次
+  CC_AI_CODE_MAX_SEARCHES: Type.Integer({ minimum: 1, maximum: 100, default: 8 }),
+  CC_AI_CODE_MAX_READS: Type.Integer({ minimum: 1, maximum: 200, default: 12 }),
   // 自己找代码（06 §16.20.1 第 35、44 条）：一次最多搜几个仓库、搜几次、找多久；每个空间一天最多用多少 token
   // （0 = 不找，直接让人选）；修单的 AI 发现找错了，一张单最多自己换几次地方；每个空间同时找几条，多的排着
   CC_AI_FIND_MAX_REPOS: Type.Integer({ minimum: 1, maximum: 50, default: 5 }),

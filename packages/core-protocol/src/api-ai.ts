@@ -78,6 +78,8 @@ export const AiSessionSummary = Type.Object({
   title: Nullable(Type.String()),
   parent_session_id: Nullable(uuid),
   work_item_id: Nullable(uuid),
+  /** 项目对话：哪个项目；名字总是现在的 */
+  project: Type.Optional(Type.Object({ id: uuid, name: Type.String() })),
   /** 关于一份 Skill 或开工向导的话题；一人一个，从原来的地方再问就回到它 */
   about: Nullable(Type.Object({ kind: Type.Enum([...AI_ABOUT_KINDS]), skill_id: Nullable(uuid) })),
   /** 拿登录钥匙说的话在这个会话里（10 §9.3） */
@@ -104,6 +106,9 @@ export const CreateAiTopicRequest = Type.Object({
   show: Type.Optional(Type.Enum([...AI_SHOWS])),
 });
 export type CreateAiTopicRequest = Static<typeof CreateAiTopicRequest>;
+/** 打开本人在一个项目里的对话，没有就建（docs/10 §17.16 第 2 条） */
+export const AiProjectSession = Type.Object({ id: uuid });
+export type AiProjectSession = Static<typeof AiProjectSession>;
 
 /**
  * 引用（§16.1）：问的时候指着什么。只带编号和版本，内容由 AI 用工具现查，所以看到的总是它现在的样子、也不越过本人的
@@ -277,8 +282,33 @@ export type AiReportWait = Static<typeof AiReportWait>;
 export const AiReport = Type.Object({
   items: Type.Array(AiReportItem),
   wait: Nullable(AiReportWait),
+  /** 交给别的项目做的事到哪了：系统写的一行，AI 不接着回答；细的在那个项目的对话里（§17.16 第 14 条） */
+  brief: Type.Optional(Type.Literal(true)),
+  /** brief：哪个项目、那段对话；不是交过去的事没有 */
+  project: Type.Optional(Type.Object({ id: uuid, name: Type.String(), session_id: uuid })),
 });
 export type AiReport = Static<typeof AiReport>;
+/** 这句话是从别处交过来的（§17.16 第 13 条）：从全局 AI、别的程序，还是另一个项目 */
+export const AiHandedFrom = Type.Object({
+  kind: Type.Enum(['main', 'outside', 'project']),
+  /** project：那个项目的名字 */
+  name: Nullable(Type.String()),
+  session_id: uuid,
+  /** AI 加的一句：说的是其中哪一件；不是人说的 */
+  about: Nullable(Type.String()),
+});
+export type AiHandedFrom = Static<typeof AiHandedFrom>;
+/** 交给了哪个项目、那边因为这句话开了哪几件；每次读时现算（§17.16 第 12 条） */
+export const AiHandoff = Type.Object({
+  id: uuid,
+  project: Type.Object({ id: uuid, name: Type.String() }),
+  /** 本人在那个项目里的对话 */
+  session_id: uuid,
+  about: Nullable(Type.String()),
+  /** 空的就是还在那边说着 */
+  items: Type.Array(AiReportItem),
+});
+export type AiHandoff = Static<typeof AiHandoff>;
 /** 这段对话还在等的一条，显示在输入框上面 */
 export const AiWait = Type.Object({
   id: uuid,
@@ -294,7 +324,7 @@ export type AiWait = Static<typeof AiWait>;
 export const AiWaitList = Type.Object({ items: Type.Array(AiWait) });
 export type AiWaitList = Static<typeof AiWaitList>;
 export const AiItem = Type.Object({
-  /** 条目编号；重答、分叉、换版本都指着用户那一条 */
+  /** 条目编号；重答、换版本都指着用户那一条 */
   id: Type.Integer(),
   seq: Type.Integer(),
   kind: AiItemKind,
@@ -303,9 +333,13 @@ export const AiItem = Type.Object({
   at: Nullable(Type.String()),
   /** user：带着的引用 */
   refs: Type.Optional(Type.Array(AiRef)),
+  /** user：从别处交过来的 */
+  handed_from: Type.Optional(AiHandedFrom),
+  /** user：只留了记录，没有叫 AI 回答 */
+  recorded: Type.Optional(Type.Literal(true)),
   /** user：话里有一段像密码，存下来之前遮住了 */
   masked: Type.Optional(Type.Boolean()),
-  /** user：这一轮只用过只读工具，能重答；动过东西的只能分叉 */
+  /** user：这一轮只用过只读工具，能重答；动过东西的不能 */
   read_only: Type.Optional(Type.Boolean()),
   /** user：这句话之后的回答有几个版本 */
   versions: Type.Optional(Nullable(AiVersions)),
@@ -337,6 +371,8 @@ export const AiItem = Type.Object({
   ),
   /** report：从这段对话开的事到哪了 */
   report: Type.Optional(AiReport),
+  /** tool：交给了哪个项目；看不到那个项目了就没有 */
+  handoff: Type.Optional(AiHandoff),
   /** tool：在电脑上改了一个文件，前后差几行 */
   change: Type.Optional(AiFileChange),
   /** tool：在电脑上跑了一条命令 */
@@ -537,7 +573,6 @@ export const AiCommand = Type.Union([
     attempt: Type.Integer({ minimum: 1 }),
   }),
   /** 从这一条（含）往前的内容开一个新话题；new_session_id 由客户端起，收到 session_created 就能打开 */
-  cmd('fork', { session_id: uuid, entry_id: Type.Integer(), new_session_id: uuid }),
 ]);
 export type AiCommand = Static<typeof AiCommand>;
 

@@ -35,6 +35,7 @@ import { primaryOf, type RequestRow } from '../repo/request-repo.ts';
 import { openAsks, stepsSql, taskBriefOf, taskFileChanges } from '../repo/ai-task-repo.ts';
 import { needPlanAgreed, planLocked, planLockedSql } from '../repo/plan-repo.ts';
 import { shownSteps, type StepNote } from '../ai/task-steps.ts';
+import { needStart } from '../ai/global-rules.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import { taskResult } from './ai-result.ts';
 import { creditPending, resumePending } from './ai-task-resume.ts';
@@ -56,8 +57,12 @@ type Ticket = typeof tickets.$inferSelect;
 export interface NewTask {
   title: string;
   goal: string;
-  /** 来源工作项；主对话里一句话开的任务为空 */
+  /** 来源工作项；对话里一句话开的任务为空 */
   ticket: Ticket | null;
+  /** 从哪段对话开的；流程自己开的没有 */
+  fromSessionId?: string;
+  /** 没有单子的任务是哪个项目的；不写就看它改的仓库在哪个项目（docs/10 §17.16 第 4 条） */
+  projectId?: string | null;
   acceptance: string[];
   constraints: string[];
   /** 在哪几个仓库改（仓库路径）；空：工作项所在项目的仓库，子任务沿用父任务的 */
@@ -84,23 +89,24 @@ export interface NewTask {
 type RepoRow = typeof repos.$inferSelect;
 
 /**
- * 任务在哪几个仓库：点了名的按路径找；没点名的沿用父任务的，再没有就用工作项所在项目的。哪条路来的都要负责人看得到
- * 仓库所在的一个项目（§16.20.1 第 38 条），看不到的和不存在的说同一句话。
+ * 任务在哪几个仓库：点了名的按路径找；没点名的沿用父任务的，再没有就用工作项或任务所在项目的。哪条路来的都要负责人
+ * 看得到仓库所在的一个项目（§16.20.1 第 38 条），说了是哪个项目的只能是那个项目的；不行的和不存在的说同一句话。
  */
 async function reposOf(
   tx: AnyTx,
   userId: string,
   n: NewTask,
   parent: { repos: string[] } | null,
-): Promise<RepoRow[]> {
+): Promise<(RepoRow & { projectIds: string[] })[]> {
+  const projectId = n.ticket?.projectId ?? n.projectId;
   const by = n.repoPaths.length
     ? inArray(repos.path, n.repoPaths)
     : parent?.repos.length
       ? inArray(repos.id, parent.repos)
-      : n.ticket?.projectId
+      : projectId
         ? sql`exists (
             select 1 from ${repoTargets} where ${repoTargets.repoId} = ${repos.id}
-               and ${repoTargets.projectId} = ${n.ticket.projectId}::uuid
+               and ${repoTargets.projectId} = ${projectId}::uuid
                and ${repoTargets.deletedAt} is null)`
         : null;
   if (!by) return [];
@@ -109,7 +115,7 @@ async function reposOf(
     .from(repos)
     .where(and(isNull(repos.deletedAt), by));
   const visible = await tx
-    .select({ id: repoTargets.repoId })
+    .select({ id: repoTargets.repoId, projectId: repoTargets.projectId })
     .from(repoTargets)
     .innerJoin(projects, eq(projects.id, repoTargets.projectId))
     .where(
@@ -121,14 +127,41 @@ async function reposOf(
         isNull(repoTargets.deletedAt),
         isNull(projects.deletedAt),
         sql`${repoTargets.projectId} = any(app_visible_to(${userId}::uuid))`,
+        n.projectId ? eq(repoTargets.projectId, n.projectId) : undefined,
       ),
-    );
-  const seen = rows.filter((r) => visible.some((v) => v.id === r.id));
+    )
+    .orderBy(repoTargets.createdAt);
+  const seen = rows.flatMap((r) => {
+    const projectIds = visible.flatMap((v) => (v.id === r.id ? [v.projectId] : []));
+    return projectIds.length ? [{ ...r, projectIds }] : [];
+  });
   const unknown =
     n.repoPaths.find((p) => !seen.some((r) => r.path === p)) ??
-    (n.repoPaths.length ? undefined : rows.find((r) => !seen.includes(r))?.path);
+    (n.repoPaths.length ? undefined : rows.find((r) => !seen.some((x) => x.id === r.id))?.path);
   if (unknown) throw new ApiFailure(404, 'task.repo_not_found', { repo: unknown });
   return seen;
+}
+
+/** 没有单子的任务归哪个项目：说了的，改的仓库在的那个，看得到的只有一个项目就是它；认不出就不开 */
+async function ownProject(
+  tx: AnyTx,
+  userId: string,
+  n: NewTask,
+  rs: { projectIds: string[] }[],
+): Promise<string> {
+  if (n.projectId) return n.projectId;
+  const of = rs[0]?.projectIds ?? [];
+  const by = of.find((id) => rs.every((r) => r.projectIds.includes(id))) ?? of[0];
+  if (by) return by;
+  const seen = await tx
+    .select({ id: projects.id })
+    .from(projects)
+    .where(
+      and(isNull(projects.deletedAt), sql`${projects.id} = any(app_visible_to(${userId}::uuid))`),
+    )
+    .limit(2);
+  if (seen.length !== 1) throw new ApiFailure(409, 'task.project_unknown');
+  return seen[0]!.id;
 }
 
 /**
@@ -174,6 +207,7 @@ export async function createTask(
     ? await tx.select().from(aiTasks).where(eq(aiTasks.id, n.parentTaskId))
     : [];
   if (n.parentTaskId && !parent) throw new NotFoundError();
+  if (n.fromSessionId) await needStart(tx, n.fromSessionId);
   if (parent) await needPlanAgreed(tx, parent.id);
   const rs = await reposOf(tx, who.userId, n, parent ?? null);
   // 子任务的任务单也写上来源工作项
@@ -184,6 +218,10 @@ export async function createTask(
       : [];
   const workItemKind = parent?.workItemKind ?? t?.kind ?? 'none';
   const workItemId = parent?.workItemId ?? t?.id ?? null;
+  // 以前开的任务没记项目，从它拆出来的照现在的认
+  const projectId = workItemId
+    ? null
+    : (parent?.projectId ?? (await ownProject(tx, who.userId, n, rs)));
   let taskId: string;
   try {
     // 撞上单一写者时只退回这一步，调用方的事务还能接着用
@@ -197,6 +235,7 @@ export async function createTask(
           ownerUserId: who.userId,
           workItemKind,
           workItemId,
+          projectId,
           parentTaskId: parent?.id ?? null,
           kind: n.kind ?? 'code',
           planFirst: !workItemId && n.planFirst === true,

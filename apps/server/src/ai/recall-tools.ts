@@ -1,5 +1,6 @@
 // 从记住的里找（docs/06 §16.20.1 第 15、16a 条）：recall 给对话用，全队的和本人的一起找；recall_lessons 给修单用，
 // 只找本项目和全团队的，查不到个人的，谁来修都一样。
+import { AI_TALK_KINDS } from '@cloudcraft/core-protocol';
 import { obj, str } from '@cloudcraft/durable-session';
 import { and, eq, gte, inArray } from 'drizzle-orm';
 import type { Tx } from '../db/client.ts';
@@ -39,7 +40,7 @@ const recall = (d: WorkToolDeps) =>
           .select({ id: aiSessions.id })
           .from(aiSessions)
           .where(
-            and(eq(aiSessions.id, call.sessionId), inArray(aiSessions.kind, ['main', 'topic'])),
+            and(eq(aiSessions.id, call.sessionId), inArray(aiSessions.kind, [...AI_TALK_KINDS])),
           );
         if (!here) return null;
         const mine = (await activeMemoriesOf(tx, c.userId)).map((m) => ({ ...m, from: 'person' }));

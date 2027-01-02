@@ -36,7 +36,7 @@ import type { Db, Orm } from '../db/client.ts';
 import type { TaughtRecord } from '../service/teach-service.ts';
 import * as schema from '../db/schema/index.ts';
 import { outcomeOf } from './outlet.ts';
-import { askOf, ASKED_KINDS, textOf } from './refs.ts';
+import { askOf, ASKED_KINDS, textOf, type HandedOver } from './refs.ts';
 import { shownSteps, type StepNote } from './task-steps.ts';
 import { TOO_MANY, USED_UP } from './turn-end.ts';
 
@@ -282,6 +282,8 @@ export interface ToolCards {
   steps?: StepNote[];
   task_session_id?: string;
   request_id?: string;
+  /** 交给了一个项目：是哪一次；交给了谁、那边怎么样由读的一方补 */
+  handoff?: string;
   /** 教一次：哪张单从哪到哪、记了哪一条；显示什么由读的一方按本人此刻的权限补 */
   taught?: TaughtRecord;
   /** 做完能撤回的：是哪一次；撤没撤过由读的一方补 */
@@ -319,6 +321,10 @@ export async function transcript(
   lookups: Map<number, string>;
   /** 哪条能撤回、是哪一次 */
   runs: Map<number, string>;
+  /** 哪条交给了别的项目、是哪一次 */
+  handoffs: Map<number, string>;
+  /** 哪句是从别处交过来的 */
+  handed: Map<number, HandedOver>;
 }> {
   const storage = await readStorage(r, o.workspaceId, o.durableSessionId);
   const head = await r.client.query<{ seq: string }>(
@@ -335,7 +341,10 @@ export async function transcript(
   const taught = new Map<number, TaughtRecord>();
   const lookups = new Map<number, string>();
   const runs = new Map<number, string>();
-  if (!known.rowCount) return { items: [], hasMore: false, headSeq, taught, lookups, runs };
+  const handoffs = new Map<number, string>();
+  const handed = new Map<number, HandedOver>();
+  const more = { taught, lookups, runs, handoffs, handed };
+  if (!known.rowCount) return { items: [], hasMore: false, headSeq, ...more };
   let all: EntryRecord[];
   let shown: EntryRecord[];
   let hasMore: boolean;
@@ -345,7 +354,7 @@ export async function transcript(
       [o.durableSessionId, o.afterSeq],
     );
     const first = rows[0]?.id ? Number(rows[0].id) : undefined;
-    if (first === undefined) return { items: [], hasMore: false, headSeq, taught, lookups, runs };
+    if (first === undefined) return { items: [], hasMore: false, headSeq, ...more };
     const page = await storage.scanEntries(
       { conversationId, minEntryId: first as never, order: 'ascending' },
       o.limit,
@@ -495,9 +504,12 @@ export async function transcript(
         text: asked.text,
         ...(asked.refs ? { refs: asked.refs } : {}),
         ...(asked.text.includes(SECRET_MASK) ? { masked: true } : {}),
-        read_only: own && prev !== undefined,
+        ...(asked.handoff?.recorded ? { recorded: true as const } : {}),
+        // 只留了记录的那句没有回答，也就没有重答
+        read_only: own && prev !== undefined && !asked.handoff?.recorded,
         versions,
       };
+      if (asked.handoff) handed.set(base.id, asked.handoff);
       items.push(lastUser);
       backed = null;
     } else if (e.kind === 'pi.assistant') {
@@ -545,6 +557,7 @@ export async function transcript(
       if (tr.details?.taught) taught.set(base.id, tr.details.taught);
       if (tr.details?.log_lookup) lookups.set(base.id, tr.details.log_lookup.id);
       if (tr.details?.run) runs.set(base.id, tr.details.run);
+      if (tr.details?.handoff) handoffs.set(base.id, tr.details.handoff);
       if (lastUser && e.byTaskId !== undefined && writes.has(String(e.byTaskId)))
         lastUser.read_only = false;
       // 改满了没做的那一步不单列，停下的那句话说了后面的还没做
@@ -603,5 +616,5 @@ export async function transcript(
       });
     }
   }
-  return { items, hasMore, headSeq, taught, lookups, runs };
+  return { items, hasMore, headSeq, ...more };
 }

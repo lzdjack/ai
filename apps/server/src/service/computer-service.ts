@@ -38,6 +38,7 @@ import {
 import { aiSettings } from '../db/schema/index.ts';
 import { egressPlaceholders, egressRelayToken } from './egress-proxy.ts';
 import { ApiFailure } from './errors.ts';
+import { needHands } from '../ai/global-rules.ts';
 import { inWorkspace } from './iam-service.ts';
 import { readClaims, signClaims } from './signed-claims.ts';
 
@@ -319,7 +320,7 @@ export interface ComputerTarget {
 }
 
 /**
- * AI 在这个会话里用哪台电脑（06 §16.2 D4，AC5-2、AC8c）：
+ * AI 在这个会话里用哪台电脑（06 §16.2 D4，AC5-2、AC8c）；只查和分派的对话一台都不给（docs/10 §17.16 第 8 条）：
  * - 任务会话：本机代码目录的任务只在本人电脑；别的任务优先用团队执行器上的任务工作区，没有团队执行器时才用服务端电脑。
  * - 个人会话：本人登记的电脑在线就用它；不在线或没登记，用团队执行器上本人的个人电脑（已有绑定的固定留在这台执行器上，
  *   离线也不换机重建）；空间没有团队执行器时才用服务端电脑（开了的话）；再没有、但登记过离线本机就等本机。
@@ -351,6 +352,7 @@ export async function computerFor(
       return r.runnerId ? !(await runnerCanHostComputers(tx, r.runnerId)) : !fallbackOnline;
     };
 
+    await needHands(tx, who.sessionId);
     const s = await sessionTask(tx, who.sessionId);
     if (s.kind === 'task' && s.taskId) {
       // 本机代码目录的任务（AC6-7f）：放在本人登记的那台电脑上；没有、移除了不改投执行器或服务端电脑（够不着目录）
