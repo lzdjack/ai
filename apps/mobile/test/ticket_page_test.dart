@@ -40,6 +40,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'phase.dart';
+import 'work_fake.dart';
 
 final _now = DateTime.now().toUtc().toIso8601String();
 
@@ -726,7 +727,15 @@ class TicketServer implements HttpClientAdapter {
       case 'GET /v1/workspaces/ws1/projects':
         return _json(200, {
           'items': [
-            {'id': 'p1', 'name': '审批', 'slug': 'sp', 'rev': 1, 'needs_you': 0, 'people': {'names': <String>[], 'total': 0}, 'last_at': '2027-01-01T00:00:00.000Z'},
+            {
+              'id': 'p1',
+              'name': '审批',
+              'slug': 'sp',
+              'rev': 1,
+              'needs_you': 0,
+              'people': {'names': <String>[], 'total': 0},
+              'last_at': '2027-01-01T00:00:00.000Z',
+            },
           ],
           'next_cursor': null,
           'has_more': false,
@@ -1119,7 +1128,7 @@ Future<L> _start(WidgetTester tester, TicketServer server) async {
       retry: noRetry,
       overrides: [
         sessionConfigProvider.overrideWithValue(
-          SessionConfig(baseUrl: 'http://cc.test', keychain: MemoryTokenStore(), adapter: server),
+          SessionConfig(baseUrl: 'http://cc.test', keychain: MemoryTokenStore(), adapter: WithWork(server)),
         ),
         // the camera and the album: a small picture each time
         picturePickerProvider.overrideWithValue(
@@ -1138,18 +1147,10 @@ Future<L> _start(WidgetTester tester, TicketServer server) async {
   await tester.pump();
   await tester.tap(find.widgetWithText(CcPrimaryButton, lookupL(const Locale('zh')).authLogin));
   await _settle(tester);
-  // the first screen is the AI colleague (01 §5); the tickets are under 对话
-  await tester.tap(
-    find.byWidgetPredicate((w) => w is Semantics && w.properties.label == lookupL(const Locale('zh')).shellDockChat),
-  );
-  await _settle(tester);
   return lookupL(const Locale('zh'));
 }
 
-Future<void> _open(WidgetTester tester, String title) async {
-  await tester.tap(find.text(title));
-  await _settle(tester);
-}
+Future<void> _open(WidgetTester tester, String title) => openWorkNamed(tester, title);
 
 /// Beside a result the menu leads to what the tabs lead to.
 Future<void> _pickMenu(WidgetTester tester, String label) async {
@@ -1999,8 +2000,6 @@ void main() {
       await _back(tester);
 
       // the environment did not open: sending the round back would not help
-      await tester.ensureVisible(find.text('弹窗关不掉'));
-      await _settle(tester);
       await _open(tester, '弹窗关不掉');
       await _pickMenu(tester, l.mTkMenuEvidence);
       expect(find.text(l.wbNoPageEnv), findsNWidgets(2));
@@ -2047,7 +2046,7 @@ void main() {
     expect(night.stopped, isEmpty);
 
     unawaited(
-      Navigator.of(tester.element(find.text('分组切换后列表卡住'))).push(
+      Navigator.of(tester.element(find.byType(CcFloatingTabBar))).push(
         CupertinoPageRoute<void>(
           builder: (_) => CupertinoPageScaffold(
             child: SafeArea(child: AicNightBlock(night, onUnbuilt: () {})),

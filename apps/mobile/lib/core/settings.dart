@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../l10n/app_localizations.dart';
+import 'local_store.dart';
 import 'session.dart';
 
 Future<T> _get<T>(Ref ref, Future<T> Function(CcApi api, String ws) f) async {
@@ -135,9 +136,22 @@ String? addressOf(Map<String, dynamic> config) => config.values
     .firstOrNull
     ?.replaceFirst(RegExp('^https?://'), '');
 
-final projectsProvider = FutureProvider.autoDispose<List<ProjectRow>>(
-  (ref) async => (await _get(ref, (api, ws) => api.projects.getWorkspacesProjects(ws: ws))).items,
-);
+/// Without network, as they were last read.
+final projectsProvider = FutureProvider.autoDispose<List<ProjectRow>>((ref) async {
+  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
+  if (ws == null) return const [];
+  final kept = ref.read(localStoreProvider);
+  try {
+    final items = (await ref.read(apiProvider).projects.getWorkspacesProjects(ws: ws)).items;
+    await kept.write(ws, 'projects', items);
+    return items;
+  } on Object catch (e) {
+    final f = ApiFailure.from(e);
+    final was = f.offline ? await kept.read(ws, 'projects') : null;
+    if (was == null) throw f;
+    return [for (final x in was.body! as List) ProjectRow.fromJson(x as Map<String, Object?>)];
+  }
+});
 
 /// A project with what it still needs before Bot can start (PC 设置 → 项目).
 class ProjectView {

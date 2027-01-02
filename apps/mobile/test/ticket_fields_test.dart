@@ -9,7 +9,7 @@ import 'dart:typed_data';
 import 'package:cloudcraft/app.dart';
 import 'package:cloudcraft/core/session.dart';
 import 'package:cloudcraft/core/ticket_filter.dart';
-import 'package:cloudcraft/core/tickets.dart';
+import 'package:cloudcraft/core/work.dart';
 import 'package:cloudcraft/l10n/app_localizations.dart';
 import 'package:cloudcraft/main.dart' show noRetry;
 import 'package:cloudcraft/pages/ticket_filter_sheet.dart';
@@ -18,6 +18,8 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'work_fake.dart';
 
 final _now = DateTime.now().toUtc().toIso8601String();
 const _conn = 'c0000000-0000-4000-8000-000000000001';
@@ -126,8 +128,9 @@ class _Server implements HttpClientAdapter {
           ],
         });
       case 'GET /v1/workspaces/ws1/tickets':
-        final q = o.uri.queryParametersAll;
-        asked.add(q);
+        // what the list always says (看得到的都要、一页几件) is not a filter
+        final q = {...o.uri.queryParametersAll}..removeWhere((k, _) => k == 'scope' || k == 'limit');
+        if (o.path.endsWith('/tickets')) asked.add(q);
         final all = [pay, refund, export, manual];
         final by = {'$_conn:mod%3A1:pay%2F1': pay, '$_conn:mod%3A1:refund': refund, '$_conn:mod%3A1:': export};
         final fields = q['field'];
@@ -235,7 +238,7 @@ Future<(ProviderContainer, L)> _start(WidgetTester tester, _Server server) async
       retry: noRetry,
       overrides: [
         sessionConfigProvider.overrideWithValue(
-          SessionConfig(baseUrl: 'http://cc.test', keychain: MemoryTokenStore(), adapter: server),
+          SessionConfig(baseUrl: 'http://cc.test', keychain: MemoryTokenStore(), adapter: WithWork(server)),
         ),
       ],
       child: const CcApp(),
@@ -249,8 +252,7 @@ Future<(ProviderContainer, L)> _start(WidgetTester tester, _Server server) async
   await tester.pump();
   await tester.tap(find.widgetWithText(CcPrimaryButton, l.authLogin));
   await _settle(tester);
-  await tester.tap(find.byWidgetPredicate((w) => w is Semantics && w.properties.label == l.shellDockChat));
-  await _settle(tester);
+  await toAllWork(tester);
   return (ProviderScope.containerOf(tester.element(find.byType(CcApp))), l);
 }
 
@@ -268,7 +270,7 @@ void main() {
     // nothing chosen: nothing asked for
     expect(server.asked.last, isEmpty);
     expect(find.text('退款成功后余额没更新'), findsOneWidget);
-    final badge = app.read(waitingCountProvider);
+    final badge = app.read(workWaitingProvider);
     expect(badge, 3);
 
     await tap(find.byType(FilterButton));
@@ -292,25 +294,26 @@ void main() {
     expect(find.text('付款后订单一直显示未付'), findsOneWidget);
     expect(find.text(l.wbFilterChip('所属模块', '支付、退款')), findsOneWidget);
     // the badge is of the whole list
-    expect(app.read(waitingCountProvider), badge);
+    expect(app.read(workWaitingProvider), badge);
 
     await tap(find.text(l.wbFilterChip(l.wbFilterKind, l.itemKindBugName)));
     expect(server.asked.last.containsKey('kind'), isFalse);
 
-    // 没填: the ticket there is someone else's, and the list says so instead of looking empty
+    // 没填: the ticket there is someone else's, and 全部任务 has it all the same
     await tap(find.byType(FilterButton));
     await tap(find.text('支付'));
     await tap(find.text('退款'));
     await tap(find.text(l.sfNotFilled));
     expect(server.asked.last['field'], ['$_conn:mod%3A1:']);
-    await tap(find.text(l.mFltSee(0)));
-    expect(find.text(l.mFltNoneMine(1)), findsOneWidget);
-    await tap(find.text(l.wbFilterClear));
+    await tap(find.text(l.mFltSee(1)));
+    expect(find.text('导出对账单少一行'), findsOneWidget);
+    expect(find.text('手动建的单'), findsNothing);
+    await tap(find.text(l.wbFilterChip('所属模块', l.sfNotFilled)));
     expect(find.text('手动建的单'), findsOneWidget);
 
     // without network the button waits; the list stays
     server.down = true;
-    unawaited(app.read(ticketsProvider.notifier).reload());
+    unawaited(app.read(workProvider(const WorkAsk()).notifier).reload());
     await _settle(tester);
     expect(app.read(onlineProvider), isFalse);
     expect(tester.widget<FilterButton>(find.byType(FilterButton)).onTap, isNull);
@@ -338,10 +341,7 @@ void main() {
     expect(find.text(l.wbRailSourceFrom('公司 Jira')), findsOneWidget);
     expect(find.text(l.mTiOpen('Jira')), findsOneWidget);
 
-    for (var i = 0; i < 2; i++) {
-      await tester.tap(find.byIcon(CupertinoIcons.chevron_left).last);
-      await _settle(tester);
-    }
+    await toAllWork(tester);
     await open('手动建的单');
     expect(find.text(l.wbRailSourceFields), findsNothing);
     expect(find.text(l.mTiReporter), findsOneWidget);

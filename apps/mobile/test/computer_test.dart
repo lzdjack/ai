@@ -82,17 +82,15 @@ void main() {
             supportedLocales: L.supportedLocales,
             builder: (context, child) => CcTheme(dark: dark, child: child!),
             home: const CupertinoPageScaffold(
-              child: SafeArea(child: AicComputerChip(sessionId: 's1')),
+              child: SafeArea(child: AicComputerSheet(sessionId: 's1')),
             ),
           ),
         ),
       );
       await tester.pumpAndSettle();
       final l = lookupL(const Locale('zh'));
-      // 本机离线 → 小标签显示团队执行器上的个人电脑「电脑开着」，而不是「本机离线」
-      expect(find.text(l.mAicPcOn), findsOneWidget);
-      await tester.tap(find.text(l.mAicPcOn));
-      await tester.pumpAndSettle();
+      // 本机离线 → 资料里那一行说的是团队执行器上的个人电脑「开着」，而不是「本机离线」
+      expect(computerWord(myComputer(items)!, l), l.aicPcOn);
       expect(find.text(l.mAicPcMine), findsOneWidget);
       expect(find.text(l.mAicPcTasks), findsOneWidget);
       // 个人电脑卡和任务电脑行各显示一条「开着」

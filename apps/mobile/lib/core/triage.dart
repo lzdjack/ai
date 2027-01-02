@@ -10,6 +10,7 @@ import 'ai_colleague.dart' show rememberedProvider;
 import 'session.dart';
 import 'ticket.dart';
 import 'tickets.dart';
+import 'work.dart';
 
 typedef TriageFieldKey = api_key.Key;
 
@@ -81,6 +82,7 @@ class TicketTriageNotifier extends AsyncNotifier<TicketTriageView?> {
       state = AsyncData(view);
       ref.invalidate(ticketProvider(ticketId));
       ref.invalidate(ticketsProvider);
+      ref.invalidate(workProvider);
       return view;
     } on Object catch (e) {
       throw ApiFailure.from(e);

@@ -61,9 +61,12 @@ class CcTopToast extends StatelessWidget {
 
 /// `.nav`: 「‹ back」 at the left, the title in the middle, an optional button at the right.
 class CcNavBar extends StatelessWidget {
-  const CcNavBar({super.key, required this.back, required this.title, this.trailing});
+  const CcNavBar({super.key, required this.back, this.title = '', this.titleWidget, this.trailing});
   final String back;
   final String title;
+
+  /// 中间不是一句话时（两个标签）
+  final Widget? titleWidget;
   final Widget? trailing;
 
   @override
@@ -105,12 +108,14 @@ class CcNavBar extends StatelessWidget {
             ),
             ConstrainedBox(
               constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .6),
-              child: Text(
-                title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
-              ),
+              child:
+                  titleWidget ??
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.text),
+                  ),
             ),
             Expanded(
               child: Align(alignment: Alignment.centerRight, child: trailing ?? const SizedBox.shrink()),

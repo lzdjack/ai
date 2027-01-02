@@ -16,6 +16,7 @@ import '../ui/widgets.dart';
 import 'request_parts.dart';
 import 'review_dock.dart' show showFailure;
 import 'ticket_page.dart';
+import 'work_parts.dart' show backLabel;
 
 class RequestPage extends ConsumerStatefulWidget {
   const RequestPage({super.key, required this.id, required this.onUnbuilt});
@@ -95,7 +96,7 @@ class _RequestPageState extends ConsumerState<RequestPage> {
       return CcPushedPage(
         child: Column(
           children: [
-            CcNavBar(back: l.wbListTitle, title: ''),
+            CcNavBar(back: backLabel(context), title: ''),
             Expanded(
               child: async.hasError && r == null
                   ? RequestUnread(async.error!, onRetry: reload)
@@ -113,7 +114,7 @@ class _RequestPageState extends ConsumerState<RequestPage> {
       child: Column(
         children: [
           CcNavBar(
-            back: l.wbListTitle,
+            back: backLabel(context),
             title: r.source?.key ?? '',
             trailing: r.can.answer ? CcNavButton(icon: CupertinoIcons.ellipsis, onTap: () => _menu(r)) : null,
           ),

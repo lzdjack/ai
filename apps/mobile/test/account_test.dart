@@ -22,6 +22,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'work_fake.dart';
+
 final _now = DateTime.now().toUtc().toIso8601String();
 final _later = DateTime.now().toUtc().add(const Duration(hours: 23)).toIso8601String();
 final _link = 'https://cc.test/join/${'A1b2' * 10}';
@@ -159,7 +161,15 @@ class AccountServer implements HttpClientAdapter {
         ]);
       case 'GET /v1/workspaces/ws1/projects':
         return _list([
-          {'id': 'p1', 'name': 'OKR', 'slug': 'okr', 'rev': 1, 'needs_you': 0, 'people': {'names': <String>[], 'total': 0}, 'last_at': '2027-01-01T00:00:00.000Z'},
+          {
+            'id': 'p1',
+            'name': 'OKR',
+            'slug': 'okr',
+            'rev': 1,
+            'needs_you': 0,
+            'people': {'names': <String>[], 'total': 0},
+            'last_at': '2027-01-01T00:00:00.000Z',
+          },
         ]);
       case 'GET /v1/workspaces/ws1/members/u2/handover' || 'POST /v1/workspaces/ws1/members/u2/deactivate':
         if (o.method == 'POST') deactivated.add('u2');
@@ -245,14 +255,8 @@ Future<L> _start(
     await tester.pump();
     await tester.tap(find.widgetWithText(CcPrimaryButton, lookupL(const Locale('zh')).authLogin));
     await _settle(tester);
-    // the first screen is the AI colleague (01 §5); the tickets, with the avatar to the settings, are under 对话
-    final chat = find.byWidgetPredicate(
-      (w) => w is Semantics && w.properties.label == lookupL(const Locale('zh')).shellDockChat,
-    );
-    if (chat.evaluate().isNotEmpty) {
-      await tester.tap(chat);
-      await _settle(tester);
-    }
+    // the avatar to the settings is on 项目
+    await toProjects(tester);
   }
   return lookupL(const Locale('zh'));
 }

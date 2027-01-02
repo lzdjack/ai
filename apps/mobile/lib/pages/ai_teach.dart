@@ -17,6 +17,7 @@ import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 import 'ai_memory_page.dart';
+import 'work_parts.dart' show backLabel;
 
 void openRemembered(BuildContext context, String back) =>
     unawaited(Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => AiMemoryPage(back: back))));
@@ -536,7 +537,7 @@ class _AicTaughtState extends ConsumerState<AicTaught> {
                   spacing: 12,
                   children: [
                     if (unsaid)
-                      _Link(l.teachSeeWords, onTap: () => openRemembered(context, l.aicTitle))
+                      _Link(l.teachSeeWords, onTap: () => openRemembered(context, backLabel(context)))
                     else if (lesson!.canEdit)
                       _Link(l.rememberedEdit, onTap: _busy ? null : () => unawaited(_edit(lesson))),
                     if (lesson!.canUndo)
@@ -568,7 +569,7 @@ class TeamTaughtRow extends ConsumerWidget {
     if (n == 0) return const SizedBox.shrink();
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => openRemembered(context, l.aicTitle),
+      onTap: () => openRemembered(context, backLabel(context)),
       child: Container(
         constraints: const BoxConstraints(minHeight: 48),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),

@@ -225,7 +225,7 @@ fs.writeFileSync(
 fs.writeFileSync(path.join(APP, 'lib/gen/item_page.dart'), dartItemPage());
 const words = genL10n();
 fs.mkdirSync(path.join(APP, 'assets'), { recursive: true });
-for (const f of ['app-logo.svg', 'dock-chat.svg', 'dock-release.svg'])
+for (const f of ['app-logo.svg', 'dock-release.svg'])
   fs.copyFileSync(path.join(ROOT, 'packages/ui-kit/src/assets', f), path.join(APP, 'assets', f));
 sh('dart', ['run', 'build_runner', 'build', '--delete-conflicting-outputs']);
 console.log(

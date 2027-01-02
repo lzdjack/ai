@@ -1,7 +1,7 @@
 // The signed-in app: one root page per tab under the floating tab bar (01 §16.4 item 2: a root page always has
-// the bar, exactly one tab chosen). Built so far: 工单, 发布 (M3d-2), the plugin page in the extension slot (M3s;
-// the rollback page there while a rollback plugin is on, M3d-4), and from the avatar 设置 → 插件市场 (M2v-8); the
-// pages not built yet say so and point to the computer.
+// the bar, exactly one tab chosen): 全局 AI and 项目 (PJ2e, docs/10 §17.16 第 39 条), 发布 (M3d-2), the plugin page in
+// the extension slot (M3s; the rollback page there while a rollback plugin is on, M3d-4), 技能. What is not built yet
+// says so and points to the computer.
 import 'dart:async';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -16,18 +16,16 @@ import '../core/onboarding.dart';
 import '../core/push.dart';
 import '../core/session.dart';
 import '../core/release.dart';
-import '../core/tickets.dart';
+import '../core/work.dart';
 import '../core/theme.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/tab_bar.dart';
 import '../gen/tokens.dart';
 import '../ui/widgets.dart';
-import 'home_page.dart';
+import 'global_page.dart';
 import 'plugin_page.dart';
 import 'release_page.dart';
-import 'request_page.dart';
-import 'ai_colleague_page.dart';
-import 'settings_page.dart';
+import 'project_page.dart';
 import 'skills_page.dart';
 import 'invite_sheet.dart';
 import 'notices_sheet.dart';
@@ -40,7 +38,7 @@ final shellTabProvider = NotifierProvider<ShellTabNotifier, CcTab>(ShellTabNotif
 
 class ShellTabNotifier extends Notifier<CcTab> {
   @override
-  // 默认首屏是 AI 同事主对话 (01 §5, 2026-12-13)
+  // 打开先到全局 AI
   CcTab build() => CcTab.ai;
 
   void select(CcTab t) => state = t;
@@ -138,7 +136,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     ref.listen(outboxProvider, (_, _) {});
     final plugin = ref.watch(currentPluginPageProvider);
     final chosen = ref.watch(shellTabProvider);
-    final tab = chosen == CcTab.plugin && plugin == null ? CcTab.chat : chosen;
+    final tab = chosen == CcTab.plugin && plugin == null ? CcTab.project : chosen;
     void openTicket(String id, {String tab = 'chat'}) => Navigator.of(context).push(
       CupertinoPageRoute<void>(
         builder: (_) => TicketPage(id: id, onUnbuilt: _soon, tab: tab),
@@ -153,24 +151,10 @@ class _ShellPageState extends ConsumerState<ShellPage> {
               Positioned.fill(
                 child: SafeArea(
                   bottom: false,
-                  child: tab == CcTab.chat
-                      ? HomePage(
-                          onOpen: _soon,
-                          onBell: _bell,
-                          // what waits for the caller after the review is answered on 发布
-                          onTicket: (id) =>
-                              openTicket(id, tab: ref.read(waitingReleaseProvider(id)) == null ? 'chat' : 'release'),
-                          onRequest: (id) => Navigator.of(context).push(
-                            CupertinoPageRoute<void>(
-                              builder: (_) => RequestPage(id: id, onUnbuilt: _soon),
-                            ),
-                          ),
-                          onAvatar: () =>
-                              Navigator.of(context)
-                                  .push(CupertinoPageRoute<void>(builder: (_) => const SettingsPage())),
-                        )
+                  child: tab == CcTab.project
+                      ? ProjectTab(onBell: _bell, onUnbuilt: _soon)
                       : tab == CcTab.ai
-                      ? AiColleagueTab(onUnbuilt: _soon)
+                      ? GlobalTab(onUnbuilt: _soon)
                       : tab == CcTab.release
                       ? ReleasesPage(onTicket: openTicket, onUnbuilt: _soon)
                       : tab == CcTab.skills
@@ -199,16 +183,20 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                 bottom: 24,
                 child: CcFloatingTabBar(
                   active: tab,
-                  onSelect: ref.read(shellTabProvider.notifier).select,
+                  onSelect: (t) {
+                    // 正在一个项目里，再点一次「项目」回到名单
+                    if (t == CcTab.project && tab == t) ref.read(openProjectProvider.notifier).close();
+                    ref.read(shellTabProvider.notifier).select(t);
+                  },
                   labels: {
-                    CcTab.ai: l.shellDockAi,
-                    CcTab.chat: l.shellDockChat,
+                    CcTab.ai: l.mGlTitle,
+                    CcTab.project: l.mPjTitle,
                     CcTab.release: l.shellDockRelease,
                     if (plugin != null) CcTab.plugin: plugin.view.title,
                     CcTab.skills: l.shellDockSkills,
                   },
                   badges: {
-                    CcTab.chat: ref.watch(waitingCountProvider),
+                    CcTab.project: ref.watch(workWaitingProvider),
                     CcTab.release: ref.watch(releaseWaitingProvider),
                   },
                   plugin: plugin == null ? null : pluginMark(plugin),

@@ -6,17 +6,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ticket_filter.dart';
+import '../core/work.dart';
+import '../l10n/app_localizations.dart';
 import '../ui/tab_bar.dart';
 import 'account_page.dart';
 import 'ai_settings_page.dart';
+import 'all_work_page.dart';
 import 'connectors_page.dart';
 import 'market_page.dart';
 import 'notify_page.dart';
+import 'open_work.dart';
 import 'org_page.dart';
 import 'projects_page.dart';
-import 'request_page.dart';
 import 'shell_page.dart';
-import 'ticket_page.dart';
+import 'work_parts.dart';
 
 /// Null when the phone has no such page.
 VoidCallback? openAt(BuildContext context, WidgetRef ref, AiOpen at, {required VoidCallback onUnbuilt}) {
@@ -26,30 +29,41 @@ VoidCallback? openAt(BuildContext context, WidgetRef ref, AiOpen at, {required V
     ref.read(shellTabProvider.notifier).select(t);
   };
   if (at.work case final work?) {
-    return switch (work.type) {
-      WorkRefType.ticket => () => push(
-        TicketPage(
-          id: work.id,
-          onUnbuilt: onUnbuilt,
-          // 手机上代码改动是单子里再点开的一页
-          tab: at.tab == AiOpenTab.code ? 'chat' : at.tab?.json ?? 'chat',
-        ),
+    return () => unawaited(
+      openWork(
+        context,
+        work,
+        project: at.projectId,
+        // 手机上代码改动是单子里再点开的一页
+        tab: at.tab == AiOpenTab.code ? 'chat' : at.tab?.json,
+        onUnbuilt: onUnbuilt,
       ),
-      WorkRefType.request => () => push(RequestPage(id: work.id, onUnbuilt: onUnbuilt)),
-      _ => null,
-    };
+    );
   }
   return switch (at.page) {
     AiOpenPage.work => () {
       if (at.filter case final ItemFilterAt f) {
         ref.read(ticketFilterProvider.notifier).set(TicketFilter.at(f));
       }
-      tab(CcTab.chat)();
+      unawaited(
+        pushPage<void>(
+          context,
+          AllWorkPage(project: at.projectId, onUnbuilt: onUnbuilt),
+          title: L.of(context).mWorkAll,
+        ),
+      );
     },
     AiOpenPage.releases => tab(CcTab.release),
     AiOpenPage.skills => tab(CcTab.skills),
-    // 项目自己的页面在 PJ2e；现在先到全局 AI
-    AiOpenPage.home || AiOpenPage.project => tab(CcTab.ai),
+    AiOpenPage.home => tab(CcTab.ai),
+    AiOpenPage.project => () {
+      final id = at.projectId;
+      if (id == null) {
+        ref.read(openProjectProvider.notifier).close();
+        return tab(CcTab.project)();
+      }
+      goProject(ProviderScope.containerOf(context, listen: false), Navigator.of(context), id);
+    },
     AiOpenPage.plugins => () => push(const MarketPage()),
     AiOpenPage.projectSettings => () => push(const ProjectsPage()),
     AiOpenPage.ai => () => push(const AiSettingsPage()),

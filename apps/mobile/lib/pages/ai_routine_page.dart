@@ -21,7 +21,9 @@ import '../ui_spec/ui_card.dart';
 import 'card_press.dart';
 import 'shell_page.dart' show shellTabProvider;
 import 'review_dock.dart' show showFailure;
-import 'ticket_page.dart' show TicketPage;
+import 'all_work_page.dart';
+import 'open_work.dart';
+import 'work_parts.dart' show backLabel, pushPage;
 
 String _two(int n) => n.toString().padLeft(2, '0');
 
@@ -164,10 +166,7 @@ class _AicResultCardState extends ConsumerState<AicResultCard> {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final result = widget.result;
-    void tickets() {
-      Navigator.of(context).popUntil((r) => r.isFirst);
-      ref.read(shellTabProvider.notifier).select(CcTab.chat);
-    }
+    void tickets() => unawaited(pushPage<void>(context, AllWorkPage(onUnbuilt: widget.onUnbuilt), title: l.mWorkAll));
 
     final ask = widget.ask;
     final card = UiCard(
@@ -181,10 +180,10 @@ class _AicResultCardState extends ConsumerState<AicResultCard> {
             : (ref.read(ticketsProvider).value ?? const <TicketSummary>[]).where((x) => x.no == no).firstOrNull;
         if (t == null) return tickets();
         unawaited(
-          Navigator.of(context).push(
-            CupertinoPageRoute<void>(
-              builder: (_) => TicketPage(id: t.id, onUnbuilt: widget.onUnbuilt),
-            ),
+          openWork(
+            context,
+            WorkRef(type: WorkRefType.ticket, id: t.id),
+            onUnbuilt: widget.onUnbuilt,
           ),
         );
       },
@@ -387,7 +386,7 @@ class _AiRoutinePageState extends ConsumerState<AiRoutinePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          CcNavBar(back: l.mAicListTitle, title: l.aicGroupRoutines),
+          CcNavBar(back: backLabel(context), title: l.aicGroupRoutines),
           if (r != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 2, 18, 0),
