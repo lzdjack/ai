@@ -85,13 +85,13 @@ class WithWork implements HttpClientAdapter {
             // 和我有关的
             if ('${o.queryParameters['scope']}' != 'me' || t['is_assignee'] == true)
               workRow(
-              id: t['id']! as String,
-              no: t['no'] as String?,
-              title: t['title']! as String,
-              by: t['reporter_name'] as String?,
-              group: _group(t),
-              line: _group(t) == 'going' ? 'work.line.doing' : 'work.line.review',
-            ),
+                id: t['id']! as String,
+                no: t['no'] as String?,
+                title: t['title']! as String,
+                by: t['reporter_name'] as String?,
+                group: _group(t),
+                line: _group(t) == 'going' ? 'work.line.doing' : 'work.line.review',
+              ),
         ]),
       ),
       200,
@@ -115,10 +115,7 @@ Future<void> _wait(WidgetTester tester) async {
 
 /// 底部「项目」；没登录进去就没有
 Future<void> toProjects(WidgetTester tester) async {
-  final tab = find.descendant(
-    of: find.byType(CcFloatingTabBar),
-    matching: tabOf(lookupL(const Locale('zh')).mPjTitle),
-  );
+  final tab = find.descendant(of: find.byType(CcFloatingTabBar), matching: tabOf(lookupL(const Locale('zh')).mPjTitle));
   if (tab.evaluate().isEmpty) return;
   await tester.tap(tab);
   await _wait(tester);

@@ -265,7 +265,11 @@ class ProjectTalk extends ConsumerWidget {
             onTasks: lost
                 ? null
                 : () => unawaited(
-                    pushPage<void>(context, WorkPage(project: id, onUnbuilt: onUnbuilt), title: l.mWorkTasks),
+                    pushPage<void>(
+                      context,
+                      WorkPage(project: id, onUnbuilt: onUnbuilt),
+                      title: l.mWorkTasks,
+                    ),
                   ),
           ),
           Expanded(

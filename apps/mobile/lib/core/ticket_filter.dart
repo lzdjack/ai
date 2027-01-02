@@ -105,7 +105,11 @@ class TicketFilter {
 
   @override
   bool operator ==(Object other) =>
-      other is TicketFilter && other.kind == kind && other.phase == phase && other.label == label && listEquals(other.params, params);
+      other is TicketFilter &&
+      other.kind == kind &&
+      other.phase == phase &&
+      other.label == label &&
+      listEquals(other.params, params);
 
   @override
   int get hashCode => Object.hash(kind, phase, label, Object.hashAll(params));

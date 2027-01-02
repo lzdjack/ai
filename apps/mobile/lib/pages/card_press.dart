@@ -52,7 +52,12 @@ Future<String?> pressCard(
       // 要人先看清再点的（发测试）：打开那张单，发布的到「发布」标签
       final tab = r.action!.startsWith('release.') ? 'release' : 'chat';
       unawaited(
-        openWork(context, WorkRef(type: WorkRefType.ticket, id: r.ticketId!), tab: tab, onUnbuilt: onUnbuilt),
+        openWork(
+          context,
+          WorkRef(type: WorkRefType.ticket, id: r.ticketId!),
+          tab: tab,
+          onUnbuilt: onUnbuilt,
+        ),
       );
     }
   } else {
@@ -67,7 +72,13 @@ Future<void> sendBackHere(BuildContext context, WidgetRef ref, String id, {requi
   final round = reviewable(await ref.read(ticketProvider(id).future));
   if (!context.mounted) return;
   if (round != null) return showRejectSheet(context, id, round);
-  unawaited(openWork(context, WorkRef(type: WorkRefType.ticket, id: id), onUnbuilt: onUnbuilt));
+  unawaited(
+    openWork(
+      context,
+      WorkRef(type: WorkRefType.ticket, id: id),
+      onUnbuilt: onUnbuilt,
+    ),
+  );
 }
 
 /// 直接做完了的那一句

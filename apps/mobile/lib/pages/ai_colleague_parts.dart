@@ -172,7 +172,12 @@ class AicReportCard extends StatelessWidget {
       final pid = project ?? report?.project?.id;
       if (ticketId case final id?) {
         unawaited(
-          openWork(context, WorkRef(type: WorkRefType.ticket, id: id), project: pid, onUnbuilt: onUnbuilt),
+          openWork(
+            context,
+            WorkRef(type: WorkRefType.ticket, id: id),
+            project: pid,
+            onUnbuilt: onUnbuilt,
+          ),
         );
       } else if (sessionId case final id?) {
         unawaited(openTaskSession(context, id, project: pid, onUnbuilt: onUnbuilt));
@@ -285,7 +290,11 @@ class AicHandoff extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         if (to.items.isNotEmpty)
-          AicReportCard(AiReport(items: to.items, wait: null), project: to.project.id, onUnbuilt: onUnbuilt)
+          AicReportCard(
+            AiReport(items: to.items, wait: null),
+            project: to.project.id,
+            onUnbuilt: onUnbuilt,
+          )
         else
           Align(
             alignment: Alignment.centerLeft,
@@ -1381,7 +1390,12 @@ class _AicFeedState extends ConsumerState<AicFeed> {
   void _toTicket(String id) {
     final onUnbuilt = widget.onUnbuilt ?? () {};
     unawaited(
-      openWork(context, WorkRef(type: WorkRefType.ticket, id: id), project: widget.project, onUnbuilt: onUnbuilt),
+      openWork(
+        context,
+        WorkRef(type: WorkRefType.ticket, id: id),
+        project: widget.project,
+        onUnbuilt: onUnbuilt,
+      ),
     );
   }
 

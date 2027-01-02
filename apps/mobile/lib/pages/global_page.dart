@@ -27,8 +27,7 @@ typedef _Example = ({String label, String? fill});
 List<_Example> _examples(List<ProjectRow> projects, L l) => [
   if (projects.firstOrNull case final p?) (label: l.mGlExFix(p.name), fill: l.mGlExFixFill(p.name)),
   (label: l.mGlExWaiting, fill: null),
-  if (projects.elementAtOrNull(1) ?? projects.firstOrNull case final p?)
-    (label: l.mGlExReleased(p.name), fill: null),
+  if (projects.elementAtOrNull(1) ?? projects.firstOrNull case final p?) (label: l.mGlExReleased(p.name), fill: null),
 ];
 
 class GlobalTab extends ConsumerWidget {

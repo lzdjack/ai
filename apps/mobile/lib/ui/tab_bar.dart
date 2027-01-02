@@ -18,6 +18,7 @@ const ccAiTones = [Color(0xFF4F8BFF), Color(0xFF9B5CFF), Color(0xFFFF5FA8)];
 const _aiSvg =
     '<svg viewBox="0 0 24 24" fill="#fff"><path d="M10 3l1.9 5.6 5.6 1.9-5.6 1.9L10 18l-1.9-5.6L2.5 10.5l5.6-1.9z"/>'
     '<path d="M18 13.5l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z" opacity=".8"/></svg>';
+
 /// 「项目」的文件夹（scripts/shell_m.py `tabbar_pj`）
 const _projectSvg =
     '<svg viewBox="0 0 24 24"><defs><linearGradient id="pj" x1="0" y1="0" x2="0" y2="1">'

@@ -15,8 +15,10 @@ import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 
 /// [of]: what the list asks for besides, so the button under the sheet counts the same list.
-Future<void> showTicketFilter(BuildContext context, {required WorkAsk of}) =>
-    showCupertinoModalPopup<void>(context: context, builder: (_) => _FilterSheet(of: of));
+Future<void> showTicketFilter(BuildContext context, {required WorkAsk of}) => showCupertinoModalPopup<void>(
+  context: context,
+  builder: (_) => _FilterSheet(of: of),
+);
 
 /// Beside the search: gray, or blue with how many are on. Without network it waits.
 class FilterButton extends StatelessWidget {
@@ -159,7 +161,12 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
     final list = ref.watch(workProvider(widget.of.withMore(f)));
 
     String idOf(FilterField x) => '${x.connectorId}:${x.key}';
-    final on = {if (f.kind != null) 'kind', if (f.phase != null) 'phase', if (f.label != null) 'label', for (final x in f.fields) x.id};
+    final on = {
+      if (f.kind != null) 'kind',
+      if (f.phase != null) 'phase',
+      if (f.label != null) 'label',
+      for (final x in f.fields) x.id,
+    };
     final open = _open ?? (on.isEmpty && fields.isNotEmpty ? {idOf(fields.first)} : on);
     // what stands open stays so as its values go on and off
     void set(TicketFilter v) {
@@ -177,7 +184,9 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
       footer: Padding(
         padding: const EdgeInsets.only(top: 12),
         child: CcPrimaryButton(
-          label: list.hasError || !list.hasValue ? l.mFltSeeAny : l.mFltSee(workTotal(list.value!.counts, widget.of.group)),
+          label: list.hasError || !list.hasValue
+              ? l.mFltSeeAny
+              : l.mFltSee(workTotal(list.value!.counts, widget.of.group)),
           busy: list.isLoading,
           onPressed: () => Navigator.of(context).pop(),
         ),

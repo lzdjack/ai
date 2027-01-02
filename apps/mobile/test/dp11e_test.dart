@@ -440,7 +440,6 @@ Future<void> _start(WidgetTester tester, _FakeServer server, {PickedRecording? F
   await tester.pump();
   await tester.tap(find.widgetWithText(CcPrimaryButton, lookupL(const Locale('zh')).authLogin));
   await _settle(tester);
-
 }
 
 void main() {

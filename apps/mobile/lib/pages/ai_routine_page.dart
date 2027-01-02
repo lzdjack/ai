@@ -166,9 +166,7 @@ class _AicResultCardState extends ConsumerState<AicResultCard> {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final result = widget.result;
-    void tickets() => unawaited(
-      pushPage<void>(context, AllWorkPage(onUnbuilt: widget.onUnbuilt), title: l.mWorkAll),
-    );
+    void tickets() => unawaited(pushPage<void>(context, AllWorkPage(onUnbuilt: widget.onUnbuilt), title: l.mWorkAll));
 
     final ask = widget.ask;
     final card = UiCard(
@@ -181,7 +179,13 @@ class _AicResultCardState extends ConsumerState<AicResultCard> {
             ? null
             : (ref.read(ticketsProvider).value ?? const <TicketSummary>[]).where((x) => x.no == no).firstOrNull;
         if (t == null) return tickets();
-        unawaited(openWork(context, WorkRef(type: WorkRefType.ticket, id: t.id), onUnbuilt: widget.onUnbuilt));
+        unawaited(
+          openWork(
+            context,
+            WorkRef(type: WorkRefType.ticket, id: t.id),
+            onUnbuilt: widget.onUnbuilt,
+          ),
+        );
       },
       onLink: (href) {
         if (href.startsWith('http://') || href.startsWith('https://')) {

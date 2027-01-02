@@ -188,8 +188,8 @@ class RequestNotifier extends AsyncNotifier<RequestView?> {
         state = AsyncData(next);
         // it is looked for again, or became a ticket
         ref.invalidateSelf(asReload: true);
-            ref.invalidate(ticketsProvider);
-            ref.invalidate(workProvider);
+        ref.invalidate(ticketsProvider);
+        ref.invalidate(workProvider);
       }
       return next;
     } on Object catch (e) {

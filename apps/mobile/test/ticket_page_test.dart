@@ -727,7 +727,15 @@ class TicketServer implements HttpClientAdapter {
       case 'GET /v1/workspaces/ws1/projects':
         return _json(200, {
           'items': [
-            {'id': 'p1', 'name': '审批', 'slug': 'sp', 'rev': 1, 'needs_you': 0, 'people': {'names': <String>[], 'total': 0}, 'last_at': '2027-01-01T00:00:00.000Z'},
+            {
+              'id': 'p1',
+              'name': '审批',
+              'slug': 'sp',
+              'rev': 1,
+              'needs_you': 0,
+              'people': {'names': <String>[], 'total': 0},
+              'last_at': '2027-01-01T00:00:00.000Z',
+            },
           ],
           'next_cursor': null,
           'has_more': false,

@@ -77,14 +77,7 @@ class _AllWorkPageState extends ConsumerState<AllWorkPage> {
   }
 
   WorkAsk _ask({required bool online, required TicketFilter filter}) => online
-      ? WorkAsk(
-          project: _project,
-          source: _source,
-          group: _group,
-          fixer: _fixer,
-          more: filter,
-          q: _q,
-        )
+      ? WorkAsk(project: _project, source: _source, group: _group, fixer: _fixer, more: filter, q: _q)
       : const WorkAsk();
 
   void _clear() {
@@ -99,9 +92,7 @@ class _AllWorkPageState extends ConsumerState<AllWorkPage> {
   Future<void> _askAi(String question) async {
     final nav = Navigator.of(context);
     try {
-      final main = (await ref.read(
-        aiSessionsProvider.future,
-      )).firstWhere((x) => x.kind == AiSessionSummaryKind.main);
+      final main = (await ref.read(aiSessionsProvider.future)).firstWhere((x) => x.kind == AiSessionSummaryKind.main);
       if (!mounted) return;
       ref.read(aiDraftProvider(main.id).notifier).put(question);
       ref.read(shellTabProvider.notifier).select(CcTab.ai);
@@ -121,11 +112,15 @@ class _AllWorkPageState extends ConsumerState<AllWorkPage> {
   }
 
   /// 一项筛选：点开选一个，「不限」去掉
-  Future<void> _pick(String title, String? now, List<(String, String)> Function(WidgetRef) of, ValueChanged<String?> set) =>
-      showCupertinoModalPopup<void>(
-        context: context,
-        builder: (_) => _Pick(title: title, now: now, of: of, onPick: set),
-      );
+  Future<void> _pick(
+    String title,
+    String? now,
+    List<(String, String)> Function(WidgetRef) of,
+    ValueChanged<String?> set,
+  ) => showCupertinoModalPopup<void>(
+    context: context,
+    builder: (_) => _Pick(title: title, now: now, of: of, onPick: set),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -180,6 +175,7 @@ class _AllWorkPageState extends ConsumerState<AllWorkPage> {
                 border: Border.all(color: value == null ? c.stroke : tint(c.blue, .3)),
               ),
               child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   Flexible(
                     child: Text(
@@ -308,12 +304,7 @@ class _AllWorkPageState extends ConsumerState<AllWorkPage> {
                         ),
                       if (drafts.isNotEmpty) QueuedTickets(drafts, now: now, onMade: _made),
                       if (view.value case final v? when v.items.isEmpty && q.isNotEmpty)
-                        WorkSearchNone(
-                          query: q,
-                          filtered: ask.any,
-                          onAll: _clear,
-                          onAsk: (x) => unawaited(_askAi(x)),
-                        )
+                        WorkSearchNone(query: q, filtered: ask.any, onAll: _clear, onAsk: (x) => unawaited(_askAi(x)))
                       else
                         WorkState(
                           read: view,

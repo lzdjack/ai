@@ -28,18 +28,8 @@ Map<String, Object?> _proactiveCard() => {
       'type': 'stats',
       'props': {
         'items': [
-          {
-            'label': '超 24h 未审',
-            'value': 2,
-            'tone': 'orange',
-            'source': 'stale_reviews',
-          },
-          {
-            'label': 'P0/P1 优先',
-            'value': 1,
-            'tone': 'red',
-            'source': 'stale_reviews',
-          },
+          {'label': '超 24h 未审', 'value': 2, 'tone': 'orange', 'source': 'stale_reviews'},
+          {'label': 'P0/P1 优先', 'value': 1, 'tone': 'red', 'source': 'stale_reviews'},
         ],
       },
     },
@@ -74,15 +64,8 @@ class FeedServer implements HttpClientAdapter {
     'stuck_idle_hours': 2,
     'next_check_at': null,
     'last_checked_at': lastCheckedAt,
-    'last_summary': lastCheckedAt == null
-        ? null
-        : {'ok': true, 'findings': 0, 'checked_at': lastCheckedAt},
-    'dnd': {
-      'enabled': true,
-      'start': '22:00',
-      'end': '08:00',
-      'timezone': 'Asia/Shanghai',
-    },
+    'last_summary': lastCheckedAt == null ? null : {'ok': true, 'findings': 0, 'checked_at': lastCheckedAt},
+    'dnd': {'enabled': true, 'start': '22:00', 'end': '08:00', 'timezone': 'Asia/Shanghai'},
   };
 
   List<Map<String, Object?>> _items(String filter) {
@@ -99,12 +82,7 @@ class FeedServer implements HttpClientAdapter {
         'card': _proactiveCard(),
         'skill': null,
         'read_at': readF1 ? _now : null,
-        'dismissed_until': dismissedF1
-            ? DateTime.now()
-                  .toUtc()
-                  .add(const Duration(hours: 24))
-                  .toIso8601String()
-            : null,
+        'dismissed_until': dismissedF1 ? DateTime.now().toUtc().add(const Duration(hours: 24)).toIso8601String() : null,
         'created_at': _now,
       },
       {
@@ -147,15 +125,9 @@ class FeedServer implements HttpClientAdapter {
   int get _unread => (readF1 ? 0 : 1) + (readF2 ? 0 : 1);
 
   @override
-  Future<ResponseBody> fetch(
-    RequestOptions o,
-    Stream<Uint8List>? requestStream,
-    Future<void>? cancelFuture,
-  ) async {
+  Future<ResponseBody> fetch(RequestOptions o, Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
     final route = '${o.method} ${o.path}';
-    final body = o.data is Map
-        ? jsonDecode(jsonEncode(o.data)) as Map
-        : const {};
+    final body = o.data is Map ? jsonDecode(jsonEncode(o.data)) as Map : const {};
     calls.add((route, body));
     if (o.method == 'PUT' && o.path.startsWith('/v1/me/devices/')) {
       return _json(200, {'ok': true});
@@ -163,17 +135,9 @@ class FeedServer implements HttpClientAdapter {
     const b = '/v1/workspaces/ws1/ai';
     switch (route) {
       case 'POST /v1/auth/login':
-        return _json(200, {
-          'access_token': 'a1',
-          'expires_in': 900,
-          'refresh_token': 'r1',
-        });
+        return _json(200, {'access_token': 'a1', 'expires_in': 900, 'refresh_token': 'r1'});
       case 'GET /v1/bootstrap':
-        return _json(200, {
-          'deploy_mode': 'saas',
-          'register_mode': 'open',
-          'smtp_enabled': true,
-        });
+        return _json(200, {'deploy_mode': 'saas', 'register_mode': 'open', 'smtp_enabled': true});
       case 'GET /v1/me':
         return _json(200, {
           'id': 'u1',
@@ -182,13 +146,7 @@ class FeedServer implements HttpClientAdapter {
           'locale': 'zh-CN',
           'theme_id': null,
           'workspaces': [
-            {
-              'id': 'ws1',
-              'kind': 'organization',
-              'name': '演示团队',
-              'slug': 'ws1',
-              'unread_notifications': 0,
-            },
+            {'id': 'ws1', 'kind': 'organization', 'name': '演示团队', 'slug': 'ws1', 'unread_notifications': 0},
           ],
         });
       case 'GET /v1/workspaces/ws1/tickets':
@@ -228,11 +186,7 @@ class FeedServer implements HttpClientAdapter {
         return _json(200, {'items': const [], 'limit': 2, 'active': 0});
       case 'GET $b/feed':
         final filter = (o.queryParameters['filter'] ?? 'all').toString();
-        return _json(200, {
-          'items': _items(filter),
-          'unread_count': _unread,
-          'proactive': _proactiveJson(),
-        });
+        return _json(200, {'items': _items(filter), 'unread_count': _unread, 'proactive': _proactiveJson()});
       case 'POST $b/feed/f1/dismiss':
         dismissedF1 = true;
         readF1 = true;
@@ -255,12 +209,7 @@ class FeedServer implements HttpClientAdapter {
         return _json(200, _proactiveJson());
       case 'POST $b/proactive/run':
         lastCheckedAt = _now;
-        return _json(200, {
-          'checked_at': _now,
-          'findings': 0,
-          'created': 0,
-          'config': _proactiveJson(),
-        });
+        return _json(200, {'checked_at': _now, 'findings': 0, 'created': 0, 'config': _proactiveJson()});
       default:
         return _json(404, {'code': 'not_found'});
     }
@@ -281,8 +230,7 @@ final _session = {
   'updated_at': _now,
 };
 
-ResponseBody _list(List<Object?> items) =>
-    _json(200, {'items': items, 'next_cursor': null});
+ResponseBody _list(List<Object?> items) => _json(200, {'items': items, 'next_cursor': null});
 ResponseBody _json(int code, Object body) => ResponseBody.fromString(
   jsonEncode(body),
   code,
@@ -300,19 +248,9 @@ Future<void> _settle(WidgetTester tester) async {
 void main() {
   testWidgets('AC7d 动态收件箱：全局 AI 的铃铛进入、筛选、暂时忽略、全部已读，并进主动检查设置开启与立即检查', (t) async {
     final srv = FeedServer();
-    const keychain = MethodChannel(
-      'plugins.it_nomads.com/flutter_secure_storage',
-    );
-    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      keychain,
-      (_) async => null,
-    );
-    addTearDown(
-      () => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        keychain,
-        null,
-      ),
-    );
+    const keychain = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(keychain, (_) async => null);
+    addTearDown(() => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(keychain, null));
     t.view.physicalSize = const Size(402 * 3, 1800 * 3);
     t.view.devicePixelRatio = 3;
     t.platformDispatcher.localesTestValue = const [Locale('zh', 'CN')];
@@ -324,11 +262,7 @@ void main() {
         retry: noRetry,
         overrides: [
           sessionConfigProvider.overrideWithValue(
-            SessionConfig(
-              baseUrl: 'http://cc.test',
-              keychain: MemoryTokenStore(),
-              adapter: srv,
-            ),
+            SessionConfig(baseUrl: 'http://cc.test', keychain: MemoryTokenStore(), adapter: srv),
           ),
         ],
         child: const CcApp(),

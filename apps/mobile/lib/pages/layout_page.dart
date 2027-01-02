@@ -257,9 +257,7 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
                           .push(CupertinoPageRoute<void>(builder: (_) => TeamLayout(onUnbuilt: widget.onUnbuilt))),
                     );
                   } else if (href.startsWith('/tickets')) {
-                    unawaited(
-                      pushPage<void>(context, AllWorkPage(onUnbuilt: widget.onUnbuilt), title: l.mWorkAll),
-                    );
+                    unawaited(pushPage<void>(context, AllWorkPage(onUnbuilt: widget.onUnbuilt), title: l.mWorkAll));
                   } else if (href.startsWith('/releases')) {
                     switchTab(CcTab.release);
                   }

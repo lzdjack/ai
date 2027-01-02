@@ -256,11 +256,9 @@ class CenterSay extends StatelessWidget {
             ],
             if (action case (final label, final onTap)) ...[
               const SizedBox(height: 18),
-              IntrinsicWidth(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: CcPrimaryButton(label: '  $label  ', onPressed: onTap),
-                ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 220),
+                child: CcPrimaryButton(label: label, onPressed: onTap),
               ),
             ],
           ],
@@ -373,11 +371,10 @@ class WorkHead extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(4, 16, 4, 6),
       child: Row(
         children: [
-          Flexible(child: Semantics(header: true, child: Text(title, style: style))),
-          if (n != null) ...[
-            const SizedBox(width: 6),
-            Text('$n', style: style.copyWith(color: c.text3)),
-          ],
+          Flexible(
+            child: Semantics(header: true, child: Text(title, style: style)),
+          ),
+          if (n != null) ...[const SizedBox(width: 6), Text('$n', style: style.copyWith(color: c.text3))],
           if (action case (final label, final onTap)) ...[
             const Spacer(),
             GestureDetector(

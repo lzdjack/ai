@@ -69,7 +69,11 @@ class _WorkPageState extends ConsumerState<WorkPage> {
     final read = ref.watch(workProvider(_ask));
     final online = ref.watch(onlineProvider);
     void all() => unawaited(
-      pushPage<void>(context, AllWorkPage(project: widget.project, onUnbuilt: widget.onUnbuilt), title: l.mWorkAll),
+      pushPage<void>(
+        context,
+        AllWorkPage(project: widget.project, onUnbuilt: widget.onUnbuilt),
+        title: l.mWorkAll,
+      ),
     );
     return CcPushedPage(
       child: Column(
@@ -206,7 +210,9 @@ class _Data extends ConsumerWidget {
                   )
                 : const WorkSkeleton(rows: 2)
           else if (repos.isEmpty)
-            WorkCard(children: [DataLine(icon: CupertinoIcons.folder, title: l.mPjCodeNone)])
+            WorkCard(
+              children: [DataLine(icon: CupertinoIcons.folder, title: l.mPjCodeNone)],
+            )
           else
             WorkCard(
               children: [
@@ -220,7 +226,9 @@ class _Data extends ConsumerWidget {
             ),
           if (row != null) ...[
             WorkHead(l.mPjWho),
-            WorkCard(children: [DataLine(icon: CupertinoIcons.person_2, title: projectPeople(l, row, me))]),
+            WorkCard(
+              children: [DataLine(icon: CupertinoIcons.person_2, title: projectPeople(l, row, me))],
+            ),
           ],
         ],
       );
