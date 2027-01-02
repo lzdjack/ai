@@ -154,6 +154,12 @@ function fixRepeatableQueries(dir: string) {
   return fixed;
 }
 
+/** 复数里的 `#` 代表那个数；Flutter 的生成器不认，会原样显示出来，换成写明的 `{n}` */
+export const spellHash = (text: string) =>
+  text.replace(/\{(\w+), plural,(?:[^{}]|\{[^{}]*\})*\}/g, (all, n: string) =>
+    all.replaceAll('#', `{${n}}`),
+  );
+
 /** `auth.email.placeholder` → `authEmailPlaceholder`; gen-l10n wants Dart identifiers. */
 export const arbKey = (k: string) =>
   k
@@ -167,7 +173,7 @@ function writeArb(locale: string, file: string, keys: Map<string, string>) {
     string
   >;
   const out: Record<string, string> = { '@@locale': locale };
-  for (const [arb, k] of keys) if (src[k] !== undefined) out[arb] = src[k];
+  for (const [arb, k] of keys) if (src[k] !== undefined) out[arb] = spellHash(src[k]);
   fs.writeFileSync(
     path.join(APP, `lib/l10n/app_${locale}.arb`),
     `${JSON.stringify(out, null, 2)}\n`,
