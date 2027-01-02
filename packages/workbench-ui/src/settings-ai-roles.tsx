@@ -285,6 +285,7 @@ export function AiRoleDrawer(p: {
                     {g.rules.map((x) => (
                       <li key={x.key}>
                         {x.label}
+                        {x.enforced ? <span className="t3">{t('air.enforced')}</span> : null}
                         {raw ? <div className="f12 t3 air-raw">{x.text}</div> : null}
                       </li>
                     ))}

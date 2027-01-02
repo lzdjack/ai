@@ -99,6 +99,10 @@ void openAiSession(
   );
 }
 
+/// What the list shows as topics: the conversations in a project and from other programs too, until the project list
+/// takes their place.
+const _talks = {AiSessionSummaryKind.project, AiSessionSummaryKind.outside, AiSessionSummaryKind.topic};
+
 /// The AI tab: the main conversation.
 class AiColleagueTab extends ConsumerWidget {
   const AiColleagueTab({super.key, required this.onUnbuilt});
@@ -226,7 +230,6 @@ class AiColleagueTab extends ConsumerWidget {
                               onUnbuilt: onUnbuilt,
                               // the input stands 106 above the bottom, the tab bar under it
                               bottom: 106 + CcSize.mInputH + 14,
-                              onForked: (id) => _openTopic(context, id, onUnbuilt: onUnbuilt),
                             ),
                     ),
                     Positioned(
@@ -463,7 +466,7 @@ class _AiTopicsPageState extends ConsumerState<AiTopicsPage> {
     final all = sessions.value ?? const <AiSessionSummary>[];
     final topics = [
       for (final s in all)
-        if (s.kind == AiSessionSummaryKind.topic && hit(s)) s,
+        if (_talks.contains(s.kind) && hit(s)) s,
     ];
     // tasks: the ones waiting for you first (PC ai-colleague.tsx)
     final tasks = [
@@ -823,7 +826,6 @@ class AiTopicPage extends ConsumerWidget {
                   child: AicFeed(
                     sessionId: id,
                     bottom: 12 + MediaQuery.paddingOf(context).bottom + CcSize.mInputH + 14,
-                    onForked: (next) => _openTopic(context, next, onUnbuilt: onUnbuilt),
                   ),
                 ),
                 Positioned(

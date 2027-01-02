@@ -226,7 +226,7 @@ export function AiSessionsColumn(p: {
   const main = all.find((s) => s.kind === 'main');
   const hit = (s: AiSessionSummary) =>
     !q.trim() || (s.title ?? '').toLowerCase().includes(q.trim().toLowerCase());
-  const topics = all.filter((s) => s.kind === 'topic' && hit(s));
+  const topics = all.filter((s) => TALKS.includes(s.kind) && hit(s));
   const tasks = all.filter((s) => s.kind === 'task' && hit(s));
   const routines = (p.routines ?? []).filter(
     (r) => !q.trim() || r.title.toLowerCase().includes(q.trim().toLowerCase()),
@@ -563,6 +563,9 @@ function Remember({ onRemember }: { onRemember: () => Promise<void> }) {
   );
 }
 
+/** 左栏「话题」一组里列的：项目对话、从别的程序说的也在这（PJ2b 换成项目列表以前） */
+const TALKS: AiSessionSummary['kind'][] = ['project', 'outside', 'topic'];
+
 // ---------- 中间：会话 ----------
 
 export interface AiConversationProps {
@@ -590,7 +593,6 @@ export interface AiConversationProps {
   suggestions?: string[];
   /** 输入框上面：这段对话在等什么 */
   waits?: ReactNode;
-  onForked: (id: string) => void;
   /** 「事情到哪了」里点了没有单号的任务 */
   onOpenSession?: (id: string) => void;
   /** 从这段对话开的任务，现在做到哪了；按会话找 */
@@ -934,8 +936,7 @@ export function AiConversation(p: AiConversationProps) {
     else if (x.kind === 'assistant') {
       // 一个字没说就出错，正在重新答：先不写「没说完」
       if (running && x.aborted && !x.text && i === items.length - 1) continue;
-      const e = ends.get(x.id);
-      const u = e?.user ?? null;
+      const u = ends.get(x.id) ?? null;
       const v = u?.versions;
       flow.push(
         <div key={x.id} className="col g8">
@@ -970,7 +971,7 @@ export function AiConversation(p: AiConversationProps) {
               </button>
             </div>
           ) : null}
-          {e ? (
+          {ends.has(x.id) ? (
             <div className="row g12 aic-acts">
               {v && u ? (
                 <span className="row g6 f12 t2">
@@ -1012,11 +1013,6 @@ export function AiConversation(p: AiConversationProps) {
                   }
                 />
               )}
-              <Act
-                icon={<BranchIcon width={13} height={13} />}
-                label={t('aic.act.fork')}
-                onClick={() => void run(async () => p.onForked(await m.fork(e.forkAt)))}
-              />
               {u && !u.read_only ? (
                 <span className="f12 t3">{t('aic.act.no_regenerate')}</span>
               ) : null}
@@ -1959,10 +1955,6 @@ export function AiColleaguePage(p: {
             void reload();
             loadRules();
             p.onChanged();
-          }}
-          onForked={(next) => {
-            void reload();
-            setPicked(next);
           }}
           onOpenSession={setPicked}
           taskOf={(sid) => lineOf((list.items ?? []).find((s) => s.id === sid))}

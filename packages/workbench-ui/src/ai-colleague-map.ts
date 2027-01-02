@@ -28,21 +28,13 @@ export function sessionSub(
   return at;
 }
 
-/** 回答下面那行小操作：属于哪一条用户的话（重答、版本），只在一次回答的最后一段下面出现 */
-export interface AnswerEnd {
-  /** 这次回答前面那句用户的话 */
-  user: AiItem | null;
-  /** 从这里分叉的条目 */
-  forkAt: number;
-}
-
-/** 每条 AI 的话是不是这次回答的最后一段，是的话它属于哪句用户的话 */
-export function answerEnds(items: AiItem[]): Map<number, AnswerEnd> {
-  const out = new Map<number, AnswerEnd>();
+/** 回答下面那行小操作（重答、版本）只在一次回答的最后一段下面出现：那一段 → 它回答的是哪句用户的话 */
+export function answerEnds(items: AiItem[]): Map<number, AiItem | null> {
+  const out = new Map<number, AiItem | null>();
   let user: AiItem | null = null;
   let last: AiItem | null = null;
   const close = () => {
-    if (last) out.set(last.id, { user, forkAt: last.id });
+    if (last) out.set(last.id, user);
     last = null;
   };
   for (const x of items) {

@@ -468,14 +468,6 @@ class AiSessionNotifier extends Notifier<AiSessionView> implements AiWatcher {
   Future<void> selectAttempt(int entryId, int attempt) =>
       _command({'type': 'select_attempt', 'client_msg_id': newUuid(), 'entry_id': entryId, 'attempt': attempt});
 
-  /// The new topic's id.
-  Future<String> fork(int entryId) async {
-    final next = newUuid();
-    await _command({'type': 'fork', 'client_msg_id': newUuid(), 'entry_id': entryId, 'new_session_id': next});
-    ref.invalidate(aiSessionsProvider);
-    return next;
-  }
-
   /// Only the first answer to a card counts, from the phone or the computer (06 §16.10). [remember]: 以后都允许;
   /// [strong]: the person was checked on this phone (face or fingerprint) for a card that can't be undone.
   /// [skip]: the items of the card the person left out.

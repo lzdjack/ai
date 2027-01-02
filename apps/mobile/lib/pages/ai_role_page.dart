@@ -73,7 +73,7 @@ class AiRolePage extends ConsumerWidget {
           ],
           for (final (i, g) in r.groups.indexed) ...[
             CcSection(i == 0 ? l.airFixed : g.title ?? '', note: i == 0 ? g.title : null),
-            CcCard(children: [for (final x in g.rules) text(x.label)]),
+            CcCard(children: [for (final x in g.rules) text(x.enforced ? '${x.label}${l.airEnforced}' : x.label)]),
           ],
           if (tools > 0) ...[
             CcSection(l.airTools(tools)),

@@ -1188,14 +1188,12 @@ String aicToolLabel(L l, String name, {String? about, String? did}) => switch (n
 };
 
 /// Under an answer: which of the caller's words it answers (重答, versions); only under the last part of one answer.
-typedef _AnswerEnd = ({AiItem? user, int forkAt});
-
-Map<int, _AnswerEnd> _answerEnds(List<AiItem> items) {
-  final out = <int, _AnswerEnd>{};
+Map<int, AiItem?> _answerEnds(List<AiItem> items) {
+  final out = <int, AiItem?>{};
   AiItem? user;
   AiItem? last;
   void close() {
-    if (last != null) out[last!.id] = (user: user, forkAt: last!.id);
+    if (last != null) out[last!.id] = user;
     last = null;
   }
 
@@ -1221,7 +1219,6 @@ class AicFeed extends ConsumerStatefulWidget {
   const AicFeed({
     super.key,
     required this.sessionId,
-    required this.onForked,
     this.hello = false,
     this.bottom = 0,
     this.task,
@@ -1233,7 +1230,6 @@ class AicFeed extends ConsumerStatefulWidget {
 
   /// the main conversation: a routine's result card opens a ticket the way the page does
   final VoidCallback? onUnbuilt;
-  final void Function(String id) onForked;
 
   /// a task's conversation (AC6-7d): tool calls fold into what it did, questions and the stop get their cards
   final AiTaskSummary? task;
@@ -1517,8 +1513,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
       ),
       AiItemKind.assistant => Builder(
         builder: (_) {
-          final e = ends[x.id];
-          final u = e?.user;
+          final u = ends[x.id];
           final ver = u?.versions;
           final readOnly = u?.readOnly ?? false;
           return Column(
@@ -1564,12 +1559,12 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                   padding: const EdgeInsets.only(top: 8),
                   child: AicSayChip(l.teachJustThis, onTap: () => unawaited(_run(() => _n.send(l.teachJustThis)))),
                 ),
-              if (e != null)
+              if (u != null)
                 Wrap(
                   spacing: 12,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    if (ver != null && u != null)
+                    if (ver != null)
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -1594,14 +1589,9 @@ class _AicFeedState extends ConsumerState<AicFeed> {
                       act(
                         CupertinoIcons.refresh,
                         l.aicActRegenerate,
-                        running ? null : () => unawaited(_run(() => _n.regenerate(u!.id))),
+                        running ? null : () => unawaited(_run(() => _n.regenerate(u.id))),
                       ),
-                    act(
-                      CupertinoIcons.arrow_branch,
-                      l.aicActFork,
-                      () => unawaited(_run(() async => widget.onForked(await _n.fork(e.forkAt)))),
-                    ),
-                    if (u != null && !readOnly) Text(l.aicActNoRegenerate, style: small),
+                    if (!readOnly) Text(l.aicActNoRegenerate, style: small),
                   ],
                 ),
             ],

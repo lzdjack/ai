@@ -25,7 +25,7 @@ class AiTaskPage extends ConsumerStatefulWidget {
   final String id;
   final VoidCallback onUnbuilt;
 
-  /// another session (a subtask, a fork)
+  /// another session (a subtask)
   final void Function(String id) onOpen;
 
   @override
@@ -154,7 +154,6 @@ class _AiTaskPageState extends ConsumerState<AiTaskPage> {
                     bottom: dock
                         ? AicResultDock.room + pad
                         : 12 + pad + CcSize.mInputH + 14 + (plan == null ? 0 : AicPlanDock.more),
-                    onForked: widget.onOpen,
                   ),
                 ),
                 if (dock)

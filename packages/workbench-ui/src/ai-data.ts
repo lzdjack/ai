@@ -299,8 +299,6 @@ export interface AiSessionModel {
   withdraw(clientMsgId: string): Promise<void>;
   regenerate(entryId: number): Promise<void>;
   selectAttempt(entryId: number, attempt: number): Promise<void>;
-  /** 新话题的编号 */
-  fork(entryId: number): Promise<string>;
   decide(cardId: string, decision: AiDecision): Promise<AiApprovalOutcome>;
 }
 
@@ -579,17 +577,6 @@ export function useAiSession(
           entry_id: entryId,
           attempt,
         });
-      },
-      async fork(entryId) {
-        const next = newId();
-        await command({
-          type: 'fork',
-          client_msg_id: newId(),
-          session_id: sid(),
-          entry_id: entryId,
-          new_session_id: next,
-        });
-        return next;
       },
       async decide(cardId, decision) {
         const out = await calls.decide(cardId, decision);
