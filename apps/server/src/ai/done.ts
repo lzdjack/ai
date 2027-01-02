@@ -3,8 +3,7 @@
 import {
   AI_TURN_END_ENTRY,
   openLink,
-  requestLink,
-  ticketLink,
+  workLink,
   type AiDone,
   type AiCallOutcome,
   type AiDoneOutcome,
@@ -280,12 +279,17 @@ async function cardsOf(
   return [
     ...found.map((t) => ({
       name: `${ticketName(t)} ${t.title}`.slice(0, 200),
-      link: ticketLink(ws, t.id),
+      link: workLink(ws, { type: 'ticket', id: t.id }),
     })),
     ...results.flatMap(({ details: d }) =>
       d.request_id
-        ? [{ name: tr('ai.done.request'), link: requestLink(ws, d.request_id) }]
-        : d.open && !d.open.ticket_id
+        ? [
+            {
+              name: tr('ai.done.request'),
+              link: workLink(ws, { type: 'request', id: d.request_id }),
+            },
+          ]
+        : d.open && !d.open.work
           ? [{ name: d.open.name, link: openLink(ws, d.open) }]
           : [],
     ),

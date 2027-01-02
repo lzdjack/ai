@@ -28,7 +28,11 @@ import {
 } from './targets.ts';
 
 const closed = { additionalProperties: false };
-const same = { page: 'projects', permission: 'core:projects:manage', whole_space: true } as const;
+const same = {
+  page: 'project_settings',
+  permission: 'core:projects:manage',
+  whole_space: true,
+} as const;
 const P = CreateEnvAccountRequest.properties;
 const Which = said('哪个账号：角色名或账号名；同名的不止一个时，写「项目 · 环境 · 角色 · 账号」');
 const secrets = { secret: Type.Optional(P.secret), sealed_secret: P.sealed_secret };

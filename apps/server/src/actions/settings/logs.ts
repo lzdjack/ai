@@ -104,7 +104,7 @@ function changes(x: Plan) {
 }
 
 const same = {
-  page: 'projects',
+  page: 'project_settings',
   permission: MANAGE,
   on: PROJECT,
   ref: 'project' as const,
@@ -196,7 +196,7 @@ export const openLogs = defineAction({
 export const deleteLog = defineAction({
   id: 'settings.delete_log',
   fix: 'restore',
-  page: 'projects',
+  page: 'project_settings',
   description:
     '把一份服务器日志从项目里移掉，AI 不能再查它。服务器上的文件不动，能在「操作记录」里恢复。',
   use_when: '人说某份日志不用了、要移除。',
@@ -469,7 +469,7 @@ async function edited(tx: Tx, s: Parameters<typeof plannedLogEdit>[1], a: Edit):
 
 export const editLog = defineAction({
   id: 'settings.edit_log',
-  page: 'projects',
+  page: 'project_settings',
   description: '改一份服务器日志的名字、是哪个环境的、时间按哪个时区读。日志在哪里不变。',
   use_when: '人要给日志改名，或者说环境、时区选错了。',
   not_for: '日志换了位置；让 AI 看或者不看；改打码的字段。',
@@ -509,7 +509,7 @@ export const editLog = defineAction({
 export const moveLog = defineAction({
   id: 'settings.move_log',
   fix: 'change_back',
-  page: 'projects',
+  page: 'project_settings',
   description:
     '换一份服务器日志的位置：别的文件，或者日志服务里的另一份。先试一次，读得到才换。原来给 AI 看的，换完 AI 就看新位置的内容。',
   use_when: '人说日志搬家了、文件路径变了，或者在日志服务里换了名字。',

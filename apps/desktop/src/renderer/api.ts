@@ -10,6 +10,9 @@ import {
 } from '@cloudcraft/core-protocol';
 import { askClash, clashOf } from '@cloudcraft/workbench-ui';
 import type {
+  AiProjectSession,
+  WorkDetail,
+  WorkType,
   CliLoginCode,
   CliLoginRequest,
   AccessKeyList,
@@ -434,6 +437,12 @@ const signedIn = (t: TokenPair, remember = true) =>
   save((session = { access: t.access_token, refresh: t.refresh_token, remember }));
 
 export const api = {
+  /** 本人在一个项目里的对话，没有就建 */
+  projectSession: (ws: string, project: string) =>
+    call<AiProjectSession>('POST', `/v1/workspaces/${ws}/ai/projects/${project}/session`),
+  /** 任务列表里的一件 */
+  work: (ws: string, type: WorkType, id: string) =>
+    call<WorkDetail>('GET', `/v1/workspaces/${ws}/work/${type}/${id}`),
   /** 命令行登录（10 §9.5）：同意以后拿短码交给那台电脑 */
   cliLogin: (ws: string, body: CliLoginRequest) =>
     call<CliLoginCode>('POST', `/v1/workspaces/${ws}/access-keys/cli-login`, body),
