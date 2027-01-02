@@ -368,24 +368,30 @@ class WorkHead extends StatelessWidget {
     final c = context.cc;
     final style = TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: c.text2);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 16, 4, 6),
+      // 有按钮的那行给够点的高度，字还在原来的位置
+      padding: action == null ? const EdgeInsets.fromLTRB(4, 16, 4, 6) : const EdgeInsets.fromLTRB(4, 4, 4, 0),
       child: Row(
         children: [
-          Flexible(
-            child: Semantics(header: true, child: Text(title, style: style)),
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: Semantics(header: true, child: Text(title, style: style)),
+                ),
+                if (n != null) ...[const SizedBox(width: 6), Text('$n', style: style.copyWith(color: c.text3))],
+              ],
+            ),
           ),
-          if (n != null) ...[const SizedBox(width: 6), Text('$n', style: style.copyWith(color: c.text3))],
-          if (action case (final label, final onTap)) ...[
-            const Spacer(),
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onTap,
+          if (action case (final label, final onTap))
+            CupertinoButton(
+              padding: const EdgeInsets.only(left: 16),
+              minimumSize: const Size(CcSize.mTouch, CcSize.mTouch),
+              onPressed: onTap,
               child: Text(
                 label,
                 style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.inkBlue),
               ),
             ),
-          ],
         ],
       ),
     );
