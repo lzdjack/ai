@@ -11,6 +11,7 @@ import 'local_store.dart';
 import 'new_ticket.dart';
 import 'session.dart';
 import 'tickets.dart';
+import 'work.dart';
 import 'triage.dart';
 
 /// what it is at while its code is looked for has no change of its own: read again this often
@@ -18,8 +19,6 @@ const _lookingPoll = Duration(milliseconds: 2500);
 
 /// the words of an answer (core-protocol REQUEST_TEXT_MAX is for the report itself)
 const requestSayMax = 1000;
-
-const _kept = 'requests';
 
 /// Gone or never this person's to see: one sentence for both.
 bool requestGone(Object? e) => e is ApiFailure && (e.code == 'request.not_found' || e.code == 'http.404');
@@ -58,8 +57,8 @@ Future<RequestView> splitRequest(WidgetRef ref, RequestView r) async {
   } finally {
     // refused too: someone else may have been first
     container.invalidate(requestProvider(r.id), asReload: true);
-    container.invalidate(openRequestsProvider);
     container.invalidate(ticketsProvider);
+    container.invalidate(workProvider);
   }
 }
 
@@ -102,15 +101,20 @@ class RequestNotifier extends AsyncNotifier<RequestView?> {
 
   Future<RequestView?> _read(String ws) async {
     final api = ref.read(apiProvider).requests;
+    final kept = ref.read(localStoreProvider);
+    final key = 'request/$id';
     try {
-      return await api.getWorkspacesRequestsById(ws: ws, id: id);
+      final r = await api.getWorkspacesRequestsById(ws: ws, id: id);
+      // once it is a ticket, the ticket's own copy is what is read
+      await (r.ticket == null ? kept.write(ws, key, r) : kept.remove(ws, key));
+      return r;
     } on Object catch (e) {
       final f = ApiFailure.from(e);
-      // without network, as the list last had it
-      final kept = f.offline ? await _keptRequests(ref.read(localStoreProvider), ws) : null;
-      final hit = kept?.where((x) => x.id == id).firstOrNull;
-      if (hit == null) throw f;
-      return hit;
+      if (requestGone(f)) await kept.remove(ws, key);
+      // without network, as it was last read
+      final was = f.offline ? await kept.read(ws, key) : null;
+      if (was == null) throw f;
+      return RequestView.fromJson(was.body! as Map<String, Object?>);
     }
   }
 
@@ -170,10 +174,10 @@ class RequestNotifier extends AsyncNotifier<RequestView?> {
   Future<void> drop(RequestView r) async {
     try {
       await ref.read(apiProvider).requests.deleteWorkspacesRequestsById(ws: _ws, id: r.id, rev: r.rev);
+      if (ref.mounted) ref.invalidate(workProvider);
     } on Object catch (e) {
       throw _failed(e);
     }
-    ref.invalidate(openRequestsProvider);
   }
 
   Future<RequestView> _do(Future<RequestView> Function(RequestsClient api) call) async {
@@ -184,8 +188,8 @@ class RequestNotifier extends AsyncNotifier<RequestView?> {
         state = AsyncData(next);
         // it is looked for again, or became a ticket
         ref.invalidateSelf(asReload: true);
-        ref.invalidate(openRequestsProvider);
         ref.invalidate(ticketsProvider);
+        ref.invalidate(workProvider);
       }
       return next;
     } on Object catch (e) {
@@ -198,54 +202,6 @@ class RequestNotifier extends AsyncNotifier<RequestView?> {
     // someone else was first: what is shown is behind
     if (ref.mounted && !f.offline) ref.invalidateSelf(asReload: true);
     return f;
-  }
-}
-
-Future<List<RequestView>?> _keptRequests(LocalStore kept, String ws) async {
-  try {
-    final k = await kept.read(ws, _kept);
-    return k == null ? null : [for (final x in k.body! as List) RequestView.fromJson(x as Map<String, Object?>)];
-  } on Object {
-    return null; // a copy that cannot be read counts as none
-  }
-}
-
-/// The reports without a ticket yet, all of them: they stand among the tickets of the list. Without network, as they
-/// were last read.
-final openRequestsProvider = AsyncNotifierProvider<OpenRequestsNotifier, List<RequestView>>(OpenRequestsNotifier.new);
-
-class OpenRequestsNotifier extends AsyncNotifier<List<RequestView>> {
-  @override
-  Future<List<RequestView>> build() async {
-    final ws = ref.watch(authProvider.select((a) => a.workspaceId));
-    if (ws == null) return const [];
-    final api = ref.read(apiProvider).requests;
-    final kept = ref.read(localStoreProvider);
-    try {
-      // by id: one may move to another page while the pages are read
-      final by = <String, RequestView>{};
-      String? cursor;
-      do {
-        final page = await api.getWorkspacesRequests(
-          ws: ws,
-          status: const [Status.asking, Status.waiting, Status.finding],
-          limit: 100,
-          cursor: cursor,
-        );
-        for (final x in page.items) {
-          by[x.id] = x;
-        }
-        cursor = page.hasMore ? page.nextCursor : null;
-      } while (cursor != null);
-      final items = [...by.values];
-      await kept.write(ws, _kept, items);
-      return items;
-    } on Object catch (e) {
-      final f = ApiFailure.from(e);
-      final was = f.offline ? await _keptRequests(kept, ws) : null;
-      if (was == null) throw f;
-      return was;
-    }
   }
 }
 

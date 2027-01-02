@@ -17,9 +17,9 @@ import 'attachments.dart';
 import 'local_store.dart';
 import 'new_ticket.dart' show sendRequest;
 import 'push.dart' show newUuid;
-import 'request.dart' show openRequestsProvider;
 import 'session.dart';
 import 'tickets.dart';
+import 'work.dart';
 
 /// at most this much waits on the phone: things written, and their files together
 const outboxLimit = 50;
@@ -483,8 +483,8 @@ class OutboxNotifier extends Notifier<List<Queued>> {
         if (x.draft == null) {
           ref.invalidate(workItemTopicProvider(x.ticket!));
         } else {
-          ref.invalidate(openRequestsProvider);
           ref.invalidate(ticketsProvider);
+          ref.invalidate(workProvider);
         }
       } on _Left {
         return;

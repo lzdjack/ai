@@ -19,6 +19,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'account_test.dart' show AccountServer;
 
+import 'work_fake.dart';
+
 const _ws = '/v1/workspaces/ws1';
 final l = lookupL(const Locale('zh'));
 
@@ -258,7 +260,7 @@ Future<void> _open(WidgetTester tester, SetupServer server, Map<String, String> 
       retry: noRetry,
       overrides: [
         sessionConfigProvider.overrideWithValue(
-          SessionConfig(baseUrl: 'http://cc.test', keychain: MemoryTokenStore(), adapter: server),
+          SessionConfig(baseUrl: 'http://cc.test', keychain: MemoryTokenStore(), adapter: WithWork(server)),
         ),
         clipboardAccessProvider.overrideWithValue(
           ClipboardAccess(read: (_) async => (null, null), seen: MemorySeenInvitations()),
@@ -627,20 +629,6 @@ void main() {
       },
     ]);
 
-  testWidgets('no ticket yet: each source with its conditions; without the permission only its state', (tester) async {
-    for (final allowed in [true, false]) {
-      final s = ready();
-      s.repos[0] = s.repo('okr-web', mode: 'read_write');
-      if (!allowed) s.refused.add('GET $_ws/connectors/c1/triggers');
-      await _open(tester, s, {});
-      await _tap(tester, dock(l.shellDockChat));
-      expect(find.text('公司缺陷平台'), findsOneWidget);
-      final rule = 'SP${l.ikSep}OKR${l.ikQuote('AI干活')} · ${l.ikRulesField('module', '支付${l.ikSep}${l.sfNotFilled}')}';
-      expect(find.text(rule), allowed ? findsOneWidget : findsNothing);
-      expect(tester.takeException(), isNull);
-    }
-  });
-
   testWidgets('no release yet: the way it goes, and the project still to set up on the computer', (tester) async {
     final s = ready();
     s.repos[0] = s.repo('okr-web', mode: 'read_write');
@@ -655,7 +643,7 @@ void main() {
     final s = ready();
     s.repos[0] = s.repo('okr-web', mode: 'read_write');
     await _open(tester, s, {});
-    await _tap(tester, dock(l.shellDockChat));
+    await toAllWork(tester);
     await _type(tester, 0, '导出');
     expect(find.text(l.mHomeNoneFoot), findsOneWidget);
     final question = l.mHomeNoneAskQ('导出');

@@ -15,6 +15,7 @@ import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import 'ai_colleague_parts.dart' show aicToolLabel;
+import 'work_parts.dart' show backLabel;
 
 enum _Tone { gray, teal, queue, green }
 
@@ -62,53 +63,8 @@ List<Color> _grad(_Tone t) => switch (t) {
   };
 }
 
-/// 主对话标题下的电脑小标签；没有电脑时不显示
-class AicComputerChip extends ConsumerWidget {
-  const AicComputerChip({super.key, required this.sessionId});
-  final String sessionId;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final l = L.of(context);
-    final c = context.cc;
-    final pc = myComputer(ref.watch(computersProvider).value ?? const []);
-    if (pc == null) return const SizedBox.shrink();
-    final running = ref.watch(aiSessionProvider(sessionId).select((v) => v.detail?.turn != null));
-    final x = _look(pc, l, aiUsing: running);
-    final on = pc.state == ComputerSummaryState.online || pc.state == ComputerSummaryState.starting;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => showCupertinoModalPopup<void>(
-        context: context,
-        builder: (_) => AicComputerSheet(sessionId: sessionId),
-      ),
-      child: Container(
-        height: 28,
-        padding: const EdgeInsets.symmetric(horizontal: 11),
-        decoration: BoxDecoration(
-          color: c.glass,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: c.stroke),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 7,
-              height: 7,
-              decoration: BoxDecoration(color: on ? c.teal : c.text3, shape: BoxShape.circle),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              x.chip,
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: on ? c.inkTeal : c.text2),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
+/// 一台电脑现在怎么样，几个字
+String computerWord(ComputerSummary pc, L l) => _look(pc, l, aiUsing: false).title;
 
 /// 「电脑」弹层：我的电脑，和任务用的电脑（开着的能看画面）
 class AicComputerSheet extends ConsumerWidget {
@@ -379,7 +335,7 @@ class AicComputerViewPage extends ConsumerWidget {
     return CcPushedPage(
       child: Column(
         children: [
-          CcNavBar(back: l.aicMain, title: l.mAicViewTitle),
+          CcNavBar(back: backLabel(context), title: l.mAicViewTitle),
           Expanded(
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),

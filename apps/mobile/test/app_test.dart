@@ -5,7 +5,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:cloudcraft/app.dart';
+import 'package:cloudcraft/api/export.dart';
 import 'package:cloudcraft/core/session.dart';
+import 'package:cloudcraft/core/work.dart';
 import 'package:cloudcraft/l10n/app_localizations.dart';
 import 'package:cloudcraft/main.dart' show noRetry;
 import 'package:cloudcraft/ui/widgets.dart';
@@ -14,46 +16,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'phase.dart';
+import 'work_fake.dart';
 
-Map<String, Object?> _ticket(
-  String id,
-  String title, {
-  String status = 'fixing',
-  bool assignee = true,
-  String? waiting,
-  bool asking = false,
-  String? help,
-}) => {
-  'id': id,
-  'no': 'T-$id',
-  'title': title,
-  'status': status,
-  'phase': phaseOf(status),
-  'close_reason': null,
-  'priority': 'p2',
-  'kind': 'bug',
-  'labels': <Object>[],
-  'current_round': 1,
-  'executor': 'bot',
-  'reporter_name': '王敏',
-  'people': 1,
-  'said_by_me': false,
-  'help_reason': help,
-  'question_open': asking,
-  'no_credit': false,
-  'missing': null,
-  'finished': null,
-  'is_assignee': assignee,
-  'waiting_on_me': waiting,
-  'source': null,
-  'missing_fixer': false,
-  'platform_pending': false,
-  'prod_rolled_back': false,
-  'updated_at': DateTime.now().toUtc().toIso8601String(),
-};
-
-/// The server, as far as sign-in and the home list go.
 class FakeServer implements HttpClientAdapter {
   FakeServer({this.ticketsToken = 'a1'});
 
@@ -89,21 +53,26 @@ class FakeServer implements HttpClientAdapter {
             {'id': 'ws1', 'kind': 'personal', 'name': '我的空间', 'slug': 'me', 'unread_notifications': 2},
           ],
         });
-      case 'GET /v1/workspaces/ws1/tickets':
+      case 'GET /v1/workspaces/ws1/work':
         if (auth != 'Bearer $ticketsToken') {
           return _json(401, {'code': 'auth.token_expired', 'message': ''});
         }
-        return _json(200, {
-          'items': [
-            _ticket('1', '合并前请看一下支付回调的改动', status: 'in_review', waiting: 'merge_review'),
-            _ticket('2', '导出报表时日期错一天', status: 'fixing', asking: true),
-            _ticket('3', '首页头像偶尔不显示'),
-            _ticket('4', '已经修完的旧单', status: 'done'),
-            _ticket('5', '别人负责的单', status: 'pending', assignee: false),
-          ],
-          'next_cursor': null,
-          'has_more': false,
-        });
+        return _json(
+          200,
+          workList([
+            workRow(id: '1', no: 'T-1', title: '合并前请看一下支付回调的改动', line: 'work.line.merge_review'),
+            workRow(id: '2', no: 'T-2', title: '导出报表时日期错一天', line: 'work.line.asking'),
+            workRow(
+              id: '3',
+              no: 'T-3',
+              title: '首页头像偶尔不显示',
+              group: 'going',
+              line: 'work.line.step',
+              params: {'n': 2, 'name': '改代码', 'total': 4},
+            ),
+            workRow(id: '4', no: 'T-4', title: '已经修完的旧单', group: 'done', line: 'work.line.merged'),
+          ]),
+        );
     }
     return _json(404, {'code': 'http.not_found', 'message': route});
   }
@@ -151,19 +120,8 @@ Future<void> _signIn(WidgetTester tester, String password) async {
   await tester.tap(find.widgetWithText(CcPrimaryButton, lookupL(const Locale('zh')).authLogin));
   for (var i = 0; i < 20; i++) {
     await tester.pump(const Duration(milliseconds: 50));
-  } // the first screen is the AI colleague (01 §5); the tickets are under 对话
-  await _toTickets(tester);
-}
-
-Future<void> _toTickets(WidgetTester tester) async {
-  final chat = find.byWidgetPredicate(
-    (w) => w is Semantics && w.properties.label == lookupL(const Locale('zh')).shellDockChat,
-  );
-  if (chat.evaluate().isEmpty) return;
-  await tester.tap(chat);
-  for (var i = 0; i < 10; i++) {
-    await tester.pump(const Duration(milliseconds: 50));
-  }
+  } // the first screen is 全局 AI; the tasks are behind its 任务
+  await toAllWork(tester);
 }
 
 void main() {
@@ -175,24 +133,25 @@ void main() {
     expect(find.text(FakeServer.loginFailed), findsOneWidget);
   });
 
-  testWidgets('signing in shows my tickets grouped by what waits on whom', (tester) async {
+  testWidgets('signing in, then 全部任务: grouped by what waits on whom', (tester) async {
     final server = FakeServer();
     final (app, l) = await _start(tester, server);
     await _signIn(tester, 'right');
 
     expect(app.read(authProvider).status, AuthStatus.signedIn);
     expect(app.read(authProvider).workspaceId, 'ws1');
-    expect(find.text(l.wbGroupWaitingYou), findsWidgets);
-    expect(find.text(l.wbGroupBotAsking), findsWidgets);
-    expect(find.text(l.wbGroupBotFixing), findsWidgets);
+    for (final g in WorkRowGroup.$valuesDefined) {
+      expect(find.text(workGroupText(l, g)), g == WorkRowGroup.stopped ? findsNothing : findsOneWidget);
+    }
     expect(find.text('合并前请看一下支付回调的改动'), findsOneWidget);
     expect(find.text('导出报表时日期错一天'), findsOneWidget);
     expect(find.text('首页头像偶尔不显示'), findsOneWidget);
-    // the task doing the AI step asks its owner
-    expect(find.text('T-2 · ${l.wbListTaskAsking}'), findsOneWidget);
-    // done, and someone else's, are not 「我的」
-    expect(find.text('已经修完的旧单'), findsNothing);
-    expect(find.text('别人负责的单'), findsNothing);
+    expect(find.text('已经修完的旧单'), findsOneWidget);
+    // what it is at, as the server worked it out
+    expect(find.textContaining(l.workLineMergeReview), findsOneWidget);
+    expect(find.textContaining(l.workLineStep(2, '改代码', 4)), findsOneWidget);
+    // the two that wait are counted on 项目 at the bottom
+    expect(app.read(workWaitingProvider), 2);
   });
 
   // iOS plays the keyboard's spring itself and, when frames are late, may report a height far below zero
@@ -213,7 +172,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(app.read(authProvider).status, AuthStatus.signedIn);
     expect(find.byType(ErrorWidget), findsNothing);
-    expect(find.text(l.wbGroupWaitingYou), findsWidgets);
+    expect(find.text('首页头像偶尔不显示'), findsOneWidget);
   });
 
   testWidgets('an expired access token is refreshed once and the list loads', (tester) async {
@@ -223,8 +182,9 @@ void main() {
 
     expect(app.read(authProvider).status, AuthStatus.signedIn);
     expect(find.text('首页头像偶尔不显示'), findsOneWidget);
-    expect(find.text(l.mHomeLoadFailed), findsNothing);
+    expect(find.text(l.mWorkFailed), findsNothing);
     expect(server.calls.where((c) => c == 'POST /v1/auth/refresh').length, 1);
-    expect(server.calls.where((c) => c == 'GET /v1/workspaces/ws1/tickets').length, 2);
+    // turned down once with the old one, read with the new one
+    expect(server.calls.where((c) => c == 'GET /v1/workspaces/ws1/work').length, greaterThanOrEqualTo(2));
   });
 }

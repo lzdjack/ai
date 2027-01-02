@@ -8,17 +8,17 @@ import '../api/export.dart';
 import '../core/theme.dart';
 import '../core/ticket_filter.dart';
 import '../core/triage.dart';
+import '../core/work.dart';
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
 
-/// [shown]: how many of the tickets read the list has on screen (its own groups, search and card count too).
-Future<void> showTicketFilter(BuildContext context, {required int Function(List<TicketSummary>) shown}) =>
-    showCupertinoModalPopup<void>(
-      context: context,
-      builder: (_) => _FilterSheet(shown: shown),
-    );
+/// [of]: what the list asks for besides, so the button under the sheet counts the same list.
+Future<void> showTicketFilter(BuildContext context, {required WorkAsk of}) => showCupertinoModalPopup<void>(
+  context: context,
+  builder: (_) => _FilterSheet(of: of),
+);
 
 /// Beside the search: gray, or blue with how many are on. Without network it waits.
 class FilterButton extends StatelessWidget {
@@ -139,8 +139,8 @@ class _Chip extends StatelessWidget {
 }
 
 class _FilterSheet extends ConsumerStatefulWidget {
-  const _FilterSheet({required this.shown});
-  final int Function(List<TicketSummary>) shown;
+  const _FilterSheet({required this.of});
+  final WorkAsk of;
 
   @override
   ConsumerState<_FilterSheet> createState() => _FilterSheetState();
@@ -158,10 +158,15 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
     final read = ref.watch(filterFieldsProvider);
     final fields = read.value ?? const <FilterField>[];
     final labels = {...?ref.watch(teamAgentProvider).value?.settings.labels, ?f.label};
-    final list = ref.watch(shownTicketsProvider);
+    final list = ref.watch(workProvider(widget.of.withMore(f)));
 
     String idOf(FilterField x) => '${x.connectorId}:${x.key}';
-    final on = {if (f.kind != null) 'kind', if (f.phase != null) 'phase', if (f.label != null) 'label', for (final x in f.fields) x.id};
+    final on = {
+      if (f.kind != null) 'kind',
+      if (f.phase != null) 'phase',
+      if (f.label != null) 'label',
+      for (final x in f.fields) x.id,
+    };
     final open = _open ?? (on.isEmpty && fields.isNotEmpty ? {idOf(fields.first)} : on);
     // what stands open stays so as its values go on and off
     void set(TicketFilter v) {
@@ -179,7 +184,9 @@ class _FilterSheetState extends ConsumerState<_FilterSheet> {
       footer: Padding(
         padding: const EdgeInsets.only(top: 12),
         child: CcPrimaryButton(
-          label: list.hasError || !list.hasValue ? l.mFltSeeAny : l.mFltSee(widget.shown(list.value!)),
+          label: list.hasError || !list.hasValue
+              ? l.mFltSeeAny
+              : l.mFltSee(workTotal(list.value!.counts, widget.of.group)),
           busy: list.isLoading,
           onPressed: () => Navigator.of(context).pop(),
         ),

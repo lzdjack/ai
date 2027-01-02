@@ -23,6 +23,7 @@ import 'notify_page.dart';
 import 'org_page.dart';
 import 'projects_page.dart';
 import 'team_agent_page.dart';
+import 'work_parts.dart' show backLabel;
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
@@ -53,7 +54,7 @@ class SettingsPage extends ConsumerWidget {
     return CcPushedPage(
       child: Column(
         children: [
-          CcNavBar(back: l.wbListTitle, title: l.setTitle),
+          CcNavBar(back: backLabel(context), title: l.setTitle),
           Expanded(
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),

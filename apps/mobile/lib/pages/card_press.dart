@@ -11,8 +11,9 @@ import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/ticket.dart';
 import '../core/tickets.dart' show ticketsProvider;
+import '../core/work.dart';
 import 'review_dock.dart' show showRejectSheet;
-import 'ticket_page.dart';
+import 'open_work.dart';
 
 /// 没拿到结果的那次再点还是同一个编号，不会做两遍
 final _unsettled = <String, String>{};
@@ -51,15 +52,17 @@ Future<String?> pressCard(
       // 要人先看清再点的（发测试）：打开那张单，发布的到「发布」标签
       final tab = r.action!.startsWith('release.') ? 'release' : 'chat';
       unawaited(
-        Navigator.of(context).push(
-          CupertinoPageRoute<void>(
-            builder: (_) => TicketPage(id: r.ticketId!, tab: tab, onUnbuilt: onUnbuilt),
-          ),
+        openWork(
+          context,
+          WorkRef(type: WorkRefType.ticket, id: r.ticketId!),
+          tab: tab,
+          onUnbuilt: onUnbuilt,
         ),
       );
     }
   } else {
     ref.invalidate(ticketsProvider);
+    ref.invalidate(workProvider);
   }
   return r.text;
 }
@@ -70,10 +73,10 @@ Future<void> sendBackHere(BuildContext context, WidgetRef ref, String id, {requi
   if (!context.mounted) return;
   if (round != null) return showRejectSheet(context, id, round);
   unawaited(
-    Navigator.of(context).push(
-      CupertinoPageRoute<void>(
-        builder: (_) => TicketPage(id: id, onUnbuilt: onUnbuilt),
-      ),
+    openWork(
+      context,
+      WorkRef(type: WorkRefType.ticket, id: id),
+      onUnbuilt: onUnbuilt,
     ),
   );
 }
