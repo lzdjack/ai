@@ -110,6 +110,7 @@ export function taskSub(x: AiTaskSummary, t: Translate, now = new Date()): strin
 // ---------- 会话头 ----------
 
 export function TaskHead(p: {
+  left?: ReactNode;
   title: string;
   task: AiTaskSummary;
   busy: boolean;
@@ -150,6 +151,7 @@ export function TaskHead(p: {
   return (
     <>
       <div className="row g10 aic-head is-task">
+        {p.left}
         <span className={`aic-ic is-lg aic-task-ic is-${x.state}`}>
           {x.state === 'asking' ? (
             <MessageQuestionIcon width={16} height={16} />
@@ -391,7 +393,7 @@ const REPORT_DOT: Partial<Record<AiOpenedState, string>> = {
 };
 
 /** 到哪了；和别的合成一件做的说并到了哪，没合成的说为什么，改动留在哪台电脑上也说 */
-const reportWords = (x: AiReportItem, t: Translate): string =>
+export const reportWords = (x: AiReportItem, t: Translate): string =>
   [
     x.not_merged
       ? t('ai.report.not_merged', {

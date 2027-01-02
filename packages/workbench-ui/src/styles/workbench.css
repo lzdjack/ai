@@ -16,6 +16,7 @@
 @import './settings-pages.css';
 @import './logs.css';
 @import './ai-colleague.css';
+@import './projects.css';
 @import './runner-setup.css';
 @import './triage.css';
 /* 工作台三栏的内容（01 §3.3～§3.5，定稿图 PC-主界面）；数值取自 reference/src/v4/apple-chat.html（v=10、sel=5、ic=3） */
@@ -33,20 +34,6 @@
   padding: 16px 10px 10px;
   border-radius: 24px;
   overflow: hidden;
-}
-.wb-list-add {
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  background: var(--btn-pri-bg);
-  color: #fff;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
 }
 .wb-group {
   display: flex;

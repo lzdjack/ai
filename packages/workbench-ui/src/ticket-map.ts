@@ -8,18 +8,9 @@ import type {
   RequestView,
   TicketDetail,
   TicketStatus,
-  TicketSummary,
   TicketTriageView,
 } from '@cloudcraft/core-protocol';
-import {
-  DEFAULT_ITEM_PAGE,
-  helpReasonText,
-  isMine,
-  isRecording,
-  missingOf,
-  placedGroups,
-  ROUND_STOPPED,
-} from '@cloudcraft/core-protocol';
+import { helpReasonText, isRecording, missingOf, ROUND_STOPPED } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
 import { lineText, type AiSessionModel } from './ai-data.ts';
 import { failedText } from './ai-refs.tsx';
@@ -35,21 +26,8 @@ import type {
   StatusTone,
   StepState,
   TicketDetailVM,
-  TicketGroupKey,
-  TicketGroupVM,
-  TicketRowVM,
 } from './types.ts';
 
-/** Which group a ticket falls in, by what is waiting on whom (01 §3.3); each ticket in exactly one. */
-const GROUP: Record<TicketStatus, TicketGroupKey> = {
-  needs_help: 'need_action',
-  in_review: 'waiting_you',
-  fixing: 'bot_fixing',
-  pending: 'queued',
-  rework: 'queued',
-  approved: 'releasing',
-  done: 'done',
-};
 export const TONE: Record<TicketStatus, StatusTone> = {
   needs_help: 'red',
   in_review: 'blue',
@@ -69,170 +47,6 @@ export function shortTime(iso: string, t: Translate, now = new Date()) {
   if (diff === 0) return hm;
   if (diff === 1) return t('wb.time.yesterday', { hm });
   return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-/** Connector names for the source pills, and whether a connector's pill is drawn outlined. */
-export type SourceNames = Record<string, { name: string; outline: boolean }>;
-
-/** Reports that have no ticket yet, or whose author sees none: rows beside the tickets (01 §10.21). */
-export interface WaitingReports {
-  items: RequestView[];
-  /** the caller */
-  me: string;
-  nameOf: (userId: string) => string;
-}
-
-/** its fix is on its way: 「先按考勤修了」 is worth saying */
-const GUESSED: ReadonlySet<TicketStatus> = new Set(['pending', 'fixing']);
-
-function reportNote(x: RequestView, w: WaitingReports, t: Translate) {
-  if (x.progress) return t(`request.pg.${x.progress}`, { name: x.handed_to?.name ?? '' });
-  if (x.status === 'finding')
-    return t(x.looking?.for === 'same' ? 'same.finding' : 'request.row.finding');
-  if (x.reason === 'handed_over' && x.created_by)
-    return t('request.row.asked', { name: w.nameOf(x.created_by) });
-  if (x.can.attach) return t('request.row.attach');
-  if (x.attach?.state === 'no_build') return t('request.row.no_build');
-  return t(
-    x.reason === 'quota' || x.reason === 'used_up' || x.reason === 'no_model'
-      ? 'request.row.pick'
-      : 'request.row.waiting',
-  );
-}
-
-export function groupTickets(
-  items: TicketSummary[],
-  scope: 'mine' | 'all',
-  t: Translate,
-  sources: SourceNames = {},
-  waiting: WaitingReports = { items: [], me: '', nameOf: () => '' },
-  /** 组的先后，从事项的页面配置里来 */
-  order: readonly TicketGroupKey[] = DEFAULT_ITEM_PAGE.list.groups,
-): { groups: TicketGroupVM[]; total: number } {
-  const shown = scope === 'all' ? items : items.filter(isMine);
-  const by = new Map<TicketGroupKey, TicketRowVM[]>();
-  for (const x of shown) {
-    const nofixer = x.missing_fixer && x.status !== 'done';
-    const waitingReporterMe = !!x.waiting_reporter_me && x.status !== 'done';
-    const waitingReporter = !!x.waiting_reporter && x.status !== 'done';
-    const suggestedAssignee = x.status !== 'done' ? (x.triage_suggested_assignee ?? null) : null;
-    // it really stopped: only a person has what is missing (06 §16.20.1 U10)
-    const unpaid = x.no_credit && x.status === 'fixing';
-    const halted =
-      unpaid ||
-      (x.question_open && x.status === 'fixing') ||
-      (!!x.missing && x.status === 'needs_help');
-    // approved and the source still waits for 我已在原单确认 (05 step 13)
-    const confirm = x.status === 'approved' && x.platform_pending;
-    const src = x.source ? sources[x.source.connector_id] : undefined;
-    // taken over: a person works on it, not the Bot
-    const human = x.status === 'fixing' && x.executor === 'human';
-    const others = x.status === 'in_review' && !x.is_assignee;
-    const key = nofixer
-      ? 'need_action'
-      : waitingReporterMe || x.waiting_on_me || human
-        ? 'waiting_you'
-        : halted
-          ? 'bot_asking'
-          : confirm
-            ? 'platform_confirm'
-            : others
-              ? 'waiting_others'
-              : (GROUP[x.status] ?? 'queued');
-    // a collected ticket goes by the platform's key and reporter (定稿图), its own number elsewhere
-    const no = x.source?.external_key ?? x.no;
-    const reporter = x.reporter_name ?? src?.name ?? no;
-    const guessed = x.guessed_place && GUESSED.has(x.status) && !halted ? x.guessed_place : null;
-    const row: TicketRowVM = {
-      id: x.id,
-      title: x.title,
-      reporter: { name: reporter, label: reporter.slice(0, 2) },
-      status: nofixer
-        ? 'red'
-        : waitingReporterMe || waitingReporter || x.waiting_on_me || halted
-          ? 'orange'
-          : human
-            ? 'blue'
-            : guessed
-              ? 'teal'
-              : others
-                ? 'gray'
-                : (TONE[x.status] ?? 'gray'),
-      ...(src ? { source: src.name, sourceOutline: src.outline } : {}),
-      note: waitingReporterMe
-        ? `${no} · ${t('wb.list.waiting_reporter_me')}`
-        : waitingReporter
-          ? `${no} · ${t('wb.list.waiting_reporter')}`
-          : nofixer && suggestedAssignee
-            ? `${no} · ${t('wb.list.waiting_owner_suggested', { name: suggestedAssignee })}`
-            : nofixer
-              ? t('wb.list.nofixer')
-              : suggestedAssignee && x.status === 'pending'
-                ? `${no} · ${t('wb.list.waiting_owner_suggested', { name: suggestedAssignee })}`
-                : x.waiting_on_me
-                  ? `${no} · ${t(`wb.waiting.${x.waiting_on_me}`)}`
-                  : confirm
-                    ? t('wb.list.platform_pending', { platform: src?.name ?? '' })
-                    : x.status === 'done' && x.close_reason === 'no_code_fix'
-                      ? `${no} · ${t('wb.status.done_no_code')}`
-                      : halted
-                        ? x.missing
-                          ? t('wb.list.missing', { what: x.missing })
-                          : `${no} · ${t(unpaid ? 'wb.list.no_credit' : 'wb.list.task_asking')}`
-                        : x.status === 'needs_help' && x.help_reason
-                          ? `${no} · ${helpReasonText(x.help_reason, t)}`
-                          : guessed && !human
-                            ? `${no} · ${t('request.row.guessed', { place: guessed })}`
-                            : x.prod_rolled_back
-                              ? `${no} · ${t('wb.list.prod_rolled_back', { status: t(`wb.status.${x.status}`, { round: x.current_round }) })}`
-                              : `${no} · ${t(human ? 'wb.status.human' : others ? 'wb.status.in_review_other' : `wb.status.${x.status}`, { round: x.current_round })}`,
-      ...(halted || waitingReporterMe || waitingReporter
-        ? { noteTone: 'orange' as const }
-        : x.status === 'needs_help' || nofixer
-          ? { noteTone: 'red' as const }
-          : {}),
-      time: shortTime(x.updated_at, t),
-    };
-    if (x.people > 1) row.note = `${row.note} · ${t('same.row.people', { n: x.people })}`;
-    by.set(key, [...(by.get(key) ?? []), row]);
-  }
-  // one that was collected has nobody else to wait on, like a ticket with no fixer
-  const asked = waiting.items.filter(
-    (x) =>
-      scope === 'all' ||
-      !x.created_by ||
-      x.created_by === waiting.me ||
-      x.handed_to?.user_id === waiting.me,
-  );
-  // nothing for the caller to do: it is looked for, or someone else looks into it
-  const going = (x: RequestView) => x.status === 'finding' || !!x.progress;
-  for (const key of ['waiting_you', 'bot_fixing'] as const) {
-    const rows = asked.filter((x) => going(x) === (key === 'bot_fixing'));
-    if (!rows.length) continue;
-    by.set(key, [
-      ...rows.map((x): TicketRowVM => {
-        const src = x.source ? sources[x.source.connector_id] : undefined;
-        const by = (x.created_by ? waiting.nameOf(x.created_by) : src?.name) || x.title;
-        return {
-          id: x.id,
-          title: x.title,
-          reporter: { name: by, label: by.slice(0, 2) },
-          status: going(x) ? 'teal' : 'orange',
-          ...(src ? { source: src.name, sourceOutline: src.outline } : {}),
-          note: reportNote(x, waiting, t),
-          ...(going(x) ? {} : { noteTone: 'orange' as const }),
-          time: shortTime(x.created_at, t),
-        };
-      }),
-      ...(by.get(key) ?? []),
-    ]);
-  }
-  return {
-    groups: placedGroups(order)
-      .filter((k) => by.has(k))
-      .map((k) => ({ key: k, items: by.get(k)! })),
-    total: shown.length + asked.length,
-  };
 }
 
 const SECOND_TONE: Record<SecondReviewVM['state'], StatusTone> = {

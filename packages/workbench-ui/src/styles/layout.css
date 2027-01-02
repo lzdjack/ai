@@ -82,19 +82,6 @@
   padding-top: 10px;
 }
 /* the board row is a real button: drop the browser's grey face, keep the list-row look */
-.ly-board-row {
-  width: 100%;
-  appearance: none;
-  background: none;
-  border: 0;
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-}
-.ly-board-row:focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
 .ly-ellipsis {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -197,25 +184,4 @@
   padding: 8px 12px;
   border-radius: 12px;
   background: var(--fill);
-}
-.wb-row-pick {
-  position: absolute;
-  inset: 0;
-  display: none;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  padding: 0;
-  border-radius: 50%;
-  background: var(--glass-2);
-  cursor: pointer;
-}
-.wb-row:hover .wb-row-pick,
-.wb-row-pick:focus-visible,
-.wb-list.is-picking .wb-row-pick {
-  display: flex;
-}
-.wb-pick-foot {
-  padding: 10px 8px 2px;
-  border-top: 1px solid var(--hair);
 }

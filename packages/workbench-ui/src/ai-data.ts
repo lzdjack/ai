@@ -652,7 +652,7 @@ export function useAiSessions(calls: AiCalls) {
 }
 
 /** 读完会话列表（最多 10 页） */
-async function allSessions(calls: AiCalls): Promise<AiSessionSummary[]> {
+export async function allSessions(calls: AiCalls): Promise<AiSessionSummary[]> {
   const all: AiSessionSummary[] = [];
   let cursor: string | undefined;
   for (let i = 0; i < 10; i++) {

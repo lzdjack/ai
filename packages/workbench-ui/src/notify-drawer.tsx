@@ -40,9 +40,9 @@ const RELEASE_EVENTS = new Set([
 export function noticeSource(n: Pick<NotificationItem, 'event_type' | 'ref_type'>): DockKind {
   if (n.event_type.startsWith('ext:')) return 'market';
   if (n.ref_type?.startsWith('ai_')) return 'ai';
-  if (n.ref_type === 'request') return 'chat';
+  if (n.ref_type === 'request') return 'project';
   if (n.ref_type !== 'ticket') return 'settings';
-  return RELEASE_EVENTS.has(n.event_type) ? 'release' : 'chat';
+  return RELEASE_EVENTS.has(n.event_type) ? 'release' : 'project';
 }
 
 export function NotifyBell(p: {

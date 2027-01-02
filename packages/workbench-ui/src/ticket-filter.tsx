@@ -1,31 +1,22 @@
-// The ticket list's filter (06 §4.8 item 11; 01 §10.19; design PC-工单-原单字段和筛选): one button with
-// how many are on, a chip per one that takes it off, and the pop-over beside the list — kind and label
-// (one each) and the fields brought from the platforms (several values: any of them).
+// 「全部任务」里按钮以外的筛选（06 §4.8 item 11；docs/10 §17.16 第 36 条）：事项到了哪个阶段、标签，和原单带来的字段（一个字段能选几个值，
+// 是「或」）。项目、来源、状态、谁在修、类型各有自己的按钮。
 import {
   ITEM_PHASES,
-  TICKET_KINDS,
   type ItemPhase,
   type TicketFieldFilters,
   type TicketKind,
 } from '@cloudcraft/core-protocol';
-import {
-  CheckIcon,
-  ChevronRightIcon,
-  CloseIcon,
-  FilterIcon,
-  ScrollArea,
-  useT,
-} from '@cloudcraft/ui-kit';
+import { CheckIcon, ChevronRightIcon, FilterIcon, ScrollArea, useT } from '@cloudcraft/ui-kit';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { valueText } from './source-fields.tsx';
 
-type FieldFilterRow = TicketFieldFilters['items'][number];
+export type FieldFilterRow = TicketFieldFilters['items'][number];
 /** The values asked for in one field; the names are kept so the chip can be read before the list is. */
 export type FieldChoice = Pick<FieldFilterRow, 'connector_id' | 'key' | 'name'> & {
   values: { id: string; text: string }[];
 };
-/** the `field` parameters of the ticket list */
+/** the `field` parameters of the work list */
 export const fieldParams = (cs: FieldChoice[]) =>
   cs.flatMap((c) =>
     c.values.map((v) => [c.connector_id, c.key, v.id].map(encodeURIComponent).join(':')),
@@ -43,9 +34,9 @@ const same = (a: { connector_id: string; key: string }, b: { connector_id: strin
   a.connector_id === b.connector_id && a.key === b.key;
 const idOf = (f: { connector_id: string; key: string }) => `${f.connector_id}:${f.key}`;
 
-export function TicketFilter(p: {
+export function FieldFilter(p: {
   value: TicketFilterValue;
-  onChange: (v: TicketFilterValue) => void;
+  onChange: (v: Omit<TicketFilterValue, 'kind'>) => void;
   labels: string[];
   /** read each time it opens: the counts move */
   loadFields: () => Promise<FieldFilterRow[]>;
@@ -53,17 +44,16 @@ export function TicketFilter(p: {
   const t = useT();
   const { value, loadFields } = p;
   const box = useRef<HTMLDivElement>(null);
-  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  const [at, setAt] = useState<{ right: number; top: number } | null>(null);
   const [fields, setFields] = useState<FieldFilterRow[]>([]);
   const [open, setOpen] = useState<Record<string, boolean>>({});
 
   const show = () => {
-    const list = box.current!.closest('.wb-list')!.getBoundingClientRect();
-    setAt({ left: list.right + 12, top: box.current!.getBoundingClientRect().bottom + 6 });
-    // the kinds and what is on stand open
+    const r = box.current!.getBoundingClientRect();
+    setAt({ right: window.innerWidth - r.right, top: r.bottom + 6 });
+    // what is on stands open
     const on: Record<string, boolean> = {
-      kind: true,
-      phase: !!value.phase,
+      phase: true,
       label: !!value.label,
       ...Object.fromEntries(value.fields.map((c) => [idOf(c), true])),
     };
@@ -100,46 +90,7 @@ export function TicketFilter(p: {
     });
   };
 
-  const chips: { key: string; text: string; off: TicketFilterValue }[] = [
-    ...(value.kind
-      ? [
-          {
-            key: 'kind',
-            text: t('wb.filter.chip', {
-              name: t('wb.filter.kind'),
-              value: t(`item_kind.${value.kind}.name`),
-            }),
-            off: { ...value, kind: '' as const },
-          },
-        ]
-      : []),
-    ...(value.phase
-      ? [
-          {
-            key: 'phase',
-            text: t('wb.filter.chip', {
-              name: t('wb.filter.phase'),
-              value: t(`phase.${value.phase}`),
-            }),
-            off: { ...value, phase: '' as const },
-          },
-        ]
-      : []),
-    ...(value.label
-      ? [
-          {
-            key: 'label',
-            text: t('wb.filter.chip', { name: t('wb.filter.label'), value: value.label }),
-            off: { ...value, label: '' },
-          },
-        ]
-      : []),
-    ...value.fields.map((c) => ({
-      key: idOf(c),
-      text: t('wb.filter.chip', { name: c.name, value: namesOf(c.values) }),
-      off: { ...value, fields: value.fields.filter((x) => x !== c) },
-    })),
-  ];
+  const n = (value.phase ? 1 : 0) + (value.label ? 1 : 0) + value.fields.length;
 
   /** a dimension: closed it is one line with what is chosen, open its values */
   const group = (key: string, name: string, now: string, sub: string, body: ReactNode) => {
@@ -190,28 +141,16 @@ export function TicketFilter(p: {
   const divider = (key: string) => <div key={key} className="cc-menu-divider" />;
 
   return (
-    <div className="wb-list-filter" ref={box}>
+    <div className="wb-field-filter" ref={box}>
       <button
         type="button"
-        className="cc-btn cc-btn-xs cc-btn-glass"
+        className="cc-btn cc-btn-sm cc-btn-sec"
         aria-expanded={!!at}
         onClick={() => (at ? close() : show())}
       >
         <FilterIcon />
-        {chips.length ? t('wb.filter.n', { n: chips.length }) : t('wb.filter')}
+        {n ? t('wb.filter.n', { n }) : t('wb.filter')}
       </button>
-      {chips.map((c) => (
-        <span key={c.key} className="ik-mchip" title={c.text}>
-          <span className="ell">{c.text}</span>
-          <button
-            type="button"
-            aria-label={t('wb.filter.off', { what: c.text })}
-            onClick={() => p.onChange(c.off)}
-          >
-            <CloseIcon width={10} height={10} />
-          </button>
-        </span>
-      ))}
       {at
         ? createPortal(
             <>
@@ -220,15 +159,19 @@ export function TicketFilter(p: {
                 className="cc-menu wb-fpop"
                 role="dialog"
                 aria-label={t('wb.filter')}
-                style={{ left: at.left, top: at.top, maxHeight: `calc(100vh - ${at.top + 16}px)` }}
+                style={{
+                  right: at.right,
+                  top: at.top,
+                  maxHeight: `calc(100vh - ${at.top + 16}px)`,
+                }}
               >
                 <div className="row g8" style={{ padding: '6px 10px 8px' }}>
                   <span className="f13 w7 grow">{t('wb.filter')}</span>
-                  {chips.length ? (
+                  {n ? (
                     <button
                       type="button"
                       className="ob-lnk f12"
-                      onClick={() => p.onChange(NO_FILTER)}
+                      onClick={() => p.onChange({ phase: '', label: '', fields: [] })}
                     >
                       {t('wb.filter.clear')}
                     </button>
@@ -236,23 +179,6 @@ export function TicketFilter(p: {
                 </div>
                 <ScrollArea className="wb-fpop-bd">
                   <div className="col g2">
-                    {group(
-                      'kind',
-                      t('wb.filter.kind'),
-                      value.kind && t(`item_kind.${value.kind}.name`),
-                      '',
-                      TICKET_KINDS.map((k) =>
-                        option(
-                          k,
-                          value.kind === k,
-                          t(`item_kind.${k}.name`),
-                          () => p.onChange({ ...value, kind: value.kind === k ? '' : k }),
-                          undefined,
-                          true,
-                        ),
-                      ),
-                    )}
-                    {divider('phase-line')}
                     {group(
                       'phase',
                       t('wb.filter.phase'),

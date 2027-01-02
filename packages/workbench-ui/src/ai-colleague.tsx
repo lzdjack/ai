@@ -1,34 +1,27 @@
 import { DraftCard } from './ai-cards.tsx';
 import { FormCard, type FormWorld } from './ai-form.tsx';
-import { checksOf, TICKET_FILE_TYPES, UI_SLOTS, type UiSlot } from '@cloudcraft/core-protocol';
-// AI 同事页（01 §4；定稿图 PC-AI同事、PC-AI同事-话题、PC-空状态-2 第 1 格）：左栏主对话和话题，中间是会话，
-// 右栏是等你决定、来源工作项和记住的要求。会话的读写都在 ai-data.ts，这里只管怎么显示。
+import { TICKET_FILE_TYPES } from '@cloudcraft/core-protocol';
+// 和 AI 同事的一段对话（docs/10 §17.16 第 28 条；01 §10.28）：全局 AI、项目、任务、话题都用它。会话的读写都在 ai-data.ts，这里只管怎么
+// 显示。
 import type {
   AiApprovalCard,
   AiRoutineResultItem,
   AiConstraint,
-  AiSessionGuard,
   AiSettledCard,
+  AiHandoff,
   AiItem,
+  AiReportItem,
   AiOpen,
   AiRef,
-  AiRoutine,
-  AiRoutineDetail,
-  AiSessionSummary,
   AiTaskResult,
   AiTaskPlan,
   AiTaskSummary,
   DidItem,
-  ReleaseList,
   TicketSummary,
-  RequestView,
   UndoState,
 } from '@cloudcraft/core-protocol';
 import {
   ArrowUpIcon,
-  BellIcon,
-  BookIcon,
-  BranchIcon,
   Button,
   CheckIcon,
   CloseIcon,
@@ -38,56 +31,35 @@ import {
   ClockIcon,
   CopyIcon,
   ExternalIcon,
-  HelpIcon,
   HistoryIcon,
   LoaderIcon,
   MessageIcon,
   PaperclipIcon,
-  PlusIcon,
   RefreshIcon,
   MoreIcon,
-  ReviewIcon,
-  RocketIcon,
   ScrollArea,
-  SearchIcon,
-  ShieldCheckIcon,
   SparkleIcon,
   WarnIcon,
   useT,
   type Translate,
 } from '@cloudcraft/ui-kit';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { pressCard, type Fill } from './card-press.ts';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { DidDialog, type DidCalls } from './did-list.tsx';
-import { AiWaits } from './ai-waits.tsx';
 import { AiText } from './ai-text.tsx';
 import { RequestFileRow, useRequestFiles, type UploadFile } from './ticket-files.tsx';
-import { RequestCard, RequestRail, type RequestWorld } from './request-view.tsx';
-import {
-  AiRefused,
-  changeFate,
-  useAiSession,
-  newestRead,
-  useAiSessions,
-  useMoved,
-  type AiCalls,
-  type AiLive,
-  type AiSessionModel,
-  lineText,
-} from './ai-data.ts';
-import {
-  answerEnds,
-  decisionsOf,
-  examplesOf,
-  sessionSub,
-  suggestionsOf,
-  ticketNo,
-  type AiExample,
-} from './ai-colleague-map.ts';
+import { RequestCard, type RequestWorld } from './request-view.tsx';
+import { AiRefused, changeFate, type AiCalls, type AiSessionModel, lineText } from './ai-data.ts';
+import { answerEnds, ticketNo } from './ai-colleague-map.ts';
 import {
   AiCard,
-  AiGuardToday,
-  AiSettledCards,
   AiSettledRow,
   cardSub,
   decidedNote,
@@ -95,56 +67,27 @@ import {
   tOr,
   AI_TIER_ICON,
 } from './ai-cards.tsx';
-import {
-  ComputerViewDialog,
-  MyComputerCard,
-  RegisterComputerDialog,
-  useMyComputer,
-  useThisComputer,
-  type ThisComputer,
-} from './ai-computer.tsx';
+import { Waiting } from './work-list.tsx';
 import { LogLookupCard } from './log-lookups.tsx';
-import { failedText, RefChips, RefIcon, RefQuote, refKey, refPlace, refsUsed } from './ai-refs.tsx';
+import { failedText, RefChips, RefIcon, RefQuote, refKey, refPlace } from './ai-refs.tsx';
 import {
   TaskBrief,
   ReportCard,
+  progressOf,
+  reportWords,
   TaskMaterial,
   TaskDid,
-  TaskDot,
   TaskHead,
   TaskPlanBar,
   TaskPlanCard,
-  TaskLine,
   TaskQuestion,
-  TaskRail,
   TaskStopped,
   taskSub,
-  useAiTask,
 } from './ai-task.tsx';
-import { TaskResultCard } from './ai-result.tsx';
-import { OfferBlock, useAiOffers, type OfferWorld } from './ai-offers.tsx';
-import { AiFeedMain, AiFeedRail, useAiFeed, type AiFeedBook } from './ai-feed.tsx';
-import {
-  AiRoutineMain,
-  AiRoutineRail,
-  AiRoutineResultBlock,
-  routineSub,
-  routineWhen,
-  useAiRoutineResults,
-  useAiRoutines,
-  type AiCardHandlers,
-} from './ai-routine.tsx';
-import { shortTime } from './ticket-map.ts';
-import { onlyThisOne, TaughtCard, TeachRail, TeamTaught, type TeachWorld } from './ai-teach.tsx';
-import {
-  ConstraintRow,
-  RememberedMain,
-  rememberedSub,
-  useRemembered,
-  type RememberedBook,
-} from './ai-memory.tsx';
-
-const KIND = { look: 'b', do: 'p', why: 't' } as const;
+import { OfferBlock, type OfferWorld } from './ai-offers.tsx';
+import { AiRoutineResultBlock, type AiCardHandlers } from './ai-routine.tsx';
+import { onlyThisOne, TaughtCard, type TeachWorld } from './ai-teach.tsx';
+import { ConstraintRow } from './ai-memory.tsx';
 
 export function AiOrb({ size }: { size: number }) {
   return (
@@ -159,227 +102,102 @@ const errorOf = (e: unknown, t: Translate) =>
     ? tOr(t, `aic.refused.${e.reason}`, 'aic.refused.other')
     : t('aic.refused.other');
 
-// ---------- 左栏 ----------
+// ---------- 中间：一条条 ----------
 
-function SessionRow(p: {
-  on: boolean;
-  lead: ReactNode;
-  title: string;
-  sub: string;
-  badge?: number;
-  onClick: () => void;
+/** AI 这边的一条：左边留着头像的位置，一串里只有第一条有头像和名字 */
+function Said(p: {
+  first: boolean;
+  sought?: boolean;
+  spot?: RefObject<HTMLDivElement | null> | null;
+  children: ReactNode;
 }) {
+  const t = useT();
   return (
-    <button
-      type="button"
-      className={`row g10 aic-row${p.on ? ' is-on' : ''}`}
-      aria-current={p.on || undefined}
-      onClick={p.onClick}
+    <div
+      ref={p.spot ?? undefined}
+      className={`aic-aim${p.first ? ' is-first' : ''}${p.sought ? ' is-sought' : ''}`}
     >
-      {p.lead}
-      <span className="col grow aic-row-txt">
-        <span className="f13 w6 ell">{p.title}</span>
-        <span className="f11 t3 ell aic-row-sub">{p.sub}</span>
-      </span>
-      {p.badge ? <span className="aic-row-badge">{p.badge > 99 ? '99+' : p.badge}</span> : null}
+      {p.first ? <AiOrb size={28} /> : <span />}
+      <div className="col g8 aic-aim-in">
+        {p.first ? <span className="aic-by">{t('aic.who')}</span> : null}
+        {p.children}
+      </div>
+    </div>
+  );
+}
+
+/** 一件任务的那一行：名字和到哪了，点了去看它 */
+function WorkLineRow(p: { title: string; now: string | null; onOpen?: (() => void) | undefined }) {
+  return (
+    <button type="button" className="aic-ln" disabled={!p.onOpen} onClick={p.onOpen}>
+      <i />
+      <b className="ell">{p.title}</b>
+      {p.now ? <em className="ell">{p.now}</em> : null}
     </button>
   );
 }
 
-function feedRowSub(book: AiFeedBook, t: Translate): string {
-  const checked = book.proactive?.last_checked_at
-    ? shortTime(book.proactive.last_checked_at, t)
-    : null;
-  if (book.unread > 0) {
-    return checked
-      ? t('aic.feed.sub_unread_checked', { n: book.unread, at: checked })
-      : t('aic.feed.sub_unread', { n: book.unread });
-  }
-  return checked ? t('aic.feed.sub_checked', { at: checked }) : t('aic.feed.sub_empty');
-}
-
-/** 左栏「动态」那一行：不是会话，选中它时中间换成动态收件箱 */
-export const FEED = 'feed';
-/** 左栏「AI 记住的」那一行：不是会话，选中它时中间换成那个列表 */
-export const REMEMBERED = 'remembered';
-
-export function AiSessionsColumn(p: {
-  sessions: AiSessionSummary[] | null;
-  selected: string | null;
-  /** 还什么都没有：只有主对话，下面留出位置 */
-  first: boolean;
-  workItemOf: (s: AiSessionSummary) => string | null;
-  /** 定时（AC7a）：选中的是它的会话 */
-  routines?: AiRoutine[];
-  /** 「动态」收件箱（AC7d）：主对话正下方；选中时 selected 是 FEED */
-  feed?: AiFeedBook;
-  /** AI 记住的（SE5a）：最下面一行的数字；选中时 selected 是 REMEMBERED */
-  book?: RememberedBook;
-  /** 今天在主对话里教了几件（SE6） */
-  taughtToday?: number;
-  onSelect: (id: string) => void;
-  onNew: () => void;
+/** 交给别的项目了（docs/10 §17.16 第 12 条）：交给谁，那边因为这句话开了哪几件；还没开出来就写「在那边说着」 */
+function HandoffLines(p: {
+  to: AiHandoff;
+  lineOf?: ((x: AiReportItem) => string | null) | undefined;
+  onGo?: ((x?: AiReportItem) => void) | undefined;
 }) {
   const t = useT();
-  const [q, setQ] = useState('');
-  const all = p.sessions ?? [];
-  const main = all.find((s) => s.kind === 'main');
-  const hit = (s: AiSessionSummary) =>
-    !q.trim() || (s.title ?? '').toLowerCase().includes(q.trim().toLowerCase());
-  const topics = all.filter((s) => TALKS.includes(s.kind) && hit(s));
-  const tasks = all.filter((s) => s.kind === 'task' && hit(s));
-  const routines = (p.routines ?? []).filter(
-    (r) => !q.trim() || r.title.toLowerCase().includes(q.trim().toLowerCase()),
-  );
+  const { to } = p;
   return (
-    <section className="glass panel col aic-left">
-      <div className="row aic-left-hd">
-        <span className="f18 w7 grow">{t('aic.title')}</span>
-        {p.first ? null : (
-          <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={p.onNew}>
-            <PlusIcon width={14} height={14} />
-            {t('aic.new_topic')}
-          </button>
-        )}
-      </div>
-      {p.first ? null : (
-        <label className="row g8 aic-search">
-          <SearchIcon width={14} height={14} />
-          <input
-            className="f12 grow"
-            value={q}
-            placeholder={t('aic.search')}
-            aria-label={t('aic.search')}
-            onChange={(e) => setQ(e.target.value)}
-          />
-        </label>
+    <div className="col">
+      <div className="aic-say">{t('handoff.to', { project: to.project.name })}</div>
+      {to.items.map((x) => (
+        <WorkLineRow
+          key={`${x.ref.type}${x.ref.id}`}
+          title={x.title}
+          now={p.lineOf?.(x) ?? reportWords(x, t)}
+          onOpen={p.onGo && (() => p.onGo!(x))}
+        />
+      ))}
+      {to.items.length ? null : (
+        <WorkLineRow
+          title={to.project.name}
+          now={t('handoff.talking')}
+          onOpen={p.onGo && (() => p.onGo!())}
+        />
       )}
-      <ScrollArea className="grow" style={{ minHeight: 0 }}>
-        {main ? (
-          <SessionRow
-            on={p.selected === main.id}
-            lead={<AiOrb size={28} />}
-            title={t('aic.main')}
-            sub={
-              p.first
-                ? ''
-                : p.taughtToday && !main.pending_cards && main.turn_state === 'idle'
-                  ? t('teach.today', { at: sessionSub(main, t, null), n: p.taughtToday })
-                  : sessionSub(main, t, null)
-            }
-            onClick={() => p.onSelect(main.id)}
-          />
-        ) : null}
-        {p.feed ? (
-          <SessionRow
-            on={p.selected === FEED}
-            lead={
-              <span className="aic-ic">
-                <BellIcon width={14} height={14} />
-              </span>
-            }
-            title={t('aic.feed.title')}
-            sub={feedRowSub(p.feed, t)}
-            badge={p.feed.unread || undefined}
-            onClick={() => p.onSelect(FEED)}
-          />
-        ) : null}
-        {p.first ? (
-          <>
-            <div className="aic-ph" />
-            <div className="aic-ph is-s" />
-            <div className="f11 t3 aic-ph-note">{t('aic.first.list')}</div>
-          </>
-        ) : (
-          <>
-            {topics.length ? <div className="aic-gh">{t('aic.group.topics')}</div> : null}
-            {topics.map((s) => (
-              <SessionRow
-                key={s.id}
-                on={p.selected === s.id}
-                lead={
-                  <span className="aic-ic">
-                    <MessageIcon />
-                  </span>
-                }
-                title={s.title ?? t('aic.topic.untitled')}
-                sub={sessionSub(s, t, p.workItemOf(s))}
-                onClick={() => p.onSelect(s.id)}
-              />
-            ))}
-            {tasks.length ? (
-              <div className="aic-gh">
-                {t('aic.group.tasks')}
-                <span>{tasks.length}</span>
-              </div>
-            ) : null}
-            {tasks.map((s) => (
-              <SessionRow
-                key={s.id}
-                on={p.selected === s.id}
-                lead={
-                  s.task ? (
-                    <TaskDot task={s.task} />
-                  ) : (
-                    <span className="aic-dotbox">
-                      <i className={`aic-dot${s.turn_state === 'idle' ? '' : ' is-run'}`} />
-                    </span>
-                  )
-                }
-                title={s.title ?? t('aic.topic.untitled')}
-                sub={s.task ? taskSub(s.task, t) : sessionSub(s, t, null)}
-                onClick={() => p.onSelect(s.id)}
-              />
-            ))}
-            {routines.length ? <div className="aic-gh">{t('aic.group.routines')}</div> : null}
-            {routines.map((r) => (
-              <SessionRow
-                key={r.id}
-                on={p.selected === r.session_id}
-                lead={
-                  <span className="aic-ic">
-                    <ClockIcon />
-                  </span>
-                }
-                title={r.title}
-                sub={`${routineWhen(r, t)} · ${routineSub(r, t)}`}
-                onClick={() => p.onSelect(r.session_id)}
-              />
-            ))}
-            {q.trim() && !topics.length && !tasks.length && !routines.length ? (
-              <div className="f12 t3 aic-ph-note">{t('aic.search_none', { q: q.trim() })}</div>
-            ) : null}
-          </>
-        )}
-      </ScrollArea>
-      {p.book ? (
-        <div className="aic-left-foot">
-          <SessionRow
-            on={p.selected === REMEMBERED}
-            lead={
-              <span className="aic-ic">
-                <BookIcon />
-              </span>
-            }
-            title={t('remembered.title')}
-            sub={p.book.list ? rememberedSub(p.book.list, t) : t('remembered.sub')}
-            onClick={() => p.onSelect(REMEMBERED)}
-          />
-        </div>
-      ) : null}
-    </section>
+    </div>
   );
 }
 
-// ---------- 中间：一条条 ----------
-
-function AiLine({ children }: { children: ReactNode }) {
+/** 交过去的事到了要看、要答的时候：一句话和一个去那边的按钮 */
+function BriefReport(p: {
+  items: AiReportItem[];
+  project: string;
+  onGo: (x: AiReportItem) => void;
+}) {
+  const t = useT();
   return (
-    <div className="row g8">
-      <span className="aic-aid">
-        <SparkleIcon width={11} height={11} />
-      </span>
-      <span className="f12 t3">{children}</span>
+    <div className="col g8">
+      {p.items.map((x) => {
+        const asks = x.state === 'asking' || x.state === 'stuck';
+        return (
+          <div key={`${x.ref.type}${x.ref.id}`} className="col g4">
+            <div className="aic-say">
+              {asks || x.state === 'ready'
+                ? t(asks ? 'handoff.asking' : 'handoff.ready', { project: p.project })
+                : t('gl.report', { project: p.project, title: x.title, now: reportWords(x, t) })}
+            </div>
+            {asks || x.state === 'ready' ? <div className="f13 t3">{x.title}</div> : null}
+            <div>
+              <button
+                type="button"
+                className={`cc-btn cc-btn-sm cc-btn-${asks ? 'pri' : 'sec'}`}
+                onClick={() => p.onGo(x)}
+              >
+                {t('handoff.go', { project: p.project })}
+              </button>
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -563,16 +381,14 @@ function Remember({ onRemember }: { onRemember: () => Promise<void> }) {
   );
 }
 
-/** 左栏「话题」一组里列的：项目对话、从别的程序说的也在这（PJ2b 换成项目列表以前） */
-const TALKS: AiSessionSummary['kind'][] = ['project', 'outside', 'topic'];
-
 // ---------- 中间：会话 ----------
 
 export interface AiConversationProps {
   model: AiSessionModel;
-  /** 主对话、话题 */
+  /** 全局 AI、一个项目的对话、话题、任务 */
   head:
-    | { kind: 'main'; me: string }
+    | { kind: 'main' }
+    | { kind: 'project'; name: string }
     | {
         kind: 'topic';
         title: string;
@@ -587,10 +403,11 @@ export interface AiConversationProps {
   onViewTask?: () => void;
   /** 工作项话题：回到工单 */
   onOpenWorkItem?: () => void;
-  /** 只在主对话：还没说过话时，问候语下面 */
-  hello?: ReactNode;
-  /** 只在主对话：输入框上面的几句 */
-  suggestions?: string[];
+  /** 对话头最左边（返回）和最右边（动态） */
+  left?: ReactNode;
+  right?: ReactNode;
+  /** 一句话都还没说过时 */
+  empty?: ReactNode;
   /** 输入框上面：这段对话在等什么 */
   waits?: ReactNode;
   /** 「事情到哪了」里点了没有单号的任务 */
@@ -612,8 +429,14 @@ export interface AiConversationProps {
   cardHandlers?: AiCardHandlers;
   /** 「差一步，你来填」的表单用到的接口 */
   forms?: FormWorld;
-  /** 停在这一句上（操作记录「去看这句话」） */
-  seek?: number | null | undefined;
+  /** 停在哪一句上；换了一个就再找一次 */
+  seek?: Seek | null | undefined;
+  /** 回到上次离开时滚到的地方 */
+  resume?: boolean;
+  /** 交过去的事现在到哪了：列表里的第二行，读不到就照回报写 */
+  lineOf?: (x: AiReportItem) => string | null;
+  /** 去那个项目；带上哪一件就打开它 */
+  onProject?: (projectId: string, x?: AiReportItem) => void;
   /** 任务：一轮做完的结果卡，放在对话最后（§16.12） */
   result?: ReactNode;
   /** 任务：AI 先写的计划，和「就按这个做」（10 §17.15） */
@@ -633,6 +456,13 @@ export interface AiConversationProps {
   /** 「看：…」那一行点「打开」 */
   onOpen?: (at: AiOpen) => void;
 }
+
+/** id：记录里的这一句（操作记录「去看这句话」）；of：说起这一件的最后一句 */
+export type Seek = { id: number } | { of: (x: AiItem) => boolean };
+/** 找说起它的那句，最多往前翻几页 */
+const SEEK_PAGES = 5;
+/** 离开时离最下面多远，按会话记 */
+const spots = new Map<string, number>();
 
 const noUpload: UploadFile = () => Promise.reject(new Error());
 
@@ -655,22 +485,47 @@ export function AiConversation(p: AiConversationProps) {
   const last = items.at(-1);
   const tail = `${d?.session.id}:${last?.id}:${m.streaming?.text.length ?? 0}:${m.sent.length}:${d?.approvals.length}`;
   // 去看某一句：往前读到它，停在那里标一下；这一版对话里没有它就照常停在最后
-  const seeking = useRef(p.seek ?? null);
+  const seeking = useRef<{ to: Seek; pages: number } | null>(null);
   const [sought, setSought] = useState<number | null>(null);
   const spot = useRef<HTMLDivElement>(null);
+  const resume = useRef(!!p.resume);
+  const aim = useRef<Seek | null | undefined>(null);
   useEffect(() => {
-    const at = seeking.current;
-    if (at === null || !d) return;
-    if (items.some((x) => x.id === at)) {
+    if (p.seek && aim.current !== p.seek) {
+      seeking.current = { to: p.seek, pages: SEEK_PAGES };
+      resume.current = false;
+      setSought(null);
+    }
+    aim.current = p.seek;
+    const now = seeking.current;
+    if (!now || !d) return;
+    const { to } = now;
+    const hit = items.findLast((x) => ('id' in to ? x.id === to.id : to.of(x)));
+    const older = d.has_more && !!items[0] && ('id' in to ? items[0].id > to.id : now.pages-- > 0);
+    if (hit) {
       seeking.current = null;
-      setSought(at);
-    } else if (d.has_more && items[0] && items[0].id > at) void m.older().catch(() => {});
-    else seeking.current = null;
-  }, [d]);
+      setSought(hit.id);
+    } else if (older) void m.older().catch(() => {});
+    else {
+      seeking.current = null;
+      end.current?.scrollIntoView({ block: 'end' });
+    }
+  }, [d, p.seek]);
   // void：新版浏览器里它返回 Promise，React 会当成清理函数去调
   useEffect(() => void spot.current?.scrollIntoView({ block: 'center' }), [sought]);
+  const sid = d?.session.id;
+  useLayoutEffect(() => {
+    if (!sid) return;
+    const box = end.current?.closest('.scroll-viewport');
+    return () => void (box && spots.set(sid, box.scrollHeight - box.scrollTop));
+  }, [sid]);
   useEffect(() => {
-    if (seeking.current === null && sought === null) end.current?.scrollIntoView({ block: 'end' });
+    if (!d || seeking.current || sought !== null) return;
+    const from = resume.current ? spots.get(d.session.id) : undefined;
+    resume.current = false;
+    const box = end.current?.closest('.scroll-viewport');
+    if (from !== undefined && box) box.scrollTop = box.scrollHeight - from;
+    else end.current?.scrollIntoView({ block: 'end' });
   }, [tail]);
   useEffect(() => setError(null), [d?.session.id]);
   useEffect(() => setLate(null), [d?.session.id]);
@@ -698,6 +553,7 @@ export function AiConversation(p: AiConversationProps) {
     }
   };
   const sent = () => {
+    setSought(null);
     files.clear();
     setAbout([]);
   };
@@ -726,7 +582,10 @@ export function AiConversation(p: AiConversationProps) {
     };
   };
 
-  const flow: ReactNode[] = [];
+  // who：me 是自己说的、对话里的分隔；ai 左边留着头像的位置，一串里只有第一条有头像和名字
+  const flow: { who: 'ai' | 'me'; at?: number | undefined; node: ReactNode }[] = [];
+  let here: number | undefined;
+  const put = (node: ReactNode) => flow.push({ who: 'ai', at: here, node });
   const later: { at: string; node: () => ReactNode }[] = [
     ...(p.settled ?? []).map((c) => ({
       at: c.at,
@@ -738,18 +597,11 @@ export function AiConversation(p: AiConversationProps) {
     })),
     ...(p.offers?.items ?? []).map((o) => ({
       at: o.at,
-      node: () => (
-        <OfferBlock
-          key={`o${o.id}${o.at}`}
-          o={o}
-          world={p.offers!}
-          who={<AiLine>{`${t('aic.who')} · ${shortTime(o.at, t)}`}</AiLine>}
-        />
-      ),
+      node: () => <OfferBlock key={`o${o.id}${o.at}`} o={o} world={p.offers!} who={null} />,
     })),
   ].sort((a, b) => a.at.localeCompare(b.at));
   const settledUntil = (at: string | null) => {
-    while (later.length && (at === null || later[0]!.at <= at)) flow.push(later.shift()!.node());
+    while (later.length && (at === null || later[0]!.at <= at)) put(later.shift()!.node());
   };
   const task = p.head.kind === 'task' ? p.head.task : null;
   // 任务里连在一起的工具调用收成一块（看了几个文件、改了几个文件、跑了几条命令）；报步骤的不单列，看步骤条
@@ -758,7 +610,7 @@ export function AiConversation(p: AiConversationProps) {
     if (!tools.length) return;
     const xs = tools;
     tools = [];
-    flow.push(
+    put(
       <TaskDid
         key={`d${xs[0]!.id}`}
         items={xs}
@@ -790,6 +642,7 @@ export function AiConversation(p: AiConversationProps) {
     if (askedWhy) end.current?.scrollIntoView({ block: 'end' });
   }, [askedWhy?.id]);
   for (const [i, x] of items.entries()) {
+    here = undefined;
     if (x.at) settledUntil(new Date(x.at).toISOString());
     // 搜日志各占一行，不收进去
     if (task && x.kind === 'tool' && !x.question && !x.log_lookup && !x.form) {
@@ -797,9 +650,10 @@ export function AiConversation(p: AiConversationProps) {
       continue;
     }
     flushTools();
+    here = x.id;
     const draft = x.layout_draft;
     if (draft)
-      flow.push(
+      put(
         <DraftCard
           key={x.id}
           card={draft}
@@ -817,7 +671,7 @@ export function AiConversation(p: AiConversationProps) {
         />,
       );
     else if (x.form)
-      flow.push(
+      put(
         <FormCard
           key={x.id}
           card={x.form}
@@ -825,10 +679,20 @@ export function AiConversation(p: AiConversationProps) {
           onDone={() => void m.refresh(x.id).catch(() => {})}
         />,
       );
-    else if (x.kind === 'brief') flow.push(<TaskBrief key={x.id} item={x} />);
-    else if (x.kind === 'material') flow.push(<TaskMaterial key={x.id} item={x} />);
-    else if (x.report)
-      flow.push(
+    else if (x.kind === 'brief') put(<TaskBrief key={x.id} item={x} />);
+    else if (x.kind === 'material') put(<TaskMaterial key={x.id} item={x} />);
+    else if (x.report?.brief && x.report.project && p.onProject) {
+      const { items: of, project } = x.report;
+      put(
+        <BriefReport
+          key={x.id}
+          items={of}
+          project={project.name}
+          onGo={(y) => p.onProject!(project.id, y)}
+        />,
+      );
+    } else if (x.report)
+      put(
         <ReportCard
           key={x.id}
           report={x.report}
@@ -838,7 +702,7 @@ export function AiConversation(p: AiConversationProps) {
       );
     else if (task && x.question) {
       const answered = items.slice(i + 1).some((y) => y.kind === 'user');
-      flow.push(
+      put(
         <TaskQuestion
           key={x.id}
           item={x}
@@ -856,47 +720,69 @@ export function AiConversation(p: AiConversationProps) {
         />,
       );
     } else if (task?.state === 'stopped' && x === lastEnd && x.end?.reason === 'stopped')
-      flow.push(<TaskStopped key={x.id} item={x} items={items.slice(0, i)} task={task} />);
+      put(<TaskStopped key={x.id} item={x} items={items.slice(0, i)} task={task} />);
     else if (x.kind === 'segment')
-      flow.push(
-        <div key={x.id} className="aic-div">
-          {x.text}
-        </div>,
-      );
+      flow.push({
+        who: 'me',
+        node: (
+          <div key={x.id} className="aic-div">
+            {x.text}
+          </div>
+        ),
+      });
     else if (x.kind === 'compaction')
-      flow.push(
-        <button
-          key={x.id}
-          type="button"
-          className="row g10 f12 t3 aic-compact"
-          onClick={() => void m.older()}
-          disabled={!d?.has_more}
-        >
-          <span className="grow aic-hair" />
-          <HistoryIcon width={13} height={13} />
-          {t('aic.compacted', { n: x.covered ?? 0 })}
-          <span className="grow aic-hair" />
-        </button>,
-      );
+      flow.push({
+        who: 'me',
+        node: (
+          <button
+            key={x.id}
+            type="button"
+            className="row g10 f12 t3 aic-compact"
+            onClick={() => void m.older()}
+            disabled={!d?.has_more}
+          >
+            <span className="grow aic-hair" />
+            <HistoryIcon width={13} height={13} />
+            {t('aic.compacted', { n: x.covered ?? 0 })}
+            <span className="grow aic-hair" />
+          </button>
+        ),
+      });
     else if (x.kind === 'user')
-      flow.push(
-        <div
+      flow.push({
+        who: 'me',
+        at: x.id,
+        node: (
+          <div key={x.id} className="col aic-me-wrap">
+            {x.handed_from ? (
+              <span className="f12 t3">
+                {x.handed_from.kind === 'project'
+                  ? t('handoff.from_project', { project: x.handed_from.name ?? '' })
+                  : t(x.handed_from.kind === 'main' ? 'handoff.from_home' : 'handoff.from_outside')}
+              </span>
+            ) : null}
+            {x.refs?.map((r) => (
+              <RefQuote key={refKey(r)} r={r} image={p.requests?.image} />
+            ))}
+            <div className="aic-me">{x.text}</div>
+            {x.masked ? <span className="f12 t3">{t('request.masked')}</span> : null}
+            <Remember onRemember={() => p.onRemember(x.id)} />
+          </div>
+        ),
+      });
+    else if (x.handoff)
+      put(
+        <HandoffLines
           key={x.id}
-          ref={x.id === sought ? spot : undefined}
-          className={`col aic-me-wrap${x.id === sought ? ' is-sought' : ''}`}
-        >
-          {x.refs?.map((r) => (
-            <RefQuote key={refKey(r)} r={r} image={p.requests?.image} />
-          ))}
-          <div className="aic-me">{x.text}</div>
-          {x.masked ? <span className="f12 t3">{t('request.masked')}</span> : null}
-          <Remember onRemember={() => p.onRemember(x.id)} />
-        </div>,
+          to={x.handoff}
+          lineOf={p.lineOf}
+          onGo={p.onProject && ((y) => p.onProject!(x.handoff!.project.id, y))}
+        />,
       );
     else if (x.kind === 'tool' && x.request_id && p.requests)
-      flow.push(<RequestCard key={x.id} id={x.request_id} world={p.requests} />);
+      put(<RequestCard key={x.id} id={x.request_id} world={p.requests} />);
     else if (x.kind === 'tool' && x.taught && teach)
-      flow.push(
+      put(
         <TaughtCard
           key={x.id}
           item={x}
@@ -911,18 +797,18 @@ export function AiConversation(p: AiConversationProps) {
       );
     else if (x.kind === 'tool' && x.task_session_id && p.taskOf?.(x.task_session_id)) {
       const { id, title, task: opened } = p.taskOf(x.task_session_id)!;
-      flow.push(
-        <TaskLine
+      put(
+        <WorkLineRow
           key={x.id}
           title={title}
-          task={opened}
+          now={progressOf(opened, t) ?? taskSub(opened, t)}
           onOpen={p.onOpenSession && (() => p.onOpenSession!(id))}
         />,
       );
     } else if (x.kind === 'tool')
-      flow.push(<ToolLine key={x.id} item={x} undo={undoOf(x)} onOpen={p.onOpen} />);
+      put(<ToolLine key={x.id} item={x} undo={undoOf(x)} onOpen={p.onOpen} />);
     else if (x.kind === 'turn_end')
-      flow.push(
+      put(
         <TurnEnd
           key={x.id}
           item={x}
@@ -938,17 +824,8 @@ export function AiConversation(p: AiConversationProps) {
       if (running && x.aborted && !x.text && i === items.length - 1) continue;
       const u = ends.get(x.id) ?? null;
       const v = u?.versions;
-      flow.push(
+      put(
         <div key={x.id} className="col g8">
-          <AiLine>
-            {[
-              t('aic.who'),
-              x.at ? shortTime(x.at, t) : null,
-              v ? t('aic.version', { n: v.at }) : null,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </AiLine>
           <div className="f14 aic-say">
             <AiText text={x.text} />
             {x.aborted ? <span className="t3"> {t('aic.aborted')}</span> : null}
@@ -1023,6 +900,7 @@ export function AiConversation(p: AiConversationProps) {
     }
   }
 
+  here = undefined;
   flushTools();
   settledUntil(null);
   const s = m.streaming;
@@ -1034,7 +912,7 @@ export function AiConversation(p: AiConversationProps) {
       .map((x) => ({ client_msg_id: null, text: x.text, sending: true })),
   ];
   const ended = task?.state === 'stopped' || task?.state === 'failed';
-  const first = !!d && !items.length && !queued.length && p.head.kind === 'main';
+  const first = !!d && !items.length && !queued.length && !d.turn;
 
   const into = task?.merged;
   const [intoTicket, intoSession] = [into?.ticket_id, into?.session_id];
@@ -1043,6 +921,7 @@ export function AiConversation(p: AiConversationProps) {
     <main className="glass panel col grow wb-main">
       {p.head.kind === 'task' ? (
         <TaskHead
+          left={p.left}
           title={p.head.title}
           task={p.head.task}
           busy={busy}
@@ -1059,23 +938,14 @@ export function AiConversation(p: AiConversationProps) {
         />
       ) : (
         <div className="row g10 aic-head">
-          {p.head.kind === 'main' ? (
-            <>
-              <AiOrb size={30} />
-              <div className="col grow aic-head-txt">
-                <span className="f16 w7">{t('aic.main')}</span>
-                <span className="f12 t3 ell">
-                  {items.findLast((x) => x.taught || x.request_id)?.taught
-                    ? t('teach.main_sub')
-                    : t('aic.main_sub', { name: p.head.me })}
-                </span>
-              </div>
-            </>
+          {p.left}
+          {p.head.kind === 'main' || p.head.kind === 'project' ? (
+            <div className="col grow aic-head-txt">
+              <h1 className="f16 w7 ell">{p.head.kind === 'main' ? t('gl.name') : p.head.name}</h1>
+              <span className="f12 t3 ell">{t(p.head.kind === 'main' ? 'gl.sub' : 'pj.sub')}</span>
+            </div>
           ) : (
             <>
-              <span className="aic-ic is-lg">
-                <MessageIcon width={16} height={16} />
-              </span>
               <div className="col grow aic-head-txt">
                 <span className="row g8">
                   <span className="f16 w7 ell">{p.head.title}</span>
@@ -1108,13 +978,15 @@ export function AiConversation(p: AiConversationProps) {
           {p.did && d ? (
             <button
               type="button"
-              className="cc-btn cc-btn-sm cc-btn-sec"
+              className="cc-icon-btn"
+              title={t('did.title')}
+              aria-label={t('did.title')}
               onClick={() => setListing(true)}
             >
-              <HistoryIcon width={13} height={13} />
-              {t('did.title')}
+              <HistoryIcon width={16} height={16} />
             </button>
           ) : null}
+          {p.right}
         </div>
       )}
       {listing && p.did && d ? (
@@ -1129,24 +1001,34 @@ export function AiConversation(p: AiConversationProps) {
       <ScrollArea className="grow aic-flow-scroll" style={{ minHeight: 0 }}>
         <div className="col g12 aic-flow">
           {m.failed && !d ? <div className="f13 t3">{t('aic.failed')}</div> : null}
+          {m.failed || d ? null : <Waiting rows={3} />}
           {d?.has_more && items[0]?.kind !== 'compaction' ? (
             <button type="button" className="f12 aic-more" onClick={() => void m.older()}>
               {t('aic.older')}
             </button>
           ) : null}
-          {first ? (
-            <div className="col aic-hello">
-              <AiOrb size={52} />
-              <div className="aic-hello-h">{t('aic.hello')}</div>
-              <div className="f13 t3">{t('aic.hello_sub')}</div>
-              {p.hello}
-            </div>
-          ) : null}
-          {flow}
+          {first ? p.empty : null}
+          {flow.map((x, i) => {
+            const on = x.at !== undefined && x.at === sought;
+            if (x.who === 'me')
+              return (
+                <div
+                  key={i}
+                  ref={on ? spot : undefined}
+                  className={`col aic-mine${on ? ' is-sought' : ''}`}
+                >
+                  {x.node}
+                </div>
+              );
+            return (
+              <Said key={i} first={flow[i - 1]?.who !== 'ai'} sought={on} spot={on ? spot : null}>
+                {x.node}
+              </Said>
+            );
+          })}
           {p.result}
           {running ? (
-            <div className="col g8">
-              <AiLine>{t('aic.answering')}</AiLine>
+            <Said first={flow.at(-1)?.who !== 'ai'}>
               {s?.text ? (
                 <div className={`f14 aic-say${s.live ? '' : ' is-stale'}`}>
                   <AiText text={s.text} />
@@ -1163,20 +1045,20 @@ export function AiConversation(p: AiConversationProps) {
               {s && !s.live ? (
                 <span className="f12 aic-warn aic-say">{t('aic.retrying')}</span>
               ) : null}
-            </div>
+            </Said>
           ) : null}
           {task?.plan === 'waiting' && !ended && p.plan ? (
             <TaskPlanCard plan={p.plan.latest} />
           ) : null}
-          {d?.approvals.length ? (
-            <AiLine>
-              {d.approvals.length > 1
-                ? t('aic.card.lines', { n: d.approvals.length })
-                : t('aic.card.line')}
-            </AiLine>
-          ) : null}
-          {d?.approvals.map((c) => (
-            <div key={c.id} className="col g8">
+          {d?.approvals.map((c, i) => (
+            <Said key={c.id} first={!i && !running && flow.at(-1)?.who !== 'ai'}>
+              {i ? null : (
+                <span className="f12 t3">
+                  {d.approvals.length > 1
+                    ? t('aic.card.lines', { n: d.approvals.length })
+                    : t('aic.card.line')}
+                </span>
+              )}
               <AiCard
                 card={c}
                 onDecide={async (dec) => {
@@ -1188,7 +1070,7 @@ export function AiConversation(p: AiConversationProps) {
                   return null;
                 }}
               />
-            </div>
+            </Said>
           ))}
           {late && (!d?.turn || d.turn.id === late.turn) ? (
             <div className="row g8 f13 aic-held is-blue">
@@ -1239,22 +1121,6 @@ export function AiConversation(p: AiConversationProps) {
             onAgree={() => void run(() => p.plan!.onAgree())}
           />
         ) : null}
-        {p.suggestions?.length && !first ? (
-          <div className="row g8 aic-sugs">
-            {p.suggestions.map((x) => (
-              <button
-                key={x}
-                type="button"
-                className="aic-sug"
-                disabled={busy}
-                onClick={() => void run(() => m.send(x))}
-              >
-                <SparkleIcon width={12} height={12} />
-                {x}
-              </button>
-            ))}
-          </div>
-        ) : null}
         {files.files.length ? (
           <div className="col g8">
             {files.files.map((x) => (
@@ -1286,7 +1152,12 @@ export function AiConversation(p: AiConversationProps) {
                     ? 'aic.task.ph_asking'
                     : task?.state === 'stopped'
                       ? 'aic.task.ph_stopped'
-                      : 'aic.ph',
+                      : p.head.kind === 'main'
+                        ? 'gl.ph'
+                        : p.head.kind === 'project'
+                          ? 'pj.ph'
+                          : 'aic.ph',
+              { project: p.head.kind === 'project' ? p.head.name : '' },
             )}
             onChange={(e) => setText(e.target.value)}
             onPaste={(e) => {
@@ -1369,82 +1240,6 @@ export function AiConversation(p: AiConversationProps) {
   );
 }
 
-// ---------- 第一次打开 ----------
-
-function FirstOpen(p: { model: AiSessionModel; examples: AiExample[]; children?: ReactNode }) {
-  const t = useT();
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const input = useRef<HTMLInputElement>(null);
-  const send = (q: string) => {
-    if (!q.trim() || busy || !p.model.detail) return;
-    setBusy(true);
-    setError(null);
-    p.model
-      .send(q.trim())
-      .then(() => setText(''))
-      .catch((e: unknown) => setError(errorOf(e, t)))
-      .finally(() => setBusy(false));
-  };
-  return (
-    <main className="glass panel col grow wb-main aic-first">
-      <div className="col aic-first-in">
-        <AiOrb size={52} />
-        <div className="aic-hello-h">{t('aic.first.title')}</div>
-        <div className="f13 t2 aic-first-sub">{t('aic.first.sub')}</div>
-        {p.children}
-        <div className="aic-first-ex">
-          {p.examples.map((x) => (
-            <button
-              key={x.label}
-              type="button"
-              className="aic-ex"
-              disabled={busy}
-              onClick={() => {
-                if (x.ask) return send(x.ask);
-                setText(x.fill ?? '');
-                input.current?.focus();
-              }}
-            >
-              <span className={`cc-tag cc-tag-${KIND[x.kind]}`}>{t(`ast.kind.${x.kind}`)}</span>
-              <span className="grow">{x.label}</span>
-            </button>
-          ))}
-        </div>
-        <div className="row g8 aic-first-box">
-          <input
-            ref={input}
-            className="f13 grow aic-input"
-            value={text}
-            aria-label={t('aic.first.ph')}
-            placeholder={t('aic.first.ph')}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.nativeEvent.isComposing) send(text);
-            }}
-          />
-          <button
-            type="button"
-            className="aic-first-send"
-            aria-label={t('aic.send')}
-            disabled={busy || !text.trim()}
-            onClick={() => send(text)}
-          >
-            <ArrowUpIcon width={14} height={14} strokeWidth={2.4} />
-          </button>
-        </div>
-        {error ? (
-          <div className="f12 aic-err" role="alert">
-            {error}
-          </div>
-        ) : null}
-        <div className="f12 t3 aic-first-note">{t('aic.first.note')}</div>
-      </div>
-    </main>
-  );
-}
-
 // ---------- 右栏 ----------
 
 export function AiRules(p: { rules: AiConstraint[]; calls: AiCalls; onChanged: () => void }) {
@@ -1464,63 +1259,8 @@ export function AiRules(p: { rules: AiConstraint[]; calls: AiCalls; onChanged: (
   );
 }
 
-function Decisions(p: {
-  sessions: AiSessionSummary[];
-  tickets: TicketSummary[];
-  reports: RequestView[];
-  releases: ReleaseList | null;
-  onReport: (id: string) => void;
-  onSession: (id: string) => void;
-  onTicket: (id: string, at?: 'release') => void;
-}) {
-  const t = useT();
-  const list = decisionsOf(p.sessions, p.tickets, t, p.reports, p.releases);
-  const ICON = {
-    card: { c: 'is-blue', i: <ShieldCheckIcon width={15} height={15} /> },
-    review: { c: 'is-blue', i: <ReviewIcon width={15} height={15} /> },
-    release: { c: 'is-blue', i: <RocketIcon width={15} height={15} /> },
-    asking: { c: 'is-orange', i: <HelpIcon width={15} height={15} /> },
-    place: { c: 'is-orange', i: <SearchIcon width={15} height={15} /> },
-    attach: { c: 'is-orange', i: <BranchIcon width={13} height={13} /> },
-  } as const;
-  return (
-    <div className="card aic-mini">
-      <div className="wb-mini row g6">
-        {t('aic.decide.title')}
-        {list.length ? <span className="cc-tag cc-tag-b aic-count">{list.length}</span> : null}
-      </div>
-      {list.length ? (
-        list.map((x, i) => (
-          <div key={x.key} className={`row g10 aic-dec${i ? ' is-sep' : ''}`}>
-            <span className={`aic-dec-ic ${ICON[x.kind].c}`}>{ICON[x.kind].i}</span>
-            <span className="col grow aic-row-txt">
-              <span className="f13 w6 ell">{x.title}</span>
-              <span className="f12 t3 ell">{x.sub}</span>
-            </span>
-            <button
-              type="button"
-              className={`aic-go${x.kind === 'review' || x.kind === 'release' ? '' : ' is-sec'}`}
-              onClick={() =>
-                x.kind === 'card'
-                  ? p.onSession(x.target)
-                  : x.kind === 'place' || x.kind === 'attach'
-                    ? p.onReport(x.target)
-                    : p.onTicket(x.target, x.kind === 'release' ? 'release' : undefined)
-              }
-            >
-              {t(`aic.decide.go.${x.kind}`)}
-            </button>
-          </div>
-        ))
-      ) : (
-        <div className="f12 t3">{t('aic.decide.none')}</div>
-      )}
-    </div>
-  );
-}
-
 /** 话题右栏「等你决定」：这个话题等人答的卡 */
-function TopicDecisions({ cards }: { cards: AiApprovalCard[] }) {
+export function TopicDecisions({ cards }: { cards: AiApprovalCard[] }) {
   const t = useT();
   return (
     <div className="card aic-mini">
@@ -1542,7 +1282,7 @@ function TopicDecisions({ cards }: { cards: AiApprovalCard[] }) {
 }
 
 /** 右栏「引用过的内容」：这个话题里问的时候带过的东西 */
-function RefsUsed({ refs }: { refs: AiRef[] }) {
+export function RefsUsed({ refs }: { refs: AiRef[] }) {
   const t = useT();
   return (
     <div className="card aic-mini">
@@ -1560,7 +1300,7 @@ function RefsUsed({ refs }: { refs: AiRef[] }) {
   );
 }
 
-function WorkItemCard(p: { ticket: TicketSummary; onOpen: () => void }) {
+export function WorkItemCard(p: { ticket: TicketSummary; onOpen: () => void }) {
   const t = useT();
   const x = p.ticket;
   return (
@@ -1590,539 +1330,5 @@ function WorkItemCard(p: { ticket: TicketSummary; onOpen: () => void }) {
         </span>
       </div>
     </div>
-  );
-}
-
-// ---------- 整页 ----------
-
-/** 一行进度要的：任务会话的标题和做到哪了 */
-const lineOf = (s: AiSessionSummary | undefined) =>
-  s?.task ? { id: s.id, title: s.title ?? '', task: s.task } : null;
-
-export function AiColleaguePage(p: {
-  onDraft?: (slot: UiSlot, id: string) => void;
-  team?: ReactNode;
-  initialText?: string;
-  initialRefs?: AiRef[];
-  calls: AiCalls;
-  live: AiLive;
-  me: string;
-  myId: string;
-  tickets: TicketSummary[];
-  /** 发布列表，「等你决定」里列审核之后轮到我的 */
-  releases: ReleaseList | null;
-  /** names of the places tickets are collected from (第一次打开的例句) */
-  sources: string[];
-  /** 打开这个会话（换工作项话题时从工单页带过来） */
-  open?: string | null;
-  /** 停在这个会话的这一句上（操作记录「去看这句话」） */
-  openAt?: number | null;
-  /** at：直接打开「发布」标签，审核之后轮到我的那一步在那里做 */
-  onOpenTicket: (id: string, at?: 'release') => void;
-  /** 到这张单上写打回的意见 */
-  onFill: Fill;
-  /** 答了卡：工单列表重读 */
-  onChanged: () => void;
-  /** 「看被拦记录 ›」：设置 → 全局 AI 的被拦记录 */
-  onBlocked?: () => void;
-  /** 结果卡上「看工单 ›」这类站内地址：回到工单列表 */
-  onTickets?: () => void;
-  /** 打开正在整理的那份 Skill */
-  onOpenSkill?: (id: string) => void;
-  /** 主动检查卡链接「去发布列表」 */
-  onReleases?: () => void;
-  /** 打开一个页面。`from`：AI 答完自己打开的，是在哪个会话里要的 */
-  onOpen: (at: AiOpen, from?: string) => void;
-  /** 主动检查右栏与卡链接跳转设置子页（免打扰 / 执行器 / 来源采集） */
-  onOpenSettings?: (section: 'notify' | 'executors' | 'sources') => void;
-  /** 桌面端：这台电脑，可以登记成本机（AC5-4b）；网页版不传 */
-  thisComputer?: ThisComputer;
-  requests: RequestWorld;
-  forms?: FormWorld;
-  onUpload: UploadFile;
-  /** 我说的、等我说一句代码在哪的 */
-  reports: RequestView[];
-  onOpenReport: (id: string) => void;
-}) {
-  const t = useT();
-  const list = useAiSessions(p.calls);
-  const [picked, setPicked] = useState<string | null>(p.open ?? null);
-  const main = list.items?.find((s) => s.kind === 'main') ?? null;
-  const { reload } = list;
-  // 定时：会话列表重读时跟着重读（刚在主对话里答了建定时的卡）
-  const rt = useAiRoutines(p.calls, list.items);
-  const results = useAiRoutineResults(p.calls, rt.read);
-  const offers = useAiOffers(p.calls, list.items, picked === REMEMBERED);
-  useEffect(() => {
-    if (p.open) setPicked(p.open);
-  }, [p.open]);
-  // 通知点进来带的是定时的编号或 FEED：打开对应视图
-  const onRemembered = picked === REMEMBERED;
-  const onFeed = picked === FEED;
-  const book = useRemembered(p.calls);
-  const feed = useAiFeed(p.calls);
-  // 会话列表重读（刚答完一轮，或收到 feed_updated / routine_updated）时同步重读
-  useMoved(() => {
-    void book.reload().catch(() => {});
-    void feed.reload().catch(() => {});
-  }, list.items);
-  const id =
-    onRemembered || onFeed
-      ? (main?.id ?? null)
-      : (rt.items.find((r) => r.id === picked)?.session_id ?? picked ?? main?.id ?? null);
-  const model = useAiSession(p.calls, p.live, id, reload, (at) => p.onOpen(at, id ?? undefined));
-  const routine =
-    onRemembered || onFeed ? null : (rt.items.find((r) => r.session_id === id) ?? null);
-  /** 主对话里最近说的那件事 */
-  const lastDone = model.detail?.items.findLast((x) => x.request_id || x.taught);
-  const lastRequest = lastDone?.request_id;
-  const lastTaught = lastDone?.taught;
-  const [taughtToday, setTaughtToday] = useState(0);
-  useEffect(() => {
-    const now = model.detail;
-    if (now?.session.kind !== 'main') return;
-    const today = new Date().toDateString();
-    setTaughtToday(
-      now.items.filter(
-        (x) =>
-          (x.taught?.lesson?.state === 'active' || x.taught?.lesson?.state === 'pending') &&
-          x.at &&
-          new Date(x.at).toDateString() === today,
-      ).length,
-    );
-  }, [model.detail]);
-  const toRemembered = () => {
-    setPicked(REMEMBERED);
-    void book.reload().catch(() => {});
-  };
-  /** 结果卡上点了什么：单号打开那张单，站内地址跳到对应模块，外面的地址用浏览器开；按钮登记过的直接做，别的用 ask 发给 AI */
-  const cards = (ask?: (text: string, ref: AiRef) => Promise<void>): AiCardHandlers => ({
-    onDraft: (slot, id) => {
-      const key = UI_SLOTS.find((x) => x === slot);
-      if (key) p.onDraft?.(key, id);
-    },
-    onRef: (ref) => {
-      const at = ref.indexOf(':');
-      if (ref.slice(0, at) !== 'ticket') return;
-      const no = ref.slice(at + 1).toLowerCase();
-      const hit = p.tickets.find((x) => x.no.toLowerCase() === no);
-      if (hit) p.onOpenTicket(hit.id);
-      else p.onTickets?.();
-    },
-    onLink: (href) => {
-      if (/^https?:\/\//.test(href)) window.open(href, '_blank', 'noopener');
-      else if (href.startsWith('/tickets')) p.onTickets?.();
-      else if (href.startsWith('/releases')) p.onReleases?.();
-      else if (href.startsWith('/settings/runners')) p.onOpenSettings?.('executors');
-      else if (href.startsWith('/settings/sources')) p.onOpenSettings?.('sources');
-      else if (href.startsWith('/settings/notify')) p.onOpenSettings?.('notify');
-    },
-    ...(ask
-      ? {
-          onPress: (text, ref) =>
-            pressCard(p.calls, ref, { fill: p.onFill, ask: () => ask(text, ref) }).then((done) => {
-              if (done) p.onChanged();
-              return done;
-            }),
-        }
-      : {}),
-  });
-  const [routineDetail, setRoutineDetail] = useState<AiRoutineDetail | null>(null);
-  const routineKey = `${routine?.id}:${routine?.status}:${routine?.last_run?.outcome}:${model.detail?.items.length}`;
-  useEffect(() => {
-    if (!routine) return;
-    let live = true;
-    p.calls.routine(routine.id).then(
-      (r) => live && setRoutineDetail(r),
-      () => {},
-    );
-    // 打开看了：没人看的次数清零，并刷新动态未读数
-    if (routine.unseen_runs) {
-      void p.calls
-        .routineSeen(routine.id)
-        .then(() => Promise.all([rt.reload(), feed.reload()]))
-        .catch(() => {});
-    }
-    return () => {
-      live = false;
-    };
-  }, [p.calls, routineKey]);
-  const summary = list.items?.find((s) => s.id === id) ?? model.detail?.session ?? null;
-  const byId = useMemo(() => new Map(p.tickets.map((x) => [x.id, x])), [p.tickets]);
-  const workItemOf = useCallback(
-    (s: AiSessionSummary) => {
-      const x = s.work_item_id ? byId.get(s.work_item_id) : undefined;
-      return x ? ticketNo(x) : null;
-    },
-    [byId],
-  );
-
-  const [rules, setRules] = useState<AiConstraint[]>([]);
-  const loadRules = useCallback(() => {
-    if (!id) return;
-    p.calls.constraints(id).then(
-      (r) => setRules(r.items),
-      () => {},
-    );
-  }, [p.calls, id]);
-  useEffect(() => {
-    setRules([]);
-    loadRules();
-  }, [loadRules]);
-
-  // 右栏「这个话题今天」「处理过的卡」：换话题、卡变了、回合变了时重读
-  const [guard, setGuard] = useState<AiSessionGuard | null>(null);
-  const d = model.detail;
-  const loadedHere = d?.session.id === id;
-  const guardKey = loadedHere
-    ? `${id}:${d.approvals.map((c) => c.id).join()}:${d.turn?.state}:${d.items.length}`
-    : null;
-  const guardOf = useRef(id);
-  guardOf.current = id;
-  const readGuard = useMemo(
-    () =>
-      newestRead(
-        async () => {
-          if (!id) return null;
-          const midnight = new Date();
-          midnight.setHours(0, 0, 0, 0);
-          return p.calls.guard(id, midnight.toISOString()).catch(() => null);
-        },
-        (g: AiSessionGuard | null) => {
-          if (guardOf.current === id) setGuard(g);
-        },
-      ),
-    [p.calls, id],
-  );
-  useEffect(() => void readGuard(), [readGuard]);
-  useMoved(readGuard, guardKey);
-  // 说一句也能加要求、撤回要求
-  useMoved(loadRules, guardKey);
-  const g = guard;
-  const counted = !!g && Object.values(g.today).some((n) => n > 0);
-
-  const first =
-    !p.initialText &&
-    !p.initialRefs &&
-    !!list.items &&
-    list.items.length === 1 &&
-    !rt.items.length &&
-    !offers.items.length &&
-    !!model.detail &&
-    model.detail.session.kind === 'main' &&
-    !model.detail.items.length &&
-    !model.detail.queued.length &&
-    !model.detail.turn &&
-    !model.sent.length;
-
-  const newTopic = async () => {
-    const s = await p.calls.create({});
-    await reload();
-    setPicked(s.id);
-  };
-  const workTicket = summary?.work_item_id ? byId.get(summary.work_item_id) : undefined;
-  // 任务的状态和步骤随回合变：每回一条、回合起停都重读一次任务详情，页头和右栏用新读到的
-  const [agreed, setAgreed] = useState(0);
-  const task = useAiTask(
-    p.calls,
-    summary?.kind === 'task' ? id : null,
-    loadedHere ? `${d.items.length}:${d.turn?.state}:${agreed}` : null,
-  );
-  const taskNow = task?.task ?? summary?.task ?? null;
-  useEffect(() => {
-    // 左栏的圆点和副标题跟着变
-    if (task && summary?.task && task.task.state !== summary.task.state) void reload();
-  }, [task, summary?.task, reload]);
-  const head: AiConversationProps['head'] =
-    !summary || summary.kind === 'main'
-      ? { kind: 'main', me: p.me }
-      : summary.kind === 'task' && taskNow
-        ? { kind: 'task', title: summary.title ?? t('aic.topic.untitled'), task: taskNow }
-        : {
-            kind: 'topic',
-            title: summary.title ?? t('aic.topic.untitled'),
-            workItem: summary.work_item_id ? (workItemOf(summary) ?? '') : null,
-            about: summary.about?.kind === 'request' ? null : (summary.about?.kind ?? null),
-            byKey: summary.by_key ?? false,
-          };
-  const used = model.detail && head.kind === 'topic' ? refsUsed(model.detail.items) : [];
-  const here = useThisComputer(p.thisComputer);
-  const pc = useMyComputer(p.calls, here ? `${here.state}:${here.mode}` : null);
-  const [registering, setRegistering] = useState(false);
-  /** 画面窗开着：一打开就接手的是 true */
-  const [viewing, setViewing] = useState<boolean | null>(null);
-  const running = !!d?.turn;
-  /** 看画面的是哪台：任务看它自己的电脑，别的会话看我的电脑 */
-  const shown = head.kind === 'task' ? (task?.computer ?? null) : pc;
-
-  return (
-    <>
-      <AiSessionsColumn
-        sessions={list.items}
-        selected={onFeed ? FEED : onRemembered ? REMEMBERED : id}
-        first={first}
-        workItemOf={workItemOf}
-        routines={rt.items}
-        feed={feed}
-        book={book}
-        taughtToday={taughtToday}
-        onSelect={(x) => {
-          setPicked(x);
-          if (x === REMEMBERED) void book.reload().catch(() => {});
-          if (x === FEED) void feed.reload().catch(() => {});
-        }}
-        onNew={() => void newTopic()}
-      />
-      {onFeed ? (
-        <>
-          <AiFeedMain
-            book={feed}
-            calls={p.calls}
-            h={cards()}
-            onOpenRoutine={(scheduleId) => setPicked(scheduleId)}
-            onReadChanged={() => void rt.reload().catch(() => {})}
-          />
-          <aside className="glass panel col wb-rail aic-rail" style={{ padding: 0 }}>
-            <ScrollArea style={{ flex: 1, minHeight: 0 }}>
-              <div className="col g12" style={{ padding: '16px 14px' }}>
-                <AiFeedRail
-                  book={feed}
-                  calls={p.calls}
-                  onOpenNotify={p.onOpenSettings ? () => p.onOpenSettings!('notify') : undefined}
-                />
-              </div>
-            </ScrollArea>
-          </aside>
-        </>
-      ) : onRemembered ? (
-        <RememberedMain book={book} calls={p.calls} me={p.myId} onOpenTicket={p.onOpenTicket} />
-      ) : routine ? (
-        <>
-          <AiRoutineMain
-            key={routine.id}
-            routine={routine}
-            detail={routineDetail?.id === routine.id ? routineDetail : null}
-            model={model}
-            onStatus={async (status) => {
-              await p.calls.setRoutine(routine.id, status);
-              await rt.reload();
-            }}
-            onDelete={async () => {
-              await p.calls.deleteRoutine(routine.id);
-              setPicked(null);
-              await rt.reload();
-            }}
-            onMain={() => setPicked(null)}
-            h={cards(async (text, ref) => {
-              if (!main) return;
-              // 定时页上点的按钮也发进主对话，按点的人走正常的调工具流程；要确认的卡在主对话里出
-              await p.calls.command({
-                type: 'send',
-                session_id: main.id,
-                mode: 'auto',
-                text,
-                refs: [ref],
-                client_msg_id: crypto.randomUUID(),
-              });
-              setPicked(null);
-            })}
-          />
-          <aside className="glass panel col g12 wb-rail aic-rail">
-            <AiRoutineRail routine={routine} />
-          </aside>
-        </>
-      ) : first ? (
-        <FirstOpen model={model} examples={examplesOf(p.tickets, p.sources, t)}>
-          <TeamTaught n={book.list?.taught} onOpen={toRemembered} />
-        </FirstOpen>
-      ) : (
-        <AiConversation
-          key={id ?? ''}
-          model={model}
-          head={head}
-          onOpenWorkItem={workTicket ? () => p.onOpenTicket(workTicket.id) : undefined}
-          onViewTask={task?.computer ? () => setViewing(false) : undefined}
-          suggestions={head.kind === 'main' ? suggestionsOf(t) : undefined}
-          waits={
-            id && head.kind !== 'task' ? (
-              <AiWaits calls={p.calls} sessionId={id} turn={model.detail?.turn?.id} />
-            ) : undefined
-          }
-          hello={<TeamTaught n={book.list?.taught} onOpen={toRemembered} />}
-          did={p.calls}
-          onOpen={p.onOpen}
-          onUndone={() => {
-            void reload();
-            loadRules();
-            p.onChanged();
-          }}
-          onOpenSession={setPicked}
-          taskOf={(sid) => lineOf((list.items ?? []).find((s) => s.id === sid))}
-          onRemember={async (entryId) => {
-            if (!id) return;
-            await p.calls.remember({ session_id: id, entry_id: entryId, scope: 'session' });
-            loadRules();
-          }}
-          onDecided={() => {
-            void reload();
-            p.onChanged();
-          }}
-          settled={g?.settled}
-          results={head.kind === 'main' ? results : undefined}
-          offers={
-            head.kind === 'main'
-              ? {
-                  calls: p.calls,
-                  items: offers.items,
-                  onDone: (o) => {
-                    offers.keep(o);
-                    // 整理成 Skill 开了一个新话题
-                    void reload();
-                    p.onChanged();
-                    void book.reload().catch(() => {});
-                  },
-                  onGone: () => void offers.reload(),
-                  onRemembered: toRemembered,
-                  onOpenSkill: p.onOpenSkill,
-                }
-              : undefined
-          }
-          initialText={head.kind === 'main' ? p.initialText : undefined}
-          initialRefs={head.kind === 'main' ? p.initialRefs : undefined}
-          cardHandlers={cards((text, ref) => model.send(text, [ref]))}
-          forms={p.forms}
-          seek={id === p.open ? p.openAt : null}
-          result={
-            head.kind === 'task' && task?.result ? (
-              <TaskResultCard
-                result={task.result}
-                bug={!!task.brief?.work_item && checksOf(task.brief.work_item.kind) === 'repro'}
-                onOpenTicket={p.onOpenTicket}
-              />
-            ) : undefined
-          }
-          plan={
-            id && task?.plan
-              ? {
-                  latest: task.plan,
-                  onAgree: async () => {
-                    await p.calls.agreePlan(id, task.plan!.version);
-                    setAgreed((n) => n + 1);
-                    void reload();
-                    p.onChanged();
-                  },
-                }
-              : undefined
-          }
-          taskResult={task?.result ?? null}
-          requests={{
-            ...p.requests,
-            taskOf: (ticketId) =>
-              lineOf(
-                (list.items ?? []).find(
-                  (s) => s.task?.work_item_id === ticketId && s.task.steps.length > 0,
-                ),
-              ),
-            onOpenTask: setPicked,
-          }}
-          teach={{
-            calls: p.calls,
-            onRemembered: toRemembered,
-            onChanged: async () => {
-              p.onChanged();
-              await book.reload();
-            },
-          }}
-          onUpload={head.kind === 'main' ? p.onUpload : undefined}
-        />
-      )}
-      {routine || onRemembered || onFeed ? null : (
-        <aside className="glass panel col wb-rail aic-rail" style={{ padding: 0 }}>
-          <ScrollArea style={{ flex: 1, minHeight: 0 }}>
-            <div className="col g12" style={{ padding: '16px 14px' }}>
-              {head.kind === 'main' ? p.team : null}
-              {head.kind === 'task' ? (
-                task ? (
-                  <TaskRail
-                    detail={task}
-                    ticket={workTicket}
-                    onOpenTicket={p.onOpenTicket}
-                    onOpenSession={setPicked}
-                  />
-                ) : null
-              ) : head.kind === 'main' ? (
-                <>
-                  {lastRequest ? <RequestRail id={lastRequest} world={p.requests} /> : null}
-                  {lastTaught ? (
-                    <TeachRail
-                      taught={lastTaught}
-                      list={book.q ? null : book.list}
-                      onRemembered={toRemembered}
-                    />
-                  ) : null}
-                  <Decisions
-                    sessions={list.items ?? []}
-                    tickets={p.tickets}
-                    reports={p.reports}
-                    releases={p.releases}
-                    onReport={p.onOpenReport}
-                    onSession={setPicked}
-                    onTicket={p.onOpenTicket}
-                  />
-                </>
-              ) : d?.approvals.length ? (
-                <TopicDecisions cards={d.approvals} />
-              ) : null}
-              {head.kind === 'task' ? null : head.kind === 'topic' && workTicket ? (
-                <WorkItemCard ticket={workTicket} onOpen={() => p.onOpenTicket(workTicket.id)} />
-              ) : null}
-              {head.kind === 'task' ? null : (
-                <>
-                  {g && counted ? <AiGuardToday guard={g} onBlocked={p.onBlocked} /> : null}
-                  {g?.settled.length ? <AiSettledCards items={g.settled} /> : null}
-                  <AiRules rules={rules} calls={p.calls} onChanged={loadRules} />
-                  {used.length ? <RefsUsed refs={used} /> : null}
-                  <MyComputerCard
-                    pc={pc}
-                    aiUsing={running}
-                    onView={setViewing}
-                    here={
-                      p.thisComputer && here
-                        ? {
-                            platform: p.thisComputer.platform,
-                            status: here,
-                            onOpen: () => setRegistering(true),
-                          }
-                        : undefined
-                    }
-                  />
-                </>
-              )}
-            </div>
-          </ScrollArea>
-        </aside>
-      )}
-      {shown && viewing !== null ? (
-        <ComputerViewDialog
-          calls={p.calls}
-          pc={shown}
-          takeOver={viewing}
-          items={d?.items ?? []}
-          running={running}
-          onSay={(text) => model.send(text)}
-          onStop={() => model.stop()}
-          onClose={() => setViewing(null)}
-        />
-      ) : null}
-      {registering && p.thisComputer && here ? (
-        <RegisterComputerDialog
-          tc={p.thisComputer}
-          calls={p.calls}
-          status={here}
-          pc={pc}
-          onClose={() => setRegistering(false)}
-        />
-      ) : null}
-    </>
   );
 }

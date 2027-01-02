@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { BoardRow, LayoutContent, type LayoutHost } from '@cloudcraft/workbench-ui';
+import { LayoutContent, type LayoutHost } from '@cloudcraft/workbench-ui';
 import type { LayoutView } from '@cloudcraft/core-protocol';
 const state = {
   view: { can_edit: false, resolved_at: '', layout: null, spec: null } as LayoutView,
@@ -8,8 +8,7 @@ const state = {
   error: undefined,
 };
 const host = {} as LayoutHost;
-it('没有管理权限不显示空位，认不出的零件只降级所在卡', () => {
-  expect(renderToStaticMarkup(<BoardRow state={state} active={false} host={host} />)).toBe('');
+it('认不出的零件只降级所在卡', () => {
   const view: LayoutView = {
     ...state.view,
     layout: { version_no: 1, saved_by: 'A', saved_at: '' },

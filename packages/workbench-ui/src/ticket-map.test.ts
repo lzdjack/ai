@@ -1,13 +1,9 @@
 // 无代码结单（M1d）: what a concluded round and a ticket closed so look like in the conversation.
-import {
-  DEFAULT_ITEM_PAGE,
-  type TicketDetail,
-  type TicketSummary,
-} from '@cloudcraft/core-protocol';
+import { DEFAULT_ITEM_PAGE, type TicketDetail } from '@cloudcraft/core-protocol';
 import { describe, expect, it } from 'vitest';
 import { videoName } from './round-map.ts';
 import { tabBar } from './tabs/index.ts';
-import { groupTickets, ticketVM } from './ticket-map.ts';
+import { ticketVM } from './ticket-map.ts';
 import type { TicketDetailVM } from './types.ts';
 
 const t = (k: string) => k;
@@ -178,28 +174,11 @@ it('SE10b 查日志的行：交付前的在结果前面，交付后的在后面�
   expect(vm(detail({})).rail.logs).toBeUndefined();
 });
 
-it('确认结单后：详情和列表都写「无需改代码，已结单」，和普通的修复完成分得开', () => {
+it('确认结单后：详情写「无需改代码，已结单」，和普通的修复完成分得开', () => {
   const x = vm(detail({ status: 'done', close_reason: 'no_code_fix' }));
   expect(x.state.text).toBe('wb.status.done_no_code');
   expect(tabKeys(x)).not.toContain('release');
   expect(x.rail.completion).toBeUndefined();
-  const row = (close_reason: string) =>
-    ({
-      id: close_reason,
-      no: 'M-1',
-      title: 't',
-      status: 'done',
-      phase: 'done',
-      close_reason,
-      is_assignee: true,
-      updated_at: '2026-11-29T01:10:00Z',
-      current_round: 1,
-    }) as unknown as TicketSummary;
-  const notes = groupTickets([row('no_code_fix'), row('completed')], 'all', t).groups[0]!.items;
-  expect(notes.map((n) => n.note)).toEqual([
-    'M-1 · wb.status.done_no_code',
-    'M-1 · wb.status.done',
-  ]);
 });
 
 it('结果卡：只靠测试验证的一轮不画截图框，写改法和复现测试；浏览器复现的一轮截图上写录屏时长', () => {
@@ -387,82 +366,7 @@ it('a round that waits, has no steps yet or needs help never shows a step as don
   ).toMatchObject({ stepStates: ['done', 'warn', 'todo'] });
 });
 
-it('AC9d 分诊映射：列表显示建议负责人与等提单人补充，详情显示标签与右栏团队同事建议', () => {
-  const list = groupTickets(
-    [
-      {
-        id: 't1',
-        no: 'M-10',
-        title: '列表金额未刷新',
-        status: 'pending',
-        phase: 'todo',
-        close_reason: null,
-        priority: 'P1',
-        kind: 'bug',
-        labels: ['前端'],
-        current_round: 1,
-        executor: 'bot',
-        reporter_name: '王某',
-        help_reason: null,
-        question_open: false,
-        no_credit: false,
-        missing: null,
-        finished: null,
-        is_assignee: false,
-        waiting_on_me: null,
-        source: null,
-        missing_fixer: true,
-        platform_pending: false,
-        people: 1,
-        said_by_me: false,
-        prod_rolled_back: false,
-        guessed_place: null,
-        triage_suggested_assignee: '周某',
-        waiting_reporter: false,
-        waiting_reporter_me: false,
-        updated_at: '2026-12-18T10:00:00Z',
-      } as TicketSummary,
-      {
-        id: 't2',
-        no: 'M-11',
-        title: '审批转交无反应',
-        status: 'pending',
-        phase: 'todo',
-        close_reason: null,
-        priority: 'P2',
-        kind: 'bug',
-        labels: [],
-        current_round: 1,
-        executor: 'bot',
-        reporter_name: '林某',
-        help_reason: null,
-        question_open: false,
-        no_credit: false,
-        missing: null,
-        finished: null,
-        is_assignee: false,
-        waiting_on_me: null,
-        source: null,
-        missing_fixer: false,
-        platform_pending: false,
-        people: 1,
-        said_by_me: false,
-        prod_rolled_back: false,
-        guessed_place: null,
-        triage_suggested_assignee: null,
-        waiting_reporter: true,
-        waiting_reporter_me: true,
-        updated_at: '2026-12-18T10:01:00Z',
-      } as TicketSummary,
-    ],
-    'mine',
-    t,
-  );
-  expect(list.total).toBe(2);
-  const allRows = list.groups.flatMap((g) => g.items);
-  expect(allRows.find((r) => r.id === 't1')?.note).toContain('wb.list.waiting_owner_suggested');
-  expect(allRows.find((r) => r.id === 't2')?.note).toContain('wb.list.waiting_reporter_me');
-
+it('AC9d 分诊映射：详情显示标签与右栏团队同事建议', () => {
   const dvm = ticketVM(
     detail({
       labels: ['前端', '数据刷新'],
@@ -625,32 +529,7 @@ it('工单对话（topicFlow）不显示工作流材料（material 项），只�
   expect(dvm.flow.some((f) => f.kind === 'ai' && f.text.includes('开始排查问题'))).toBe(true);
 });
 
-it('模型账户没额度：列表归到「停下了」并说要充值，详情的状态、步骤下面和右栏都说同一件事', () => {
-  const list = groupTickets(
-    [
-      {
-        id: 't1',
-        no: 'M-10',
-        title: '导出的表是空的',
-        status: 'fixing',
-        current_round: 1,
-        executor: 'bot',
-        question_open: false,
-        no_credit: true,
-        missing: null,
-        is_assignee: true,
-        waiting_on_me: null,
-        source: null,
-        updated_at: '2026-12-18T10:00:00Z',
-      } as TicketSummary,
-    ],
-    'mine',
-    t,
-  );
-  expect(list.groups.map((g) => g.key)).toEqual(['bot_asking']);
-  expect(list.groups[0]!.items[0]).toMatchObject({ status: 'orange', noteTone: 'orange' });
-  expect(list.groups[0]!.items[0]!.note).toContain('wb.list.no_credit');
-
+it('模型账户没额度：详情的状态、步骤下面和右栏都说同一件事', () => {
   const vm = ticketVM(
     detail({
       status: 'fixing',
