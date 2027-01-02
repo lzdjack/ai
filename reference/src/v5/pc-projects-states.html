@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>云匠 · 项目 · 各种状态</title>
+<link rel="stylesheet" href="../v3/base.css"><link rel="stylesheet" href="../v4/apple.css"><link rel="stylesheet" href="pc.css"><style>
+.root{width:100%;min-width:1080px;height:100vh;min-height:720px}
+button{font-family:inherit;color:inherit}
+.hide{display:none!important}
+.dki{border:0;background:none;padding:0;cursor:pointer}
+.sc{flex:1;min-height:0;overflow:auto;scrollbar-width:none;-webkit-mask-image:linear-gradient(transparent,#000 18px,#000 calc(100% - 26px),transparent);mask-image:linear-gradient(transparent,#000 18px,#000 calc(100% - 26px),transparent)}
+.sc::-webkit-scrollbar{display:none}
+.mid{width:min(680px,100% - 56px);margin:0 auto}
+.chat{flex:1;min-width:0;position:relative}
+.side{width:372px;flex:none}
+.side.wide{width:min(560px,48%)}
+.side.more{width:min(700px,56%)}
+.side.big{width:auto;flex:1;min-width:0}
+#plist{width:212px;flex:none}
+.pr{display:flex;align-items:center;gap:10px;width:100%;min-height:50px;padding:7px 9px;border:0;border-radius:13px;background:none;text-align:left;cursor:pointer}
+.pr:hover{background:var(--hover-tint)}.pr.on{background:var(--active-tint)}
+.pr b{display:block;font-size:14px;font-weight:600;line-height:19px}.pr em{display:block;font-style:normal;font-size:12px;line-height:16px;color:var(--text-3)}
+.tile{width:32px;height:32px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex:none;font-size:14px;font-weight:700;color:var(--ink-blue);background:color-mix(in srgb,var(--blue) 13%,transparent);position:relative}
+.cnt{min-width:20px;height:20px;padding:0 5px;box-sizing:border-box;border-radius:10px;background:var(--btn-pri-bg);color:#fff;font-size:11.5px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+#plist.mini{width:60px}.mini .pr{justify-content:center;padding:7px 0;position:relative}.mini .pr .grow,.mini .ph h2{display:none}.mini .ph{padding:0;justify-content:center}
+.mini .cnt{position:absolute;right:-1px;top:0;min-width:17px;height:17px;font-size:10.5px;padding:0 4px}
+.aim{display:flex;gap:11px;align-items:flex-start}.aim>.grow{min-width:0}
+.orb.o28{width:28px;height:28px;margin-top:1px}.aim .sp{width:28px;flex:none}
+.aim .by{font-size:12px;font-weight:600;color:var(--text-3);line-height:18px}
+.all{padding:6px 22px 20px}.all .cc-table{width:100%}.all td{height:50px;font-size:13.5px}
+.big .tbody{width:min(940px,100%);margin:0 auto;box-sizing:border-box}
+#dlgn .cc-input,#dlgn .cc-textarea{width:100%}
+.lab{display:block;font-size:13px;font-weight:600;margin:14px 0 6px}.lab em{font-style:normal;font-weight:400;color:var(--text-3);margin-left:6px}
+.hd{display:flex;align-items:center;gap:10px;height:60px;padding:0 16px 0 18px;flex:none;border-bottom:1px solid var(--hair)}
+#opm{background:var(--surface);position:absolute;right:14px;top:54px;width:270px;z-index:40}
+#opm .cc-menu-item{width:100%;border:0;background:none;text-align:left;cursor:pointer}
+#log{padding:26px 0 18px;display:flex;flex-direction:column;gap:20px}
+.me{max-width:78%}
+.pic{align-self:flex-end;margin-bottom:-12px}
+.frm{align-self:flex-end;font-size:12px;color:var(--text-3);margin-bottom:-14px}
+.say{font-size:15px;line-height:1.7}
+.say p+p,.say p+ul,.say ul+p{margin-top:6px}
+.say ul{margin-bottom:0;padding-left:20px;list-style:disc}
+.ln0{display:flex;align-items:center;gap:8px;max-width:100%;min-height:34px;margin-top:3px;padding:0 10px 0 2px;border:0;border-radius:9px;background:none;font-size:13px;cursor:pointer;text-align:left}
+.ln0:hover{background:var(--hover-tint)}
+.ln0 .el{width:12px;height:12px;margin:-8px 0 0 6px;border-left:1.5px solid var(--border-ctl);border-bottom:1.5px solid var(--border-ctl);border-bottom-left-radius:7px;flex:none}
+.ln0 b{font-weight:600}.ln0 em{font-style:normal;color:var(--text-3);flex:none}
+.ft{flex:none;padding:6px 0 20px}
+.gbord{display:flex;align-items:center;gap:10px;height:56px;padding:0 8px 0 18px}
+.box{display:flex;align-items:center;gap:10px;height:52px;padding:0 7px 0 8px;border-radius:16px;background:var(--glass-2);border:1px solid var(--border-ctl)}
+.box:focus-within{border-color:var(--blue);box-shadow:var(--focus-halo)}
+.gbord input,.box input{flex:1;min-width:0;height:44px;border:0;outline:0;background:none;font:inherit;font-size:14.5px;color:var(--text)}
+.gbord input::placeholder,.box input::placeholder{color:var(--text-3);opacity:1}
+.gbord .snd,.box .snd{border:0;cursor:pointer;color:#fff}
+.idt{display:inline-flex;align-items:center;height:34px;padding:0 10px;border-radius:10px;background:color-mix(in srgb,var(--purple) 11%,transparent);font-size:12px;font-weight:600;color:var(--text-2);flex:none}
+.plain{border:0;background:none;padding:6px;border-radius:9px;color:var(--text-3);display:flex;cursor:pointer}
+.plain:hover{background:var(--hover-tint)}
+.gh{display:flex;align-items:center;gap:7px;padding:17px 12px 5px;font-size:12.5px;font-weight:700;color:var(--text-2)}
+.gh em{font-style:normal;font-weight:600;color:var(--text-3)}
+.tk{display:flex;gap:11px;width:100%;padding:9px 12px;border:0;border-radius:13px;background:none;text-align:left;cursor:pointer}
+.tk:hover{background:var(--hover-tint)}
+.tk .nm{display:block;font-size:14.5px;font-weight:600;line-height:20px}
+.tk .sb{display:block;font-size:12.5px;line-height:18px;color:var(--text-2);margin-top:1px}
+.tk.done .nm{font-weight:500;color:var(--text-2)}
+.warn{color:var(--ink-orange)!important}
+.none{padding:70px 30px;text-align:center;font-size:14px;line-height:1.7;color:var(--text-3)}
+.tbody{padding:20px 22px 24px;display:flex;flex-direction:column;gap:14px;font-size:14.5px;line-height:1.65}
+.tbody .me{max-width:88%}
+.sct{padding:12px 0;border-top:1px solid var(--hair)}.sct:first-child{border:0}
+.sct>.f12{margin-bottom:5px}
+.rc{padding:3px 16px}
+.cks{display:grid;grid-template-columns:1fr 1fr;gap:8px 16px}
+.cks>span{display:flex;align-items:center;gap:7px;font-size:13px;line-height:1.4}
+.ck{width:18px;height:18px;font-size:10px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.two .shot{height:178px}
+.quo{display:flex;gap:10px;align-items:flex-start}.quo p{margin:3px 0 0;padding:9px 14px;border-radius:5px 16px 16px 16px;background:var(--fill);font-size:14px;line-height:1.6}
+.ste{border-radius:14px;background:var(--fill);padding:7px 14px}
+.ste>div{display:flex;align-items:center;gap:10px;min-height:31px;font-size:13.5px;color:var(--text-3)}
+.ste .d{color:var(--text-2)}.ste .n{color:var(--text);font-weight:600}
+.ste em{font-style:normal;font-weight:400;font-size:12px;color:var(--text-3);margin-left:auto}
+.ste .w{width:18px;display:flex;justify-content:center;flex:none}
+.ste .w::before{content:"";width:8px;height:8px;border-radius:50%;border:1.5px solid var(--border-ctl)}
+.ste .cc-spinner{width:13px;height:13px;margin:0 2.5px;color:var(--teal);flex:none}
+details summary{display:flex;align-items:center;gap:7px;min-height:32px;cursor:pointer;font-size:13px;font-weight:600;color:var(--text-2);list-style:none}
+details summary::-webkit-details-marker{display:none}
+details[open] summary svg{transform:rotate(90deg)}
+.pln{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:7px;font-size:14px;line-height:1.55}
+.tf{flex:none;padding:13px 20px 18px;border-top:1px solid var(--hair)}
+.dec{display:flex;align-items:center;gap:12px;margin-bottom:12px;font-size:13px;color:var(--text-2);line-height:1.5}
+.fi{display:flex;align-items:center;gap:12px;padding:8px 12px;font-size:14px}
+.ib{width:34px;height:34px;border-radius:10px;background:var(--fill);display:flex;align-items:center;justify-content:center;flex:none;color:var(--text-2)}
+.cardt{margin:0 12px;padding:12px 14px;border-radius:13px;background:var(--fill);font-size:13.5px;line-height:1.75}
+.fl{display:flex;align-items:center;gap:9px;padding:9px 11px;border-radius:11px;font-size:13px}
+.fl.on{background:var(--active-tint);font-weight:600}
+.diff{font-variant-ligatures:none;border-radius:14px}
+.dl{line-height:25px}
+.dl.add{background:color-mix(in srgb,var(--green) 14%,transparent)}.dl.add .s{color:var(--ink-green)}
+.dl.del{background:color-mix(in srgb,var(--red) 11%,transparent)}.dl.del .s{color:var(--ink-red)}
+.ord{display:flex;align-items:center;gap:11px;padding:9px 0;font-size:13.5px}
+.ord .no{width:22px;height:22px;border-radius:50%;background:var(--btn-pri-bg);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+.ord+.ord{border-top:1px solid var(--hair)}
+.tabs2{display:flex;align-items:center;gap:6px;height:46px;padding:0 16px;border-bottom:1px solid var(--hair);flex:none}
+.tb2{display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 11px;border:0;border-radius:9px;background:none;font-size:13px;color:var(--text-2);cursor:pointer}
+.tb2:hover{background:var(--hover-tint)}.tb2.on{background:var(--active-tint);color:var(--text);font-weight:600}
+.cls{display:flex;padding:5px;margin:0 -7px 0 1px;border-radius:7px;color:var(--text-3)}.cls:hover{background:var(--hover-tint)}
+.op .n{margin-left:auto;font-size:12px;color:var(--text-3)}
+.pk{padding:16px 18px}.pk>h3{margin:0 0 10px;font-size:15px;font-weight:700}
+.vst{display:flex;align-items:center;gap:11px;min-height:42px;font-size:13.5px}.vst+.vst{border-top:1px solid var(--hair)}
+.vst em{font-style:normal;color:var(--text-3);font-size:12.5px;margin-left:auto}
+.vst .cc-spinner{width:15px;height:15px;margin:0 1.5px;color:var(--teal);flex:none}.vst .o{width:9px;height:9px;margin:0 4.5px;border-radius:50%;border:1.5px solid var(--border-ctl);box-sizing:border-box;flex:none}
+.err{white-space:pre-wrap;word-break:break-word}
+.kid{width:100%;display:flex;align-items:center;gap:10px;min-height:46px;padding:0;border:0;background:none;text-align:left;cursor:pointer;font-size:14px}
+.kid em{font-style:normal;font-size:12.5px;color:var(--text-3);margin-left:auto;flex:none}.kid em.warn{font-weight:600}
+.kdot{width:9px;height:9px;border-radius:50%;flex:none;margin:0 2px}
+.kin{margin:0 0 12px 23px;padding:12px 14px;border-radius:13px;background:var(--fill);font-size:13.5px;line-height:1.6}
+.wts{display:flex;align-items:center;gap:8px;padding:0 6px 9px;font-size:13px;color:var(--text-2)}
+.rpt{display:flex;flex-direction:column;padding:4px 14px;margin-bottom:8px}
+.rpt button{display:flex;align-items:center;gap:10px;min-height:42px;padding:0;border:0;background:none;font-size:13.5px;text-align:left;cursor:pointer}.rpt button+button{border-top:1px solid var(--hair)}
+#feed{background:var(--surface);position:absolute;right:14px;top:54px;width:392px;z-index:40;padding:6px 8px 10px}
+.nw{display:flex;gap:11px;padding:10px 10px;border-radius:12px;font-size:13.5px;line-height:1.5}.nw+.nw{margin-top:1px}.nw b{font-weight:600}.nw .f12{display:block;margin-top:1px}
+.nw>i{width:8px;height:8px;border-radius:50%;background:var(--blue);flex:none;margin-top:7px}.nw.old>i{background:none}
+.pkp{margin:2px 10px 10px 57px;padding:12px 14px;border-radius:13px;background:var(--fill);font-size:13px;line-height:1.55}
+.kv{display:grid;grid-template-columns:92px 1fr;gap:9px 12px;font-size:13.5px}.kv>span:nth-child(odd){color:var(--text-3)}
+.toastw{position:absolute;left:0;right:0;bottom:104px;display:flex;justify-content:center;z-index:70;pointer-events:none}
+
+.bd.root{width:1440px;height:auto;min-height:100vh;box-sizing:border-box;padding:28px 32px;display:grid;grid-template-columns:repeat(3,1fr);gap:24px 22px;align-content:start}
+.st{gap:9px}.st>div:first-child span{font-weight:400;margin-left:8px}.st .pn{height:344px;display:flex;flex-direction:column;overflow:hidden}.st .hd{height:50px}.st .aim .say{line-height:1.6}</style>
+<script>if(new URLSearchParams(location.search).get('mode')==='dark')document.documentElement.classList.add('dark')</script>
+</head><body><div class="root bd"><div class="col st"><div class="f14 w7">正在读<span class="f12 t3">等了一会儿才出现，不闪</span></div><div class="glass pn"><header class="hd"><b class="f15 grow ell">任务</b></header><div style="padding:10px 12px"><div class="row g12" style="padding:9px 6px"><span class="cc-skeleton" style="width:34px;height:34px;border-radius:50%;flex:none"></span><div class="col g8 grow"><span class="cc-skeleton" style="display:block;width:62%;height:13px;border-radius:7px"></span><span class="cc-skeleton" style="display:block;width:84%;height:11px;border-radius:7px"></span></div></div><div class="row g12" style="padding:9px 6px"><span class="cc-skeleton" style="width:34px;height:34px;border-radius:50%;flex:none"></span><div class="col g8 grow"><span class="cc-skeleton" style="display:block;width:62%;height:13px;border-radius:7px"></span><span class="cc-skeleton" style="display:block;width:84%;height:11px;border-radius:7px"></span></div></div><div class="row g12" style="padding:9px 6px"><span class="cc-skeleton" style="width:34px;height:34px;border-radius:50%;flex:none"></span><div class="col g8 grow"><span class="cc-skeleton" style="display:block;width:62%;height:13px;border-radius:7px"></span><span class="cc-skeleton" style="display:block;width:84%;height:11px;border-radius:7px"></span></div></div><div class="row g12" style="padding:9px 6px"><span class="cc-skeleton" style="width:34px;height:34px;border-radius:50%;flex:none"></span><div class="col g8 grow"><span class="cc-skeleton" style="display:block;width:62%;height:13px;border-radius:7px"></span><span class="cc-skeleton" style="display:block;width:84%;height:11px;border-radius:7px"></span></div></div></div></div></div><div class="col st"><div class="f14 w7">没读到<span class="f12 t3">已经有的不清空</span></div><div class="glass pn"><header class="hd"><b class="f15 grow ell">任务</b></header><div style="padding:12px 14px"><div class="cc-banner cc-banner-warn" style="display:flex;align-items:center;gap:10px"><span class="grow f13">没读到新的，下面是 2 分钟前的</span><button class="cc-btn cc-btn-sec cc-btn-sm" data-act="soon">再试一次</button></div></div><div style="padding:0 8px"><div class="tk"><span class="av10" style="width:34px;height:34px;font-size:13px;background:linear-gradient(150deg,#FFC9A8,#F08F7A)">林<i style="background:var(--blue)"></i></span><span class="grow"><span class="nm ell">发起审批时点击分组，界面卡住</span><span class="sb ell">审批 · 修好了，等你看</span></span></div><div class="tk"><span class="av10" style="width:34px;height:34px;font-size:11px;background:linear-gradient(150deg,#7FB2FF,#4C7DF0)">王芳<i style="background:var(--orange)"></i></span><span class="grow"><span class="nm ell">工资条打不开</span><span class="sb ell warn">薪酬 · 停下了，缺测试账号</span></span></div></div></div></div><div class="col st"><div class="f14 w7">第一次打开全局 AI<span class="f12 t3">例子按你有的项目写</span></div><div class="glass pn"><header class="hd"><b class="f15 grow ell">全局 AI</b></header><div class="col" style="flex:1;padding:16px 18px;gap:14px;justify-content:flex-start"><div style="padding-top:20px"><b style="font-size:20px">有什么要做的？</b><p class="f13 t2" style="margin:6px 0 14px;line-height:1.6">说一件坏了的、想加的，或者直接问。<br>我来看是哪个项目的事。</p><div class="col g8" style="align-items:flex-start"><button class="cc-btn cc-btn-sec" data-act="soon">审批里点分组就卡死，帮我修一下</button><button class="cc-btn cc-btn-sec" data-act="soon">所有项目里，还有哪些在等我？</button><button class="cc-btn cc-btn-sec" data-act="soon">考勤这周发了什么？</button></div></div></div></div></div><div class="col st"><div class="f14 w7">还没有项目<span class="f12 t3">菜单里点「项目」</span></div><div class="glass pn"><div class="col" style="flex:1;align-items:center;justify-content:center;text-align:center;padding:0 26px;gap:6px"><span class="ib" style="width:44px;height:44px;border-radius:14px;margin-bottom:6px"><i data-i="folder" data-s="20"></i></span><b class="f15">还没有能看的项目</b><span class="f13 t2" style="line-height:1.6">请管理员把你加进项目；<br>你能建项目的话，去设置里建一个。</span><div style="margin-top:8px"><button class="cc-btn cc-btn-pri" data-act="soon">去设置</button></div></div></div></div><div class="col st"><div class="f14 w7">看不到这件任务<span class="f12 t3">不说它叫什么</span></div><div class="glass pn"><div class="col" style="flex:1;align-items:center;justify-content:center;text-align:center;padding:0 26px;gap:6px"><span class="ib" style="width:44px;height:44px;border-radius:14px;margin-bottom:6px"><i data-i="eye" data-s="20"></i></span><b class="f15">看不到这件任务</b><span class="f13 t2" style="line-height:1.6">可能已经删了，<br>或者你不在这个项目里。</span><div style="margin-top:8px"><button class="cc-btn cc-btn-sec" data-act="soon">回到任务列表</button></div></div></div></div><div class="col st"><div class="f14 w7">别人负责的<span class="f12 t3">能看能问，不能替他点</span></div><div class="glass pn"><header class="hd"><b class="f15 grow ell">审批单撤回后状态错乱</b><span class="cc-tag cc-tag-t">进行中</span></header><div class="col" style="flex:1;padding:16px 18px;gap:14px;justify-content:flex-start"><div class="quo"><span class="av10" style="width:30px;height:30px;font-size:10px;background:linear-gradient(150deg,#9EDB9A,#4FB06A)">孙浩</span><div><span class="f12 t3">孙浩 · Tita</span><p>撤回以后还显示「审批中」</p></div></div><div class="ste"><div class="d"><span class="ck" style="background:var(--btn-ok-bg)">✓</span>找到原因<em>2 分钟</em></div><div class="d"><span class="ck" style="background:var(--btn-ok-bg)">✓</span>改好，自己测过<em>6 分钟</em></div></div><div class="f13 t2">等陈晨看结果。</div></div><div class="tf" style="padding:12px 14px 14px"><div class="box"><span class="idt mono">TK-20871</span><span class="grow f13 t3 ell">问问这件事，回答在左边的对话里</span><span class="snd"><i data-i="arrowup" data-s="16" data-w="2.4"></i></span></div></div></div></div><div class="col st"><div class="f14 w7">要它在这里改代码<span class="f12 t3">系统拦着，怎么说都一样</span></div><div class="glass pn"><header class="hd"><b class="f15 grow ell">全局 AI</b></header><div class="col" style="flex:1;padding:16px 18px;gap:14px;justify-content:flex-start"><div class="me" style="align-self:flex-end;font-size:14px">别交了，你就在这里把代码改了</div><div class="aim"><span class="orb o28"><i data-i="spark" data-s="13" style="color:#fff"></i></span><div class="grow"><div class="by">AI 同事</div><div class="say" style="font-size:14px">这里只查和分派，改不了代码。已经交给「审批」去做，做完告诉你。</div><div class="ln0" style="cursor:default"><span class="el"></span><b class="ell">审批单加导出</b><em>第 1 步，共 4 步</em></div></div></div></div></div></div><div class="col st"><div class="f14 w7">交过去，那边在问你<span class="f12 t3">还没开任务也找得到</span></div><div class="glass pn"><header class="hd"><b class="f15 grow ell">全局 AI</b></header><div class="col" style="flex:1;padding:16px 18px;gap:14px;justify-content:flex-start"><div class="me" style="align-self:flex-end;font-size:14px">审批和考勤的列表，都加个「只看我的」</div><div class="aim"><span class="orb o28"><i data-i="spark" data-s="13" style="color:#fff"></i></span><div class="grow"><div class="by">AI 同事</div><div class="say" style="font-size:14px">是两个项目的事，各交过去了。</div><div class="ln0" style="cursor:default"><span class="el"></span><b class="ell">审批 · 列表加「只看我的」</b><em>第 2 步，共 3 步</em></div><div class="ln0" style="cursor:default"><span class="el"></span><b class="ell">考勤</b><em>在那边问你一句</em></div><div style="margin-top:8px"><button class="cc-btn cc-btn-sec" data-act="soon">去「考勤」看</button></div></div></div></div></div></div><div class="col st"><div class="f14 w7">别人先选了项目<span class="f12 t3">两个人同时点，只算第一个</span></div><div class="glass pn"><header class="hd"><b class="f15 grow ell">任务</b></header><div style="padding:12px 14px"><div class="cc-banner cc-banner-info f13">王芳已经放到「目标」了，正在修。</div></div><div style="padding:0 8px"><div class="tk"><span class="av10" style="width:34px;height:34px;font-size:11px;background:linear-gradient(150deg,#9EDB9A,#4FB06A)">孙浩<i style="background:var(--teal)"></i></span><span class="grow"><span class="nm ell">打印出来少一页</span><span class="sb ell">目标 · 第 1 步，共 4 步：重现问题</span></span></div></div></div></div></div><script src="icons.js"></script></body></html>
