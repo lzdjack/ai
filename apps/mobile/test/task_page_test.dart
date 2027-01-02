@@ -130,11 +130,14 @@ Map<String, Object?> _ticket(
   'stages': null,
   ...more,
   'rounds': [
-    _round(switch (status) {
-      'fixing' => 'fixing',
-      'needs_help' => 'needs_help',
-      _ => 'delivered',
-    }, {if (status != 'fixing' && status != 'needs_help') 'delivery': _delivery(), ...round}),
+    _round(
+      switch (status) {
+        'fixing' => 'fixing',
+        'needs_help' => 'needs_help',
+        _ => 'delivered',
+      },
+      {if (status != 'fixing' && status != 'needs_help') 'delivery': _delivery(), ...round},
+    ),
   ],
 };
 
@@ -160,7 +163,14 @@ Map<String, Object?> _triage({String status = 'done', List<Map<String, Object?>>
               },
               'f': {
                 'type': 'field',
-                'props': {'key': 'severity', 'label': '严重程度', 'current': 'P2', 'value': 'P1', 'reason': '影响所有人', 'confidence': 'high'},
+                'props': {
+                  'key': 'severity',
+                  'label': '严重程度',
+                  'current': 'P2',
+                  'value': 'P1',
+                  'reason': '影响所有人',
+                  'confidence': 'high',
+                },
               },
             },
           },
@@ -261,7 +271,14 @@ Map<String, Object?> _task(String id, {String state = 'running', Map<String, Obj
   'started_at': _now,
   'last_activity_at': _now,
   'stopped_at': null,
+  'merged': null,
+  'merge_left': null,
   ...more,
+};
+
+/// 修这一轮的那段对话；[plan] 是「计划写好了在等点头」
+Map<String, Object?> _doing({String? plan}) => {
+  'round_task': {'session_id': 'fix', 'state': 'running', 'steps': <Object>[], 'plan': plan, 'asked': null},
 };
 
 class _Server implements HttpClientAdapter {
@@ -295,12 +312,13 @@ class _Server implements HttpClientAdapter {
             ? _json(404, {'code': 'ai.session_not_found', 'message': '不在了'})
             : _json(200, {
                 'task': tasks[id],
+                'brief': null,
                 'plan': null,
                 'changes': <Object>[],
+                'checks_run': false,
                 'result': null,
-                'brief': null,
                 'computer': null,
-                'project': null,
+                'subtasks': <Object>[],
               });
       }
       return _json(200, {
@@ -330,16 +348,19 @@ class _Server implements HttpClientAdapter {
         fail--;
         return _json(500, {'code': 'app.internal', 'message': '服务器出错了'});
       }(),
-      'GET /tickets/1' when ticket != null => _json(200, ticket!),
+      'GET /tickets/1' =>
+        ticket == null
+            ? _json(404, {'code': 'ticket.not_found', 'message': '没有这张单'})
+            : _json(200, ticket!),
       'GET /tickets/1/triage' when triage != null => _json(200, triage!),
       'GET /tickets/1/log-lookups' => _list(lookups),
       'GET /tickets/1/delivery' when env => _json(200, _deliveryView),
       'GET /projects/p1/readiness' || 'GET /projects/p2/readiness' => _json(200, {
-        'project': {'id': 'p1', 'name': '审批'},
         'items': [
-          {'key': 'code', 'ok': true, 'fix_url': null},
+          {'key': 'code', 'ok': true, 'required': true, 'hint_code': ''},
         ],
         'ready': true,
+        'sees_pictures': true,
       }),
       'GET /projects/p1/environments' || 'GET /projects/p2/environments' => _list(const []),
       'GET /item-page' when itemPage != null => _json(200, {'layout': null, 'can_edit': true, 'page': itemPage}),
@@ -357,13 +378,12 @@ class _Server implements HttpClientAdapter {
       ]),
       'GET /ai/sessions' => _list([for (final id in tasks.keys) _session(id)]),
       'POST /ai/projects/p1/session' => _json(200, {'id': 'talk'}),
-      'POST /ai/commands' => _json(200, {
-        'client_msg_id': body['client_msg_id'],
-        'status': 'accepted',
-        'reason': null,
-      }),
+      'POST /ai/commands' => _json(200, {'client_msg_id': body['client_msg_id'], 'status': 'accepted', 'reason': null}),
       'POST /tickets/1/send-to-pc' => _json(200, {'ok': true}),
-      _ when o.method != 'GET' && RegExp(r' /tickets/1/info-requests/|/triage').hasMatch(route) => _json(200, _triage()),
+      _ when o.method != 'GET' && RegExp(r' /tickets/1/info-requests/|/triage').hasMatch(route) => _json(
+        200,
+        _triage(),
+      ),
       _ when o.method != 'GET' && route.contains(' /tickets/1/') => _json(200, ticket!),
       _ => _json(404, {'code': 'http.not_found', 'message': route}),
     };
@@ -419,7 +439,11 @@ Future<ProviderContainer> _show(
     retry: noRetry,
     overrides: [
       sessionConfigProvider.overrideWithValue(
-        SessionConfig(baseUrl: 'http://cc.test', keychain: keychain, adapter: WithWork(server, details: details)),
+        SessionConfig(
+          baseUrl: 'http://cc.test',
+          keychain: keychain,
+          adapter: WithWork(server, details: details),
+        ),
       ),
     ],
   );
@@ -497,7 +521,13 @@ Map<String, Object?> _doubts(String status) => {
   },
 };
 
-const _recall = {'kind': 'recalled', 'at': '2027-01-01T08:00:00.000Z', 'kept_by_name': null, 'kept_at': null, 'platform': 'Jira'};
+const _recall = {
+  'kind': 'recalled',
+  'at': '2027-01-01T08:00:00.000Z',
+  'kept_by_name': null,
+  'kept_at': null,
+  'platform': 'Jira',
+};
 
 /// 服务端登记的每个操作在手机上从哪里点、点了交给服务端的是什么
 final _ops = <String, _Op>{
@@ -508,24 +538,42 @@ final _ops = <String, _Op>{
     'POST /tickets/1/review',
     body: {'decision': 'approve', 'review_rev': 3, 'delivery_digest': 'digest-1'},
   ),
-  'item.send_back': _op(_info(), _ticket('in_review', can: ['item.send_back']), (t) async {
-    await _word(t, _l.mTkReject);
-    await t.enterText(find.byType(CupertinoTextField).last, '还是卡');
-    await t.pump();
-    await _word(t, _l.wbRejectSubmit);
-  }, 'POST /tickets/1/review', body: {'decision': 'reject', 'comment': '还是卡'}),
-  'item.retry': _op(_info(), _ticket('needs_help', can: ['item.retry'], round: {'reason': 'repro_failed', 'flow_id': 'f1'}), (t) async {
-    await _word(t, _l.mLogRetry);
-    await t.enterText(find.byType(CupertinoTextField).last, '用管理员账号');
-    await t.pump();
-    await _word(t, _l.rvLogRetry);
-  }, 'POST /tickets/1/retry', body: {'note': '用管理员账号'}),
-  'item.answer': _op(_page(), _ticket('needs_help', can: ['item.answer'], round: {'reason': 'need_info'}), (t) async {
-    await t.enterText(find.byType(CupertinoTextField).last, '用测试环境');
-    await t.pump();
-    await t.testTextInput.receiveAction(TextInputAction.send);
-    await _settle(t);
-  }, 'POST /ai/commands', body: {'session_id': 'talk', 'text': '用测试环境'}),
+  'item.send_back': _op(
+    _info(),
+    _ticket('in_review', can: ['item.send_back']),
+    (t) async {
+      await _word(t, _l.mTkReject);
+      await t.enterText(find.byType(CupertinoTextField).last, '还是卡');
+      await t.pump();
+      await _word(t, _l.wbRejectSubmit);
+    },
+    'POST /tickets/1/review',
+    body: {'decision': 'reject', 'comment': '还是卡'},
+  ),
+  'item.retry': _op(
+    _info(),
+    _ticket('needs_help', can: ['item.retry'], round: {'reason': 'repro_failed', 'flow_id': 'f1'}),
+    (t) async {
+      await _word(t, _l.mLogRetry);
+      await t.enterText(find.byType(CupertinoTextField).last, '用管理员账号');
+      await t.pump();
+      await _word(t, _l.rvLogRetry);
+    },
+    'POST /tickets/1/retry',
+    body: {'note': '用管理员账号'},
+  ),
+  'item.answer': _op(
+    _page(),
+    _ticket('needs_help', can: ['item.answer'], round: {'reason': 'need_info'}),
+    (t) async {
+      await t.enterText(find.byType(CupertinoTextField).last, '用测试环境');
+      await t.pump();
+      await t.testTextInput.receiveAction(TextInputAction.send);
+      await _settle(t);
+    },
+    'POST /ai/commands',
+    body: {'session_id': 'talk', 'text': '用测试环境'},
+  ),
   'item.restart': _op(
     _info(),
     _ticket('needs_help', can: ['item.restart'], round: {'reason': 'stopped'}),
@@ -559,10 +607,16 @@ final _ops = <String, _Op>{
     'POST /tickets/1/self-delivery',
     foot: workFoot(action: 'item.hand_in'),
   ),
-  'item.move_project': _op(_info(), _ticket('fixing', can: ['item.move_project']), (t) async {
-    await _word(t, _l.mTkMove);
-    await _word(t, '考勤');
-  }, 'POST /tickets/1/project', body: {'project_id': 'p2'}),
+  'item.move_project': _op(
+    _info(),
+    _ticket('fixing', can: ['item.move_project']),
+    (t) async {
+      await _word(t, _l.mTkMove);
+      await _word(t, '考勤');
+    },
+    'POST /tickets/1/project',
+    body: {'project_id': 'p2'},
+  ),
   'item.complete': _op(
     _info(),
     _ticket(
@@ -779,7 +833,7 @@ const _acceptance = {
 
 final _deliveryView = {
   'ticket_id': '1',
-  'flow': null,
+  'flow': {'id': 'f1', 'round_no': 1, 'status': 'running'},
   'stages': {'test': true, 'production': true},
   'nodes': <Object>[],
   'merge_requests': <Object>[],
@@ -857,13 +911,7 @@ void main() {
         ..ticket = x.ticket
         ..triage = x.triage;
       // 高一点，一页里的都搭出来
-      await _show(
-        tester,
-        server,
-        x.page,
-        details: {if (x.foot != null) 'ticket/1': _detailOf(x.foot)},
-        height: 2400,
-      );
+      await _show(tester, server, x.page, details: {if (x.foot != null) 'ticket/1': _detailOf(x.foot)}, height: 2400);
       await x.go(tester);
       final hit = server.sent.where((s) => s.$1 == x.sends).toList();
       expect(hit, hasLength(1), reason: '$id: ${server.sent}');
@@ -912,5 +960,241 @@ void main() {
       expect([for (final b in order) ?at[b]], [...at.values]..sort());
     }
     expect(blocks.difference(seen), isEmpty);
+  });
+
+  // 服务端给什么主按钮，按下去就做哪一件（第 24 条）；两端不各算一份
+  final feet = <(String, Map<String, Object?>, String, String, Map<String, Object?>)>[
+    ('task.agree_plan', {'task': 'k1', 'version': 2}, _l.workDoTaskAgreePlan, 'POST /ai/sessions/fix/plan/agree', {}),
+    (
+      'item.change',
+      {'item': 'M-1', 'field': 'assignee', 'value': 'u1'},
+      _l.workDoItemChange,
+      'POST /tickets/1/triage/tr1/fields/assignee/change',
+      {'value': 'u1'},
+    ),
+    (
+      'release.to_test',
+      {'item': 'M-1', 'round': 1},
+      _l.workDoReleaseToTest,
+      'POST /tickets/1/delivery/test',
+      {'round_no': 1},
+    ),
+    (
+      'release.approve_merge',
+      {'item': 'M-1', 'head': 'abc'},
+      _l.workDoReleaseApproveMerge,
+      'POST /tickets/1/delivery/merge-review',
+      {},
+    ),
+    (
+      'release.retest',
+      {'item': 'M-1', 'release_task_id': 'r1'},
+      _l.workDoReleaseRetest,
+      'POST /tickets/1/delivery/retest',
+      {'release_task_id': 'r1'},
+    ),
+    ('release.approve', {'item': 'M-1'}, _l.workDoReleaseApprove, 'POST /tickets/1/delivery/approval', {}),
+    ('release.merge_main', {'item': 'M-1'}, _l.workDoReleaseMergeMain, 'POST /tickets/1/delivery/main', {}),
+    (
+      'release.retry',
+      {'item': 'M-1', 'node_key': 'test_build'},
+      _l.workDoReleaseRetry,
+      'POST /tickets/1/delivery/retry',
+      {'node_key': 'test_build'},
+    ),
+    (
+      'item.platform_done',
+      {'item': 'M-1', 'report': 'x1'},
+      _l.workDoItemPlatformDone,
+      'POST /tickets/1/platform-confirm',
+      {'external_id': 'x1'},
+    ),
+  ];
+  for (final (action, args, label, sends, body) in feet) {
+    testWidgets('the button at the bottom: $action', (tester) async {
+      final server = _Server()
+        ..ticket = _ticket('approved', more: _doing())
+        ..triage = _triage()
+        ..env = true;
+      await _show(
+        tester,
+        server,
+        _page(),
+        details: {
+          'ticket/1': {..._detailOf(workFoot(action: action, args: args)), 'session_id': 'fix'},
+        },
+      );
+      expect(find.byType(CcPrimaryButton), findsOneWidget);
+      await tester.tap(find.widgetWithText(CcPrimaryButton, label));
+      await _settle(tester);
+      final hit = server.sent.where((s) => s.$1.startsWith(sends)).toList();
+      expect(hit, hasLength(1), reason: '${server.sent}');
+      for (final MapEntry(:key, :value) in body.entries) {
+        expect(hit.single.$2, containsPair(key, value));
+      }
+    });
+  }
+
+  testWidgets('发布到正式环境 and 停下来 ask once more; what the button will do is said above it', (tester) async {
+    for (final (action, label, go, sends) in [
+      ('release.to_production', _l.workDoReleaseToProduction, _l.mTkProdGo, 'POST /tickets/1/delivery/production'),
+      ('item.stop', _l.workDoItemStop, _l.mAicTaskStopConfirm, 'POST /tickets/1/stop'),
+    ]) {
+      final server = _Server()
+        ..ticket = _ticket('approved')
+        ..env = true;
+      await _show(
+        tester,
+        server,
+        _page(),
+        details: {
+          'ticket/1': _detailOf(workFoot(action: action, args: const {'item': 'M-1'}, note: 'work.note.production')),
+        },
+      );
+      expect(find.text(_l.workNoteProduction), findsOneWidget);
+      await tester.tap(find.widgetWithText(CcPrimaryButton, label));
+      await _settle(tester);
+      expect(server.sent, isEmpty);
+      await tester.tap(find.widgetWithText(CcPrimaryButton, go));
+      await _settle(tester);
+      expect(server.sent.single.$1, sends);
+    }
+  });
+
+  testWidgets('words go where the server says: the task fixing it, or the project\'s talk pointing at it', (
+    tester,
+  ) async {
+    final server = _Server()..ticket = _ticket('fixing', more: _doing());
+    Future<Map<Object?, Object?>> say(Map<String, Object?> to, String hint, String gray) async {
+      server.sent.clear();
+      await _show(
+        tester,
+        server,
+        _page(),
+        details: {'ticket/1': _detailOf(null, say: to, hint: hint)},
+      );
+      final input = find.byType(CupertinoTextField);
+      expect(tester.widget<CupertinoTextField>(input).placeholder, gray);
+      await tester.enterText(input, '  先别动导出  ');
+      await tester.pump();
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await _settle(tester);
+      return server.sent.singleWhere((s) => s.$1 == 'POST /ai/commands').$2;
+    }
+
+    final task = await say({'kind': 'task', 'id': 'fix'}, 'work.say.hold', _l.workSayHold);
+    expect((task['session_id'], task['refs']), ('fix', null));
+    final project = await say({'kind': 'project', 'id': 'p1'}, 'work.say.wrong', _l.workSayWrong);
+    expect(project['session_id'], 'talk');
+    expect(((project['refs']! as List).single as Map)['ticket_no'], 'M-1');
+  });
+
+  testWidgets('each state: reading, not read, not for this person, without network', (tester) async {
+    final server = _Server()..fail = 1;
+    server.ticket = _ticket('in_review', can: ['item.send_back']);
+    await _show(tester, server, _page());
+    expect(find.text(_l.mTkFailed), findsOneWidget);
+    expect(find.textContaining('服务器出错了'), findsOneWidget);
+    await _word(tester, _l.mWorkAgain);
+    expect(find.text('切换分组后列表卡住'), findsOneWidget);
+
+    await _show(tester, _Server(), _page());
+    expect(find.text(_l.mTkGone), findsOneWidget);
+    expect(find.text(_l.mTkGoneSub), findsOneWidget);
+
+    // 断网：已经显示的还在，审核要等有网
+    final app = await _show(tester, server, _page());
+    app.read(onlineProvider.notifier).set(false);
+    await _settle(tester);
+    expect(find.text('切换分组后列表卡住'), findsOneWidget);
+    await tester.tap(find.text(_l.mOfflineReviewLocked));
+    await _settle(tester);
+    expect(server.sent, isEmpty);
+  });
+
+  testWidgets('done at the same time: one open at once, the one asking first, answered where it stands', (
+    tester,
+  ) async {
+    final server = _Server()..ticket = _ticket('fixing', more: _doing());
+    for (final id in ['a', 'b']) {
+      server.tasks[id] = _task(id, state: id == 'a' ? 'asking' : 'running');
+    }
+    server.said['a'] = [
+      {
+        'id': 1,
+        'seq': 1,
+        'kind': 'tool',
+        'text': '',
+        'at': _now,
+        'tool': {'name': 'ask_user', 'outcome': 'done'},
+        'question': {
+          'text': '金额用哪种分隔？',
+          'why': '',
+          'options': ['按千分位', '按万分位'],
+        },
+      },
+    ];
+    Map<String, Object?> child(String id, String name, String state, bool answerable) => {
+      'session_id': id,
+      'name': name,
+      'steps': {'done': 1, 'total': 2, 'now': '改导出'},
+      'state': state,
+      'answerable': answerable,
+    };
+    await _show(
+      tester,
+      server,
+      _page(),
+      height: 1600,
+      details: {
+        'ticket/1': workDetail(
+          workRow(id: '1', no: 'M-1', title: '切换分组后列表卡住'),
+          children: [child('a', '导出', 'asking', true), child('b', '列表', 'running', false)],
+        ),
+      },
+    );
+    expect(find.text(_l.workChildren(2)), findsOneWidget);
+    expect(find.text('金额用哪种分隔？'), findsOneWidget);
+    await _word(tester, '按万分位');
+    final said = server.sent.singleWhere((s) => s.$1 == 'POST /ai/commands').$2;
+    expect((said['session_id'], said['text']), ('a', '按万分位'));
+    await _word(tester, '列表');
+    expect(find.text('金额用哪种分隔？'), findsNothing);
+    expect(find.text('改导出'), findsOneWidget);
+    await _word(tester, '列表');
+    expect(find.text('改导出'), findsNothing);
+  });
+
+  testWidgets('a task without a ticket: its steps, 打开, its own button and where words go', (tester) async {
+    final server = _Server();
+    server.tasks['s1'] = _task('s1');
+    await _show(
+      tester,
+      server,
+      AiTaskPage(id: 's1', onUnbuilt: () {}, onOpen: (_) {}),
+      details: {
+        'task/t-s1': workDetail(
+          workRow(type: 'task', id: 't-s1', title: '导出报表慢'),
+          session: 's1',
+          say: {'kind': 'task', 'id': 's1'},
+          hint: 'work.say.hold',
+          foot: workFoot(action: 'task.stop', args: {'session_id': 's1'}),
+        ),
+      },
+    );
+    expect(find.text('导出报表慢'), findsOneWidget);
+    expect(find.text('改导出'), findsOneWidget);
+    expect(find.widgetWithText(CcPrimaryButton, _l.workDoTaskStop), findsOneWidget);
+    await tester.enterText(find.byType(CupertinoTextField), '只改导出');
+    await tester.pump();
+    await tester.testTextInput.receiveAction(TextInputAction.send);
+    await _settle(tester);
+    expect(server.sent.singleWhere((s) => s.$1 == 'POST /ai/commands').$2['session_id'], 's1');
+    await tester.tap(find.byType(OpenPill));
+    await _settle(tester);
+    // 没改代码的没有「代码改动」
+    expect([for (final x in tester.widgetList<DataLine>(find.byType(DataLine))) x.title], [_l.mAicTaskInfo]);
+    await _word(tester, _l.mAicTaskInfo);
+    expect(tester.takeException(), isNull);
   });
 }
