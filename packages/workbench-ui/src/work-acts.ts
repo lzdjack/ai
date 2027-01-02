@@ -9,6 +9,8 @@ export interface ActRuns {
   /** 从头再来一轮：写一句哪里不对，这一轮作废 */
   again: () => void;
   move: () => void;
+  /** 分诊过的才换得了项目；没分诊过的不写为什么换不了 */
+  triaged: boolean;
   /** 不修了：原单撤回的、缺修复人的才有这一步 */
   drop?: (() => void) | undefined;
   /** 改这个页面 */
@@ -27,8 +29,8 @@ export function infoActs(d: TicketDetail, run: ActRuns, t: Translate): InfoAct[]
     ...can(act('item.take_over', t('wb.takeover.btn'), run.takeOver)),
     ...can(act('item.give_back', t('wb.takeover.give_back'), run.giveBack)),
     ...can(act('item.send_back', t('pj.act.again'), run.again)),
-    // 不是他修的，说为什么换不了也没用
-    ...(d.is_assignee ? move : can(move)),
+    // 不是本人修的，说为什么换不了也没用
+    ...(d.is_assignee && run.triaged ? move : can(move)),
     ...(run.drop ? [{ key: 'drop', label: t('pj.act.drop'), run: run.drop, quiet: true }] : []),
     ...(run.edit ? [{ key: 'edit', label: t('ip.edit'), run: run.edit, quiet: true }] : []),
   ];

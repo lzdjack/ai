@@ -11551,6 +11551,7 @@
   "pj.close_tab": "关掉「{name}」",
   "pj.from_plugin": "来自插件「{name}」",
   "pj.tag.stopped": "停下了",
+  "pj.brief_how": "怎么做",
   "pj.fold": "收起",
   "pj.unfold": "看全部的话",
   "pj.see_log": "看日志",

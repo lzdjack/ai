@@ -296,179 +296,168 @@ export function TicketTriageSection(p: {
       ))}
 
       {latest ? (
-        <div className="tr-row">
-          <span className="cc-avatar-team" aria-hidden="true">
-            <UsersIcon width={15} height={15} />
-          </span>
-          <div className="tr-card-col">
-            {latest.status === 'done' && latest.card ? (
-              <UiCard
-                spec={latest.card}
-                icon="team"
-                title={t('triage.card.header', { name: teamName })}
-                note={noteParts.join(' · ')}
-                busy={busyAction}
-                headerRight={
-                  canRetriage ? (
-                    <button
-                      type="button"
-                      className="cc-btn cc-btn-xs cc-btn-sec"
-                      disabled={busyAction}
-                      onClick={() => setRetriaging(true)}
-                    >
-                      <RefreshIcon width={11} height={11} />
-                      {t('triage.action.retriage')}
-                    </button>
-                  ) : null
-                }
-                fields={{
-                  byKey: fieldsByKey,
-                  busyKey,
-                  onAdopt: (key) =>
-                    void runMutation(() => p.calls.adopt(p.ticketId, latest.id, key), key),
-                  onChange: (key) => {
-                    const s = latest.suggestions.find((x) => x.key === key);
-                    if (s) setChanging(s);
-                  },
-                  onUndo: (key) =>
-                    void runMutation(() => p.calls.undo(p.ticketId, latest.id, key), key),
-                  onProposeRule: changed.length ? askAlways : undefined,
-                }}
-                missing={{
-                  keyLabel: (k) => t(`triage.ask.name.${k}`),
-                  renderStatus: renderMissingStatus,
-                }}
-                onRef={p.onOpenTicketRef}
-                footer={
-                  <span>
-                    {t(anyDecided ? 'triage.card.footer_decided' : 'triage.card.footer_pending')}
-                  </span>
-                }
-              />
-            ) : latest.status === 'running' ? (
-              <div className="cc-card cc-uis tr-status-card">
-                <div className="cc-uis-hd">
-                  <span className="cc-uis-ic is-team">
-                    <UsersIcon width={13} height={13} />
-                  </span>
-                  <span className="cc-uis-title">
-                    {t('triage.card.header', { name: teamName })}
-                  </span>
-                  <span className="cc-uis-note">{t('triage.status.running')}</span>
-                </div>
-                <div className="cc-uis-steps">
-                  {(['read', 'similar', 'judge', 'write'] as const).map((step, i) => (
-                    <Fragment key={step}>
-                      {i ? <span className={`cc-uis-bar${i <= 1 ? ' is-ok' : ''}`} /> : null}
-                      <span
-                        className={`cc-uis-step is-${i === 0 ? 'done' : i === 1 ? 'current' : 'todo'}`}
-                      >
-                        <span className="cc-uis-ck">
-                          {i === 0 ? (
-                            <CheckIcon width={11} height={11} strokeWidth={2.6} />
-                          ) : i === 1 ? (
-                            <LoaderIcon width={11} height={11} />
-                          ) : null}
-                        </span>
-                        {t(`triage.step.${step}`)}
-                      </span>
-                    </Fragment>
-                  ))}
-                </div>
-                <div className="cc-uis-foot">
-                  <span>
-                    {t('triage.running.wait_hint', { n: view.team_agent.wait_before_fix_min })}
-                  </span>
-                </div>
-              </div>
-            ) : latest.status === 'queued' ? (
-              <div className="cc-card cc-uis tr-status-card">
-                <div className="cc-uis-hd">
-                  <span className="cc-uis-ic is-team">
-                    <UsersIcon width={13} height={13} />
-                  </span>
-                  <span className="cc-uis-title">
-                    {t('triage.card.header', { name: teamName })}
-                  </span>
-                  <span className="cc-uis-note">{t('triage.status.queued')}</span>
-                </div>
-                <div className="f13 t2" style={{ lineHeight: 1.6 }}>
-                  {view.queue
-                    ? t('triage.queued.desc', {
-                        pos: view.queue.position,
-                        at: hm(view.queue.estimated_at),
-                      })
-                    : t('triage.queued.desc_short')}
-                </div>
-                <div className="cc-uis-foot">
-                  <span style={{ color: 'var(--ink-orange)', fontWeight: 600 }}>
-                    {t('triage.queued.not_blocking')}
-                  </span>
-                </div>
-              </div>
-            ) : latest.status === 'failed' ? (
-              <div className="cc-card cc-uis tr-status-card">
-                <div className="cc-uis-hd">
-                  <span className="cc-uis-ic is-team">
-                    <UsersIcon width={13} height={13} />
-                  </span>
-                  <span className="cc-uis-title">
-                    {t('triage.card.header', { name: teamName })}
-                  </span>
-                  <span className="cc-uis-note">{t('triage.status.failed')}</span>
-                  {canRetriage ? (
-                    <button
-                      type="button"
-                      className="cc-btn cc-btn-xs cc-btn-sec"
-                      disabled={busyAction}
-                      onClick={() => setRetriaging(true)}
-                    >
-                      <RefreshIcon width={11} height={11} />
-                      {t('triage.action.retriage')}
-                    </button>
-                  ) : null}
-                </div>
-                <div className="tr-err-box">
-                  {latest.error_code
-                    ? t(`triage.error.${latest.error_code}`)
-                    : t('triage.error.internal')}
-                </div>
-                <div className="cc-uis-foot">
-                  <span>{t('triage.failed.not_blocking')}</span>
-                </div>
-              </div>
-            ) : null}
-
-            {error ? <div className="ob-err">{error}</div> : null}
-            {always !== null ? (
-              <AlwaysCard
-                key={always}
-                text={always}
-                deciders={view.always_deciders}
-                onClose={() => setAlways(null)}
-                onYes={async (text) => {
-                  setTaught(
-                    await p.calls.teach({
-                      text,
-                      used_for: 'triage',
-                      source_ticket_id: p.ticketId,
-                    }),
-                  );
-                  setAlways(null);
-                }}
-              />
-            ) : null}
-            {taught ? (
-              <div className="tr-reply-bar" role="status">
-                <CheckIcon width={12} height={12} />
+        <div className="col g8">
+          {latest.status === 'done' && latest.card ? (
+            <UiCard
+              spec={latest.card}
+              icon="team"
+              title={t('triage.card.header', { name: teamName })}
+              note={noteParts.join(' · ')}
+              busy={busyAction}
+              headerRight={
+                canRetriage ? (
+                  <button
+                    type="button"
+                    className="cc-btn cc-btn-xs cc-btn-sec"
+                    disabled={busyAction}
+                    onClick={() => setRetriaging(true)}
+                  >
+                    <RefreshIcon width={11} height={11} />
+                    {t('triage.action.retriage')}
+                  </button>
+                ) : null
+              }
+              fields={{
+                byKey: fieldsByKey,
+                busyKey,
+                onAdopt: (key) =>
+                  void runMutation(() => p.calls.adopt(p.ticketId, latest.id, key), key),
+                onChange: (key) => {
+                  const s = latest.suggestions.find((x) => x.key === key);
+                  if (s) setChanging(s);
+                },
+                onUndo: (key) =>
+                  void runMutation(() => p.calls.undo(p.ticketId, latest.id, key), key),
+                onProposeRule: changed.length ? askAlways : undefined,
+              }}
+              missing={{
+                keyLabel: (k) => t(`triage.ask.name.${k}`),
+                renderStatus: renderMissingStatus,
+              }}
+              onRef={p.onOpenTicketRef}
+              footer={
                 <span>
-                  {taught.status === 'pending'
-                    ? t('remembered.asked', { who: namesOf(taught.deciders, t) })
-                    : t('triage.always.saved')}
+                  {t(anyDecided ? 'triage.card.footer_decided' : 'triage.card.footer_pending')}
+                </span>
+              }
+            />
+          ) : latest.status === 'running' ? (
+            <div className="cc-card cc-uis tr-status-card">
+              <div className="cc-uis-hd">
+                <span className="cc-uis-ic is-team">
+                  <UsersIcon width={13} height={13} />
+                </span>
+                <span className="cc-uis-title">{t('triage.card.header', { name: teamName })}</span>
+                <span className="cc-uis-note">{t('triage.status.running')}</span>
+              </div>
+              <div className="cc-uis-steps">
+                {(['read', 'similar', 'judge', 'write'] as const).map((step, i) => (
+                  <Fragment key={step}>
+                    {i ? <span className={`cc-uis-bar${i <= 1 ? ' is-ok' : ''}`} /> : null}
+                    <span
+                      className={`cc-uis-step is-${i === 0 ? 'done' : i === 1 ? 'current' : 'todo'}`}
+                    >
+                      <span className="cc-uis-ck">
+                        {i === 0 ? (
+                          <CheckIcon width={11} height={11} strokeWidth={2.6} />
+                        ) : i === 1 ? (
+                          <LoaderIcon width={11} height={11} />
+                        ) : null}
+                      </span>
+                      {t(`triage.step.${step}`)}
+                    </span>
+                  </Fragment>
+                ))}
+              </div>
+              <div className="cc-uis-foot">
+                <span>
+                  {t('triage.running.wait_hint', { n: view.team_agent.wait_before_fix_min })}
                 </span>
               </div>
-            ) : null}
-          </div>
+            </div>
+          ) : latest.status === 'queued' ? (
+            <div className="cc-card cc-uis tr-status-card">
+              <div className="cc-uis-hd">
+                <span className="cc-uis-ic is-team">
+                  <UsersIcon width={13} height={13} />
+                </span>
+                <span className="cc-uis-title">{t('triage.card.header', { name: teamName })}</span>
+                <span className="cc-uis-note">{t('triage.status.queued')}</span>
+              </div>
+              <div className="f13 t2" style={{ lineHeight: 1.6 }}>
+                {view.queue
+                  ? t('triage.queued.desc', {
+                      pos: view.queue.position,
+                      at: hm(view.queue.estimated_at),
+                    })
+                  : t('triage.queued.desc_short')}
+              </div>
+              <div className="cc-uis-foot">
+                <span style={{ color: 'var(--ink-orange)', fontWeight: 600 }}>
+                  {t('triage.queued.not_blocking')}
+                </span>
+              </div>
+            </div>
+          ) : latest.status === 'failed' ? (
+            <div className="cc-card cc-uis tr-status-card">
+              <div className="cc-uis-hd">
+                <span className="cc-uis-ic is-team">
+                  <UsersIcon width={13} height={13} />
+                </span>
+                <span className="cc-uis-title">{t('triage.card.header', { name: teamName })}</span>
+                <span className="cc-uis-note">{t('triage.status.failed')}</span>
+                {canRetriage ? (
+                  <button
+                    type="button"
+                    className="cc-btn cc-btn-xs cc-btn-sec"
+                    disabled={busyAction}
+                    onClick={() => setRetriaging(true)}
+                  >
+                    <RefreshIcon width={11} height={11} />
+                    {t('triage.action.retriage')}
+                  </button>
+                ) : null}
+              </div>
+              <div className="tr-err-box">
+                {latest.error_code
+                  ? t(`triage.error.${latest.error_code}`)
+                  : t('triage.error.internal')}
+              </div>
+              <div className="cc-uis-foot">
+                <span>{t('triage.failed.not_blocking')}</span>
+              </div>
+            </div>
+          ) : null}
+
+          {error ? <div className="ob-err">{error}</div> : null}
+          {always !== null ? (
+            <AlwaysCard
+              key={always}
+              text={always}
+              deciders={view.always_deciders}
+              onClose={() => setAlways(null)}
+              onYes={async (text) => {
+                setTaught(
+                  await p.calls.teach({
+                    text,
+                    used_for: 'triage',
+                    source_ticket_id: p.ticketId,
+                  }),
+                );
+                setAlways(null);
+              }}
+            />
+          ) : null}
+          {taught ? (
+            <div className="tr-reply-bar" role="status">
+              <CheckIcon width={12} height={12} />
+              <span>
+                {taught.status === 'pending'
+                  ? t('remembered.asked', { who: namesOf(taught.deciders, t) })
+                  : t('triage.always.saved')}
+              </span>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -576,43 +565,36 @@ function InfoRequestCard(p: {
     }
     if (req.status === 'answered') {
       return (
-        <div className="tr-row">
-          <span className="cc-avatar-team" aria-hidden="true">
-            <UsersIcon width={15} height={15} />
-          </span>
-          <div className="tr-card-col">
-            <div className="cc-card cc-uis tr-status-card">
-              <div className="cc-uis-hd">
-                <span className="cc-uis-ic is-team">
-                  <UsersIcon width={13} height={13} />
-                </span>
-                <span className="cc-uis-title">
-                  {t('triage.info.in_app_answered_title', { name: p.teamName })}
-                </span>
-                {req.answered_at ? (
-                  <span className="cc-uis-note">{hm(req.answered_at)}</span>
-                ) : null}
+        <div className="col g8">
+          <div className="cc-card cc-uis tr-status-card">
+            <div className="cc-uis-hd">
+              <span className="cc-uis-ic is-team">
+                <UsersIcon width={13} height={13} />
+              </span>
+              <span className="cc-uis-title">
+                {t('triage.info.in_app_answered_title', { name: p.teamName })}
+              </span>
+              {req.answered_at ? <span className="cc-uis-note">{hm(req.answered_at)}</span> : null}
+            </div>
+            {req.answer ? (
+              <div className="tr-quote-box">
+                {Object.entries(req.answer)
+                  .map(([k, v]) =>
+                    t('triage.ask.supplement_line', {
+                      name: t(`triage.ask.name.${k}`),
+                      value: v,
+                    }),
+                  )
+                  .join('\n')}
               </div>
-              {req.answer ? (
-                <div className="tr-quote-box">
-                  {Object.entries(req.answer)
-                    .map(([k, v]) =>
-                      t('triage.ask.supplement_line', {
-                        name: t(`triage.ask.name.${k}`),
-                        value: v,
-                      }),
-                    )
-                    .join('\n')}
-                </div>
-              ) : null}
-              <div className="tr-reply-bar">
-                <CheckIcon width={12} height={12} />
-                <span className="grow">{t('triage.info.replied_retriaged_in_app')}</span>
-                <button type="button" className="cc-uis-link row g4" onClick={p.onJumpToLatest}>
-                  {t('triage.info.see_new_triage')}
-                  <ChevronRightIcon width={12} height={12} />
-                </button>
-              </div>
+            ) : null}
+            <div className="tr-reply-bar">
+              <CheckIcon width={12} height={12} />
+              <span className="grow">{t('triage.info.replied_retriaged_in_app')}</span>
+              <button type="button" className="cc-uis-link row g4" onClick={p.onJumpToLatest}>
+                {t('triage.info.see_new_triage')}
+                <ChevronRightIcon width={12} height={12} />
+              </button>
             </div>
           </div>
         </div>
@@ -620,27 +602,22 @@ function InfoRequestCard(p: {
     }
     if (req.form) {
       return (
-        <div className="tr-row">
-          <span className="cc-avatar-team" aria-hidden="true">
-            <UsersIcon width={15} height={15} />
-          </span>
-          <div className="tr-card-col">
-            <UiFormCard
-              spec={req.form}
-              icon="team"
-              title={t('triage.ask.form_title', { name: p.teamName, count: req.keys.length })}
-              note={hm(req.created_at)}
-              readOnly={!req.can_answer || req.status !== 'sent'}
-              busy={p.busy}
-              onSubmit={req.can_answer ? p.onAnswer : undefined}
-              onSkip={req.can_answer ? p.onSkip : undefined}
-              footer={
-                <span>
-                  {t(req.can_answer ? 'triage.info.form_footer' : 'triage.info.form_footer_other')}
-                </span>
-              }
-            />
-          </div>
+        <div className="col g8">
+          <UiFormCard
+            spec={req.form}
+            icon="team"
+            title={t('triage.ask.form_title', { name: p.teamName, count: req.keys.length })}
+            note={hm(req.created_at)}
+            readOnly={!req.can_answer || req.status !== 'sent'}
+            busy={p.busy}
+            onSubmit={req.can_answer ? p.onAnswer : undefined}
+            onSkip={req.can_answer ? p.onSkip : undefined}
+            footer={
+              <span>
+                {t(req.can_answer ? 'triage.info.form_footer' : 'triage.info.form_footer_other')}
+              </span>
+            }
+          />
         </div>
       );
     }
@@ -648,107 +625,102 @@ function InfoRequestCard(p: {
 
   // source_comment 渠道（或无 form 兜底）
   return (
-    <div className="tr-row">
-      <span className="cc-avatar-team" aria-hidden="true">
-        <UsersIcon width={15} height={15} />
-      </span>
-      <div className="tr-card-col">
-        <div className="cc-card cc-uis tr-status-card">
-          <div className="cc-uis-hd">
-            <span className="cc-uis-ic is-team">
-              <UsersIcon width={13} height={13} />
+    <div className="col g8">
+      <div className="cc-card cc-uis tr-status-card">
+        <div className="cc-uis-hd">
+          <span className="cc-uis-ic is-team">
+            <UsersIcon width={13} height={13} />
+          </span>
+          <span className="cc-uis-title">
+            {t('triage.info.source_title', { name: p.teamName })}
+          </span>
+          <span className="cc-uis-note">{hm(req.sent_at ?? req.created_at)}</span>
+          {p.sourceUrl ? (
+            <a className="cc-uis-link row g4" href={p.sourceUrl} target="_blank" rel="noreferrer">
+              {t('triage.info.open_source')}
+              <ExternalIcon width={11} height={11} />
+            </a>
+          ) : null}
+        </div>
+
+        {req.status === 'unsupported' ? (
+          <div className="cc-uis-miss">
+            <span className="f13 w6" style={{ color: 'var(--ink-orange)' }}>
+              {t('triage.info.unsupported')}
             </span>
-            <span className="cc-uis-title">
-              {t('triage.info.source_title', { name: p.teamName })}
+            <div className="cc-uis-chips">
+              {req.keys.map((k) => (
+                <span key={k} className="cc-tag cc-tag-o">
+                  {t(`triage.ask.name.${k}`)}
+                </span>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="f12 t3">
+              {t(
+                req.status === 'pending_confirm'
+                  ? 'triage.info.source_sub_confirm'
+                  : 'triage.info.source_sub_sent',
+                { no: p.ticketNo },
+              )}
+            </div>
+            <div className="tr-quote-box">{req.body}</div>
+          </>
+        )}
+
+        {req.status === 'pending_confirm' ? (
+          <div className="row g8">
+            <button
+              type="button"
+              className="cc-btn cc-btn-sm cc-btn-pri"
+              disabled={p.busy || !p.canAssign}
+              title={!p.canAssign ? t('triage.disabled.no_assign_perm') : undefined}
+              onClick={p.onConfirm}
+            >
+              {t('triage.info.send_now')}
+            </button>
+          </div>
+        ) : null}
+
+        {req.status === 'failed' ? (
+          <div className="row g8">
+            <span className="f12 grow" style={{ color: 'var(--ink-red)' }}>
+              {req.error_code
+                ? t(`triage.info_request.error.${req.error_code}`)
+                : t('triage.info.send_failed')}
             </span>
-            <span className="cc-uis-note">{hm(req.sent_at ?? req.created_at)}</span>
-            {p.sourceUrl ? (
-              <a className="cc-uis-link row g4" href={p.sourceUrl} target="_blank" rel="noreferrer">
-                {t('triage.info.open_source')}
-                <ExternalIcon width={11} height={11} />
-              </a>
-            ) : null}
+            <button
+              type="button"
+              className="cc-btn cc-btn-sm cc-btn-sec"
+              disabled={p.busy || !p.canAssign}
+              title={!p.canAssign ? t('triage.disabled.no_assign_perm') : undefined}
+              onClick={p.onResend}
+            >
+              {t('triage.info.resend')}
+            </button>
           </div>
+        ) : null}
 
-          {req.status === 'unsupported' ? (
-            <div className="cc-uis-miss">
-              <span className="f13 w6" style={{ color: 'var(--ink-orange)' }}>
-                {t('triage.info.unsupported')}
-              </span>
-              <div className="cc-uis-chips">
-                {req.keys.map((k) => (
-                  <span key={k} className="cc-tag cc-tag-o">
-                    {t(`triage.ask.name.${k}`)}
-                  </span>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <>
-              <div className="f12 t3">
-                {t(
-                  req.status === 'pending_confirm'
-                    ? 'triage.info.source_sub_confirm'
-                    : 'triage.info.source_sub_sent',
-                  { no: p.ticketNo },
-                )}
-              </div>
-              <div className="tr-quote-box">{req.body}</div>
-            </>
-          )}
-
-          {req.status === 'pending_confirm' ? (
-            <div className="row g8">
-              <button
-                type="button"
-                className="cc-btn cc-btn-sm cc-btn-pri"
-                disabled={p.busy || !p.canAssign}
-                title={!p.canAssign ? t('triage.disabled.no_assign_perm') : undefined}
-                onClick={p.onConfirm}
-              >
-                {t('triage.info.send_now')}
-              </button>
-            </div>
-          ) : null}
-
-          {req.status === 'failed' ? (
-            <div className="row g8">
-              <span className="f12 grow" style={{ color: 'var(--ink-red)' }}>
-                {req.error_code
-                  ? t(`triage.info_request.error.${req.error_code}`)
-                  : t('triage.info.send_failed')}
-              </span>
-              <button
-                type="button"
-                className="cc-btn cc-btn-sm cc-btn-sec"
-                disabled={p.busy || !p.canAssign}
-                title={!p.canAssign ? t('triage.disabled.no_assign_perm') : undefined}
-                onClick={p.onResend}
-              >
-                {t('triage.info.resend')}
-              </button>
-            </div>
-          ) : null}
-
-          {req.status === 'answered' ? (
-            <div className="tr-reply-bar">
-              <CheckIcon width={12} height={12} />
-              <span className="grow">
-                {t('triage.info.replied_retriaged', {
-                  who: req.reply_author || t('triage.info.reporter'),
-                  at: req.answered_at ? hm(req.answered_at) : '',
-                })}
-              </span>
-              <button type="button" className="cc-uis-link row g4" onClick={p.onJumpToLatest}>
-                {t('triage.info.see_new_triage')}
-                <ChevronRightIcon width={12} height={12} />
-              </button>
-            </div>
-          ) : null}
-
-          <div className="cc-uis-foot">
-            <span>{t('triage.info.source_footer')}</span>
+        {req.status === 'answered' ? (
+          <div className="tr-reply-bar">
+            <CheckIcon width={12} height={12} />
+            <span className="grow">
+              {t('triage.info.replied_retriaged', {
+                who: req.reply_author || t('triage.info.reporter'),
+                at: req.answered_at ? hm(req.answered_at) : '',
+              })}
+            </span>
+            <button type="button" className="cc-uis-link row g4" onClick={p.onJumpToLatest}>
+              {t('triage.info.see_new_triage')}
+              <ChevronRightIcon width={12} height={12} />
+            </button>
           </div>
+        ) : null}
+
+        <div className="cc-uis-foot">
+          <span>{t('triage.info.source_footer')}</span>
         </div>
       </div>
     </div>

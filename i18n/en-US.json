@@ -11551,6 +11551,7 @@
   "pj.close_tab": "Close \"{name}\"",
   "pj.from_plugin": "From the plugin \"{name}\"",
   "pj.tag.stopped": "Stopped",
+  "pj.brief_how": "How to do it",
   "pj.fold": "Show less",
   "pj.unfold": "Show all of it",
   "pj.see_log": "See the log",

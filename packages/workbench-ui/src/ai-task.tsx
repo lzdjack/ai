@@ -19,6 +19,7 @@ import {
   CodeIcon,
   EyeIcon,
   FileIcon,
+  ChevronRightIcon,
   HelpIcon,
   MessageQuestionIcon,
   MonitorIcon,
@@ -340,8 +341,15 @@ export function TaskBrief({ item }: { item: AiItem }) {
         </span>
       </div>
       <div className="f13 t2 aic-brief-txt">{b.goal}</div>
+      {/* 做法是系统写给 AI 的，长：点开才看 */}
       {b.how ? (
-        <div className="f12 t3 aic-brief-txt">{t('aic.task.brief_how', { text: b.how })}</div>
+        <details className="wp-past">
+          <summary>
+            <ChevronRightIcon width={14} height={14} />
+            {t('pj.brief_how')}
+          </summary>
+          <div className="f12 t3 aic-brief-txt">{b.how}</div>
+        </details>
       ) : null}
       {b.ai_notes ? (
         <div className="f12 t3 aic-brief-txt">{t('aic.task.brief_ai', { text: b.ai_notes })}</div>
@@ -864,7 +872,8 @@ export function TaskRail(p: {
       ) : (
         <TaskChecks detail={p.detail} stopped={stopped} />
       )}
-      {subtasks.length ? (
+      {/* 拆出来的几件在「结果」里 */}
+      {subtasks.length && !p.noSteps ? (
         <div className="card aic-mini">
           <div className="wb-mini">{t('aic.task.subtasks', { n: subtasks.length })}</div>
           {subtasks.map((s) => (

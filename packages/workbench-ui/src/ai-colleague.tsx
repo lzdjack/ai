@@ -498,7 +498,7 @@ export function AiConversation(p: AiConversationProps) {
       seeking.current = { to: p.seek, pages: SEEK_PAGES };
       resume.current = false;
       setSought(null);
-    }
+    } else if (aim.current && !p.seek) setSought(null);
     aim.current = p.seek;
     const now = seeking.current;
     if (!now || !d) return;

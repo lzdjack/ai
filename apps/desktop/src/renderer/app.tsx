@@ -1609,6 +1609,8 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           const inside =
             dock === 'project' && !!project && (project === spot.project || !spot.project);
           wantSeek.current = !inside;
+          // 换了一件，上一件在对话里的框收掉
+          if (inside) setSeek(null);
           // 下一步在「发布」里等着我的，直接打开那个标签
           const release =
             ref.type === 'ticket' &&
@@ -2185,7 +2187,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       title={row?.title ?? items.find((x) => x.id === work?.id)?.title ?? t('pj.task')}
       sub={
         row && row.ref.type !== 'ticket'
-          ? row.by
+          ? row.by && row.by !== me.display_name
             ? t('pj.said_by', { name: row.by })
             : t('pj.said_me')
           : null
@@ -2260,8 +2262,14 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
         }}
       />
     ) : null;
-    // 还没开始修：差哪几样、猜的是谁直接写在结果里；开始以后在「任务信息」里
-    const early = detail.rounds.length < 2 && detail.rounds[0]?.status === 'queued';
+    // 还没开始修、或者在问我：差哪几样、猜的是谁直接写在结果里；别的时候在「任务信息」里
+    const early =
+      (detail.rounds.length < 2 && detail.rounds[0]?.status === 'queued') ||
+      !!triageView?.info_requests.some(
+        (x) =>
+          (x.status === 'sent' && x.can_answer) ||
+          (triageView.can_assign && (x.status === 'pending_confirm' || x.status === 'failed')),
+      );
     const acts = infoActs(
       detail,
       {
@@ -2272,6 +2280,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           ),
         again: () => openReject(),
         move: () => setMoving(''),
+        triaged: !!triageView?.latest,
         drop: vm.recall
           ? () =>
               ask(t('pj.act.drop'), t('pj.sure.drop'), t('pj.act.drop'), () =>

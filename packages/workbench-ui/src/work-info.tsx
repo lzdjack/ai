@@ -334,9 +334,9 @@ export function WorkInfo({
             <Pill tone="blue" style={{ height: 22 }}>
               {t('wb.rail.waiting_you')}
             </Pill>
-          ) : rail.progress.codeReview ? (
-            <span className="f12 t3">{rail.progress.codeReview}</span>
-          ) : null}
+          ) : (
+            <span className="f12 t3">{rail.progress.codeReview ?? t('wb.rail.not_started')}</span>
+          )}
         </div>
         {rail.progress.second ? (
           <div className="wb-kv">
@@ -365,7 +365,7 @@ export function WorkInfo({
           ) : rail.progress.releaseMine && onRelease ? (
             <button
               type="button"
-              className="f12 w6"
+              className="f12 w6 rv-plain"
               style={{ color: 'var(--ink-orange)' }}
               onClick={onRelease}
             >
