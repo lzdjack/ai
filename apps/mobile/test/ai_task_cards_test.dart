@@ -136,30 +136,13 @@ void main() {
     }
   });
 
-  testWidgets('merged into another (PJ1c): the head says where, leads there, and has nothing to stop', (tester) async {
+  test('merged into another (PJ1c): the word for its state says where', () {
+    final l = lookupL(const Locale('zh'));
     const into = {'no': 'M-12', 'title': '导出报表慢', 'ticket_id': 'k1', 'session_id': null};
-    AiTaskSummary task(String state, [String? left]) =>
-        AiTaskSummary.fromJson({..._taskJson, 'state': state, 'stopped_at': null, 'merged': into, 'merge_left': left});
-    var opened = 0;
-    Widget head(AiTaskSummary x) => AicTaskHead(
-      title: '按钮点不动',
-      task: x,
-      detail: null,
-      busy: false,
-      onView: null,
-      onStop: () {},
-      onGoOn: () {},
-      onInfo: () {},
-      onInto: () => opened++,
-    );
-    final l = await _pump(tester, head(task('running')));
-    expect(find.text(l.aicTaskMerging('M-12')), findsOneWidget);
-    expect(find.text(l.aicTaskStopBtn), findsNothing);
-    await _pump(tester, head(task('cancelled', 'own')));
-    expect(find.text(l.aicTaskMerged('M-12')), findsOneWidget);
-    expect(find.text(l.mergeLeftOwn), findsOneWidget);
-    await tester.tap(find.text(l.aicTaskMergedOpen('M-12')));
-    expect(opened, 1);
+    AiTaskSummary task(String state) =>
+        AiTaskSummary.fromJson({..._taskJson, 'state': state, 'stopped_at': null, 'merged': into});
+    expect(aiTaskState(task('running'), l), l.aicTaskMerging('M-12'));
+    expect(aiTaskState(task('cancelled'), l), l.aicTaskMerged('M-12'));
   });
 
   testWidgets('the report says where it was merged, or why it was not (PJ1c)', (tester) async {
@@ -232,7 +215,7 @@ void main() {
     expect(entries.whereType<TopicAnswer>().map((e) => e.text), ['开始排查。']);
   });
 
-  testWidgets('a plan: its four parts, the empty ones left out; the dock sends the nod (PJ5)', (tester) async {
+  testWidgets('a plan: its four parts, the empty ones left out (PJ5)', (tester) async {
     AiTaskPlan plan(List<String> notDoing) => AiTaskPlan.fromJson({
       'version': 2,
       'at': _at,
@@ -244,26 +227,17 @@ void main() {
         {'where': '审批服务', 'what': '1 张表'},
       ],
     });
-    var agreed = 0;
     for (final dark in [false, true]) {
       final l = await _pump(
         tester,
-        Column(
-          children: [
-            AicPlanCard(plan(['批量归档'])),
-            AicPlanDock(onAgree: () => agreed++, composer: const SizedBox(height: 48)),
-          ],
-        ),
+        AicPlanCard(plan(['批量归档'])),
         dark: dark,
       );
       expect(find.text('1. 表里加一列归档时间'), findsOneWidget);
       expect(find.text(l.aicTaskPlanNotDoing), findsOneWidget);
       expect(find.text('审批服务：1 张表'), findsOneWidget);
-      expect(find.text(l.aicTaskPlanLocked), findsOneWidget);
-      await tester.tap(find.text(l.aicTaskPlanAgree));
       expect(tester.takeException(), isNull);
     }
-    expect(agreed, 2);
     final l = await _pump(tester, AicPlanCard(plan([])));
     expect(find.text(l.aicTaskPlanNotDoing), findsNothing);
   });

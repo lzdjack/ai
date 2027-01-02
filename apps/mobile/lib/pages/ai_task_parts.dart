@@ -18,8 +18,8 @@ import '../ui/widgets.dart';
 import 'ai_colleague_parts.dart' show aicToolLabel;
 import 'ai_computer_parts.dart' show AicComputerViewPage, AicTaskPcRow;
 import '../tabs/code/change_page.dart';
-import 'card_press.dart' show sendBackHere;
 import 'review_dock.dart' show TintButton, sendToPc, showFailure;
+import 'task_parts.dart';
 import 'ticket_page.dart';
 
 const _white = Color(0xFFFFFFFF);
@@ -68,18 +68,6 @@ String aiTaskState(AiTaskSummary x, L l) => switch (x.merged) {
   null => aiTaskStateLabel(x.state, l),
 };
 
-CcTagTone _tagTone(AiTaskStateT s) => switch (s) {
-  AiTaskStateT.stopped || AiTaskStateT.failed => CcTagTone.red,
-  AiTaskStateT.cancelled => CcTagTone.neutral,
-  AiTaskStateT.done => CcTagTone.green,
-  AiTaskStateT.review ||
-  AiTaskStateT.asking ||
-  AiTaskStateT.noCredit ||
-  AiTaskStateT.queued ||
-  AiTaskStateT.stuck => CcTagTone.orange,
-  _ => CcTagTone.teal,
-};
-
 /// 列表里任务行前面的圆点（ai-task.tsx TaskDot）
 Color aiTaskDot(AiTaskStateT s, CcColors c) => switch (s) {
   AiTaskStateT.stopped || AiTaskStateT.failed => c.red,
@@ -110,219 +98,6 @@ String aiTaskSub(AiTaskSummary x, L l, DateTime now) {
 
 enum _St { ok, run, ask, stop, todo }
 
-/// 标题、状态、负责人一行、做到第几步、「看画面」「停止 / 接着做」、任务信息条
-class AicTaskHead extends StatelessWidget {
-  const AicTaskHead({
-    super.key,
-    required this.title,
-    required this.task,
-    required this.detail,
-    required this.busy,
-    required this.onView,
-    required this.onStop,
-    required this.onGoOn,
-    required this.onInfo,
-    this.onInto,
-  });
-  final String title;
-  final AiTaskSummary task;
-  final AiTaskDetail? detail;
-  final bool busy;
-
-  /// 这个任务有电脑才能看画面
-  final VoidCallback? onView;
-  final VoidCallback onStop;
-  final VoidCallback onGoOn;
-  final VoidCallback onInfo;
-
-  /// 去看并到的那件；看不了的没有
-  final VoidCallback? onInto;
-
-  @override
-  Widget build(BuildContext context) {
-    final l = L.of(context);
-    final c = context.cc;
-    final x = task;
-    final now = DateTime.now();
-    final stopped = aiTaskStopped(x);
-    final merged = x.merged;
-    // 在并过去的已经停住了，没有什么可停、可接着做的
-    final ended = merged != null || stopped || x.state == AiTaskStateT.done || x.state == AiTaskStateT.cancelled;
-    final sub = [
-      l.aicTaskHeadProxy,
-      if (stopped && x.stoppedAt != null) ...[
-        l.aicTaskHeadStoppedAt(shortTime(x.stoppedAt!, l, now)),
-        l.aicTaskHeadRanTotal(_minutes(x.startedAt, DateTime.parse(x.stoppedAt!))),
-      ] else if (x.state == AiTaskStateT.review) ...[
-        l.mAicTaskRoundDone,
-        l.aicTaskHeadRanTotal(_minutes(x.startedAt, DateTime.parse(x.lastActivityAt ?? x.startedAt))),
-      ] else ...[
-        if (x.lastActivityAt != null) l.aicTaskHeadLast(shortTime(x.lastActivityAt!, l, now)),
-        ended
-            ? l.aicTaskHeadRanTotal(_minutes(x.startedAt, DateTime.parse(x.lastActivityAt ?? x.startedAt)))
-            : l.aicTaskHeadRan(_minutes(x.startedAt, now)),
-      ],
-    ];
-    final left = switch (x.mergeLeft) {
-      null => null,
-      AiTaskSummaryMergeLeft.own => l.mergeLeftOwn,
-      _ => l.mergeLeftTask,
-    };
-    final brief = detail?.brief;
-    final files = detail?.changes.fold(0, (n, ch) => n + ch.files) ?? 0;
-    final strip = [
-      ?brief?.workItem?.no,
-      l.mAicTaskStripFiles(files),
-      if (brief != null && brief.acceptance.isNotEmpty) l.mAicTaskStripChecks(brief.acceptance.length),
-    ].join(' · ');
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 2, 18, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: c.text),
-                ),
-              ),
-              const SizedBox(width: 8),
-              CcTag(aiTaskState(x, l), tone: _tagTone(x.state)),
-            ],
-          ),
-          const SizedBox(height: 5),
-          Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(
-                  text: l.aicTaskHeadOwner(x.ownerName),
-                  style: TextStyle(fontWeight: FontWeight.w600, color: c.text2),
-                ),
-                TextSpan(text: ' · ${sub.join(' · ')}'),
-              ],
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 12.5, color: c.text3),
-          ),
-          if (left != null) ...[
-            const SizedBox(height: 3),
-            Text(left, style: TextStyle(fontSize: 12.5, color: c.text3)),
-          ],
-          const SizedBox(height: 9),
-          if (x.steps.isNotEmpty) _Progress(task: x, onTap: onInfo),
-          if (onView != null || stopped || !ended || onInto != null) ...[
-            const SizedBox(height: 2),
-            Row(
-              children: [
-                if (onView != null) ...[
-                  _Pill(icon: CupertinoIcons.eye, label: l.aicTaskView, onTap: onView),
-                  const SizedBox(width: 8),
-                ],
-                if (merged != null) ...[
-                  if (onInto != null) _Pill(label: l.aicTaskMergedOpen(aiIntoName(merged)), onTap: onInto),
-                ] else if (stopped)
-                  _Pill(
-                    icon: CupertinoIcons.play_fill,
-                    label: l.aicTaskGoOn,
-                    bg: c.btnPriBg,
-                    ink: _white,
-                    onTap: busy ? null : onGoOn,
-                  )
-                else if (!ended)
-                  _Pill(label: l.aicTaskStopBtn, bg: tint(c.red, .14), ink: c.inkRed, onTap: busy ? null : onStop),
-              ],
-            ),
-            const SizedBox(height: 2),
-          ] else
-            const SizedBox(height: 12),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onInfo,
-            child: Container(
-              height: 44,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(
-                color: c.well,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: c.hair),
-              ),
-              child: Row(
-                children: [
-                  Icon(CupertinoIcons.list_bullet, size: 14, color: c.text3),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      strip,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 13, color: c.text2),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(l.mAicTaskInfo, style: TextStyle(fontSize: 13, color: c.text2)),
-                  const SizedBox(width: 2),
-                  Icon(CupertinoIcons.chevron_right, size: 12, color: c.text3),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 页头的小按钮：看画面（毛玻璃）、停止（红）、接着做（蓝）
-class _Pill extends StatelessWidget {
-  const _Pill({required this.label, this.icon, this.bg, this.ink, this.onTap});
-  final String label;
-  final IconData? icon;
-  final Color? bg;
-  final Color? ink;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.cc;
-    final fg = ink ?? c.text;
-    return Opacity(
-      opacity: onTap == null ? .5 : 1,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        // 32 high to the eye, the whole 44 to the finger
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: (CcSize.mTouch - 32) / 2),
-          child: Container(
-            height: 32,
-            padding: const EdgeInsets.symmetric(horizontal: 13),
-            decoration: BoxDecoration(
-              color: bg ?? c.glass2,
-              borderRadius: BorderRadius.circular(16),
-              border: bg == null ? Border.all(color: c.stroke) : null,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (icon != null) ...[Icon(icon, size: 14, color: fg), const SizedBox(width: 6)],
-                Text(
-                  label,
-                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: fg),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// 在做的那一步：任务停着就停在那，在问人就等人（ai-task.tsx lookOfStep）
 _St _stepLook(AiTaskStepState s, AiTaskStateT state) => switch (s) {
   AiTaskStepState.done => _St.ok,
@@ -338,13 +113,12 @@ _St _stepLook(AiTaskStepState s, AiTaskStateT state) => switch (s) {
   _ => _St.todo,
 };
 
-/// 一步：圆标和名字；名字长了换行，[one] 只占一行
+/// 一步：圆标和名字；名字长了换行
 class _StepRow extends StatelessWidget {
-  const _StepRow({required this.look, required this.text, this.right, this.one = false});
+  const _StepRow({required this.look, required this.text, this.right});
   final _St look;
   final String text;
   final Widget? right;
-  final bool one;
 
   @override
   Widget build(BuildContext context) {
@@ -377,8 +151,6 @@ class _StepRow extends StatelessWidget {
         Expanded(
           child: Text(
             text,
-            maxLines: one ? 1 : null,
-            overflow: one ? TextOverflow.ellipsis : null,
             style: TextStyle(
               fontSize: 13.5,
               height: 1.4,
@@ -393,27 +165,30 @@ class _StepRow extends StatelessWidget {
   }
 }
 
-/// 页头下面一行：做到第几步了；点了去任务信息看每一步
-class _Progress extends StatelessWidget {
-  const _Progress({required this.task, required this.onTap});
-  final AiTaskSummary task;
-  final VoidCallback onTap;
+/// 每一步：名字、做没做完、用了多久
+class AicStepList extends StatelessWidget {
+  const AicStepList({super.key, required this.steps, required this.state});
+  final List<AiTaskStep> steps;
+  final AiTaskStateT state;
 
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
-    final now = aiStepNow(task.steps);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 32),
-        child: _StepRow(
-          look: now == null ? _St.ok : _stepLook(AiTaskStepState.doing, task.state),
-          text: aiTaskProgress(task.steps, l)!,
-          one: true,
-        ),
-      ),
+    final small = TextStyle(fontSize: 12.5, color: context.cc.text3);
+    return Column(
+      spacing: 10,
+      children: [
+        for (final s in steps)
+          _StepRow(
+            look: _stepLook(s.state, state),
+            text: s.title,
+            right: switch (s.ms) {
+              null => null,
+              final ms when ms < 60000 => Text(l.aicTaskStepsMsShort, style: small),
+              final ms => Text(l.aicTaskStepsMs((ms / 60000).round()), style: small),
+            },
+          ),
+      ],
     );
   }
 }
@@ -516,73 +291,42 @@ class AicPlanCard extends StatelessWidget {
   }
 }
 
-/// 底栏：点头以前改不了代码，「就按这个做」，和改计划的输入框
-class AicPlanDock extends StatelessWidget {
-  const AicPlanDock({super.key, required this.onAgree, required this.composer});
-  final VoidCallback? onAgree;
-  final Widget composer;
-
-  /// 比只有输入框时多占的高度
-  static const more = 30 + CcSize.mBtnH + 30;
-
-  @override
-  Widget build(BuildContext context) {
-    final l = L.of(context);
-    final c = context.cc;
-    return CcGlass(
-      blur: true,
-      shadow: true,
-      radius: CcSize.mBarR,
-      padding: const EdgeInsets.all(10),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            l.aicTaskPlanLocked,
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12.5, color: c.text2),
-          ),
-          const SizedBox(height: 8),
-          CcPrimaryButton(label: l.aicTaskPlanAgree, onPressed: onAgree),
-          const SizedBox(height: 10),
-          composer,
-        ],
-      ),
-    );
-  }
-}
-
 // ---------- 任务信息、停止 ----------
 
-/// 任务信息：来源、代码改动（按仓库）、验收检查、子任务、这个任务的电脑
-class AicTaskInfoSheet extends ConsumerStatefulWidget {
-  const AicTaskInfoSheet({super.key, required this.sessionId, required this.onUnbuilt, required this.onOpenSession});
+/// 任务信息（没有单子的任务）：谁在做、步骤、点过头的计划、代码改动（按仓库）、验收检查、这个任务的电脑
+class AicTaskInfoPage extends ConsumerStatefulWidget {
+  const AicTaskInfoPage({super.key, required this.sessionId, required this.onUnbuilt});
   final String sessionId;
   final VoidCallback onUnbuilt;
-  final void Function(String id) onOpenSession;
 
   @override
-  ConsumerState<AicTaskInfoSheet> createState() => _AicTaskInfoSheetState();
+  ConsumerState<AicTaskInfoPage> createState() => _AicTaskInfoPageState();
 }
 
-class _AicTaskInfoSheetState extends ConsumerState<AicTaskInfoSheet> {
+class _AicTaskInfoPageState extends ConsumerState<AicTaskInfoPage> {
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
     final c = context.cc;
-    final d = ref.watch(aiTaskProvider(widget.sessionId)).value;
+    final read = ref.watch(aiTaskProvider(widget.sessionId));
+    final d = read.value;
+    final name =
+        ref.watch(aiSessionProvider(widget.sessionId).select((v) => v.detail?.session.title)) ??
+        ref.watch(aiSessionsProvider).value?.where((x) => x.id == widget.sessionId).firstOrNull?.title ??
+        '';
     if (d == null) {
-      return const CcSheet(children: [Center(child: CupertinoActivityIndicator())]);
+      return TaskSubPage(
+        name: l.mAicTaskInfo,
+        title: name,
+        child: TaskNone(error: read.error, onRetry: () => ref.invalidate(aiTaskProvider(widget.sessionId))),
+      );
     }
     final w = d.brief?.workItem;
     final r = d.result;
     final stopped = aiTaskStopped(d.task);
     final bug = w?.kind == TicketKind.bug;
     final nav = Navigator.of(context);
-    void push(Widget page) => nav
-      ..pop()
-      ..push(CupertinoPageRoute<void>(builder: (_) => page));
+    void push(Widget page) => unawaited(nav.push(CupertinoPageRoute<void>(builder: (_) => page)));
     final link = TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.inkBlue);
     final row = TextStyle(fontSize: 15, color: c.text);
     final small = TextStyle(fontSize: 12.5, color: c.text3);
@@ -611,268 +355,215 @@ class _AicTaskInfoSheetState extends ConsumerState<AicTaskInfoSheet> {
       ),
     );
     final acc = r?.acceptance;
-    return CcSheet(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
-          child: Text(
-            l.mAicTaskInfo,
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: c.text),
+    return TaskSubPage(
+      name: l.mAicTaskInfo,
+      title: name,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 40),
+        children: [
+          section(l.wbRailWho),
+          CcCard(children: [CcKv(l.wbRailFixer, d.task.ownerName)]),
+          if (d.task.steps.isNotEmpty) ...[
+            section(l.aicTaskSteps),
+            CcCard(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  child: AicStepList(steps: d.task.steps, state: d.task.state),
+                ),
+              ],
+            ),
+          ],
+          // 点过头的计划，还能回来看
+          if (d.plan != null && d.task.plan == null) ...[section(l.aicTaskPlanAgreed), AicPlanCard(d.plan!)],
+          if (w != null) ...[
+            section(
+              l.aicTaskSrcTitle,
+              action: bug ? l.aicTaskSrcOpenBug : l.aicTaskSrcOpenRequirement,
+              onTap: () => push(TicketPage(id: w.id, onUnbuilt: widget.onUnbuilt)),
+            ),
+            CcCard(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(color: c.btnPriBg, borderRadius: BorderRadius.circular(9)),
+                        child: const Icon(CupertinoIcons.list_bullet, size: 16, color: _white),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${w.no} ${w.title}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.text),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(w.kindName, style: small),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+          section(
+            l.aicTaskChanges,
+            action: r == null ? null : l.mAicTaskOpenChanges,
+            onTap: r == null ? null : () => push(_change(r.ticketId)),
           ),
-        ),
-        if (d.task.steps.isNotEmpty) ...[
-          section(l.aicTaskSteps),
           CcCard(
             children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                child: Column(
-                  spacing: 10,
-                  children: [
-                    for (final s in d.task.steps)
-                      _StepRow(
-                        look: _stepLook(s.state, d.task.state),
-                        text: s.title,
-                        right: switch (s.ms) {
-                          null => null,
-                          final ms when ms < 60000 => Text(l.aicTaskStepsMsShort, style: small),
-                          final ms => Text(l.aicTaskStepsMs((ms / 60000).round()), style: small),
-                        },
-                      ),
-                  ],
+              if (d.changes.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: Text(l.aicTaskChangesNone, style: small),
+                  ),
                 ),
-              ),
+              for (final ch in d.changes)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(8)),
+                        child: Icon(CupertinoIcons.chevron_left_slash_chevron_right, size: 13, color: c.text2),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          ch.repo.isEmpty ? l.aicTaskChangesRoot : ch.repo,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: row,
+                        ),
+                      ),
+                      Text(l.aicTaskChangesRow(ch.added, ch.files, ch.removed), style: small),
+                    ],
+                  ),
+                ),
             ],
           ),
-        ],
-        // 点过头的计划，还能回来看
-        if (d.plan != null && d.task.plan == null) ...[section(l.aicTaskPlanAgreed), AicPlanCard(d.plan!)],
-        if (w != null) ...[
-          section(
-            l.aicTaskSrcTitle,
-            action: bug ? l.aicTaskSrcOpenBug : l.aicTaskSrcOpenRequirement,
-            onTap: () => push(TicketPage(id: w.id, onUnbuilt: widget.onUnbuilt)),
-          ),
-          CcCard(
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(color: c.btnPriBg, borderRadius: BorderRadius.circular(9)),
-                      child: const Icon(CupertinoIcons.list_bullet, size: 16, color: _white),
+          if (r != null) ...[
+            section(_checkName(r, bug, l)),
+            CcCard(
+              children: [
+                if (acc == null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: Text(l.aicResAccNone(_checkName(r, bug, l)), style: small),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                  )
+                else ...[
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: Text(l.aicResAccExpected(acc.expected), style: TextStyle(fontSize: 14, color: c.text2)),
+                    ),
+                  ),
+                  _Kv(
+                    l.aicResAccAuthor,
+                    acc.authorKind == AcceptanceCheckViewAuthorKind.human
+                        ? l.aicResAccByHuman
+                        : l.aicResAccByBlindSession,
+                  ),
+                  _Kv(
+                    l.aicResAccConfirmed,
+                    acc.confirmedBy != null
+                        ? l.aicResAccConfirmedBy(
+                            acc.confirmedAt == null ? '' : shortTime(acc.confirmedAt!, l, DateTime.now()),
+                            acc.confirmedBy!,
+                          )
+                        : acc.needConfirm
+                        ? l.aicResAccNotYet
+                        : l.aicResAccNotNeeded,
+                  ),
+                ],
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
+              child: Text(l.aicResAccFoot, style: small),
+            ),
+          ] else ...[
+            section(
+              l.aicTaskChecks,
+              note: d.checksRun
+                  ? l.aicTaskChecksRan
+                  : stopped
+                  ? l.aicTaskChecksStopped
+                  : l.aicTaskChecksNotYet,
+            ),
+            CcCard(
+              children: [
+                if (stopped || (d.brief?.acceptance ?? const []).isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: Text(stopped ? l.aicTaskChecksLater : l.aicTaskChecksNone, style: small),
+                    ),
+                  )
+                else
+                  for (final a in d.brief!.acceptance)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      child: Row(
                         children: [
-                          Text(
-                            '${w.no} ${w.title}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.text),
+                          Container(
+                            width: 18,
+                            height: 18,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              border: Border.all(color: c.borderCtl, width: 1.5),
+                            ),
                           ),
-                          const SizedBox(height: 2),
-                          Text(w.kindName, style: small),
+                          const SizedBox(width: 12),
+                          Expanded(child: Text(a, style: row)),
                         ],
                       ),
                     ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ],
-        section(
-          l.aicTaskChanges,
-          action: r == null ? null : l.mAicTaskOpenChanges,
-          onTap: r == null ? null : () => push(_change(r.ticketId)),
-        ),
-        CcCard(
-          children: [
-            if (d.changes.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: Text(l.aicTaskChangesNone, style: small),
-                ),
-              ),
-            for (final ch in d.changes)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 13),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(color: c.fill, borderRadius: BorderRadius.circular(8)),
-                      child: Icon(CupertinoIcons.chevron_left_slash_chevron_right, size: 13, color: c.text2),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        ch.repo.isEmpty ? l.aicTaskChangesRoot : ch.repo,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: row,
-                      ),
-                    ),
-                    Text(l.aicTaskChangesRow(ch.added, ch.files, ch.removed), style: small),
-                  ],
-                ),
-              ),
-          ],
-        ),
-        if (r != null) ...[
-          section(_checkName(r, bug, l)),
-          CcCard(
-            children: [
-              if (acc == null)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: Text(l.aicResAccNone(_checkName(r, bug, l)), style: small),
-                  ),
-                )
-              else ...[
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: Text(l.aicResAccExpected(acc.expected), style: TextStyle(fontSize: 14, color: c.text2)),
-                  ),
-                ),
-                _Kv(
-                  l.aicResAccAuthor,
-                  acc.authorKind == AcceptanceCheckViewAuthorKind.human
-                      ? l.aicResAccByHuman
-                      : l.aicResAccByBlindSession,
-                ),
-                _Kv(
-                  l.aicResAccConfirmed,
-                  acc.confirmedBy != null
-                      ? l.aicResAccConfirmedBy(
-                          acc.confirmedAt == null ? '' : shortTime(acc.confirmedAt!, l, DateTime.now()),
-                          acc.confirmedBy!,
-                        )
-                      : acc.needConfirm
-                      ? l.aicResAccNotYet
-                      : l.aicResAccNotNeeded,
-                ),
               ],
-            ],
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
-            child: Text(l.aicResAccFoot, style: small),
-          ),
-        ] else ...[
-          section(
-            l.aicTaskChecks,
-            note: d.checksRun
-                ? l.aicTaskChecksRan
-                : stopped
-                ? l.aicTaskChecksStopped
-                : l.aicTaskChecksNotYet,
-          ),
-          CcCard(
-            children: [
-              if (stopped || (d.brief?.acceptance ?? const []).isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: Text(stopped ? l.aicTaskChecksLater : l.aicTaskChecksNone, style: small),
-                  ),
-                )
-              else
-                for (final a in d.brief!.acceptance)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 18,
-                          height: 18,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(color: c.borderCtl, width: 1.5),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(child: Text(a, style: row)),
-                      ],
-                    ),
-                  ),
-            ],
-          ),
-          if (!stopped)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
-              child: Text(l.aicTaskChecksFoot, style: small),
             ),
-        ],
-        if (d.subtasks.isNotEmpty) ...[
-          section(l.aicTaskSubtasks(d.subtasks.length)),
-          CcCard(
-            children: [
-              for (final s in d.subtasks)
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () {
-                    nav.pop();
-                    widget.onOpenSession(s.sessionId);
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            s.title ?? l.aicTopicUntitled,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: row,
-                          ),
-                        ),
-                        CcTag(aiTaskStateLabel(s.state, l), tone: _tagTone(s.state)),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ],
-        section(l.aicTaskPc),
-        CcCard(
-          children: [
-            AicTaskPcRow(
-              pc: d.computer,
-              aiUsing: d.task.state == AiTaskStateT.running,
-              onView: (pc) => push(AicComputerViewPage(pc: pc, sessionId: widget.sessionId)),
-            ),
+            if (!stopped)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
+                child: Text(l.aicTaskChecksFoot, style: small),
+              ),
           ],
-        ),
-      ],
+          section(l.aicTaskPc),
+          CcCard(
+            children: [
+              AicTaskPcRow(
+                pc: d.computer,
+                aiUsing: d.task.state == AiTaskStateT.running,
+                onView: (pc) => push(AicComputerViewPage(pc: pc, sessionId: widget.sessionId)),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
   Widget _change(String ticketId) => Builder(
-    builder: (context) => ChangePage(
-      id: ticketId,
-      onUnbuilt: widget.onUnbuilt,
-      onLog: () => Navigator.of(context).pushReplacement(
-        CupertinoPageRoute<void>(
-          builder: (_) => TicketPage(id: ticketId, tab: 'log', onUnbuilt: widget.onUnbuilt),
-        ),
-      ),
-    ),
+    builder: (context) => ChangePage(id: ticketId, onUnbuilt: widget.onUnbuilt),
   );
 }
 
@@ -2008,120 +1699,6 @@ class AicTaskResultCard extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// 等你审核时页面底栏换成结果的按钮：L2 或改了受保护文件的「打回」「在电脑上提醒我」；没过的「看没过的检查」
-/// 「停下交给我」；其余「打回」「去审核」。审核、打回都在工单里做，和电脑上一样。
-class AicResultDock extends ConsumerStatefulWidget {
-  const AicResultDock({super.key, required this.result, required this.bug, required this.onUnbuilt});
-  final AiTaskResult result;
-  final bool bug;
-  final VoidCallback onUnbuilt;
-
-  /// 底栏占的高度：页面给对话流留出这么多
-  static const room = 22 + 20 + 26 + CcSize.mBtnH + 20;
-
-  @override
-  ConsumerState<AicResultDock> createState() => _AicResultDockState();
-}
-
-class _AicResultDockState extends ConsumerState<AicResultDock> {
-  var _busy = false;
-
-  void _ticket() => Navigator.of(context).push(
-    CupertinoPageRoute<void>(
-      builder: (_) => TicketPage(id: widget.result.ticketId, onUnbuilt: widget.onUnbuilt),
-    ),
-  );
-
-  /// 打回：工单里等审核的这一轮出打回浮层；读不到就打开工单
-  Future<void> _reject() async {
-    setState(() => _busy = true);
-    try {
-      await sendBackHere(context, ref, widget.result.ticketId, onUnbuilt: widget.onUnbuilt);
-    } on ApiFailure catch (f) {
-      if (mounted) await showFailure(context, f);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l = L.of(context);
-    final c = context.cc;
-    final r = widget.result;
-    final locked = r.level == AiTaskResultLevel.l2 || r.reasons.any((x) => x.startsWith('protected:'));
-    final prot = r.files.any((f) => f.protected) || r.reasons.any((x) => x.startsWith('protected:'));
-    final (Widget left, Widget right) = r.result == AiTaskResultResult.fail
-        ? (
-            CcPrimaryButton(
-              icon: CupertinoIcons.exclamationmark_triangle,
-              label: l.aicResBtnFailed,
-              secondary: true,
-              onPressed: () {
-                final bad = r.evidence.where((e) => !e.ok).firstOrNull;
-                if (bad != null) unawaited(showAicEvidence(context, bad, _evName(bad, r, widget.bug, l)));
-              },
-            ),
-            CcPrimaryButton(label: l.aicResBtnTake, secondary: true, onPressed: _ticket),
-          )
-        : (
-            TintButton(
-              icon: CupertinoIcons.arrow_uturn_left,
-              label: l.mTkReject,
-              onTap: _busy ? null : () => unawaited(_reject()),
-            ),
-            locked
-                ? CcPrimaryButton(
-                    icon: CupertinoIcons.desktopcomputer,
-                    label: l.mAicCardRemindPc,
-                    secondary: true,
-                    onPressed: () => unawaited(sendToPc(context, ref, r.ticketId)),
-                  )
-                : CcPrimaryButton(icon: CupertinoIcons.checkmark_alt, label: l.aicResBtnReview, onPressed: _ticket),
-          );
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 0, 10, 22),
-      child: CcGlass(
-        blur: true,
-        shadow: true,
-        radius: CcSize.mBarR,
-        padding: const EdgeInsets.all(10),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (locked && r.result != AiTaskResultResult.fail)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(6, 2, 6, 10),
-                child: Row(
-                  children: [
-                    Icon(CupertinoIcons.lock, size: 13, color: c.inkOrange),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        prot ? l.mAicResL2Prot : l.mAicResL2,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.inkOrange),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            Row(
-              children: [
-                Expanded(flex: 2, child: left),
-                const SizedBox(width: 10),
-                Expanded(flex: 3, child: right),
-              ],
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

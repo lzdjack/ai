@@ -32,6 +32,7 @@ import 'ticket.dart';
 import 'tickets.dart';
 import 'triage.dart';
 import 'work.dart';
+import 'work_detail.dart';
 
 final liveProvider = Provider<void>((ref) {
   final ws = ref.watch(authProvider.select((a) => a.status == AuthStatus.signedIn ? a.workspaceId : null));
@@ -158,6 +159,7 @@ class _Link {
         _work ??= Timer(_workWait, () {
           _work = null;
           ref.invalidate(workProvider);
+          ref.invalidate(workDetailProvider);
           // 每个项目几件在等我
           ref.invalidate(projectsProvider);
         });
@@ -217,6 +219,7 @@ class _Link {
   void _readAll() {
     ref.invalidate(itemPageViewProvider);
     ref.invalidate(workProvider);
+    ref.invalidate(workDetailProvider);
     ref.invalidate(projectsProvider);
     ref.invalidate(ticketsProvider);
     ref.invalidate(ticketProvider);

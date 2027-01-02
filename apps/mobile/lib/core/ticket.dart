@@ -150,6 +150,79 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
     }
   }
 
+  /// 停下这一轮
+  Future<void> stop() => _took((api) => api.tickets.postWorkspacesTicketsByIdStop(ws: _ws, id: id));
+
+  /// 从头再来一轮: a round that was stopped
+  Future<void> restart() => _took((api) => api.tickets.postWorkspacesTicketsByIdRestart(ws: _ws, id: id));
+
+  /// 我来接手: the AI stops and the caller changes it on their own computer
+  Future<void> takeOver() => _did((api) => api.tickets.postWorkspacesTicketsByIdTakeover(ws: _ws, id: id));
+
+  /// 交还给 AI
+  Future<void> giveBack() => _did((api) => api.tickets.postWorkspacesTicketsByIdTakeoverCancel(ws: _ws, id: id));
+
+  /// 交给 AI 检查: what the caller pushed, checked like a round of the AI's
+  Future<void> handIn(SelfDeliveryRequest body) =>
+      _did((api) => api.tickets.postWorkspacesTicketsByIdSelfDelivery(ws: _ws, id: id, body: body));
+
+  /// 我在原单确认了
+  Future<void> platformDone(String report) => _took(
+    (api) => api.tickets.postWorkspacesTicketsByIdPlatformConfirm(
+      ws: _ws,
+      id: id,
+      body: PlatformConfirmRequest(externalId: report),
+    ),
+  );
+
+  /// 原单撤回或关闭以后：仍然继续修，或者取消这件
+  Future<void> recall({required bool keep}) => _took(
+    (api) => api.tickets.postWorkspacesTicketsByIdSourceRecall(
+      ws: _ws,
+      id: id,
+      body: SourceRecallRequest(decision: keep ? SourceRecallRequestDecision.keep : SourceRecallRequestDecision.cancel),
+    ),
+  );
+
+  /// 换个项目
+  Future<void> moveTo(String project) => _did(
+    (api) => api.tickets.postWorkspacesTicketsByIdProject(
+      ws: _ws,
+      id: id,
+      body: ChangeTicketProjectRequest(projectId: project),
+    ),
+  );
+
+  /// 独立复核的一个疑点：附到打回、不是问题，空的是撤销
+  Future<void> markDoubt(int round, String finding, MarkFindingRequestMark? mark) => _did(
+    (api) => api.tickets.putWorkspacesTicketsByIdRoundsByNoSecondReviewFindingsByFinding(
+      ws: _ws,
+      id: id,
+      no: round,
+      finding: finding,
+      body: MarkFindingRequest(mark: mark),
+    ),
+  );
+
+  /// 独立复核没跑成的，再跑一次
+  Future<void> recheck(int round) =>
+      _did((api) => api.tickets.postWorkspacesTicketsByIdRoundsByNoSecondReviewRetry(ws: _ws, id: id, no: round));
+
+  /// An action that hands back no detail: it is read again, also when it was refused.
+  Future<void> _did(Future<Object?> Function(CcApi api) call) async {
+    try {
+      await call(ref.read(apiProvider));
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    } finally {
+      await reload();
+      if (ref.mounted) {
+        ref.invalidate(ticketsProvider);
+        ref.invalidate(workProvider);
+      }
+    }
+  }
+
   /// 不是: the two are never offered to be put together again.
   Future<void> notSame(String other) => _took(
     (api) => api.tickets.postWorkspacesTicketsByIdNotSame(
@@ -305,7 +378,6 @@ class Halted {
     required this.what,
     required this.why,
     required this.options,
-    required this.done,
     required this.access,
     required this.session,
     this.plan = false,
@@ -315,9 +387,6 @@ class Halted {
   final String? what;
   final String? why;
   final List<String> options;
-
-  /// the steps already done
-  final List<String> done;
 
   /// an account or a permission is missing: it can be added on the phone
   final bool access;
@@ -335,7 +404,7 @@ bool unpaidOf(TicketDetail d) {
   return d.noCredit && r?.executor == RoundExecutor.bot && r?.status == TicketRoundStatus.fixing;
 }
 
-Halted? haltedOf(TicketDetail d, [L? l]) {
+Halted? haltedOf(TicketDetail d) {
   final r = d.rounds.lastOrNull;
   if (r == null) return null;
   final task = d.roundTask;
@@ -350,12 +419,6 @@ Halted? haltedOf(TicketDetail d, [L? l]) {
     what: what,
     why: asked?.why,
     options: asked?.options ?? const [],
-    done: [
-      if (l != null)
-        for (final s in r.steps)
-          if (s.status == 'done')
-            if (s.milestones?.isNotEmpty ?? false) ...s.milestones! else _stepTitle(l, s),
-    ],
     access: asked?.blocked == AiQuestionBlocked.access,
     session: (asked != null || plan) && d.isAssignee ? task!.sessionId : null,
     plan: plan,
@@ -534,6 +597,26 @@ class FlowLookup extends FlowItem {
 
   /// the last in a row, and the reader may not see what one of them found
   final bool hidden;
+}
+
+/// 这一轮做到哪一步：修它的那段对话自己列的步骤，没有就用流程的那几步；交出来了就是都做完了
+List<AiTaskStep> stepsOf(TicketDetail d, TicketRound r, L l) {
+  final own = r == d.rounds.lastOrNull ? d.roundTask?.steps ?? const <AiTaskStep>[] : const <AiTaskStep>[];
+  final over = r.delivery != null;
+  AiTaskStep step(String title, AiTaskStepState at, [int? ms]) =>
+      AiTaskStep(title: title, state: over ? AiTaskStepState.done : at, ms: ms);
+  if (own.isNotEmpty) return [for (final s in own) step(s.title, s.state, s.ms)];
+  return [
+    for (final s in r.steps)
+      step(
+        _stepTitle(l, s),
+        s.status == 'done' || s.status.startsWith('skipped')
+            ? AiTaskStepState.done
+            : s.status == 'pending'
+            ? AiTaskStepState.todo
+            : AiTaskStepState.doing,
+      ),
+  ];
 }
 
 /// 排队中: the round has not started.

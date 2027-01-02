@@ -2,6 +2,8 @@
 // `移动端-证据报错发布` screen 3): the Dock「发布」list, one release (the same content as a ticket's 发布 tab, with
 // the ticket it belongs to on top), a bundle's units, and the dock with what the caller may do. The view model is
 // lib/core/release.dart; a rollback past this ticket's release links to the rollback plugin's page when one is on.
+import 'dart:async';
+
 import 'package:cupertino_ui/cupertino_ui.dart' hide Visibility;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,8 +26,9 @@ import 'always.dart';
 import '../tabs/code/change_page.dart';
 import '../tabs/common/evidence_parts.dart' show StepDot;
 import 'round_reopen.dart';
-import 'review_dock.dart' show TintButton, showFailure, showTicketMenu;
+import 'review_dock.dart' show TintButton, showFailure;
 import 'shell_page.dart' show shellTabProvider;
+import 'task_tabs.dart' show showPageMenu;
 
 const _white = Color(0xFFFFFFFF);
 const _mono = 'Menlo';
@@ -367,7 +370,10 @@ class ReleasePage extends ConsumerWidget {
                 title: t?.no ?? '',
                 trailing: t == null
                     ? null
-                    : CcNavButton(icon: CupertinoIcons.ellipsis, onTap: () => showTicketMenu(context, ref, ticketId)),
+                    : CcNavButton(
+                        icon: CupertinoIcons.ellipsis,
+                        onTap: () => unawaited(showPageMenu(context, ref, ticketId)),
+                      ),
               ),
               Expanded(
                 child: vm == null || t == null
@@ -432,14 +438,8 @@ class ReleasePage extends ConsumerWidget {
                                   onUnbuilt: onUnbuilt,
                                   onChange: () => Navigator.of(context).push(
                                     CupertinoPageRoute<void>(
-                                      builder: (_) => ChangePage(
-                                        id: ticketId,
-                                        back: l.relListTitle,
-                                        onUnbuilt: onUnbuilt,
-                                        // the change page closes itself after this
-                                        onLog: () =>
-                                            WidgetsBinding.instance.addPostFrameCallback((_) => onTicket(ticketId)),
-                                      ),
+                                      builder: (_) =>
+                                          ChangePage(id: ticketId, back: l.relListTitle, onUnbuilt: onUnbuilt),
                                     ),
                                   ),
                                 ),
