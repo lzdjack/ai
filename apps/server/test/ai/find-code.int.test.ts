@@ -834,7 +834,8 @@ describe('问一句（第 14 项）', () => {
       ),
     );
     expect(both.map((x) => x.status).sort()).toEqual([200, 409]);
-    expect(both.find((x) => x.status === 409)!.body.code).toBe('request.not_asking');
+    // 后答的那个听到是谁放到了哪（docs/10 §17.16 第 27 条）
+    expect(both.find((x) => x.status === 409)!.body.code).toBe('place.taken');
     const made = await su.query(`select count(*)::int as n from tickets where title = '首页很慢'`);
     expect(made.rows[0].n).toBe(1);
   });

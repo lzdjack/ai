@@ -52,7 +52,7 @@ import {
 const closed = { additionalProperties: false };
 const RepoRef = said('哪个仓库：它的路径，例如 demo/web');
 const same = {
-  page: 'projects',
+  page: 'project_settings',
   permission: 'core:projects:manage' as const,
   whole_space: true as const,
 };

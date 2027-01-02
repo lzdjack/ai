@@ -25,6 +25,7 @@ import type {
   TicketSummary,
   TicketTriageView,
   WorkbenchPage,
+  WorkRef,
   WorkspaceKey,
 } from '@cloudcraft/core-protocol';
 import {
@@ -38,8 +39,7 @@ import {
   aiSessionLink,
   grants,
   isRecording,
-  requestLink,
-  ticketLink,
+  workLink,
 } from '@cloudcraft/core-protocol';
 import {
   AppShell,
@@ -394,12 +394,14 @@ export function App(p: AppProps) {
 
 /** 每个页面在主菜单的哪一项、设置里的哪一页 */
 const PLACE: Record<WorkbenchPage, [DockKind, SettingsSection?]> = {
-  tickets: ['chat'],
+  home: ['ai'],
+  // 项目自己的页面在 PJ2c；现在它的对话在全局 AI 里打开
+  project: ['ai'],
+  work: ['chat'],
   releases: ['release'],
   skills: ['skills'],
   plugins: ['market'],
-  colleague: ['ai'],
-  projects: ['settings', 'projects'],
+  project_settings: ['settings', 'projects'],
   ai: ['settings', 'ai'],
   runners: ['settings', 'executors'],
   connectors: ['settings', 'connectors'],
@@ -608,11 +610,8 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   }, [dock]);
   useEffect(
     () =>
-      onLink('ticket', (to) => {
-        if (to.workspace_id !== ws) return;
-        setDock('chat');
-        setWanted(to.ticket_id);
-        setTab(to.tab ?? 'chat');
+      onLink('work', ({ workspace_id, ...to }) => {
+        if (workspace_id === ws) openRef.current({ page: 'work', ...to });
       }),
     [ws],
   );
@@ -635,16 +634,6 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       }),
     [ws],
   );
-  // something said that the AI asks about, or that was handed over to the caller
-  useEffect(
-    () =>
-      onLink('request', (to) => {
-        if (to.workspace_id !== ws) return;
-        setDock('chat');
-        setRequestId(to.request_id);
-      }),
-    [ws],
-  );
   // the caller's new notices become system notifications; a ticket's one opens the ticket
   useEffect(() => {
     const notices = host.notifications_deepLink;
@@ -656,11 +645,15 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       if (!n.push) return;
       const link =
         n.ref_type === 'ticket' && n.ref_id
-          ? ticketLink(ws, n.ref_id, n.event_type === SEND_TO_PC ? 'code' : undefined)
+          ? workLink(
+              ws,
+              { type: 'ticket', id: n.ref_id },
+              n.event_type === SEND_TO_PC ? 'code' : undefined,
+            )
           : n.ref_type === 'ai_session' && n.ref_id
             ? aiSessionLink(ws, n.ref_id)
             : n.ref_type === 'request' && n.ref_id
-              ? requestLink(ws, n.ref_id)
+              ? workLink(ws, { type: 'request', id: n.ref_id })
               : n.link;
       // refused by the system (not allowed, no notification centre): the notice stays in the list
       void notices.show({ title: n.title, body: n.body, link }).catch(() => {});
@@ -1480,18 +1473,30 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       if (section) setSettingsSection(section);
       setDock(d);
     });
+  /** 一段对话：编号要先问服务端的，问到了再打开；看不到了就停在全局 AI */
+  const openSession = (read: () => Promise<string | null>) => {
+    openDock('ai');
+    void read()
+      .then((id) => id && setAiOpen(id))
+      .catch(() => {});
+  };
+  const openWork = ({ type, id }: WorkRef, at?: TicketTab) => {
+    if (type === 'talk') return openSession(async () => id);
+    if (type === 'task') return openSession(() => api.work(ws, type, id).then((x) => x.session_id));
+    layoutHost.leave(() => {
+      layoutHost.open(null);
+      setWorkflowOf(null);
+      slots.closePage();
+      setRequestId(type === 'request' ? id : null);
+      if (type === 'ticket') openTicket(id, at ?? 'chat');
+      else setDock('chat');
+    });
+  };
   const openAt = (at: OpenAt) => {
-    if (at.ticket_id) {
-      const id = at.ticket_id;
-      return layoutHost.leave(() => {
-        layoutHost.open(null);
-        setWorkflowOf(null);
-        slots.closePage();
-        setRequestId(null);
-        openTicket(id, at.tab ?? 'chat');
-      });
-    }
+    if (at.work) return openWork(at.work, at.tab);
     const { filter: only, project_id: project } = at;
+    if (project && at.page === 'project')
+      return openSession(() => api.projectSession(ws, project).then((s) => s.id));
     if (project) return layoutHost.leave(() => openProject(project));
     if (only) {
       setScope(only.scope);
@@ -1733,7 +1738,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           onReleases={() => setDock('release')}
           onOpen={(at, from) => {
             if (!from) return openAt(at);
-            if (at.page !== 'colleague')
+            if (at.page !== 'home' && at.page !== 'project')
               openForMe(at, () => {
                 setAiOpen(from);
                 openDock('ai');

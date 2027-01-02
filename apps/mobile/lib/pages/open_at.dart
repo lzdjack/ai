@@ -14,6 +14,7 @@ import 'market_page.dart';
 import 'notify_page.dart';
 import 'org_page.dart';
 import 'projects_page.dart';
+import 'request_page.dart';
 import 'shell_page.dart';
 import 'ticket_page.dart';
 
@@ -24,18 +25,22 @@ VoidCallback? openAt(BuildContext context, WidgetRef ref, AiOpen at, {required V
     Navigator.of(context).popUntil((r) => r.isFirst);
     ref.read(shellTabProvider.notifier).select(t);
   };
-  if (at.ticketId case final String id) {
-    return () => push(
-      TicketPage(
-        id: id,
-        onUnbuilt: onUnbuilt,
-        // 手机上代码改动是单子里再点开的一页
-        tab: at.tab == AiOpenTab.code ? 'chat' : at.tab?.json ?? 'chat',
+  if (at.work case final work?) {
+    return switch (work.type) {
+      WorkRefType.ticket => () => push(
+        TicketPage(
+          id: work.id,
+          onUnbuilt: onUnbuilt,
+          // 手机上代码改动是单子里再点开的一页
+          tab: at.tab == AiOpenTab.code ? 'chat' : at.tab?.json ?? 'chat',
+        ),
       ),
-    );
+      WorkRefType.request => () => push(RequestPage(id: work.id, onUnbuilt: onUnbuilt)),
+      _ => null,
+    };
   }
   return switch (at.page) {
-    AiOpenPage.tickets => () {
+    AiOpenPage.work => () {
       if (at.filter case final ItemFilterAt f) {
         ref.read(ticketFilterProvider.notifier).set(TicketFilter.at(f));
       }
@@ -43,9 +48,10 @@ VoidCallback? openAt(BuildContext context, WidgetRef ref, AiOpen at, {required V
     },
     AiOpenPage.releases => tab(CcTab.release),
     AiOpenPage.skills => tab(CcTab.skills),
-    AiOpenPage.colleague => tab(CcTab.ai),
+    // 项目自己的页面在 PJ2e；现在先到全局 AI
+    AiOpenPage.home || AiOpenPage.project => tab(CcTab.ai),
     AiOpenPage.plugins => () => push(const MarketPage()),
-    AiOpenPage.projects => () => push(const ProjectsPage()),
+    AiOpenPage.projectSettings => () => push(const ProjectsPage()),
     AiOpenPage.ai => () => push(const AiSettingsPage()),
     AiOpenPage.connectors => () => push(const ConnectorsPage()),
     AiOpenPage.members => () => push(const OrgPage()),

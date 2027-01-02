@@ -13,6 +13,7 @@ import { isNull, sql } from 'drizzle-orm';
 import { Type } from 'typebox';
 import type { Tx } from '../../db/client.ts';
 import { tickets } from '../../db/schema/index.ts';
+import { ApiFailure } from '../../service/errors.ts';
 import { tr } from '../../service/i18n.ts';
 import { namedIn, projectNamed } from '../../service/named.ts';
 import { fieldsToFilterBy } from '../../service/source-field-service.ts';
@@ -36,7 +37,7 @@ const pageName = (page: string) => tr(`action.page.${page}`);
 
 /** 能停在某个项目上的那一页 */
 const ofProject = (a: { page: string; project?: string | undefined }) =>
-  a.page === 'projects' ? a.project : undefined;
+  ['project', 'project_settings'].includes(a.page) ? a.project : undefined;
 const placeName = (a: { page: string; project?: string | undefined }) => {
   const project = ofProject(a);
   return project ? `${pageName(a.page)} · ${project}` : pageName(a.page);
@@ -46,25 +47,33 @@ export const openPage = defineAction({
   ...looks,
   id: 'page.open',
   description:
-    '在人的屏幕上打开工作台的一页。tickets 是事项列表，releases 发布，skills 技能，plugins 插件市场，colleague AI 同事；设置里的：projects 项目、ai 全局 AI、runners 执行器、connectors 连接器、sources 来源采集、members 成员与身份、account 我的账号、notify 通知。',
+    '在人的屏幕上打开工作台的一页。home 是全局 AI，project 是一个项目的对话和任务，work 是全部任务，releases 发布，skills 技能，plugins 插件市场；设置里的：project_settings 项目、ai 全局 AI、runners 执行器、connectors 连接器、sources 来源采集、members 成员与身份、account 我的账号、notify 通知。',
   use_when: '人说打开、去、带我到某一页，或者问某个设置在哪里、想自己去看。',
-  not_for: '打开某一张单；筛选事项列表；人要的是把事情做掉，那就直接做，不用先打开页面。',
+  not_for: '打开某一张单；筛选任务列表；人要的是把事情做掉，那就直接做，不用先打开页面。',
   examples: [
     { say: '打开执行器设置', args: { page: 'runners' } },
     { say: '带我去插件市场看看', args: { page: 'plugins' } },
-    { say: '商城的项目设置在哪，帮我打开', args: { page: 'projects', project: '商城' } },
+    { say: '去商城那个项目', args: { page: 'project', project: '商城' } },
+    { say: '商城的项目设置在哪，帮我打开', args: { page: 'project_settings', project: '商城' } },
   ],
   input: Type.Object(
     {
       page: Type.Enum([...WORKBENCH_PAGES], { description: '哪一页' }),
-      project: Type.Optional(said('只用在 projects：停在哪个项目，用人说的名字')),
+      project: Type.Optional(
+        said('哪个项目，用人说的名字。project 必填；project_settings 停在那个项目；别的不写'),
+      ),
     },
     closed,
   ),
   on: SPACE,
   ref: null,
   check: (tx, _userId, _w, a) =>
-    refusalFrom(async () => a && ofProject(a) && projectNamed(tx, ofProject(a)!, 'project.named')),
+    refusalFrom(async () => {
+      if (!a) return;
+      const project = ofProject(a);
+      if (project) await projectNamed(tx, project, 'project.named');
+      else if (a.page === 'project') throw new ApiFailure(422, 'page.project_needed');
+    }),
   async run(tx, _ctx, _userId, _w, a) {
     const project = ofProject(a);
     const name = placeName(a);
@@ -116,8 +125,8 @@ export const openItem = defineAction({
       status: t.status,
       tab: tabName(tab),
       open: {
-        page: 'tickets',
-        ticket_id: t.id,
+        page: 'work',
+        work: { type: 'ticket', id: t.id },
         tab,
         name: `${no} · ${tabName(tab)}`,
       } satisfies AiOpen,
@@ -185,7 +194,7 @@ export const filterItems = defineAction({
   ...looks,
   id: 'page.filter',
   description:
-    '把人屏幕上的事项列表换成只看某些：只看我的或全部、种类（Bug、需求、其他）、状态（没开始、进行中、等人、做完了）、标签、原单带来的字段。每次都是整个换掉，没写的那几项就不筛；什么都不写就是看全部。',
+    '把人屏幕上的全部任务换成只看某些：只看我的或全部、种类（Bug、需求、其他）、状态（没开始、进行中、等人、做完了）、标签、原单带来的字段。每次都是整个换掉，没写的那几项就不筛；什么都不写就是看全部。',
   use_when: '人说列表里只看某些单、按什么筛一下，或者把筛选去掉。',
   not_for: '人只是问有几张、是哪几张，直接查了回答；打开某一张。',
   examples: [
@@ -240,12 +249,12 @@ export const filterItems = defineAction({
       found: found.length,
       first: found.slice(0, SHOWN).map((t) => ({ item: t.no, title: t.title, status: t.status })),
       open: {
-        page: 'tickets',
+        page: 'work',
         filter,
-        name: `${pageName('tickets')} · ${filterName(filter)}`,
+        name: `${pageName('work')} · ${filterName(filter)}`,
       } satisfies AiOpen,
     };
   },
   card: async (tx, _userId, _w, a) =>
-    cardOf(`${pageName('tickets')} · ${filterName(await filterOf(tx, a))}`),
+    cardOf(`${pageName('work')} · ${filterName(await filterOf(tx, a))}`),
 });

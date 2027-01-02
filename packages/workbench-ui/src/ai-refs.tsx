@@ -38,7 +38,8 @@ export function refPlace(r: AiRef, t: Translate): string {
   }
   if (r.kind === 'log')
     return t('ai.ref.log', { step: r.step_title ?? r.step_key ?? '', n: r.attempt_no ?? 1 });
-  if (['skill', 'card_action', 'file', 'page'].includes(r.kind)) return r.title ?? '';
+  if (['skill', 'card_action', 'file', 'ticket', 'task', 'page'].includes(r.kind))
+    return r.title ?? '';
   const no = r.setup_step ? SETUP_NO[r.setup_step] : 1;
   return t('ai.ref.setup', { n: no, step: t(`ob.s${no}.name`) });
 }

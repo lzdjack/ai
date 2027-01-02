@@ -46,6 +46,8 @@ import { ticketsRolledBack } from '../repo/ticket-repo.ts';
 
 /** The newest delivery flows listed; older releases stay reachable from their ticket. */
 const LIMIT = 200;
+/** Every flow of the tickets asked about: a bound no list of tickets being released comes near. */
+const WITHIN_LIMIT = 50_000;
 
 type Ticket = typeof tickets.$inferSelect;
 
@@ -204,6 +206,8 @@ export async function releaseAsksOf(tx: Tx, userId: string): Promise<Map<string,
 }
 
 export async function releaseRows(tx: Tx, userId: string, within?: string[]): Promise<ReleaseList> {
+  // asked about certain tickets: none of theirs is left out, or what waits for someone goes unsaid
+  const most = within ? WITHIN_LIMIT : LIMIT;
   const found = await tx
     .select({ f: flowInstances, t: tickets, roundNo: rounds.roundNo })
     .from(flowInstances)
@@ -213,9 +217,9 @@ export async function releaseRows(tx: Tx, userId: string, within?: string[]): Pr
       and(eq(flowInstances.kind, 'delivery'), withinTickets(within), isNull(tickets.deletedAt)),
     )
     .orderBy(desc(flowInstances.updatedAt))
-    .limit(LIMIT + 1);
-  const flows = found.slice(0, LIMIT);
-  const notStarted = await approvedNotStarted(tx, within);
+    .limit(most + 1);
+  const flows = found.slice(0, most);
+  const notStarted = await approvedNotStarted(tx, most, within);
   const ticketIds = [...flows.map((x) => x.t.id), ...notStarted.map((x) => x.t.id)];
   const assignees = ticketIds.length
     ? await tx
@@ -531,13 +535,13 @@ export async function releaseRows(tx: Tx, userId: string, within?: string[]): Pr
   return {
     items,
     next_cursor: null,
-    has_more: found.length > LIMIT,
+    has_more: found.length > most,
     people: Object.fromEntries(people.map((p) => [p.id, p.name])),
   };
 }
 
 /** Approved tickets whose current round has no delivery flow yet. */
-async function approvedNotStarted(tx: Tx, within?: string[]) {
+async function approvedNotStarted(tx: Tx, most: number, within?: string[]) {
   return tx
     .select({
       t: tickets,
@@ -560,5 +564,5 @@ async function approvedNotStarted(tx: Tx, within?: string[]) {
       ),
     )
     .orderBy(desc(tickets.updatedAt))
-    .limit(LIMIT);
+    .limit(most);
 }

@@ -26,7 +26,7 @@ import { beforeAfter, PROJECT, ProjectRef, Rev, row, said, undoOf } from './targ
 
 const closed = { additionalProperties: false };
 const same = {
-  page: 'projects',
+  page: 'project_settings',
   permission: 'core:projects:manage' as const,
   whole_space: true as const,
   on: PROJECT,

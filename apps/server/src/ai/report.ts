@@ -48,7 +48,9 @@ function merged(x: AiReportItem): string | null {
 const said = (x: AiReportItem) =>
   x.plan
     ? `its plan (version ${x.plan}) is written and waits for the person to agree; nothing is changed before that. They read it in the task`
-    : SAY[x.state];
+    : x.child
+      ? `a part it was split into, "${title(x.child.title)}", ${SAY[x.state]}; the person answers it inside this task`
+      : SAY[x.state];
 
 /** 做完了要一起说的：替人定的、没做的（docs/10 §17.15 第 7 条） */
 const handedOver = (x: AiReportItem) => [

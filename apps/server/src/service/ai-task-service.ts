@@ -539,7 +539,7 @@ export async function tasksNow(tx: AnyTx, where: SQL) {
   );
   const stuck = await stuckMinutes(tx);
   const now = new Date();
-  return facts.map((f, i) => {
+  const rows = facts.map((f, i) => {
     const view = views[i] ?? null;
     const state = taskState({ ...f, view }, stuck, now);
     const held = !!f.leaseOwner && !!f.leaseExpiresAt && f.leaseExpiresAt > now;
@@ -547,11 +547,69 @@ export async function tasksNow(tx: AnyTx, where: SQL) {
     return {
       task: f.task,
       sessionId: f.sessionId,
+      durableSessionId: f.durableSessionId,
       title: f.title ?? '',
       plan: planOf(f),
+      steps: shownSteps(f.steps),
+      /** 有一张卡在等人点 */
+      card: view?.turn?.state === 'waiting',
+      /** 正在跑的是哪个回合；停下只停它 */
+      turn: view?.turn?.id ?? null,
+      /** 最近一次有动静 */
+      at: f.viewAt ?? f.task.createdAt,
       state: leaving ? ('running' as const) : state,
     };
   });
+  const asks = await openAsks(
+    tx,
+    rows.flatMap((x) => (x.state === 'asking' ? [x.durableSessionId] : [])),
+  );
+  /** 停下来问的那句；话说完了、没留问题的是空的 */
+  return rows.map((x) => ({ ...x, asked: asks.get(x.durableSessionId) ?? null }));
+}
+export type TaskNow = Awaited<ReturnType<typeof tasksNow>>[number];
+
+/** 卡住了，自己接着做不了 */
+const STUCK: readonly AiTaskState[] = ['stuck', 'failed', 'no_credit'];
+/**
+ * 这一件真的停在人这里：等点卡、问了一句、计划等点头，或者卡住了。子任务做完就闲着，不算在问（docs/10 §17.16
+ * 第 22 条）
+ */
+export const needsPerson = (x: TaskNow): 'asking' | 'stuck' | null =>
+  x.task.status !== 'active'
+    ? null
+    : STUCK.includes(x.state)
+      ? 'stuck'
+      : x.state === 'asking' && (x.card || x.asked || x.plan === 'waiting')
+        ? 'asking'
+        : null;
+
+/** 这些任务拆出来的里面，每个任务先停下来等人的那一件；没有的不在结果里 */
+export async function waitingChildren(
+  tx: AnyTx,
+  taskIds: string[],
+): Promise<Map<string, WaitingChild>> {
+  return firstWaiting(await childrenNow(tx, taskIds));
+}
+
+/** 这些任务拆出来的、还没结束的 */
+export async function childrenNow(tx: AnyTx, taskIds: string[]): Promise<TaskNow[]> {
+  if (!taskIds.length) return [];
+  return tasksNow(tx, and(inArray(aiTasks.parentTaskId, taskIds), eq(aiTasks.status, 'active'))!);
+}
+
+export type WaitingChild = TaskNow & { needs: 'asking' | 'stuck' };
+/** 每个任务先停下来等人的那一件子任务，按拆出它的任务分 */
+export function firstWaiting(kids: TaskNow[]): Map<string, WaitingChild> {
+  const out = new Map<string, WaitingChild>();
+  for (const k of [...kids].sort((a, b) => a.at.getTime() - b.at.getTime())) {
+    const needs = needsPerson(k);
+    const was = out.get(k.task.parentTaskId!);
+    // 在问的排在卡住的前面：答一句就能接着做
+    if (needs && (!was || (was.needs === 'stuck' && needs === 'asking')))
+      out.set(k.task.parentTaskId!, { ...k, needs });
+  }
+  return out;
 }
 
 /** 路径的第一段是仓库（电脑上每个仓库检出在工作目录下自己的目录里） */

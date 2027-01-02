@@ -59,7 +59,7 @@ const cardOf = (key: string, p: { name: string }, a: Awaited<ReturnType<typeof f
 
 export const addEnvironment = defineAction({
   id: 'settings.add_environment',
-  page: 'projects',
+  page: 'project_settings',
   description: '给项目加一个测试环境或开发环境。Bot 会打开它复现问题，修好以后也能发到这里。',
   use_when: '人要加测试、预发、开发用的环境，并且给了网址。',
   not_for: '加正式环境；加登录账号；改已有环境的网址。',
@@ -119,7 +119,7 @@ export const addEnvironment = defineAction({
 export const addProduction = defineAction({
   id: 'settings.add_production',
   fix: 'remove',
-  page: 'projects',
+  page: 'project_settings',
   description: '给项目加一个正式环境。加上以后，有权限的人就能把修好的内容发到真实用户那里。',
   use_when: '人明确说要加正式环境、线上环境，并且给了网址。',
   not_for: '加测试、预发环境；把修复发到正式环境。',
@@ -167,7 +167,7 @@ const config = DeleteConfigQuery.properties;
 export const deleteAccount = defineAction({
   id: 'settings.delete_account',
   fix: 'restore',
-  page: 'projects',
+  page: 'project_settings',
   description: '删掉一个环境账号，Bot 不再用它登录。能在「操作记录」里恢复。',
   use_when: '人说某个环境账号不用了、要删掉。',
   not_for: '改密码；删云匠里的成员；删自己的令牌。',

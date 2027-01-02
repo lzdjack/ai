@@ -16,7 +16,7 @@ const MANAGE = 'core:projects:manage' as const;
 export const recheck = defineAction({
   id: 'settings.recheck',
   fix: 'none',
-  page: 'projects',
+  page: 'project_settings',
   description:
     '让 Bot 把整个空间重新检查一遍：每个项目的环境账号还能不能登录、代码还能不能构建。过几分钟在设置页看结果。',
   use_when: '人改完设置想确认都正常，或者说「让 Bot 重新检查」。',
@@ -56,7 +56,7 @@ async function picked(tx: Tx, projectId: string, a: { account?: string; ids?: st
 export const checkAccounts = defineAction({
   id: 'settings.check_accounts',
   fix: 'none',
-  page: 'projects',
+  page: 'project_settings',
   description: '让 Bot 用存好的账号试着登录一次测试环境。没说哪个账号，就把这个项目的都试一遍。',
   use_when: '人想知道环境账号还能不能登录。',
   not_for: '加账号、改密码；检查整个空间。',
@@ -102,7 +102,7 @@ export const checkAccounts = defineAction({
 export const tryBuild = defineAction({
   id: 'settings.trial_build',
   fix: 'none',
-  page: 'projects',
+  page: 'project_settings',
   description: '让 Bot 拉下这个项目的代码，照设好的命令装依赖、构建一次，看能不能通过。不改代码。',
   use_when: '人想确认构建命令对不对、代码能不能构建。',
   not_for: '改构建命令；发布到环境；修好某张工单以后的检查。',

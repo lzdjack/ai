@@ -1,0 +1,1 @@
+ALTER TABLE "ai_opened_items" ADD COLUMN "about" text;

@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { ticketLink } from '@cloudcraft/core-protocol';
+import { workLink } from '@cloudcraft/core-protocol';
 import { loadConfig } from '@cloudcraft/config';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { deployDemoEnv } from '../fixtures/env.ts';
@@ -271,7 +271,7 @@ await withSim(c, async (simBase) => {
     );
 
     // ---------- 4. a cloudcraft:// link opened by the system ----------
-    const link = ticketLink(wsId, String(second.id));
+    const link = workLink(wsId, { type: 'ticket', id: String(second.id) });
     const opened =
       process.platform === 'darwin'
         ? spawnSync('open', [link]).status === 0

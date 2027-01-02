@@ -1090,6 +1090,8 @@ export const aiOpenedItems = workspaceTable(
     refId: uuid().notNull(),
     state: text().notNull().default('working'),
     mark: integer().notNull().default(0),
+    /** 停下来时停在哪一句上：哪个任务、人给它说过几次话；同一轮里问第二句、换一个子任务问，都要再说一次 */
+    about: text(),
     reportedAt: ts(),
     /** 不用再看了：完了、不做了、看不到了、太久没动静 */
     closedAt: ts(),

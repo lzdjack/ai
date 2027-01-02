@@ -28,7 +28,6 @@ import {
   type IntakeItem,
   type IntakeSnapshot,
   deliveryRejected,
-  deliveryStepKey,
   helpReasonText,
   missingOf,
   isCodeReview,
@@ -77,7 +76,6 @@ import {
   evidences,
   flowInstances,
   identityIssues,
-  mergeRequests,
   nodeRuns,
   platformConfirms,
   projects,
@@ -104,7 +102,13 @@ import { pushedThroughProxy } from '../repo/git-push-repo.ts';
 import { lessonTeachers } from '../repo/lessons-repo.ts';
 import { flowsOutOfCredit } from './ai-task-resume.ts';
 import { roundTasks } from './ai-task-service.ts';
-import { nextTicketNo, phaseSql, phasesOf, ticketsRolledBack } from '../repo/ticket-repo.ts';
+import {
+  deliveredSql,
+  nextTicketNo,
+  phaseSql,
+  phasesOf,
+  ticketsRolledBack,
+} from '../repo/ticket-repo.ts';
 import {
   mergedInto,
   peopleIn,
@@ -1472,38 +1476,18 @@ export async function releaseFacts(tx: Tx, ticketId: string) {
     .where(and(eq(releaseTasks.ticketId, ticketId), isNull(releaseTasks.deletedAt)));
   const prod_live = rows.some((r) => r.tier === 'production' && r.status === 'effective');
   const releasing = rows.some((r) => IN_FLIGHT.includes(r.status));
-  // 编译后的交付流程没有正式发布段时，合回主分支（to_main 全部 merged）就算交付完（06 §17.1 第 4 条）
-  let delivered = prod_live;
   const [flow] = await tx
-    .select({ id: flowInstances.id, plan: flowInstances.plan })
+    .select({ plan: flowInstances.plan })
     .from(flowInstances)
     .where(and(eq(flowInstances.ticketId, ticketId), eq(flowInstances.kind, 'delivery')))
     .orderBy(desc(flowInstances.createdAt))
     .limit(1);
   const stages = flow ? planStages(flow.plan as Plan) : await currentStages(tx, ticketId);
-  if (flow) {
-    const plan = flow.plan as Plan;
-    if (!stages.production) {
-      const toMerge = plan.nodes
-        .filter((n) => deliveryStepKey(n.key) === 'main_mr_merge' && !n.skip)
-        .map((n) => (n.config as { repo_id?: string } | undefined)?.repo_id)
-        .filter((id): id is string => !!id);
-      if (toMerge.length) {
-        const merged = await tx
-          .select({ repoId: mergeRequests.repoId })
-          .from(mergeRequests)
-          .where(
-            and(
-              eq(mergeRequests.flowInstanceId, flow.id),
-              eq(mergeRequests.direction, 'to_main'),
-              eq(mergeRequests.state, 'merged'),
-              isNull(mergeRequests.deletedAt),
-            ),
-          );
-        delivered = toMerge.every((id) => merged.some((m) => m.repoId === id));
-      }
-    }
-  }
+  const [t] = await tx
+    .select({ delivered: deliveredSql })
+    .from(tickets)
+    .where(eq(tickets.id, ticketId));
+  const delivered = t?.delivered ?? false;
   return { prod_live, releasing, delivered, stages };
 }
 

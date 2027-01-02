@@ -41,6 +41,7 @@ import { ticketNo } from './ticket-service.ts';
 import { waitingText } from './ticket-waiting.ts';
 import type { Vault } from './vault.ts';
 import { kindName } from './ticket-kind.ts';
+import { workWaiting } from './work-list-service.ts';
 
 const ROWS = 30;
 /** 还没建成工单的问题最多带几个 */
@@ -328,7 +329,21 @@ const findTickets = query<typeof FindTickets>({
     const rows = await rowsOf(tx, c.userId, found);
     // 列表和卡片只要单子；AI 还要知道本人提了什么还没建成单、停在哪一问
     const open = within ? [] : await notItemsYet(tx, c.userId);
+    // 等不等他，和列表、角标是同一份（docs/10 §17.16 第 20 条）
+    const waiting = await workWaiting(tx, c.userId);
+    const lineOf = new Map(waiting.map((x) => [x.ref.id, x.judged.line]));
+    const others = within ? [] : waiting.filter((x) => ['task', 'talk'].includes(x.ref.type));
     return {
+      ...(others.length
+        ? {
+            also_waits_for_this_person: others.slice(0, ROWS).map((x) => ({
+              ...(x.ref.type === 'task' ? { task: x.ref.id } : { card: true }),
+              title: x.title,
+              project: x.project?.name ?? null,
+              why: x.judged.line,
+            })),
+          }
+        : {}),
       ...(open.length ? { not_tickets_yet: open } : {}),
       total: total!.n,
       listed: rows.length,
@@ -349,7 +364,7 @@ const findTickets = query<typeof FindTickets>({
             ? 'review'
             : r.is_assignee && r.status === 'needs_help'
               ? 'answer'
-              : null),
+              : (lineOf.get(r.id) ?? null)),
         ...(r.status === 'needs_help' ? { needs_help: found[i]!.reason } : {}),
         updated_at: found[i]!.t.updatedAt.toISOString(),
       })),

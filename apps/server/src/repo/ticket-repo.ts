@@ -63,6 +63,29 @@ export const phaseSql = sql<ItemPhase>`case
          where nr.flow_instance_id = fi.id and nr.status = 'waiting_human')) then 'waiting'
   ${sql.raw(TICKET_STATUSES.map((s) => `when tickets.status = '${s}' then '${PHASE_OF_STATUS[s]}'`).join(' '))} end`;
 
+/**
+ * The ticket's fix is where people use it: live on production; or, for a flow that releases nothing to
+ * production, merged into main in every repository it changes (06 §17.1 第 4 条).
+ */
+export const deliveredSql = sql<boolean>`(exists (
+    select 1 from release_tasks rt join environments e on e.id = rt.environment_id
+     where rt.ticket_id = tickets.id and rt.deleted_at is null
+       and e.env_tier = 'production' and rt.status = 'effective')
+  or coalesce((
+    select not bool_or(n.step in ('prod_build', 'prod_release'))
+           and bool_or(n.step = 'main_mr_merge')
+           and bool_and(n.step <> 'main_mr_merge' or exists (
+             select 1 from merge_requests mr
+              where mr.flow_instance_id = fi.id and mr.direction = 'to_main' and mr.state = 'merged'
+                and mr.deleted_at is null and mr.repo_id::text = n.repo))
+      from (select f.id, f.plan from flow_instances f
+             where f.ticket_id = tickets.id and f.kind = 'delivery'
+             order by f.created_at desc limit 1) fi
+      cross join lateral (
+        select split_part(x->>'key', '@', 1) as step, x->'config'->>'repo_id' as repo
+          from jsonb_array_elements(fi.plan->'nodes') x
+         where coalesce(x->'skip', 'null'::jsonb) = 'null'::jsonb) n), false))`;
+
 export async function phasesOf(tx: Tx, ids: string[]) {
   if (!ids.length) return new Map<string, ItemPhase>();
   const rows = await tx

@@ -127,6 +127,8 @@ export const AiRef = Type.Object({
   /** skill：哪份，问的时候草稿是第几版 */
   skill_id: Type.Optional(uuid),
   rev: Type.Optional(Type.Integer({ minimum: 0 })),
+  /** task：本人的哪个任务 */
+  task_id: Type.Optional(uuid),
   /** ticket：单号（M-8），或外面那边的编号 */
   ticket_no: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
   /**
@@ -268,6 +270,8 @@ export const AiReportItem = Type.Object({
   not_done: Type.Optional(Type.Array(Type.String())),
   /** asking：计划写好了，等人点头；是第几版 */
   plan: Type.Optional(Type.Integer({ minimum: 1 })),
+  /** asking、stuck：停下的是它拆出来的这一件（docs/10 §17.16 第 22 条） */
+  child: Type.Optional(Type.Object({ title: Type.String(), session_id: uuid })),
 });
 export type AiReportItem = Static<typeof AiReportItem>;
 export const AiWaitResultT = Type.Enum([...AI_WAIT_RESULTS]);

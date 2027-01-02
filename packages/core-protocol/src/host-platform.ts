@@ -5,6 +5,7 @@
 import { Value } from 'typebox/value';
 import { ITEM_TABS, OpenAt, type ItemFilterAt, type ItemTab } from './open-at.ts';
 import type { LocalFolder } from './slots.ts';
+import { WorkRef } from './work.ts';
 
 /** why a capability is missing: this host cannot do it, or a later phase brings it */
 export type HostUnavailableReason = 'not_in_this_host' | 'later_phase';
@@ -191,31 +192,25 @@ export const DEEP_LINK_SCHEME = 'cloudcraft:';
 export const DESKTOP_OPEN_LINK = 'cloudcraft://open';
 
 export type DeepLink =
-  /** tab: open on the change (「发到 PC」 from the phone) instead of the conversation */
-  | { kind: 'ticket'; workspace_id: string; ticket_id: string; tab?: ItemTab }
-  /** a page of the workbench, or the ticket list filtered (docs/10 §3.6) */
+  /** one thing on the list of work; tab: open on the change (「发到 PC」 from the phone), not the conversation */
+  | { kind: 'work'; workspace_id: string; work: WorkRef; tab?: ItemTab }
+  /** a page of the workbench, or the list of work filtered (docs/10 §3.6) */
   | { kind: 'page'; workspace_id: string; at: OpenAt }
   /** an AI colleague topic (a card the phone sent to the computer, 「在电脑上提醒我」) */
   | { kind: 'ai_session'; workspace_id: string; session_id: string }
-  /** something said that has no ticket yet (06 §16.20.1) */
-  | { kind: 'request'; workspace_id: string; request_id: string }
   /** `cloudcraft://join?token=…`: an invitation link opened in the client (06 §10.1) */
   | { kind: 'join'; invitation: string }
   /** `cloudcraft://sso?code=…` / `?error=…`: the company's sign-in finished in the browser (M3p) */
   | { kind: 'sso'; code: string }
   | { kind: 'sso'; error: string; email?: string };
 
-/** `cloudcraft://workspaces/<ws>/tickets/<id>[?tab=<tab>]` */
-export const ticketLink = (workspaceId: string, ticketId: string, tab?: ItemTab) =>
-  `cloudcraft://workspaces/${encodeURIComponent(workspaceId)}/tickets/${encodeURIComponent(ticketId)}${tab ? `?tab=${tab}` : ''}`;
+/** `cloudcraft://workspaces/<ws>/work/<type>/<id>[?tab=<tab>]` */
+export const workLink = (workspaceId: string, work: WorkRef, tab?: ItemTab) =>
+  `cloudcraft://workspaces/${encodeURIComponent(workspaceId)}/work/${work.type}/${encodeURIComponent(work.id)}${tab ? `?tab=${tab}` : ''}`;
 
 /** `cloudcraft://workspaces/<ws>/ai/<session>` */
 export const aiSessionLink = (workspaceId: string, sessionId: string) =>
   `cloudcraft://workspaces/${encodeURIComponent(workspaceId)}/ai/${encodeURIComponent(sessionId)}`;
-
-/** `cloudcraft://workspaces/<ws>/requests/<id>` */
-export const requestLink = (workspaceId: string, requestId: string) =>
-  `cloudcraft://workspaces/${encodeURIComponent(workspaceId)}/requests/${encodeURIComponent(requestId)}`;
 
 /** one value of a source field in a link: connector, field, value and the two names the filter chip shows */
 const fieldPart = (f: ItemFilterAt['fields'][number], v: { id: string; text: string }) =>
@@ -242,9 +237,9 @@ function filterOf(q: URLSearchParams): ItemFilterAt | undefined {
   };
 }
 
-/** the address of a place in the workbench: a ticket, or `cloudcraft://workspaces/<ws>/pages/<page>[?…]` */
+/** the address of a place in the workbench: one thing on the list of work, or `cloudcraft://workspaces/<ws>/pages/<page>[?…]` */
 export function openLink(workspaceId: string, at: OpenAt): string {
-  if (at.ticket_id) return ticketLink(workspaceId, at.ticket_id, at.tab);
+  if (at.work) return workLink(workspaceId, at.work, at.tab);
   const q = new URLSearchParams();
   if (at.project_id) q.set('project', at.project_id);
   if (at.filter) {
@@ -296,28 +291,12 @@ export function parseDeepLink(link: string): DeepLink | null {
   }
   if (parts.length === 4 && a === 'workspaces' && b === 'ai' && UUID.test(ws!) && UUID.test(id!))
     return { kind: 'ai_session', workspace_id: ws!, session_id: id! };
-  if (
-    parts.length === 4 &&
-    a === 'workspaces' &&
-    b === 'requests' &&
-    UUID.test(ws!) &&
-    UUID.test(id!)
-  )
-    return { kind: 'request', workspace_id: ws!, request_id: id! };
-  if (
-    parts.length === 4 &&
-    a === 'workspaces' &&
-    b === 'tickets' &&
-    UUID.test(ws!) &&
-    UUID.test(id!)
-  ) {
+  if (parts.length === 5 && a === 'workspaces' && b === 'work' && UUID.test(ws!)) {
+    const work = { type: parts[3], id: parts[4] };
     const tab = ITEM_TABS.find((x) => x === u.searchParams.get('tab'));
-    return {
-      kind: 'ticket',
-      workspace_id: ws!,
-      ticket_id: id!,
-      ...(tab ? { tab } : {}),
-    };
+    return Value.Check(WorkRef, work)
+      ? { kind: 'work', workspace_id: ws!, work, ...(tab ? { tab } : {}) }
+      : null;
   }
   return null;
 }

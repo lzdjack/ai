@@ -145,7 +145,7 @@ it('拿钥匙说的只查和分派：打回、发测试都做不了，能勾的�
     {
       type: 'card',
       name: expect.stringContaining(String(MOVE.item)),
-      link: `cloudcraft://workspaces/${s.workspaceId}/tickets/${s.items.get(String(MOVE.item))}`,
+      link: `cloudcraft://workspaces/${s.workspaceId}/work/ticket/${s.items.get(String(MOVE.item))}`,
     },
   ]);
 }, 60_000);

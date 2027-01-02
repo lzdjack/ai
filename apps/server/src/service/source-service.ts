@@ -26,7 +26,9 @@ import {
 } from '@cloudcraft/core-protocol';
 import { and, asc, eq, getTableColumns, inArray, isNull, sql } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
-import { withAllProjects, type ActorCtx, type Db, type Tx } from '../db/client.ts';
+import { SNAPSHOT_READ, withAllProjects, type ActorCtx, type Db, type Tx } from '../db/client.ts';
+import { projectFacts } from '../repo/work-repo.ts';
+import { waitingByProject } from './work-list-service.ts';
 import type { ClientSource } from '../db/events.ts';
 import {
   connectors,
@@ -1205,16 +1207,37 @@ export async function projectRepoGraph(
   return { specs: ordered, links, pins, packages };
 }
 
-/** Projects the user can see (role_bindings decide, 06 §2.3), for the wizard and the tune drawer. */
+/** 放得下几个名字 */
+const PEOPLE_SHOWN = 3;
+
+/** Projects the user can see (role_bindings decide, 06 §2.3), the last active first (10 §17.16 第 20 条). */
 export function listProjects(db: Db, userId: string, ws: string) {
-  return inWorkspace(db, userId, ws, async (tx) => {
-    const rows = await tx
-      .select({ id: projects.id, name: projects.name, slug: projects.slug, rev: projects.rev })
-      .from(projects)
-      .where(isNull(projects.deletedAt))
-      .orderBy(asc(projects.createdAt));
-    return { items: rows, next_cursor: null, has_more: false };
-  });
+  return inWorkspace(
+    db,
+    userId,
+    ws,
+    async (tx) => {
+      const rows = await tx
+        .select({ id: projects.id, name: projects.name, slug: projects.slug, rev: projects.rev })
+        .from(projects)
+        .where(isNull(projects.deletedAt))
+        .orderBy(asc(projects.createdAt));
+      const facts = new Map((await projectFacts(tx)).map((f) => [f.id, f]));
+      const waiting = await waitingByProject(tx, userId);
+      const items = rows.map((p) => {
+        const { people, at } = facts.get(p.id)!;
+        return {
+          ...p,
+          needs_you: waiting.get(p.id) ?? 0,
+          people: { names: people.slice(0, PEOPLE_SHOWN).map((x) => x.name), total: people.length },
+          last_at: new Date(at).toISOString(),
+        };
+      });
+      items.sort((a, b) => b.last_at.localeCompare(a.last_at));
+      return { items, next_cursor: null, has_more: false };
+    },
+    SNAPSHOT_READ,
+  );
 }
 
 /**

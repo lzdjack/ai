@@ -573,11 +573,17 @@ export interface PluginInfo {
   trigger_schema: TSchema | null;
 }
 
+/** GET /v1/workspaces/:ws/projects 的一行，最近有动静的在前 */
 export const ProjectRow = Type.Object({
   id: Type.String(),
   name: Type.String(),
   slug: Type.String(),
   rev: Type.Integer(),
+  /** 这个项目里几件在等看的人，就是统一任务列表里「等你处理」的件数（docs/10 §17.16 第 20 条） */
+  needs_you: Type.Integer(),
+  /** 谁看得到它：先来的最多 3 个名字，一共几个人 */
+  people: Type.Object({ names: Type.Array(Type.String()), total: Type.Integer() }),
+  last_at: Type.String({ format: 'date-time' }),
 });
 export type ProjectRow = Static<typeof ProjectRow>;
 export const ProjectList = Page(ProjectRow);

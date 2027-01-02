@@ -49,6 +49,7 @@ import {
   taughtBy,
   type RequestRow as Row,
 } from '../repo/find-code-repo.ts';
+import { seenProject } from '../repo/ai-session-repo.ts';
 import { placesLearnedFrom } from '../repo/lessons-repo.ts';
 import { inTicket, reporterNames } from '../repo/request-repo.ts';
 import { flowsOutOfCredit } from './ai-task-resume.ts';
@@ -82,7 +83,7 @@ const PAGE = 50;
 const STATS_DAYS = 30;
 
 /** Those this person may read; the rest do not exist for them. */
-async function readable(tx: Tx, userId: string) {
+export async function readable(tx: Tx, userId: string) {
   const live = isNull(ticketRequests.deletedAt);
   if (await managesProjects(tx, userId)) return live;
   return and(
@@ -308,11 +309,22 @@ interface Said {
 }
 const wordsOf = (req: Said | null) => masked((req?.text ?? '').trim());
 
+async function placedAlready(tx: Tx, by: string, projectId: string | null) {
+  const [who] = (await namesOf(tx, [by])).values();
+  const project = projectId && (await seenProject(tx, projectId));
+  const name = who?.name ?? '';
+  return project
+    ? new ApiFailure(409, 'place.taken', { name, project: project.name })
+    : new ApiFailure(409, 'place.taken_unseen', { name });
+}
+
 export async function answerable(tx: Tx, userId: string, r: Row, req: Said) {
   const text = wordsOf(req);
   if (!req.place && !text) throw new ApiFailure(422, 'request.empty');
   await assertMine(tx, userId, r);
-  // two people were asked, the first answer counts
+  // two people were asked, the first answer counts; whoever comes second hears where it went (10 §17.16 第 27 条)
+  const by = r.status === 'ticketed' && r.decidedBy !== userId ? r.decidedBy : null;
+  if (by && r.place?.by === 'person') throw await placedAlready(tx, by, r.place.project_id);
   if (r.status !== 'waiting' && r.status !== 'asking')
     throw new ApiFailure(
       409,
@@ -539,7 +551,7 @@ export async function attachIn(
   return req.accept ? goOnAttaching(tx, ctx, r, userId) : notThatOne(tx, ctx, r);
 }
 
-const managesProjects = async (tx: Tx, userId: string) =>
+export const managesProjects = async (tx: Tx, userId: string) =>
   grants(await permissionsOf(tx, userId), PERM_MANAGE);
 
 /** 能不能请人来看，请的是谁 */
@@ -613,7 +625,7 @@ export function requestStats(
 const withWords = (r: Row, text: string) => [r.text, text].filter(Boolean).join('\n');
 
 /** Someone else looks into it now (第 38 条): what they find is not its author's to read. */
-const handedOver = (r: Row, userId: string) =>
+export const handedOver = (r: Row, userId: string) =>
   r.origin !== 'collect' && r.createdBy === userId && !!r.scopeUserId && r.scopeUserId !== userId;
 
 /** who it is looked for as; a collected one belongs to nobody, so whoever reads it may */
@@ -685,7 +697,7 @@ export function requestAfter(db: Db, userId: string, ws: string, id: string): Pr
 }
 
 /** 还没建成工单的 */
-const OPEN = ['finding', 'asking', 'waiting'] as const;
+export const OPEN = ['finding', 'asking', 'waiting'] as const;
 
 /** 本人提的、问到他的，还没建成工单，新的在前 */
 export async function requestsOpen(tx: Tx, userId: string, limit: number): Promise<RequestView[]> {

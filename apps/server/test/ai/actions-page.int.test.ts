@@ -26,8 +26,8 @@ it('说了以后对话里带着打开的是哪里；筛选按名字找到标签�
   const m8 = s.items.get('M-8')!;
   expect(await b.talk(s, s.userId, openItem, { item: 'M-8', tab: 'code' })).toBeNull();
   expect(await opened(s)).toEqual({
-    page: 'tickets',
-    ticket_id: m8,
+    page: 'work',
+    work: { type: 'ticket', id: m8 },
     tab: 'code',
     name: 'M-8 · 代码改动',
   });
@@ -37,11 +37,11 @@ it('说了以后对话里带着打开的是哪里；筛选按名字找到标签�
   await b.su.query("update tickets set labels = '{紧急}' where id = $1", [m8]);
   expect(await b.talk(s, s.userId, filterItems, { label: '紧急' })).toBeNull();
   expect(await opened(s)).toMatchObject({
-    page: 'tickets',
+    page: 'work',
     filter: { scope: 'all', kind: null, phase: null, label: '紧急', fields: [] },
   });
   expect(await b.talk(s, s.userId, filterItems, { label: '不急' })).toBe('page.label_not_found');
-  expect(await b.talk(s, s.userId, openPage, { page: 'projects', project: '没有的' })).toBe(
+  expect(await b.talk(s, s.userId, openPage, { page: 'project_settings', project: '没有的' })).toBe(
     'project.named_not_found',
   );
 }, 60_000);
@@ -62,7 +62,7 @@ it('别的程序里没有界面：不说打开了，给内容和一个能打开�
 it('地址写进去的，读回来一样', () => {
   const ws = '00000000-0000-4000-8000-000000000001';
   const at = {
-    page: 'tickets' as const,
+    page: 'work' as const,
     filter: {
       scope: 'mine' as const,
       kind: 'bug' as const,
@@ -82,11 +82,12 @@ it('地址写进去的，读回来一样', () => {
     },
   };
   expect(parseDeepLink(openLink(ws, at))).toEqual({ kind: 'page', workspace_id: ws, at });
-  const item = { page: 'tickets' as const, ticket_id: ws, tab: 'log' as const };
+  const work = { type: 'ticket' as const, id: ws };
+  const item = { page: 'work' as const, work, tab: 'log' as const };
   expect(parseDeepLink(openLink(ws, item))).toEqual({
-    kind: 'ticket',
+    kind: 'work',
     workspace_id: ws,
-    ticket_id: ws,
+    work,
     tab: 'log',
   });
   expect(parseDeepLink(`cloudcraft://workspaces/${ws}/pages/nowhere`)).toBeNull();

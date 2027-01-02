@@ -9,7 +9,7 @@ import { activeMemoriesOf } from '../service/ai-memory-service.ts';
 import { resolveStageSkill, type StageSkill } from '../service/skill-stages.ts';
 import { inWorkspace } from '../service/iam-service.ts';
 import { seenProject } from '../repo/ai-session-repo.ts';
-import { releaseAsksOf } from '../service/release-list-service.ts';
+import { waitingByProject } from '../service/work-list-service.ts';
 import type { Db, Orm, Tx } from '../db/client.ts';
 import { aiTasks, constraints, projects, skills, tickets, users } from '../db/schema/index.ts';
 import { hands } from './global-rules.ts';
@@ -51,25 +51,7 @@ async function projectLines(tx: Orm, userId: string): Promise<string[]> {
     .where(and(eq(projects.status, 'active'), isNull(projects.deletedAt)))
     .orderBy(projects.createdAt)
     .limit(PROJECTS_MAX);
-  const asked = [...(await releaseAsksOf(tx as Tx, userId)).keys()];
-  const waiting = await tx
-    .select({ projectId: tickets.projectId, n: sql<number>`count(*)::int` })
-    .from(tickets)
-    .where(
-      and(
-        isNull(tickets.deletedAt),
-        or(
-          and(
-            inArray(tickets.status, ['in_review', 'needs_help']),
-            sql`exists (select 1 from ticket_assignees a where a.ticket_id = ${tickets.id}
-              and a.user_id = ${userId}::uuid and a.deleted_at is null)`,
-          ),
-          asked.length ? inArray(tickets.id, asked) : undefined,
-        ),
-      ),
-    )
-    .groupBy(tickets.projectId);
-  const n = new Map(waiting.map((w) => [w.projectId, w.n]));
+  const n = await waitingByProject(tx as Tx, userId);
   return all.map((p) => `${flat(p.name)}${n.get(p.id) ? ` (${n.get(p.id)} waiting)` : ''}`);
 }
 

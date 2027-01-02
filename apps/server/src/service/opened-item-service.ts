@@ -34,7 +34,7 @@ import {
 import { mergedInto, type RequestRow } from '../repo/request-repo.ts';
 import { seenProject } from '../repo/ai-session-repo.ts';
 import { decisionsOf } from './ai-task-resume.ts';
-import { tasksNow } from './ai-task-service.ts';
+import { needsPerson, tasksNow, waitingChildren, type TaskNow } from './ai-task-service.ts';
 import { taskMerged, ticketMerged, type Merged, type OpenedRef } from './merged-into.ts';
 import { handoffBehind, movePlaced, onlyNotes } from './handoff-service.ts';
 import { filesOf, requestTitle } from './request-ticket.ts';
@@ -42,7 +42,7 @@ import { isUsable } from './round-notice.ts';
 import { ticketNo } from './ticket-service.ts';
 
 type Ticket = typeof tickets.$inferSelect;
-type Task = Awaited<ReturnType<typeof tasksNow>>[number];
+type Task = TaskNow;
 
 export interface ReportSettings {
   /** 这么多天没有变化就不再看 */
@@ -91,6 +91,8 @@ export async function noteOpened(
 export interface ItemNow extends AiReportItem {
   /** 第几轮：状态一样、轮次变了，是又做了一遍 */
   mark: number;
+  /** 停在哪一句上：哪个任务、人给它说过几次话。答完又问了一次、换了一个子任务在问，都是新的一次 */
+  about?: string | null;
   /** 并到别的那件里了：留下的那件，这段对话接着看它 */
   into?: OpenedRef | null;
 }
@@ -98,9 +100,13 @@ export interface ItemNow extends AiReportItem {
 export function reportLine(x: ItemNow): AiReportItem {
   const line: Partial<ItemNow> = { ...x };
   delete line.mark;
+  delete line.about;
   delete line.into;
   return line as AiReportItem;
 }
+/** 说的这一次的编号：同一轮里又问了一句，是另一次 */
+const toldId = (kind: 'brief' | 'report', rowId: string, x: ItemNow) =>
+  [kind, rowId, x.mark, x.state, ...(x.about ? [x.about] : [])].join(':');
 export const refKey = (r: AiOpenedRef) => `${r.type}:${r.id}`;
 
 const OF_TASK: Record<AiTaskState, AiOpenedState> = {
@@ -139,18 +145,30 @@ async function standing(tx: Tx, t: Ticket): Promise<Ticket | null> {
   return mergedInto(tx, t.id);
 }
 
-/** 正在做这一轮的任务停下来问人了；看不到那个任务的（负责人是别人）当还在做 */
-async function roundAsking(tx: Tx, t: Ticket): Promise<Task | null> {
+const aboutOf = async (tx: Tx, x: Task) => `${x.task.id}:${await lastSaid(tx, x.sessionId)}`;
+
+/** 它自己没停，拆出来的停下来问人、卡住了，算在它头上（第 22 条） */
+async function ofChild(
+  tx: Tx,
+  taskIds: string[],
+): Promise<Pick<ItemNow, 'state' | 'child' | 'about'> | null> {
+  const [child] = (await waitingChildren(tx, taskIds)).values();
+  if (!child) return null;
+  return {
+    state: child.needs,
+    child: { title: child.title, session_id: child.sessionId },
+    about: await aboutOf(tx, child),
+  };
+}
+
+/** 正在做这一轮的任务；看不到的（负责人是别人）没有 */
+async function roundDoing(tx: Tx, t: Ticket): Promise<Task[]> {
   const [r] = await tx
     .select({ flow: rounds.flowInstanceId })
     .from(rounds)
     .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)));
-  if (!r?.flow) return null;
-  const doing = await tasksNow(
-    tx,
-    and(eq(aiTasks.workflowInstanceId, r.flow), eq(aiTasks.status, 'active'))!,
-  );
-  return doing.find((x) => x.state === 'asking') ?? null;
+  if (!r?.flow) return [];
+  return tasksNow(tx, and(eq(aiTasks.workflowInstanceId, r.flow), eq(aiTasks.status, 'active'))!);
 }
 
 async function ticketState(tx: Tx, t: Ticket): Promise<AiOpenedState> {
@@ -175,7 +193,15 @@ const planOf = (x: Task | null) =>
 
 async function ofTicket(tx: Tx, ref: AiOpenedRef, t: Ticket): Promise<ItemNow> {
   const state = await ticketState(tx, t);
-  const asking = state === 'working' ? await roundAsking(tx, t) : null;
+  const doing = state === 'working' ? await roundDoing(tx, t) : [];
+  const asking = doing.find((x) => x.state === 'asking') ?? null;
+  const child =
+    asking || !doing.length
+      ? null
+      : await ofChild(
+          tx,
+          doing.map((x) => x.task.id),
+        );
   return {
     ...planOf(asking),
     ref,
@@ -185,6 +211,8 @@ async function ofTicket(tx: Tx, ref: AiOpenedRef, t: Ticket): Promise<ItemNow> {
     ticket_id: t.id,
     session_id: null,
     mark: t.currentRound,
+    ...(asking ? { about: await aboutOf(tx, asking) } : {}),
+    ...child,
   };
 }
 
@@ -231,15 +259,22 @@ async function ofTask(tx: Tx, ref: AiOpenedRef, x: Task): Promise<ItemNow | null
   const now = t && (await ofTicket(tx, ref, t));
   // 对话里开的任务不带着单子往下走，单子还没动静时照任务自己的算，不然它做完、停下来问都没人说
   if (now && now.state !== 'working') return now;
+  const own = OF_TASK[x.state];
+  // 它自己在问人时先说它的；只是说完话闲着的，看拆出来的有没有停下
+  const child =
+    x.task.status === 'active' && (own === 'working' || (own === 'asking' && !needsPerson(x)))
+      ? await ofChild(tx, [x.task.id])
+      : null;
   return {
     ...planOf(x),
     ref,
     no: now?.no ?? null,
     title: now?.title ?? x.title,
-    state: OF_TASK[x.state],
+    state: own,
     ticket_id: now?.ticket_id ?? null,
     session_id: x.sessionId,
     mark,
+    ...child,
   };
 }
 
@@ -450,7 +485,7 @@ async function tellHandedFrom(
     await postAiInbox(tx, {
       sessionId,
       kind: 'record',
-      clientMsgId: `brief:${row.id}:${item.mark}:${item.state}`,
+      clientMsgId: toldId('brief', row.id, item),
       payload: { report },
     });
     wake.push(durable);
@@ -534,7 +569,8 @@ async function reportOne(tx: Tx, sessionId: string): Promise<string[]> {
         continue;
       }
     }
-    if (x.state === r.state && x.mark === r.mark) continue;
+    const about = x.about ?? null;
+    if (x.state === r.state && x.mark === r.mark && about === r.about) continue;
     const tell = TELLS.includes(x.state);
     if (tell && told.length >= AT_ONCE) continue;
     if (tell) told.push({ row: r, item: x });
@@ -544,6 +580,7 @@ async function reportOne(tx: Tx, sessionId: string): Promise<string[]> {
     await save({
       state: x.state,
       mark: x.mark,
+      about,
       ...(tell ? { reportedAt: sql`now()` as never } : {}),
       ...(OVER.includes(x.state) ? { closedAt: sql`now()` as never } : {}),
     });
@@ -570,9 +607,7 @@ async function reportOne(tx: Tx, sessionId: string): Promise<string[]> {
   await postAiInbox(tx, {
     sessionId,
     kind: report.brief ? 'record' : 'material',
-    clientMsgId: over
-      ? `wait:${over.w.id}`
-      : `report:${first!.row.id}:${first!.item.mark}:${first!.item.state}`,
+    clientMsgId: over ? `wait:${over.w.id}` : toldId('report', first!.row.id, first!.item),
     payload: { report },
   });
   return [...wake, durable];

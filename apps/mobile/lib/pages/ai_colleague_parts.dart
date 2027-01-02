@@ -152,6 +152,8 @@ class AicReportCard extends StatelessWidget {
         l.aiReportNotMerged(whyNot(code))
       else if (x.merged case final to?)
         l.aiReportMerged(aiIntoName(to))
+      else if (x.child case final child?)
+        x.state == AiOpenedStateT.stuck ? l.aiReportChildStuck(child.title) : l.aiReportChildAsking(child.title)
       else
         x.plan == null ? state(x.state) : l.aicTaskPlanWaiting,
       if (x.left != null) x.left == AiReportItemLeft.own ? l.aiReportLeftOwn : l.aiReportLeftTask,

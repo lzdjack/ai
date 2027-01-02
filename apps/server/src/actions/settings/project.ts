@@ -66,7 +66,7 @@ const ownerPlan = async (
 
 export const noOwner = defineAction({
   id: 'settings.no_owner',
-  page: 'projects',
+  page: 'project_settings',
   description:
     '改这个项目收进来的单没写负责人时怎么办：自动算给最像的人、排队等认领，或者先交给一个人。从排队改成另外两种，正在排队的单会马上开始修。',
   use_when: '人说没人负责的单以后怎么处理。',
@@ -128,7 +128,7 @@ const state = (on: boolean) => tr(on ? 'ol.val.on' : 'ol.val.off');
 
 export const toggleSkill = defineAction({
   id: 'settings.toggle_skill',
-  page: 'projects',
+  page: 'project_settings',
   description: '在一个项目里启用或停用一个技能，从下一轮修复开始算。别的项目不受影响。',
   use_when: '人说某个项目要用、或者不要用某个技能（规则、做法）。',
   not_for: '改技能的内容、新建技能；给整个空间开关。',
@@ -213,7 +213,7 @@ const keep = EvidenceRetention.properties;
 export const keepEvidence = defineAction({
   id: 'settings.keep_evidence',
   fix: 'change_back',
-  page: 'projects',
+  page: 'project_settings',
   description:
     '改这个项目的截图和录像保留多久，到期每天自动删；删掉的不能恢复。也能改回一直保留。只说天数就是打开自动删除。',
   use_when: '人说截图、录像要留几天，或者不要自动删。',
@@ -288,7 +288,7 @@ export const keepEvidence = defineAction({
 export const removeRepo = defineAction({
   id: 'settings.remove_repo',
   fix: 'restore',
-  page: 'projects',
+  page: 'project_settings',
   description:
     '把一个代码仓库移出空间，所有项目都不再用它。代码平台上的代码不动，能在「操作记录」里恢复。',
   use_when: '人说某个仓库不用了、要移除。',
@@ -326,7 +326,7 @@ export const removeRepo = defineAction({
 export const removeProject = defineAction({
   id: 'settings.delete_project',
   fix: 'restore',
-  page: 'projects',
+  page: 'project_settings',
   description: '删掉整个项目：不再收单，仓库、环境和流程一起进回收站。能在「操作记录」里恢复。',
   use_when: '人明确说要删掉某个项目。',
   not_for: '移除一个仓库；取消工单；暂停收单。',

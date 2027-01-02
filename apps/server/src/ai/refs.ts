@@ -7,6 +7,8 @@ import { and, eq, isNull } from 'drizzle-orm';
 import type { Orm, Tx } from '../db/client.ts';
 import { bindArgs, type UiAction, type UiSpec } from '@cloudcraft/ui-spec';
 import {
+  aiSessions,
+  aiTasks,
   flowInstances,
   nodeRuns,
   requestFiles,
@@ -97,6 +99,23 @@ export async function resolveRefs(
             ticket_no: ticketName(t),
             title: `${ticketName(t)} ${t.title}`.slice(0, 200),
           };
+        }
+        case 'task': {
+          if (!r.task_id) throw missing();
+          // 别人的任务、看不到的项目里的，隔离策略不放出来
+          const [t] = await tx
+            .select({ title: aiSessions.title })
+            .from(aiTasks)
+            .innerJoin(aiSessions, eq(aiSessions.id, aiTasks.sessionId))
+            .where(
+              and(
+                eq(aiTasks.id, r.task_id),
+                eq(aiTasks.ownerUserId, me),
+                isNull(aiTasks.deletedAt),
+              ),
+            );
+          if (!t) throw missing();
+          return { kind: 'task', task_id: r.task_id, title: (t.title ?? '').slice(0, 200) };
         }
         case 'page': {
           const names = r.items ?? (r.ticket_no ? [r.ticket_no] : []);
@@ -243,6 +262,12 @@ function refLine(r: AiRef): string {
           });
     case 'ticket':
       return at({ read_with: 'read_ticket', ticket: r.ticket_no });
+    case 'task':
+      return at({
+        looking_at: 'one of their tasks without a number',
+        task: r.task_id,
+        name: r.title,
+      });
     case 'card_action':
       return at({
         card_button: r.title,
