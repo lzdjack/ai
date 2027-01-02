@@ -192,7 +192,7 @@ import { usePluginSlots } from './plugin-slots.tsx';
 import { ReleasePage } from './release-page.tsx';
 import { useReleaseTab } from './release-tab.tsx';
 import { useReviewTabs } from './review-tab.tsx';
-import { useSpot } from './spot.ts';
+import { spotOf, useSpot } from './spot.ts';
 import after from './demo/evidence-after.png';
 import before from './demo/evidence-before.png';
 import demo from './demo/workbench.json';
@@ -1535,8 +1535,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
         waitsOnRelease(ref.id) &&
         items.some((x) => x.id === ref.id && x.status === 'approved');
       setTab(at ?? (release ? 'release' : 'chat'));
-      if (row && !project) go({ dock: 'ai', gl: { at: 'request', id: ref.id } });
-      else go({ dock: 'project', work: ref, ...(project ? { project } : {}) });
+      go(spotOf(ref, row));
     });
   /** 打开一段对话，停在 `entry` 那一句：任务的在它的项目里打开，项目的就是那个项目 */
   const openSession = (id: string, entry?: number) => {

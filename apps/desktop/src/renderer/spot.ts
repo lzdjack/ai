@@ -1,6 +1,6 @@
 // 现在看着哪里（docs/10 §17.16 第 28、29 条）：菜单的哪一项、全局 AI 的哪一页、哪个项目、打开着哪一件。换地方就记进浏览器历史，
 // 后退回到原来的地方。
-import type { WorkRef } from '@cloudcraft/core-protocol';
+import type { WorkRef, WorkRow } from '@cloudcraft/core-protocol';
 import type { DockKind } from '@cloudcraft/ui-kit';
 import { workKey, type GlobalView } from '@cloudcraft/workbench-ui';
 import { useEffect, useRef, useState } from 'react';
@@ -22,6 +22,12 @@ export const spotKey = (s: Spot) =>
     : s.dock === 'project'
       ? `project:${s.work ? workKey(s.work) : (s.project ?? '')}`
       : s.dock;
+
+/** 打开一件停在哪：在它自己的项目里；还不知道放哪的没有项目，在全局 AI 里看 */
+export const spotOf = (ref: WorkRef, row?: Pick<WorkRow, 'project'>): Partial<Spot> =>
+  row && !row.project
+    ? { dock: 'ai', gl: { at: 'request', id: ref.id } }
+    : { dock: 'project', work: ref, ...(row?.project ? { project: row.project.id } : {}) };
 
 type Past = Pick<History, 'state' | 'pushState' | 'replaceState'>;
 const KEY = 'cloudcraft_spot';

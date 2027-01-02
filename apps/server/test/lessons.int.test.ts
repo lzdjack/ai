@@ -575,6 +575,14 @@ describe('一个列表（第 5 项）', () => {
     );
     expect((await teach(outsider, { text: 'x', project_id: A.projectId })).status).toBe(404);
 
+    // 只看一个项目的：别的项目的、全空间的、个人的都不在里面；看不到的项目读出来是空的
+    const ofProject = texts(await remembered(veteran, `?project=${A.projectId}`));
+    expect(ofProject).toContain(waiting.text);
+    for (const x of ['提交信息写中文', '我习惯先看日志', secret.text])
+      expect(ofProject).not.toContain(x);
+    expect((await remembered(veteran, `?project=${secretId}`)).items).toEqual([]);
+    expect(texts(await remembered(outsider, `?project=${secretId}`))).toContain(secret.text);
+
     expect((await remembered(B.userId, '', B)).items).toEqual([]);
     expect((await call('GET', `${at(A)}/remembered`, B.userId)).status).toBe(404);
     expect((await act(A.userId, secret.id, 'approve', { rev: secret.rev })).status).toBe(200);

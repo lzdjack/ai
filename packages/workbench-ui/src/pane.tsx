@@ -28,7 +28,7 @@ export function usePane() {
 
 export function SidePane(p: {
   pane: ReturnType<typeof usePane>;
-  /** 标签右边的按钮 */
+  /** 「任务」标签右边的按钮 */
   extra?: ReactNode;
   tasks: ReactNode;
   files: ReactNode;
@@ -64,7 +64,7 @@ export function SidePane(p: {
           ]}
         />
         <span className="grow" />
-        {p.extra}
+        {tab === 'tasks' ? p.extra : null}
       </header>
       <ScrollArea className="grow" style={{ minHeight: 0 }}>
         <div className="pj-side-bd">{tab === 'tasks' ? p.tasks : p.files}</div>
@@ -118,7 +118,7 @@ export function Item(p: { icon: ReactNode; name: string; sub: string; onOpen?: (
 export function Hello(p: { title: string; sub: string; children?: ReactNode }) {
   return (
     <div className="col g8 pj-hello">
-      <div className="f20 w7">{p.title}</div>
+      <div className="w7">{p.title}</div>
       <div className="f14 t2">{p.sub}</div>
       <div className="row g8 wk-wrap">{p.children}</div>
     </div>

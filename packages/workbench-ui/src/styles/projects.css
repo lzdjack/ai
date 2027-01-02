@@ -165,8 +165,22 @@ button.pj-item:hover {
   width: min(680px, 100% - 56px);
   margin: auto;
 }
+.pj-mid .pj-hello {
+  align-items: center;
+  text-align: center;
+}
 .pj-hello {
   padding: 24px 0;
+}
+.pj-hello > :first-child {
+  font-size: 26px;
+}
+.pj-hello > .row {
+  margin-top: 10px;
+}
+/* 还没说过话：停在中间，不贴着输入框 */
+.aic-flow:has(.pj-hello) {
+  margin-block: auto;
 }
 
 /* —— 任务列表 —— */
@@ -495,8 +509,9 @@ button.pj-item:hover {
   line-height: 18px;
   color: var(--text-3);
 }
+/* 「记住」那一行平时看不见，位置让出来 */
 .aic-mine {
-  margin: 8px 0;
+  margin: 8px 0 -10px;
 }
 .aic-aim .aic-say,
 .aic-aim .aic-ask,

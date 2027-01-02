@@ -53,7 +53,7 @@ export const workKey = (r: WorkRef) => `${r.type}:${r.id}`;
 /** 第二行；时间按看的人的时区写 */
 export const workText = (l: WorkLine, t: Translate) =>
   t(
-    `work.line.${l.key}`,
+    l.key,
     typeof l.params.at === 'string' ? { ...l.params, at: shortTime(l.params.at, t) } : l.params,
   );
 
