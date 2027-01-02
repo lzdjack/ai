@@ -27,9 +27,11 @@ import 'plugins.dart';
 import 'release.dart';
 import 'request.dart';
 import 'session.dart';
+import 'settings.dart' show projectsProvider;
 import 'ticket.dart';
 import 'tickets.dart';
 import 'triage.dart';
+import 'work.dart';
 
 final liveProvider = Provider<void>((ref) {
   final ws = ref.watch(authProvider.select((a) => a.status == AuthStatus.signedIn ? a.workspaceId : null));
@@ -41,6 +43,7 @@ final liveProvider = Provider<void>((ref) {
 });
 
 const _retryMax = Duration(seconds: 30);
+const _workWait = Duration(seconds: 1);
 
 Future<LiveSocket> _webSocket(Uri url) async {
   final s = await WebSocket.connect(url.toString());
@@ -66,6 +69,9 @@ class _Link {
   bool _closed = false;
   LiveSocket? _socket;
   Timer? _retry;
+
+  /// 任务列表一会儿再读：连着来的几次变更只读一次
+  Timer? _work;
   Duration _wait = const Duration(seconds: 1);
 
   /// without network since who the caller is was last read
@@ -77,6 +83,7 @@ class _Link {
     _closed = true;
     _wire.lost();
     _retry?.cancel();
+    _work?.cancel();
     _socket?.close();
   }
 
@@ -147,6 +154,13 @@ class _Link {
       case 'change':
         await _change(d);
         await _seq(d['seq']);
+      case 'work_updated':
+        _work ??= Timer(_workWait, () {
+          _work = null;
+          ref.invalidate(workProvider);
+          // 每个项目几件在等我
+          ref.invalidate(projectsProvider);
+        });
       case final String o when o.startsWith('ai.'):
         _wire.message(o, d);
     }
@@ -170,14 +184,12 @@ class _Link {
         ref.invalidate(requestProvider);
         ref.invalidate(reportsProvider);
       case 'ticket_request':
-        ref.invalidate(openRequestsProvider);
         ref.invalidate(requestProvider);
         ref.invalidate(reportsProvider);
       case 'notification':
         // the caller's own: a new one, or read on another device
         ref.invalidate(noticesProvider);
         // the author of a report hears of a ticket they do not see only by notice
-        ref.invalidate(openRequestsProvider);
         ref.invalidate(requestProvider);
         ref.invalidate(reportsProvider);
       case 'encryption':
@@ -204,12 +216,13 @@ class _Link {
 
   void _readAll() {
     ref.invalidate(itemPageViewProvider);
+    ref.invalidate(workProvider);
+    ref.invalidate(projectsProvider);
     ref.invalidate(ticketsProvider);
     ref.invalidate(ticketProvider);
     ref.invalidate(ticketTriageProvider);
     ref.invalidate(releasesProvider);
     ref.invalidate(deliveryProvider);
-    ref.invalidate(openRequestsProvider);
     ref.invalidate(requestProvider);
     ref.invalidate(reportsProvider);
     ref.invalidate(pluginViewsProvider);

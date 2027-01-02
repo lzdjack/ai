@@ -14,13 +14,13 @@ import '../core/presence.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/tickets.dart' show lastNight, shortTime, ticketsProvider;
+import '../core/work.dart' show WorkAt;
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart' show CcSheet;
 import '../ui_spec/ui_layout.dart';
 import '../ui/widgets.dart' show CcCheckMark, CcGlass, CcPrimaryButton;
 import '../ui/tab_bar.dart' show ccAiTones;
-import 'ai_colleague_page.dart' show openAiSession;
 import 'ai_form_card.dart';
 import 'ai_offers.dart';
 import 'ai_routine_page.dart' show AicRoutineResultBlock, aicDayTime;
@@ -32,8 +32,9 @@ import 'log_parts.dart';
 import 'night_parts.dart';
 import 'onboarding_envs_page.dart' show openAccountForm;
 import 'open_at.dart';
+import 'open_work.dart';
 import 'request_parts.dart';
-import 'ticket_page.dart';
+import 'work_parts.dart';
 
 const _white = Color(0xFFFFFFFF);
 
@@ -106,8 +107,11 @@ class AicOpenRow extends StatelessWidget {
 
 /// 从这段对话开的事到哪了，每件一行，登记的等待结束了先写一句；点了去那张单，没有单号的去那个任务（ai-task.tsx ReportCard）
 class AicReportCard extends StatelessWidget {
-  const AicReportCard(this.report, {super.key, required this.onUnbuilt});
+  const AicReportCard(this.report, {super.key, this.project, required this.onUnbuilt});
   final AiReport? report;
+
+  /// 都是这个项目的；空的点开时再问
+  final String? project;
   final VoidCallback onUnbuilt;
 
   @override
@@ -165,19 +169,41 @@ class AicReportCard extends StatelessWidget {
     };
     void go(AiReportItem x) {
       final (ticketId, sessionId) = at(x);
+      final pid = project ?? report?.project?.id;
       if (ticketId case final id?) {
         unawaited(
-          Navigator.of(context).push(
-            CupertinoPageRoute<void>(
-              builder: (_) => TicketPage(id: id, onUnbuilt: onUnbuilt),
-            ),
-          ),
+          openWork(context, WorkRef(type: WorkRefType.ticket, id: id), project: pid, onUnbuilt: onUnbuilt),
         );
       } else if (sessionId case final id?) {
-        openAiSession(context, id, kind: AiSessionSummaryKind.task, onUnbuilt: onUnbuilt);
+        unawaited(openTaskSession(context, id, project: pid, onUnbuilt: onUnbuilt));
       }
     }
 
+    // 交给项目的那件，在全局 AI 里只说一行（第 14 条）
+    if (report case AiReport(brief: true, :final project?) when items.isNotEmpty) {
+      final x = items.first;
+      final asks = x.plan != null || x.child != null || _asks.contains(x.state);
+      if (asks || x.state == AiOpenedStateT.ready) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              asks ? l.handoffAsking(project.name) : l.handoffReady(project.name),
+              style: TextStyle(fontSize: 14.5, color: c.text, height: 1.6),
+            ),
+            for (final x in items)
+              Text(
+                x.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12.5, height: 1.6, color: c.text3),
+              ),
+            const SizedBox(height: 8),
+            SoftButton(l.handoffGo(project.name), onTap: () => go(x)),
+          ],
+        );
+      }
+    }
     return CcGlass(
       raised: true,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
@@ -227,6 +253,59 @@ class AicReportCard extends StatelessWidget {
       ),
     );
   }
+}
+
+const _asks = {AiOpenedStateT.asking, AiOpenedStateT.stuck};
+
+/// 交给哪个项目了：那边因为这句话开了几件就列几件；只是在说话的，点了过去看（第 12 条）
+class AicHandoff extends StatelessWidget {
+  const AicHandoff(this.to, {super.key, required this.onUnbuilt});
+  final AiHandoff to;
+  final VoidCallback onUnbuilt;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final c = context.cc;
+    final name = to.project.name;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Icon(CupertinoIcons.arrow_turn_down_right, size: 14, color: c.text3),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                [l.handoffTo(name), if (to.items.isEmpty) l.handoffTalking].join(' · '),
+                style: TextStyle(fontSize: 13.5, height: 1.5, color: c.text2),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (to.items.isNotEmpty)
+          AicReportCard(AiReport(items: to.items, wait: null), project: to.project.id, onUnbuilt: onUnbuilt)
+        else
+          Align(
+            alignment: Alignment.centerLeft,
+            child: SoftButton(
+              l.handoffGo(name),
+              onTap: () =>
+                  goProject(ProviderScope.containerOf(context, listen: false), Navigator.of(context), to.project.id),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// 这句话说的是不是那件事
+bool _about(AiItem x, WorkAt at, Map<String, AiSessionSummary> opened) {
+  bool hit(String? ticket, String? session) =>
+      (at.ticketId != null && ticket == at.ticketId) || (at.sessionId != null && session == at.sessionId);
+  return hit(opened[x.taskSessionId]?.task?.workItemId, x.taskSessionId) ||
+      [...?x.report?.items, ...?x.handoff?.items].any((i) => hit(i.ticketId, i.sessionId));
 }
 
 /// 「正在想」：等模型的第一个字等了 10 秒，就说一声还在等（PC ai-colleague.tsx Thinking）
@@ -1227,8 +1306,18 @@ class AicFeed extends ConsumerStatefulWidget {
     this.taskResult,
     this.tail,
     this.onUnbuilt,
+    this.project,
+    this.at,
+    this.onAt,
   });
   final String sessionId;
+
+  /// 这是哪个项目的对话
+  final String? project;
+
+  /// 停在说哪件事的那句；停好了（或者没说过，停在最后）叫一声 [onAt]
+  final WorkAt? at;
+  final VoidCallback? onAt;
 
   /// the main conversation: a routine's result card opens a ticket the way the page does
   final VoidCallback? onUnbuilt;
@@ -1255,7 +1344,49 @@ class AicFeed extends ConsumerStatefulWidget {
 class _AicFeedState extends ConsumerState<AicFeed> {
   String? _error;
 
+  final _scroll = ScrollController();
+
+  /// 要停在的那一条
+  final _here = GlobalKey();
+  var _seeking = false;
+
   AiSessionNotifier get _n => ref.read(aiSessionProvider(widget.sessionId).notifier);
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// 列表只搭看得见的几条：一屏一屏往上翻，翻到那条为止
+  Future<void> _seek(bool said) async {
+    if (_seeking) return;
+    _seeking = true;
+    try {
+      await WidgetsBinding.instance.endOfFrame;
+      for (var i = 0; said && i < 60 && mounted && _scroll.hasClients && _here.currentContext == null; i++) {
+        final p = _scroll.position;
+        if (p.pixels >= p.maxScrollExtent) break;
+        _scroll.jumpTo((p.pixels + p.viewportDimension * .8).clamp(0, p.maxScrollExtent));
+        await WidgetsBinding.instance.endOfFrame;
+      }
+      final to = _here.currentContext;
+      if (to != null && to.mounted) await Scrollable.ensureVisible(to, alignment: .4);
+    } finally {
+      _seeking = false;
+      if (mounted) widget.onAt?.call();
+    }
+  }
+
+  void _toTicket(String id) {
+    final onUnbuilt = widget.onUnbuilt ?? () {};
+    unawaited(
+      openWork(context, WorkRef(type: WorkRefType.ticket, id: id), project: widget.project, onUnbuilt: onUnbuilt),
+    );
+  }
+
+  void _toTask(String session) =>
+      unawaited(openTaskSession(context, session, project: widget.project, onUnbuilt: widget.onUnbuilt ?? () {}));
 
   Future<void> _run(Future<void> Function() fn) async {
     final l = L.of(context);
@@ -1279,6 +1410,9 @@ class _AicFeedState extends ConsumerState<AicFeed> {
       for (final s in ref.watch(aiSessionsProvider).value ?? const <AiSessionSummary>[])
         if (s.task != null) s.id: s,
     };
+    final at = widget.at;
+    final here = at == null ? null : items.where((x) => _about(x, at, opened)).lastOrNull?.id;
+    if (at != null && d != null) unawaited(_seek(here != null));
     final now = DateTime.now();
     final running = v.running;
     final waits = ref.watch(aiWaitsProvider(widget.sessionId)).value?.isNotEmpty ?? false;
@@ -1396,7 +1530,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
     Widget one(AiItem x) => switch (x.kind) {
       AiItemKind.material => const SizedBox.shrink(),
       // how far the things opened here are (docs/10 §17.13 第 13 条)
-      AiItemKind.report => AicReportCard(x.report, onUnbuilt: widget.onUnbuilt ?? () {}),
+      AiItemKind.report => AicReportCard(x.report, project: widget.project, onUnbuilt: widget.onUnbuilt ?? () {}),
       AiItemKind.segment => divider(x.text),
       AiItemKind.compaction => divider(
         l.aicCompacted(x.covered ?? 0),
@@ -1405,21 +1539,22 @@ class _AicFeedState extends ConsumerState<AicFeed> {
       AiItemKind.user => Column(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
+          if (x.handedFrom case final from?)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(switch (from.kind) {
+                AiHandedFromKind.project => l.handoffFromProject(from.name ?? ''),
+                AiHandedFromKind.outside => l.mGlOutside,
+                _ => l.handoffFromHome,
+              }, style: small),
+            ),
           for (final r in x.refs ?? const <AiRef>[]) ...[AicRefQuote(r), const SizedBox(height: 6)],
           AicBubble(x.text, masked: x.masked ?? false),
         ],
       ),
       // what was handed over: its state, not what the AI did (第 43 条)
-      AiItemKind.tool when x.requestId != null => RequestCard(
-        id: x.requestId!,
-        onTask: (id) =>
-            openAiSession(context, id, kind: AiSessionSummaryKind.task, onUnbuilt: widget.onUnbuilt ?? () {}),
-        onTicket: (id) => Navigator.of(context).push(
-          CupertinoPageRoute<void>(
-            builder: (_) => TicketPage(id: id, onUnbuilt: widget.onUnbuilt ?? () {}),
-          ),
-        ),
-      ),
+      AiItemKind.tool when x.requestId != null => RequestCard(id: x.requestId!, onTask: _toTask, onTicket: _toTicket),
+      AiItemKind.tool when x.handoff != null => AicHandoff(x.handoff!, onUnbuilt: widget.onUnbuilt ?? () {}),
       // corrected once (第 21 条): what was done about it, each line to be undone
       AiItemKind.tool when x.taught != null && widget.task == null => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1450,12 +1585,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
       AiItemKind.tool when widget.task == null && opened[x.taskSessionId]?.task != null => AicTaskLine(
         title: opened[x.taskSessionId]!.title,
         task: opened[x.taskSessionId]!.task!,
-        onOpen: () => openAiSession(
-          context,
-          x.taskSessionId!,
-          kind: AiSessionSummaryKind.task,
-          onUnbuilt: widget.onUnbuilt ?? () {},
-        ),
+        onOpen: () => _toTask(x.taskSessionId!),
       ),
       AiItemKind.tool => AicToolRow(
         x.tool,
@@ -1745,7 +1875,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
       } else if (running && identical(x, items.last) && (x.aborted ?? false) && x.text.isEmpty) {
         // it failed before a word and is answering again: nothing to say yet
       } else {
-        body.add(one(x));
+        body.add(x.id == here ? KeyedSubtree(key: _here, child: one(x)) : one(x));
         bool hidden(AiItem? y) => y?.logLookup != null && lookupHidden(y!.logLookup!);
         if (hidden(x) && !hidden(items.elementAtOrNull(i + 1))) body.add(const LookupHiddenNote());
       }
@@ -1884,6 +2014,7 @@ class _AicFeedState extends ConsumerState<AicFeed> {
         stops: [4 / r.height, 24 / r.height],
       ).createShader(r),
       child: ListView.separated(
+        controller: _scroll,
         reverse: true,
         padding: EdgeInsets.fromLTRB(18, 24, 18, widget.bottom + (waits ? aicWaitH : 0)),
         itemCount: flow.length,

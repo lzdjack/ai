@@ -1,82 +1,13 @@
-// The home list: 「我的」 tickets grouped by what waits on whom — the same rules as the PC list
-// (packages/workbench-ui/src/ticket-map.ts `groupTickets`, 01 §3.3), each ticket in exactly one group.
+// The caller's tickets as a plain list: what the release, routine and triage pages look a ticket up in, and what was done
+// last night. The task list itself (groups, second lines) is the server's (core/work.dart).
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../l10n/app_localizations.dart';
 import 'local_store.dart';
-import 'request.dart' show progressText;
 import 'session.dart';
 
-enum TicketGroup { needAction, waitingYou, botAsking, botFixing, queued, releasing, platformConfirm, done }
-
-/// 页面配置里的编号；`waiting_others` 只在电脑的「全部」里有
-const _groupOf = {
-  'need_action': TicketGroup.needAction,
-  'waiting_you': TicketGroup.waitingYou,
-  'bot_asking': TicketGroup.botAsking,
-  'bot_fixing': TicketGroup.botFixing,
-  'queued': TicketGroup.queued,
-  'releasing': TicketGroup.releasing,
-  'platform_confirm': TicketGroup.platformConfirm,
-  'done': TicketGroup.done,
-};
-
 enum RowTone { red, orange, blue, teal, gray, green }
-
-class TicketRow {
-  const TicketRow({
-    required this.id,
-    required this.title,
-    this.request = false,
-    required this.reporter,
-    required this.tone,
-    required this.note,
-    this.noteTone,
-    required this.time,
-  });
-  final String id;
-  final String title;
-
-  /// a report without a ticket yet: it opens its own page
-  final bool request;
-  final String reporter;
-  final RowTone tone;
-  final String note;
-  final RowTone? noteTone;
-  final String time;
-}
-
-const _byStatus = {
-  TicketSummaryStatus.needsHelp: TicketGroup.needAction,
-  TicketSummaryStatus.inReview: TicketGroup.waitingYou,
-  TicketSummaryStatus.fixing: TicketGroup.botFixing,
-  TicketSummaryStatus.pending: TicketGroup.queued,
-  TicketSummaryStatus.rework: TicketGroup.queued,
-  TicketSummaryStatus.approved: TicketGroup.releasing,
-  TicketSummaryStatus.done: TicketGroup.done,
-};
-
-const _tone = {
-  TicketSummaryStatus.needsHelp: RowTone.red,
-  TicketSummaryStatus.inReview: RowTone.blue,
-  TicketSummaryStatus.fixing: RowTone.teal,
-  TicketSummaryStatus.pending: RowTone.gray,
-  TicketSummaryStatus.rework: RowTone.gray,
-  TicketSummaryStatus.approved: RowTone.green,
-  TicketSummaryStatus.done: RowTone.green,
-};
-
-String groupTitle(L l, TicketGroup g) => switch (g) {
-  TicketGroup.needAction => l.wbGroupNeedAction,
-  TicketGroup.waitingYou => l.wbGroupWaitingYou,
-  TicketGroup.botAsking => l.wbGroupBotAsking,
-  TicketGroup.botFixing => l.wbGroupBotFixing,
-  TicketGroup.queued => l.wbGroupQueued,
-  TicketGroup.releasing => l.wbGroupReleasing,
-  TicketGroup.platformConfirm => l.wbGroupPlatformConfirm,
-  TicketGroup.done => l.wbGroupDone,
-};
 
 /// 14:05 today, 昨天 14:05, or 11-26
 String shortTime(String iso, L l, DateTime now) {
@@ -87,20 +18,6 @@ String shortTime(String iso, L l, DateTime now) {
   if (days == 0) return hm;
   if (days == 1) return l.wbTimeYesterday(hm);
   return '${two(d.month)}-${two(d.day)}';
-}
-
-String _status(L l, TicketSummary x, {bool human = false}) {
-  final r = x.currentRound;
-  if (human) return l.wbStatusHuman(r);
-  return switch (x.status) {
-    TicketSummaryStatus.needsHelp => l.wbStatusNeedsHelp(r),
-    TicketSummaryStatus.inReview => x.isAssignee ? l.wbStatusInReview : l.wbStatusInReviewOther,
-    TicketSummaryStatus.fixing => l.wbStatusFixing(r),
-    TicketSummaryStatus.pending => l.wbStatusPending,
-    TicketSummaryStatus.rework => l.wbStatusRework(r),
-    TicketSummaryStatus.approved => l.wbStatusApproved(r),
-    _ => l.wbStatusDone,
-  };
 }
 
 /// 停下了 (ticket-map.ts groupTickets `halted`).
@@ -134,150 +51,6 @@ LastNight? lastNight(List<TicketSummary> items, DateTime now) {
     for (final x in stopped) DateTime.parse(x.updatedAt).toLocal(),
   ];
   return (fixed: fixed, stopped: stopped, at: times.reduce((a, b) => a.isAfter(b) ? a : b));
-}
-
-/// Reports without a ticket yet, for [me], with the names of who wrote them.
-typedef OpenReports = ({List<RequestView> items, String me, Map<String, String> names});
-
-/// nothing for the caller to do: it is looked for, or someone else looks into it
-bool _going(RequestView x) => x.status == RequestViewStatus.finding || x.progress != null;
-
-String _reportNote(L l, RequestView x, OpenReports r) {
-  if (x.progress != null) return progressText(l, x);
-  if (x.status == RequestViewStatus.finding) {
-    return x.looking?.forValue == RequestLookingFor.same ? l.sameFinding : l.requestRowFinding;
-  }
-  if (x.reason == RequestViewReason.handedOver && x.createdBy != null) {
-    return l.requestRowAsked(r.names[x.createdBy] ?? '');
-  }
-  if (x.can.attach) return l.requestRowAttach;
-  if (x.attach?.state == RequestAttachState.noBuild) return l.requestRowNoBuild;
-  return const {RequestViewReason.quota, RequestViewReason.usedUp, RequestViewReason.noModel}.contains(x.reason)
-      ? l.requestRowPick
-      : l.requestRowWaiting;
-}
-
-/// its fix is on its way: 「先按考勤修了」 is worth saying
-const _guessed = {TicketSummaryStatus.pending, TicketSummaryStatus.fixing};
-
-/// what its release waits on the caller for, as the computer's list says it (`wb.waiting.*`)
-String _waiting(L l, TicketSummaryWaitingOnMe x) => switch (x) {
-  TicketSummaryWaitingOnMe.testRequest => l.wbWaitingTestRequest,
-  TicketSummaryWaitingOnMe.mergeReview => l.wbWaitingMergeReview,
-  TicketSummaryWaitingOnMe.retest => l.wbWaitingRetest,
-  TicketSummaryWaitingOnMe.mainRequest => l.wbWaitingMainRequest,
-  TicketSummaryWaitingOnMe.approval => l.wbWaitingApproval,
-  TicketSummaryWaitingOnMe.prodRequest => l.wbWaitingProdRequest,
-  TicketSummaryWaitingOnMe.$unknown => l.wbGroupWaitingYou,
-};
-
-Map<TicketGroup, List<TicketRow>> groupTickets(
-  List<TicketSummary> items,
-  L l,
-  DateTime now, {
-  OpenReports reports = (items: const [], me: '', names: const {}),
-
-  /// 分的组的先后，照页面配置
-  List<ItemPageListGroups> order = const [],
-}) {
-  final by = <TicketGroup, List<TicketRow>>{};
-  // 「我的」: assigned to me, a delivery step waits on me, waiting on me to supply info, or nobody fixes yet
-  for (final x in items.where(
-    (x) =>
-        // said by them too, whoever's ticket it is
-        (x.isAssignee || x.waitingOnMe != null || x.missingFixer || x.waitingReporterMe == true || x.saidByMe) &&
-        x.phase != TicketSummaryPhase.done,
-  )) {
-    final nofixer = x.missingFixer;
-    final waitReporterMe = x.waitingReporterMe == true;
-    final waitReporter = x.waitingReporter == true;
-    // it really stopped: only a person has what is missing (06 §16.20.1 U10)
-    final asking = haltedRow(x);
-    final confirm = x.status == TicketSummaryStatus.approved && x.platformPending;
-    final human = x.status == TicketSummaryStatus.fixing && x.executor == RoundExecutor.human;
-    final waiting = x.waitingOnMe != null;
-    final key = nofixer
-        ? TicketGroup.needAction
-        : waiting || human || waitReporterMe
-        ? TicketGroup.waitingYou
-        : asking
-        ? TicketGroup.botAsking
-        : confirm
-        ? TicketGroup.platformConfirm
-        : (_byStatus[x.status] ?? TicketGroup.queued);
-    final no = x.source?.externalKey ?? x.no;
-    final reporter = x.reporterName ?? no;
-    final suggested = x.triageSuggestedAssignee?.trim();
-    final guessed = !human && !asking && _guessed.contains(x.status) ? x.guessedPlace : null;
-    final note = nofixer
-        ? (suggested != null && suggested.isNotEmpty
-              ? '$no · ${l.wbListWaitingOwnerSuggested(suggested)}'
-              : l.wbListNofixer)
-        : waitReporterMe
-        ? '$no · ${l.wbListWaitingReporterMe}'
-        : waiting
-        ? '$no · ${_waiting(l, x.waitingOnMe!)}'
-        : asking
-        ? (x.missing == null
-              ? '$no · ${x.noCredit ? l.wbListNoCredit : l.wbListTaskAsking}'
-              : l.wbListMissing(x.missing!))
-        : waitReporter
-        ? '$no · ${l.wbListWaitingReporter}'
-        : guessed != null
-        ? '$no · ${l.requestRowGuessed(guessed)}'
-        : x.prodRolledBack
-        ? '$no · ${l.wbListProdRolledBack(_status(l, x))}'
-        : '$no · ${_status(l, x, human: human)}';
-    by
-        .putIfAbsent(key, () => [])
-        .add(
-          TicketRow(
-            id: x.id,
-            title: x.title,
-            reporter: reporter,
-            tone: nofixer
-                ? RowTone.red
-                : waiting || asking || waitReporterMe
-                ? RowTone.orange
-                : human
-                ? RowTone.blue
-                : guessed != null
-                ? RowTone.teal
-                : (_tone[x.status] ?? RowTone.gray),
-            note: x.people > 1 ? '$note · ${l.sameRowPeople(x.people)}' : note,
-            noteTone: asking || waitReporterMe || waitReporter
-                ? RowTone.orange
-                : (x.status == TicketSummaryStatus.needsHelp || nofixer ? RowTone.red : null),
-            time: shortTime(x.updatedAt, l, now),
-          ),
-        );
-  }
-  // one that was collected has nobody else to wait on, like a ticket with no fixer
-  final asked = reports.items.where(
-    (x) => x.createdBy == null || x.createdBy == reports.me || x.handedTo?.userId == reports.me,
-  );
-  for (final key in [TicketGroup.waitingYou, TicketGroup.botFixing]) {
-    final rows = [
-      for (final x in asked)
-        if (_going(x) == (key == TicketGroup.botFixing))
-          TicketRow(
-            id: x.id,
-            title: x.title,
-            request: true,
-            reporter: reports.names[x.createdBy] ?? x.title,
-            tone: _going(x) ? RowTone.teal : RowTone.orange,
-            note: _reportNote(l, x, reports),
-            noteTone: _going(x) ? null : RowTone.orange,
-            time: shortTime(x.createdAt, l, now),
-          ),
-    ];
-    if (rows.isNotEmpty) by[key] = [...rows, ...?by[key]];
-  }
-  return {
-    // 配置里写的在前，漏写的跟在后面：不会有事项看不到
-    for (final g in {for (final x in order) ?_groupOf[x.json], ...TicketGroup.values})
-      if (by.containsKey(g)) g: by[g]!,
-  };
 }
 
 /// The current workspace's tickets; read again when the workspace changes, on pull-down, and when the change
@@ -326,17 +99,6 @@ class TicketsNotifier extends AsyncNotifier<List<TicketSummary>> {
     }
   }
 }
-
-/// Tickets whose next step waits on me: the 工单 tab's badge, as on PC's Dock.
-final waitingCountProvider = Provider<int>(
-  (ref) => (ref.watch(ticketsProvider).value ?? const <TicketSummary>[])
-      .where(
-        (x) =>
-            (x.isAssignee && (x.status == TicketSummaryStatus.inReview || x.status == TicketSummaryStatus.needsHelp)) ||
-            x.waitingOnMe != null,
-      )
-      .length,
-);
 
 /// Keeps the list, and drops the kept details of tickets no longer in it (closed for good, moved out of the
 /// caller's projects, or no longer theirs to see).

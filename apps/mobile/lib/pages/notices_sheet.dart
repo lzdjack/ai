@@ -348,7 +348,7 @@ class _Source extends ConsumerWidget {
       return page == null ? const CcDockIcon(CcTab.plugin) : pluginMark(page);
     }
     if (a.refType?.startsWith('ai_') == true) return const CcDockIcon(CcTab.ai);
-    if (a.refType == 'ticket') return CcDockIcon(a.release ? CcTab.release : CcTab.chat);
+    if (a.refType == 'ticket') return CcDockIcon(a.release ? CcTab.release : CcTab.project);
     // the workspace's own: connectors, executors, members …
     return const CcIconChip(icon: CupertinoIcons.gear_solid, colors: [Color(0xFFA9AEB8), Color(0xFF6E737D)]);
   }

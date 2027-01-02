@@ -1,6 +1,6 @@
 // AI 同事的「动态」收件箱与主动检查（AC7d，图「移动端-AI同事-动态」两屏）：
-// 从「话题和任务」最上方卡片进入：第 1 屏「动态」按全部 / 未读 / 主动检查 / 定时筛选，支持全部已读、单条标已读
-// 和 24 小时暂时忽略；第 2 屏点右上角齿轮进「主动检查」设置（默认关、4 项开关、检查频率与超时判定、免打扰联动、
+// 从全局 AI 右上角的铃铛进来：第 1 屏「动态」分今天和更早，按全部 / 未读 / 主动检查 / 定时筛选，右上角「都看过了」，单条
+// 也能标已读、24 小时暂时忽略；最下面一行进第 2 屏「主动检查」设置（默认关、4 项开关、检查频率与超时判定、免打扰联动、
 // 立即检查一次）。照 packages/workbench-ui/src/ai-feed.tsx。
 import 'dart:async';
 
@@ -13,16 +13,19 @@ import '../core/ai_colleague.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/tickets.dart' show shortTime, ticketsProvider;
+import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/tab_bar.dart' show CcTab;
 import '../ui/widgets.dart';
 import '../ui_spec/ui_card.dart';
+import 'all_work_page.dart';
 import 'ai_routine_page.dart' show AiRoutinePage;
 import 'notify_page.dart' show QuietDevicesPage;
+import 'open_work.dart';
 import 'review_dock.dart' show showFailure;
 import 'shell_page.dart' show shellTabProvider;
-import 'ticket_page.dart' show TicketPage;
+import 'work_parts.dart';
 
 const _checkOrder = [
   AiProactiveConfigChecks.staleReviews,
@@ -81,113 +84,6 @@ String _intervalLabel(AiProactiveConfigIntervalKind k, L l, String dailyTime) =>
   ),
   _ => (l.aicProactiveCheckOpsHealth, l.aicProactiveCheckOpsHealthSub),
 };
-
-String _feedRowSub(AiFeedList? data, L l, DateTime now) {
-  final unread = data?.unreadCount ?? 0;
-  final checkedAt = data?.proactive.lastCheckedAt;
-  final checked = checkedAt == null
-      ? null
-      : shortTime(checkedAt.toIso8601String(), l, now);
-  if (unread > 0) {
-    return checked != null
-        ? l.aicFeedSubUnreadChecked(checked, unread)
-        : l.aicFeedSubUnread(unread);
-  }
-  return checked != null ? l.aicFeedSubChecked(checked) : l.aicFeedSubEmpty;
-}
-
-/// 「话题和任务」最上方那一张「动态」入口卡片（带未读蓝色数字角标）
-class AiFeedEntry extends ConsumerWidget {
-  const AiFeedEntry({super.key, required this.onUnbuilt});
-  final VoidCallback onUnbuilt;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final l = L.of(context);
-    final c = context.cc;
-    final data = ref.watch(aiFeedProvider(Filter.all)).value;
-    final unread = data?.unreadCount ?? 0;
-    return Padding(
-      padding: const EdgeInsets.only(top: 10),
-      child: CcGlass(
-        radius: 18,
-        padding: const EdgeInsets.all(4),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () => Navigator.of(context).push(
-            CupertinoPageRoute<void>(
-              builder: (_) => AiFeedPage(onUnbuilt: onUnbuilt),
-            ),
-          ),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 54),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            child: Row(
-              children: [
-                Container(
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(
-                    color: c.fill,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Icon(CupertinoIcons.bell, size: 14, color: c.text2),
-                ),
-                const SizedBox(width: 11),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        l.aicFeedTitle,
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w600,
-                          color: c.text,
-                        ),
-                      ),
-                      const SizedBox(height: 1),
-                      Text(
-                        _feedRowSub(data, l, DateTime.now()),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12.5, color: c.text3),
-                      ),
-                    ],
-                  ),
-                ),
-                if (unread > 0) ...[
-                  Container(
-                    constraints: const BoxConstraints(
-                      minWidth: 20,
-                      minHeight: 20,
-                    ),
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: c.btnPriBg,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      unread > 99 ? '99+' : '$unread',
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: CupertinoColors.white,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                Icon(CupertinoIcons.chevron_right, size: 14, color: c.text3),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 /// 第 1 屏：「动态」收件箱
 class AiFeedPage extends ConsumerStatefulWidget {
@@ -274,19 +170,14 @@ class _AiFeedPageState extends ConsumerState<AiFeedPage> {
               x.no.toLowerCase() == no,
         )
         .firstOrNull;
-    if (hit != null) {
-      unawaited(
-        Navigator.of(context).push(
-          CupertinoPageRoute<void>(
-            builder: (_) => TicketPage(id: hit.id, onUnbuilt: widget.onUnbuilt),
-          ),
-        ),
-      );
-      return;
-    }
-    Navigator.of(context).popUntil((x) => x.isFirst);
-    ref.read(shellTabProvider.notifier).select(CcTab.chat);
+    if (hit == null) return _all();
+    unawaited(openWork(context, WorkRef(type: WorkRefType.ticket, id: hit.id), onUnbuilt: widget.onUnbuilt));
   }
+
+  /// 全部任务
+  void _all() => unawaited(
+    pushPage<void>(context, AllWorkPage(onUnbuilt: widget.onUnbuilt), title: L.of(context).mWorkAll),
+  );
 
   void _openLink(String href) {
     if (href.startsWith('http://') || href.startsWith('https://')) {
@@ -296,8 +187,7 @@ class _AiFeedPageState extends ConsumerState<AiFeedPage> {
       return;
     }
     if (href.startsWith('/tickets')) {
-      Navigator.of(context).popUntil((x) => x.isFirst);
-      ref.read(shellTabProvider.notifier).select(CcTab.chat);
+      _all();
     } else if (href.startsWith('/releases')) {
       Navigator.of(context).popUntil((x) => x.isFirst);
       ref.read(shellTabProvider.notifier).select(CcTab.release);
@@ -316,23 +206,32 @@ class _AiFeedPageState extends ConsumerState<AiFeedPage> {
     final items = data?.items ?? const <AiFeedItem>[];
     final enabled = data?.proactive.enabled ?? false;
     final now = DateTime.now();
+    final midnight = DateTime(now.year, now.month, now.day);
+    final today = [
+      for (final x in items)
+        if (!x.createdAt.toLocal().isBefore(midnight)) x,
+    ];
+    final before = [
+      for (final x in items)
+        if (x.createdAt.toLocal().isBefore(midnight)) x,
+    ];
 
     return CcPushedPage(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           CcNavBar(
-            back: l.mAicListTitle,
+            back: backLabel(context),
             title: l.aicFeedTitle,
-            trailing: Semantics(
-              label: l.mAicFeedSettingsTitle,
-              child: CcNavButton(
-                icon: CupertinoIcons.settings,
-                onTap: () => Navigator.of(context).push(
-                  CupertinoPageRoute<void>(
-                    builder: (_) => const AiProactiveSettingsPage(),
-                  ),
-                ),
+            trailing: CupertinoButton(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              minimumSize: const Size(0, CcSize.mTouch),
+              onPressed: unread > 0 && !_readingAll ? () => unawaited(_readAll(unread)) : null,
+              child: Text(
+                l.mFeedReadAll,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: unread > 0 ? c.inkBlue : c.text3),
               ),
             ),
           ),
@@ -381,101 +280,82 @@ class _AiFeedPageState extends ConsumerState<AiFeedPage> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        l.aicFeedHintRetention,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, color: c.text3),
-                      ),
-                    ),
-                    CupertinoButton(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 2,
-                      ),
-                      minimumSize: const Size(0, 28),
-                      onPressed: unread > 0 && !_readingAll
-                          ? () => unawaited(_readAll(unread))
-                          : null,
-                      child: Text(
-                        l.mAicFeedReadAll,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: unread > 0 ? c.inkBlue : c.text3,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
               ],
             ),
           ),
           const SizedBox(height: 6),
           Expanded(
-            child: feed.when(
-              loading: () => const Center(child: CupertinoActivityIndicator()),
-              error: (_, _) => Center(
-                child: CupertinoButton(
-                  onPressed: () => ref.invalidate(aiFeedProvider(_filter)),
-                  child: Text(
-                    l.aicFailed,
-                    style: TextStyle(fontSize: 14, color: c.text2),
-                  ),
-                ),
-              ),
-              data: (_) => items.isEmpty
-                  ? Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
-                      child: CcGlass(
-                        radius: 18,
-                        padding: const EdgeInsets.all(20),
-                        child: Text(
-                          _filter != Filter.all
-                              ? l.aicFeedEmptyFilter
-                              : (enabled
-                                    ? l.aicFeedEmptyOk
-                                    : l.aicFeedEmptyOff),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            color: c.text3,
-                            height: 1.5,
+            child: data == null
+                ? Center(
+                    child: feed.hasError
+                        ? CupertinoButton(
+                            onPressed: () => ref.invalidate(aiFeedProvider(_filter)),
+                            child: Text(l.aicFailed, style: TextStyle(fontSize: 14, color: c.text2)),
+                          )
+                        : const CupertinoActivityIndicator(),
+                  )
+                : ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 40),
+                    children: [
+                      if (items.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 16),
+                          child: CcGlass(
+                            radius: 18,
+                            padding: const EdgeInsets.all(20),
+                            child: Text(
+                              _filter != Filter.all
+                                  ? l.aicFeedEmptyFilter
+                                  : (enabled ? l.aicFeedEmptyOk : l.aicFeedEmptyOff),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 13.5, color: c.text3, height: 1.5),
+                            ),
                           ),
                         ),
-                      ),
-                    )
-                  : ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 40),
-                      itemCount: items.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 10),
-                      itemBuilder: (_, i) => _FeedCard(
-                        item: items[i],
-                        now: now,
-                        busy: _busyId == items[i].id,
-                        onRef: _openRef,
-                        onLink: _openLink,
-                        onRead: () => unawaited(_readOne(items[i])),
-                        onDismiss: () => unawaited(_dismiss(items[i])),
-                        onOpenRoutine: items[i].scheduleId == null
-                            ? null
-                            : () => unawaited(
-                                Navigator.of(context).push(
-                                  CupertinoPageRoute<void>(
-                                    builder: (_) => AiRoutinePage(
-                                      id: items[i].scheduleId!,
-                                      onUnbuilt: widget.onUnbuilt,
-                                    ),
-                                  ),
-                                ),
+                      for (final (name, rows) in [(l.mFeedToday, today), (l.mFeedBefore, before)])
+                        if (rows.isNotEmpty) ...[
+                          WorkHead(name),
+                          for (final x in rows)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: _FeedCard(
+                                item: x,
+                                now: now,
+                                busy: _busyId == x.id,
+                                onRef: _openRef,
+                                onLink: _openLink,
+                                onRead: () => unawaited(_readOne(x)),
+                                onDismiss: () => unawaited(_dismiss(x)),
+                                onOpenRoutine: x.scheduleId == null
+                                    ? null
+                                    : () => unawaited(
+                                        pushPage<void>(
+                                          context,
+                                          AiRoutinePage(id: x.scheduleId!, onUnbuilt: widget.onUnbuilt),
+                                        ),
+                                      ),
                               ),
+                            ),
+                        ],
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(4, 8, 4, 10),
+                        child: Text(
+                          l.aicFeedHintRetention,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12, color: c.text3),
+                        ),
                       ),
-                    ),
-            ),
+                      WorkCard(
+                        children: [
+                          DataLine(
+                            icon: CupertinoIcons.settings,
+                            title: l.mAicFeedSettingsTitle,
+                            onTap: () => unawaited(pushPage<void>(context, const AiProactiveSettingsPage())),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
           ),
         ],
       ),

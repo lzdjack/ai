@@ -8,6 +8,7 @@ import '../core/theme.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/page_parts.dart';
 import '../ui/widgets.dart';
+import 'work_parts.dart' show backLabel;
 
 class NoAccessView extends ConsumerWidget {
   const NoAccessView({super.key});
@@ -19,7 +20,7 @@ class NoAccessView extends ConsumerWidget {
     final me = ref.watch(authProvider).me;
     return Column(
       children: [
-        CcNavBar(back: l.wbListTitle, title: l.mNaTitle),
+        CcNavBar(back: backLabel(context), title: l.mNaTitle),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 30),

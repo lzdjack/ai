@@ -9,7 +9,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../core/theme.dart';
 import '../gen/tokens.dart';
 
-enum CcTab { ai, chat, release, plugin, skills }
+enum CcTab { ai, project, release, plugin, skills }
 
 /// The AI's colors (定稿图 `.snd.ai`, `.aicmp::before`, the AI orb below): blue, purple, pink. Not among the tokens
 /// (tokens/theme.css), so kept here once for the tab bar and the AI colleague's pages.
@@ -18,6 +18,12 @@ const ccAiTones = [Color(0xFF4F8BFF), Color(0xFF9B5CFF), Color(0xFFFF5FA8)];
 const _aiSvg =
     '<svg viewBox="0 0 24 24" fill="#fff"><path d="M10 3l1.9 5.6 5.6 1.9-5.6 1.9L10 18l-1.9-5.6L2.5 10.5l5.6-1.9z"/>'
     '<path d="M18 13.5l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z" opacity=".8"/></svg>';
+/// 「项目」的文件夹（scripts/shell_m.py `tabbar_pj`）
+const _projectSvg =
+    '<svg viewBox="0 0 24 24"><defs><linearGradient id="pj" x1="0" y1="0" x2="0" y2="1">'
+    '<stop offset="0" stop-color="#6CC4FF"/><stop offset="1" stop-color="#1673FF"/></linearGradient></defs>'
+    '<path d="M2.6 7.3C2.6 6 3.6 5 4.9 5h4c.6 0 1.2.3 1.6.7l1.3 1.3h7.3c1.3 0 2.3 1 2.3 2.3v2.2H2.6z" fill="#B9DBFF"/>'
+    '<rect x="2.6" y="9" width="18.8" height="10.8" rx="2.6" fill="url(#pj)"/></svg>';
 const _skillsSvg =
     '<svg viewBox="0 0 24 24"><path d="M12 13.2l8.6-4.4L12 4.4 3.4 8.8z" fill="#fff"/>'
     '<path d="M3.4 12.6L12 17l8.6-4.4" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" opacity=".75"/>'
@@ -33,14 +39,14 @@ class CcDockIcon extends StatelessWidget {
     final dark = context.ccDark;
     final (Gradient? bg, Color? solid, Widget art) = switch (tab) {
       CcTab.ai => (null, const Color(0xFF141530), SvgPicture.string(_aiSvg, width: 24, height: 24)),
-      CcTab.chat => (
+      CcTab.project => (
         LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: dark ? const [Color(0xFF3A4157), Color(0xFF262B3C)] : const [Color(0xFFFFFFFF), Color(0xFFE8EEF7)],
         ),
         null,
-        SvgPicture.asset('assets/dock-chat.svg', width: 30, height: 30),
+        SvgPicture.string(_projectSvg, width: 28, height: 28),
       ),
       CcTab.release => (
         const LinearGradient(

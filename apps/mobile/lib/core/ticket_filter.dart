@@ -9,7 +9,6 @@ import '../api/export.dart';
 import '../l10n/app_localizations.dart';
 import 'item_page.dart';
 import 'session.dart';
-import 'tickets.dart';
 
 /// A field the list can be filtered by, with its options and how many tickets have each.
 typedef FilterField = Items3;
@@ -143,30 +142,6 @@ class TicketFilterNotifier extends Notifier<TicketFilter> {
 
   void set(TicketFilter f) => state = f;
 }
-
-/// The tickets a filter leaves, read again whenever the list is. Apart from [ticketsProvider]: the badge and the
-/// phone's own copy are of the whole list.
-final _filteredProvider = FutureProvider.autoDispose.family<List<TicketSummary>, TicketFilter>((ref, f) async {
-  final ws = ref.watch(authProvider.select((a) => a.workspaceId));
-  await ref.watch(ticketsProvider.future);
-  if (ws == null) return const [];
-  try {
-    final params = f.params;
-    return (await ref
-            .read(apiProvider)
-            .tickets
-            .getWorkspacesTickets(ws: ws, kind: f.kind, phase: f.phase, label: f.label, field: params.isEmpty ? null : params))
-        .items;
-  } on Object catch (e) {
-    throw ApiFailure.from(e);
-  }
-});
-
-/// What the list shows: every ticket, or those the filter leaves.
-final shownTicketsProvider = Provider.autoDispose<AsyncValue<List<TicketSummary>>>((ref) {
-  final f = ref.watch(ticketFilterProvider);
-  return f.any ? ref.watch(_filteredProvider(f)) : ref.watch(ticketsProvider);
-});
 
 /// The fields with their options, read each time the sheet opens: the counts move.
 final filterFieldsProvider = FutureProvider.autoDispose<List<FilterField>>((ref) async {

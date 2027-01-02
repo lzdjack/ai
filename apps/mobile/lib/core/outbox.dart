@@ -17,7 +17,6 @@ import 'attachments.dart';
 import 'local_store.dart';
 import 'new_ticket.dart' show sendRequest;
 import 'push.dart' show newUuid;
-import 'request.dart' show openRequestsProvider;
 import 'session.dart';
 import 'tickets.dart';
 
@@ -483,7 +482,6 @@ class OutboxNotifier extends Notifier<List<Queued>> {
         if (x.draft == null) {
           ref.invalidate(workItemTopicProvider(x.ticket!));
         } else {
-          ref.invalidate(openRequestsProvider);
           ref.invalidate(ticketsProvider);
         }
       } on _Left {

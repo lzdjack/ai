@@ -19,6 +19,7 @@ import 'ai_task_parts.dart';
 import '../tabs/code/change_page.dart';
 import 'review_dock.dart' show showFailure;
 import 'ticket_page.dart';
+import 'work_parts.dart' show backLabel;
 
 class AiTaskPage extends ConsumerStatefulWidget {
   const AiTaskPage({super.key, required this.id, required this.onUnbuilt, required this.onOpen});
@@ -100,7 +101,7 @@ class _AiTaskPageState extends ConsumerState<AiTaskPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          CcNavBar(back: l.mAicListTitle, title: l.aicGroupTasks),
+          CcNavBar(back: backLabel(context), title: l.aicGroupTasks),
           if (task == null)
             const Padding(padding: EdgeInsets.all(20), child: CupertinoActivityIndicator())
           else

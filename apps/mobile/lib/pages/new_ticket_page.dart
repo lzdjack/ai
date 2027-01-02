@@ -12,7 +12,6 @@ import '../core/attachments.dart';
 import '../core/new_ticket.dart';
 import '../core/outbox.dart';
 import '../core/push.dart' show newUuid;
-import '../core/request.dart';
 import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/tickets.dart';
@@ -199,7 +198,6 @@ class _NewTicketPageState extends ConsumerState<NewTicketPage> {
       }
       final res = await ref.read(newTicketFormProvider).send(ws, request, files);
       if (widget.edit != null) await ref.read(outboxProvider.notifier).remove(_id);
-      ref.invalidate(openRequestsProvider);
       ref.invalidate(ticketsProvider);
       if (mounted) Navigator.of(context).pop(res);
     } on Object catch (e) {

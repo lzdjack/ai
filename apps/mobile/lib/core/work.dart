@@ -48,6 +48,9 @@ class WorkAsk {
       ? 'work/${scope.json}/${project ?? ''}'
       : null;
 
+  WorkAsk withMore(TicketFilter f) =>
+      WorkAsk(project: project, scope: scope, source: source, group: group, fixer: fixer, more: f, q: q);
+
   bool get any => project != null || source != null || group != null || fixer != null || more.any;
 
   @override
@@ -89,6 +92,15 @@ class WorkView {
         (g, rows),
   ];
 }
+
+/// 一共几件；只看一组时是那一组的
+int workTotal(Counts4 n, WorkRowGroup? group) => switch (group) {
+  null => n.needsYou + n.going + n.stopped + n.done,
+  WorkRowGroup.needsYou => n.needsYou,
+  WorkRowGroup.going => n.going,
+  WorkRowGroup.stopped => n.stopped,
+  _ => n.done,
+};
 
 final workProvider = AsyncNotifierProvider.autoDispose.family<WorkNotifier, WorkView, WorkAsk>(WorkNotifier.new);
 

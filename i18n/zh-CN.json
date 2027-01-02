@@ -3799,7 +3799,7 @@
   "m.work.tasks_n": "任务，{n} 件等你处理",
   "m.work.data": "资料",
   "m.work.all": "全部任务",
-  "m.work.stale": "没读到新的，下面是{at}的",
+  "m.work.stale": "没读到新的，下面是 {at}的",
   "m.work.failed": "没读到任务",
   "m.work.again": "再试一次",
   "m.work.search": "搜任务",

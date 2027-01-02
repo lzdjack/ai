@@ -52,6 +52,7 @@ import 'onboarding_envs_page.dart' show addTestAccount;
 import 'ticket_info_page.dart';
 import 'ticket_result_parts.dart';
 import 'ticket_triage_parts.dart';
+import 'work_parts.dart' show backLabel;
 
 class TicketPage extends ConsumerStatefulWidget {
   const TicketPage({super.key, required this.id, required this.onUnbuilt, this.tab = 'chat', this.place, this.note});
@@ -266,7 +267,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
       return CcPushedPage(
         child: Column(
           children: [
-            CcNavBar(back: l.wbListTitle, title: ''),
+            CcNavBar(back: backLabel(context), title: ''),
             const Expanded(child: Center(child: CupertinoActivityIndicator())),
           ],
         ),
@@ -290,7 +291,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
       return CcPushedPage(
         child: Column(
           children: [
-            CcNavBar(back: l.wbListTitle, title: ''),
+            CcNavBar(back: backLabel(context), title: ''),
             Expanded(
               child: Center(
                 child: async.hasError
@@ -368,7 +369,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
             Column(
               children: [
                 CcNavBar(
-                  back: l.wbListTitle,
+                  back: backLabel(context),
                   title: widget.place ?? d.no,
                   trailing: CcNavButton(
                     icon: CupertinoIcons.ellipsis,
@@ -493,7 +494,7 @@ class _TicketPageState extends ConsumerState<TicketPage> {
                                     onOpen: halted!.session == null
                                         ? null
                                         : () => openAiSession(
-                                            context,
+                                            Navigator.of(context),
                                             halted.session!,
                                             kind: AiSessionSummaryKind.task,
                                             onUnbuilt: widget.onUnbuilt,

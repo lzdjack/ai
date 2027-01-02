@@ -21,14 +21,15 @@ import 'card_press.dart';
 import 'layout_diff.dart';
 import 'shell_page.dart' show shellTabProvider;
 import 'ticket_page.dart';
+import 'all_work_page.dart';
+import 'work_parts.dart' show backLabel, pushPage;
 
 class TeamLayout extends ConsumerStatefulWidget {
-  const TeamLayout({super.key, this.ticket, this.tab, this.row = false, required this.onUnbuilt});
+  const TeamLayout({super.key, this.ticket, this.tab, required this.onUnbuilt});
   final String? ticket;
 
   /// 事项页里自己搭的哪一个标签
   final String? tab;
-  final bool row;
   final VoidCallback onUnbuilt;
   @override
   ConsumerState<TeamLayout> createState() => _TeamLayoutState();
@@ -176,7 +177,7 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
         if (!online) return Text(l.lyOffline, style: TextStyle(color: c.text3));
         // 标签重读时留着原来的，填到一半的不丢
         if (snapshot.connectionState != ConnectionState.done && !(widget.tab != null && snapshot.hasData)) {
-          return widget.row ? const SizedBox.shrink() : const UiLayout(view: null);
+          return const UiLayout(view: null);
         }
         if (snapshot.hasError) {
           final f = ApiFailure.from(snapshot.error!);
@@ -197,33 +198,6 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
             padding: EdgeInsets.zero,
             onPressed: sending ? null : () => ask(l.lyAskText(name)),
             child: Text(l.lyTicketEmpty, style: TextStyle(fontSize: 13, color: c.inkBlue)),
-          );
-        }
-        if (widget.row) {
-          return Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: CcGlass(
-              child: CupertinoButton(
-                onPressed: () =>
-                    Navigator.of(context)
-                        .push(CupertinoPageRoute<void>(builder: (_) => TeamLayout(onUnbuilt: widget.onUnbuilt)))
-                        .then((_) => reload()),
-                child: Row(
-                  children: [
-                    Icon(CupertinoIcons.square_stack_3d_up, color: c.inkBlue),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        name,
-                        style: TextStyle(color: c.text, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    Text(layout == null ? l.lyEmptySlot : l.lyTeam, style: TextStyle(color: c.text3, fontSize: 12)),
-                    Icon(CupertinoIcons.chevron_right, size: 16, color: c.text3),
-                  ],
-                ),
-              ),
-            ),
           );
         }
         return Column(
@@ -283,7 +257,9 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
                           .push(CupertinoPageRoute<void>(builder: (_) => TeamLayout(onUnbuilt: widget.onUnbuilt))),
                     );
                   } else if (href.startsWith('/tickets')) {
-                    switchTab(CcTab.chat);
+                    unawaited(
+                      pushPage<void>(context, AllWorkPage(onUnbuilt: widget.onUnbuilt), title: l.mWorkAll),
+                    );
                   } else if (href.startsWith('/releases')) {
                     switchTab(CcTab.release);
                   }
@@ -313,12 +289,12 @@ class _TeamLayoutState extends ConsumerState<TeamLayout> {
         );
       },
     );
-    if (widget.row || widget.ticket != null) return content;
+    if (widget.ticket != null) return content;
     return CcPushedPage(
       child: Column(
         children: [
           CcNavBar(
-            back: l.wbListTitle,
+            back: backLabel(context),
             title: name,
             trailing: CcNavButton(icon: CupertinoIcons.ellipsis, onTap: menu),
           ),

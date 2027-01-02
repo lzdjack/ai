@@ -15,6 +15,7 @@ import 'ai_colleague_page.dart';
 import 'ai_feed_page.dart';
 import 'ai_routine_page.dart';
 import 'ai_teach.dart';
+import 'open_work.dart';
 import 'request_page.dart';
 import 'settings_page.dart';
 import 'shell_page.dart';
@@ -31,12 +32,14 @@ Future<void> openAbout(BuildContext context, WidgetRef ref, NoticeTarget a, {req
     case ('request', final String id):
       push(RequestPage(id: id, onUnbuilt: onUnbuilt));
     case ('ai_session', final String id):
-      final kind = await _kindOf(ref, id);
+      final s = await _sessionOf(ref, id);
       if (!context.mounted) return;
-      if (kind == AiSessionSummaryKind.main) {
+      if (s?.kind == AiSessionSummaryKind.main) {
         ref.read(shellTabProvider.notifier).select(CcTab.ai);
+      } else if (s?.project?.id case final project? when s!.kind == AiSessionSummaryKind.project) {
+        goProject(ProviderScope.containerOf(context, listen: false), nav, project);
       } else {
-        openAiSession(context, id, kind: kind, onUnbuilt: onUnbuilt);
+        openAiSession(nav, id, kind: s?.kind, onUnbuilt: onUnbuilt);
       }
     case ('ai_routine', final String id):
       push(AiRoutinePage(id: id, onUnbuilt: onUnbuilt));
@@ -45,7 +48,7 @@ Future<void> openAbout(BuildContext context, WidgetRef ref, NoticeTarget a, {req
     // 有人教了 AI 一句等你点头、你教的那句被换掉了：都在「AI 记住的」里
     case ('shared_lesson', _):
       ref.read(shellTabProvider.notifier).select(CcTab.ai);
-      openRemembered(context, L.of(context).aicTitle);
+      openRemembered(context, L.of(context).mGlTitle);
     // 分诊连续失败：在设置里，退回来也是设置
     case ('team_agent', _):
       push(const SettingsPage());
@@ -68,9 +71,9 @@ Future<void> openAbout(BuildContext context, WidgetRef ref, NoticeTarget a, {req
 
 /// Which conversation it is; read again once when the list kept is older than it. Null when the list does not
 /// say: it opens as a topic, which tells what is wrong itself.
-Future<AiSessionSummaryKind?> _kindOf(WidgetRef ref, String id) async {
+Future<AiSessionSummary?> _sessionOf(WidgetRef ref, String id) async {
   final keep = ref.listenManual(aiSessionsProvider, (_, _) {});
-  AiSessionSummaryKind? of(List<AiSessionSummary> all) => all.where((s) => s.id == id).firstOrNull?.kind;
+  AiSessionSummary? of(List<AiSessionSummary> all) => all.where((s) => s.id == id).firstOrNull;
   try {
     return of(await ref.read(aiSessionsProvider.future)) ?? of(await ref.refresh(aiSessionsProvider.future));
   } on Object {
