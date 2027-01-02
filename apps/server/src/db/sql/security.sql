@@ -289,11 +289,11 @@ drop trigger if exists cc_append_only on ai_session_views;
 drop trigger if exists cc_visible_to_creator on ai_session_views;
 drop trigger if exists cc_audit_probe on ai_session_views;
 
--- ai_sessions (workspace, definer)
+-- ai_sessions (mixed, definer)
 alter table ai_sessions enable row level security;
 alter table ai_sessions force row level security;
 drop policy if exists cc_tenant on ai_sessions;
-create policy cc_tenant on ai_sessions using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (owner_user_id is null or owner_user_id = nullif(current_setting('app.current_user_id', true), '')::uuid)) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+create policy cc_tenant on ai_sessions using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')) or durable_session_id = nullif(current_setting('app.held_ai_session_id', true), '')::uuid) and (owner_user_id is null or owner_user_id = nullif(current_setting('app.current_user_id', true), '')::uuid)) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')) or durable_session_id = nullif(current_setting('app.held_ai_session_id', true), '')::uuid));
 drop policy if exists cc_definer on ai_sessions;
 create policy cc_definer on ai_sessions to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on ai_sessions;
@@ -311,11 +311,11 @@ drop trigger if exists cc_append_only on ai_settings;
 drop trigger if exists cc_visible_to_creator on ai_settings;
 drop trigger if exists cc_audit_probe on ai_settings;
 
--- ai_tasks (workspace, definer)
+-- ai_tasks (mixed, definer)
 alter table ai_tasks enable row level security;
 alter table ai_tasks force row level security;
 drop policy if exists cc_tenant on ai_tasks;
-create policy cc_tenant on ai_tasks using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and owner_user_id = nullif(current_setting('app.current_user_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid);
+create policy cc_tenant on ai_tasks using (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')) or session_id in (select s.id from ai_sessions s where s.durable_session_id = nullif(current_setting('app.held_ai_session_id', true), '')::uuid)) and owner_user_id = nullif(current_setting('app.current_user_id', true), '')::uuid) with check (workspace_id = nullif(current_setting('app.current_workspace_id', true), '')::uuid and (project_id is null or project_id = any(coalesce(nullif(current_setting('app.visible_project_ids', true), '')::uuid[], '{}')) or session_id in (select s.id from ai_sessions s where s.durable_session_id = nullif(current_setting('app.held_ai_session_id', true), '')::uuid)));
 drop policy if exists cc_definer on ai_tasks;
 create policy cc_definer on ai_tasks to cc_migrator using (true) with check (true);
 drop trigger if exists cc_append_only on ai_tasks;

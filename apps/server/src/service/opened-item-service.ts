@@ -18,7 +18,7 @@ import {
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { postAiInbox } from '../ai/inbox.ts';
 import type { AiWaker } from '../ai/wake.ts';
-import { withWorkspaceTx, type Db, type Tx } from '../db/client.ts';
+import { withAllProjects, withWorkspaceTx, type Db, type Tx } from '../db/client.ts';
 import {
   aiHandoffs,
   aiInbox,
@@ -27,7 +27,6 @@ import {
   aiSessionViews,
   aiTasks,
   commitments,
-  projects,
   rounds,
   ticketRequests,
   tickets,
@@ -404,22 +403,16 @@ async function freeSession(tx: Tx, sessionId: string): Promise<string | null> {
 }
 
 /**
- * 项目对话现在看不看得到那个项目（§17.16 第 3 条）：离开了的，登记的等待取消；项目只是删了的先不动，恢复以后接着看。
- * 开过的事都留着，回来了再说
+ * 这段项目对话读不到了，就是人离开了那个项目（§17.16 第 3 条）：登记的等待取消。开过的事都留着，回来了再说。
+ * 对话那一行这时在数据库里就看不到，所以放开项目范围去改
  */
-async function projectSeen(tx: Tx, s: typeof aiSessions.$inferSelect): Promise<boolean> {
-  if (!s.projectId || (await seenProject(tx, s.projectId))) return true;
-  const [deleted] = await tx
-    .select({ id: projects.id })
-    .from(projects)
-    .where(eq(projects.id, s.projectId));
-  if (!deleted)
-    await tx
+const dropWaits = (tx: Tx, sessionId: string) =>
+  withAllProjects(tx, () =>
+    tx
       .update(commitments)
       .set({ status: 'cancelled', endedAt: sql`now()` as never, updatedAt: sql`now()` as never })
-      .where(and(eq(commitments.sessionId, s.id), eq(commitments.status, 'waiting')));
-  return false;
-}
+      .where(and(eq(commitments.sessionId, sessionId), eq(commitments.status, 'waiting'))),
+  );
 
 /** 因为交过来的话开的那几件：在交过来的那段对话里写一行，不叫 AI 回答（§17.16 第 14 条）；答要叫醒的写入单位 */
 async function tellHandedFrom(
@@ -473,7 +466,12 @@ async function reportOne(tx: Tx, sessionId: string): Promise<string[]> {
   );
   if (!lock[0]!.mine) return [];
   const [here] = await tx.select().from(aiSessions).where(eq(aiSessions.id, sessionId));
-  if (!here || !(await projectSeen(tx, here))) return [];
+  if (!here) {
+    await dropWaits(tx, sessionId);
+    return [];
+  }
+  // 项目只是删了的先不动，恢复以后接着看
+  if (here.projectId && !(await seenProject(tx, here.projectId))) return [];
   const rows = await tx
     .select()
     .from(aiOpenedItems)

@@ -13,6 +13,8 @@
 //     (visible to who sees it) or one person's
 //   definerAccess: policy cc_definer for cc_migrator, which owns the SECURITY DEFINER functions
 //     (claim work, enter a workspace); FORCE would otherwise lock even them out.
+//   heldBy (ai_sessions, ai_tasks): the worker holding the session reads and writes its own row even
+//     when the project is no longer visible; only app_enter_ai_session says which session that is
 //   within (an AI session's rows): the parent row must be readable too, for reads and writes
 //   appendOnly: runtime account loses UPDATE/DELETE/TRUNCATE and a trigger rejects them anyway.
 //   readOnly: runtime account loses every write; only the definer functions write (ai_outlet_claims).
@@ -34,6 +36,14 @@ const VISIBLE = `coalesce(nullif(current_setting('app.visible_project_ids', true
 
 const USER = `nullif(current_setting('app.current_user_id', true), '')::uuid`;
 
+const HELD = `nullif(current_setting('app.held_ai_session_id', true), '')::uuid`;
+const held = ({ heldBy }: TenantTableMeta) =>
+  !heldBy
+    ? ''
+    : heldBy === 'durable_session_id'
+      ? ` or durable_session_id = ${HELD}`
+      : ` or session_id in (select s.id from ai_sessions s where s.durable_session_id = ${HELD})`;
+
 /**
  * USING (what can be read) adds the owner condition; WITH CHECK (what can be written) does not, so a
  * member can notify another member of the same workspace without being able to read their rows.
@@ -49,7 +59,7 @@ function predicate(t: TenantTableMeta, forRead = true): string {
   const seen = t.visibleColumn && forRead ? ` and ${t.visibleColumn} = any(${VISIBLE})` : '';
   if (t.scope === 'project') return `${ws} and project_id = any(${VISIBLE})${own}`;
   if (t.scope === 'mixed')
-    return `${ws} and (project_id is null or project_id = any(${VISIBLE}))${own}`;
+    return `${ws} and (project_id is null or project_id = any(${VISIBLE})${held(t)})${own}`;
   // nobody writes another person's level, nor one of a project they do not see
   const level = t.levelled
     ? ` and (scope = 'workspace' or (scope = 'project' and scope_id = any(${VISIBLE})) or (scope = 'user' and scope_id = ${USER}))`

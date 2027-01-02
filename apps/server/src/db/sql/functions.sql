@@ -1434,6 +1434,8 @@ begin
     (case when s.owner_user_id is null
        then (select coalesce(array_agg(p.id), '{}') from projects p where p.workspace_id = s.workspace_id)
        else app_resolve_visibility(s.owner_user_id, s.workspace_id) end)::text, true);
+  -- the holder keeps reaching its own session and task rows after the owner left the project (security.ts heldBy)
+  perform set_config('app.held_ai_session_id', p_session::text, true);
 end $$;
 
 -- Outlet claim (§16.5 step 4): every outlet with a side effect (executor gateway, plugin host, Git

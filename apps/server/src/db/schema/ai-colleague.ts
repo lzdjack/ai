@@ -266,8 +266,16 @@ export const aiSessions = workspaceTable(
       .where(sql`kind = 'triage' and deleted_at is null`),
     index('ai_sessions_owner_idx').on(t.workspaceId, t.ownerUserId, t.kind),
   ],
-  // 找代码用掉的 token、停下来问过几次只经数据库函数给合计（app_find_code_tokens、app_request_stats）
-  { audit: false, definerAccess: true, ownerColumn: 'owner_user_id', ownerNullable: true },
+  // 找代码用掉的 token、停下来问过几次只经数据库函数给合计（app_find_code_tokens、app_request_stats）。
+  // 看不到项目的人读不到那个项目的对话
+  {
+    audit: false,
+    definerAccess: true,
+    ownerColumn: 'owner_user_id',
+    ownerNullable: true,
+    mixedProject: true,
+    heldBy: 'durable_session_id',
+  },
 );
 
 // ---------- pi-durable 的记录 ----------
@@ -799,7 +807,13 @@ export const aiTasks = workspaceTable(
       ),
   ],
   // 环境控制器按任务结束的时间回收它的工作区（sys_computers_expired）
-  { audit: false, ownerColumn: 'owner_user_id', definerAccess: true },
+  {
+    audit: false,
+    ownerColumn: 'owner_user_id',
+    definerAccess: true,
+    mixedProject: true,
+    heldBy: 'session_id',
+  },
 );
 
 /** 验收检查（§16.12）：Bug 的验收检查就是复现检查（kind=repro） */

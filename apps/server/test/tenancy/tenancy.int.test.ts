@@ -82,10 +82,14 @@ async function catalog(): Promise<{ tenant: CatalogTable[]; others: string[] }> 
   return { tenant: tenant.sort((a, b) => a.name.localeCompare(b.name)), others };
 }
 
+/** not the first allowed kind: a row of a project is the one this is about, an AI conversation of a project has its own kind */
+const KIND: Record<string, string> = { ai_sessions: 'project' };
+
 /** A value satisfying NOT NULL and CHECK (… = ANY (ARRAY['x'::text, …]) or = 'x'::text) for a synthetic row. */
 function valueFor(table: CatalogTable, col: Column, space: Space): string | null {
   if (col.name === table.wsColumn) return space.workspaceId;
   if (col.name === 'project_id') return space.projectId;
+  if (col.name === 'kind' && KIND[table.name]) return KIND[table.name]!;
   // rows of one user (registered with ownerColumn) belong to the space's user, or nobody reads them
   if (col.name === TENANT_TABLES.find((x) => x.name === table.name)?.ownerColumn)
     return space.userId;

@@ -77,6 +77,12 @@ export interface TenantTableMeta {
    * readable and writable only while that row is readable, so whoever may read the parent decides
    */
   within?: { table: string; column: string };
+  /**
+   * mixed tables of the AI colleague: the worker holding a session still reads and writes that
+   * session's own row (and its task's) after its owner left the project, to stop it and put it
+   * away. Names the column saying which session the row belongs to.
+   */
+  heldBy?: 'durable_session_id' | 'session_id';
 }
 
 export const TENANT_TABLES: TenantTableMeta[] = [];
@@ -112,6 +118,7 @@ export interface TenantOptions {
   visibleColumn?: string;
   levelled?: boolean;
   within?: { table: string; column: string };
+  heldBy?: TenantTableMeta['heldBy'];
 }
 
 const ts = () => timestamp({ withTimezone: true });
@@ -140,6 +147,7 @@ export function registerTenantTable(
     visibleColumn: o.visibleColumn,
     levelled: o.levelled,
     within: o.within,
+    heldBy: o.heldBy,
   });
 }
 
