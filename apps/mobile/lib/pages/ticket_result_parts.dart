@@ -421,34 +421,22 @@ class ResultCard extends ConsumerWidget {
           first: first,
           children: [
             if (card.summary.trim().isNotEmpty) Text(card.summary, style: say),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: onCode,
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: CcSize.mTouch),
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    l.mTkFilesSee(files),
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.inkBlue),
+            if (files > 0)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: onCode,
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: CcSize.mTouch),
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      l.mTkFilesSee(files),
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.inkBlue),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
-        ),
-        (first) => _Section(
-          title: l.wbResultChecked,
-          first: first,
-          children: [
-            for (final x in resultChecks(l, round)) _Checked(x),
-            if (card.repro.noPage case final x?) NoPageLine(noPageLine(l, x)),
-            ?unseen,
-            if (failed.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              FailedChecks(failed, note: l.wbCheckFailedWhy, onLog: onLog),
-            ],
           ],
         ),
       ],
@@ -478,6 +466,20 @@ class ResultCard extends ConsumerWidget {
                 padding: const EdgeInsets.symmetric(vertical: 3),
                 child: Text(x, style: TextStyle(fontSize: 13, color: context.cc.text2, height: 1.4)),
               ),
+          ],
+        ),
+      if (!noCode)
+        (first) => _Section(
+          title: l.wbResultChecked,
+          first: first,
+          children: [
+            for (final x in resultChecks(l, round)) _Checked(x),
+            if (card.repro.noPage case final x?) NoPageLine(noPageLine(l, x)),
+            ?unseen,
+            if (failed.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              FailedChecks(failed, note: l.wbCheckFailedWhy, onLog: onLog),
+            ],
           ],
         ),
       if (round.later.isNotEmpty)

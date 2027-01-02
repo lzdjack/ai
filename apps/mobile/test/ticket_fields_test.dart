@@ -1,6 +1,6 @@
 // 工单自定义字段 on the phone (CF1d, 06 §4.8 items 7 and 11, 01 §10.19), against a stand-in server: the list asked for
 // with what is chosen (and with nothing when nothing is), what 没填 and a field's own characters look like in the
-// request, the badge and the whole list left alone; 工单信息 with the fields of the report, and without the group for
+// request, the badge and the whole list left alone; 任务信息 with the fields of the report, and without the group for
 // a ticket that has none.
 import 'dart:async';
 import 'dart:convert';

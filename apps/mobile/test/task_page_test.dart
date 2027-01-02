@@ -349,9 +349,7 @@ class _Server implements HttpClientAdapter {
         return _json(500, {'code': 'app.internal', 'message': '服务器出错了'});
       }(),
       'GET /tickets/1' =>
-        ticket == null
-            ? _json(404, {'code': 'ticket.not_found', 'message': '没有这张单'})
-            : _json(200, ticket!),
+        ticket == null ? _json(404, {'code': 'ticket.not_found', 'message': '没有这张单'}) : _json(200, ticket!),
       'GET /tickets/1/triage' when triage != null => _json(200, triage!),
       'GET /tickets/1/log-lookups' => _list(lookups),
       'GET /tickets/1/delivery' when env => _json(200, _deliveryView),
@@ -895,6 +893,12 @@ const _same = [
 ];
 
 void main() {
+  test('English plurals say the number, not #', () {
+    final en = lookupL(const Locale('en'));
+    expect(en.mTkFilesSee(2), '2 files, see the code ›');
+    expect(en.mTkStepsAt(3, 'x'), contains('First 3 steps'));
+  });
+
   test('every operation the server has on a ticket is in the list below', () {
     final made = <String>{
       for (final f in Directory('../server/src/actions/item').listSync(recursive: true).whereType<File>())

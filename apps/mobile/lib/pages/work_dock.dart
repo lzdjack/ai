@@ -204,6 +204,7 @@ class _WorkDockState extends ConsumerState<WorkDock> {
           ? l.wbResultApproveMain
           : label;
       button = CcPrimaryButton(
+        icon: CupertinoIcons.checkmark_alt,
         label: pass,
         busy: _busy,
         onPressed: () => unawaited(_approve(review!, l2: l2, label: pass)),
