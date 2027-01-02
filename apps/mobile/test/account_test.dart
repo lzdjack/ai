@@ -288,8 +288,8 @@ Future<void> _pushes(WidgetTester tester) async {
   );
   await _settle(tester);
   expect(server.routes, contains('GET /v1/workspaces/ws1/tickets/t9'));
-  expect(find.text(l.mNaHead), findsOneWidget);
-  expect(find.text('me@demo.test'), findsOneWidget);
+  expect(find.text(l.mTkGone), findsOneWidget);
+  expect(find.text('${l.mNaCurrent} me@demo.test'), findsOneWidget);
 
   // 切换账号: the session ends on the server, so this phone gets no more pushes
   await tester.tap(find.text(l.mNaSwitch));

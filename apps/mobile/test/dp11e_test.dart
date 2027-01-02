@@ -15,6 +15,7 @@ import 'package:cloudcraft/pages/acceptance_card.dart';
 import 'package:cloudcraft/pages/release_page.dart' show ReleaseDock;
 import 'package:cloudcraft/ui/page_parts.dart' show CcSheet;
 import 'package:cloudcraft/ui/widgets.dart';
+import 'package:cloudcraft/pages/task_parts.dart' show OpenPill;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
@@ -497,6 +498,11 @@ void main() {
     expect(sent, containsPair('decision', 'approve'));
     expect(sent, containsPair('acceptance_version', 2));
 
+    // the check itself is under 任务信息
+    await tester.tap(find.byType(OpenPill));
+    await _settle(tester);
+    await tester.tap(find.text('任务信息'));
+    await _settle(tester);
     expect(find.text('已确认'), findsOneWidget);
     await Scrollable.ensureVisible(tester.element(find.text('看内容')), alignment: .3);
     await _settle(tester);
@@ -694,8 +700,14 @@ void main() {
 
     await openWorkNamed(tester, '下单页加优惠券说明');
 
-    await tester.tap(find.text('发布'));
-    await _settle(tester);
+    Future<void> release() async {
+      await tester.tap(find.byType(OpenPill));
+      await _settle(tester);
+      await tester.tap(find.text('发布').last);
+      await _settle(tester);
+    }
+
+    await release();
 
     expect(find.text('第 1 轮 → 合回主分支 main'), findsOneWidget);
     expect(find.text('现在没有在线的发布执行器'), findsOneWidget);
@@ -705,10 +717,9 @@ void main() {
     expect(find.text('发布到正式环境'), findsNothing);
 
     merged = true;
-    await tester.tap(find.text('对话'));
+    await tester.binding.handlePopRoute();
     await _settle(tester);
-    await tester.tap(find.text('发布'));
-    await _settle(tester);
+    await release();
 
     expect(find.text('已合入'), findsOneWidget);
     expect(find.text('交付完成'), findsOneWidget);

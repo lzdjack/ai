@@ -23,6 +23,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'work_fake.dart';
+
 /// The server as far as it goes here: it keeps one file and one ticket for each number, as the real one does
 /// (apps/server/test/dp13c-ticket-files.int.test.ts).
 class _Server implements HttpClientAdapter {
@@ -125,17 +127,11 @@ class _Server implements HttpClientAdapter {
             {'id': ws, 'kind': 'personal', 'name': ws, 'slug': ws, 'unread_notifications': 0},
         ],
       }),
-      'POST /v1/workspaces/ws1/ai/sessions' => _json(200, {
-        'id': 's1',
-        'kind': 'topic',
-        'title': null,
-        'parent_session_id': null,
-        'work_item_id': '1',
-        'turn_state': 'idle',
-        'pending_cards': 0,
-        'created_at': '2026-12-13T08:00:00Z',
-        'updated_at': '2026-12-13T08:00:00Z',
-      }),
+      'GET /v1/workspaces/ws1/work/ticket/1' => _json(
+        200,
+        workDetail(workRow(id: '1', no: 'M-1', title: '分组切换后列表卡住', line: 'work.line.review')),
+      ),
+      'POST /v1/workspaces/ws1/ai/projects/p1/session' => _json(200, {'id': 's1'}),
       'GET /v1/workspaces/ws1/projects' => _json(200, {'items': <Object>[], 'next_cursor': null, 'has_more': false}),
       _ => _json(404, {'code': 'http.not_found', 'message': route}),
     };

@@ -706,11 +706,18 @@ class TaskNone extends StatelessWidget {
     return f == null
         ? const WorkSkeleton()
         : gone.contains(f.code)
-        ? CenterSay(
-            icon: CupertinoIcons.lock,
-            title: l.mTkGone,
-            sub: l.mTkGoneSub,
-            action: (l.mTkGoneBack, () => Navigator.of(context).maybePop()),
+        ? Column(
+            children: [
+              Expanded(
+                child: CenterSay(
+                  icon: CupertinoIcons.lock,
+                  title: l.mTkGone,
+                  sub: l.mTkGoneSub,
+                  action: (l.mTkGoneBack, () => Navigator.of(context).maybePop()),
+                ),
+              ),
+              const _Account(),
+            ],
           )
         : CenterSay(
             icon: CupertinoIcons.exclamationmark_triangle,
@@ -718,6 +725,44 @@ class TaskNone extends StatelessWidget {
             sub: f.offline ? l.mLoginServerDown : f.message,
             action: (l.mWorkAgain, onRetry),
           );
+  }
+}
+
+/// 登录的是哪个账号：换了账号再点开推送的，在这里换回去
+class _Account extends ConsumerWidget {
+  const _Account();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l = L.of(context);
+    final c = context.cc;
+    final me = ref.watch(authProvider).me;
+    if (me == null) return const SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 0, 12, 16 + MediaQuery.paddingOf(context).bottom),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              '${l.mNaCurrent} ${me.email}',
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 13, color: c.text3),
+            ),
+          ),
+          CupertinoButton(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            onPressed: () async {
+              Navigator.of(context).popUntil((r) => r.isFirst);
+              await ref.read(authProvider.notifier).logout();
+            },
+            child: Text(
+              l.mNaSwitch,
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: c.inkBlue),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 

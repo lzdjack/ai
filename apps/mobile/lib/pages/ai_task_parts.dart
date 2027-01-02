@@ -8,7 +8,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/export.dart';
 import '../core/ai_colleague.dart';
-import '../core/session.dart' show ApiFailure;
 import '../core/theme.dart';
 import '../core/tickets.dart' show shortTime;
 import '../gen/tokens.dart';
@@ -18,7 +17,6 @@ import '../ui/widgets.dart';
 import 'ai_colleague_parts.dart' show aicToolLabel;
 import 'ai_computer_parts.dart' show AicComputerViewPage, AicTaskPcRow;
 import '../tabs/code/change_page.dart';
-import 'review_dock.dart' show TintButton, sendToPc, showFailure;
 import 'task_parts.dart';
 import 'ticket_page.dart';
 
