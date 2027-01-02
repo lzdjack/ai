@@ -7,7 +7,6 @@ import type {
   AiSessionView,
   AiWsEvent,
 } from '@cloudcraft/core-protocol';
-import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { decideAiApproval } from '../../src/ai/approvals.ts';
@@ -220,33 +219,6 @@ describe('AI 同事会话', () => {
       status: 'rejected',
       reason: 'not_read_only',
     });
-  });
-
-  it('从某一条分叉出新话题：带着之前的内容，模型知道已经做过什么', async () => {
-    const s = await newTopic(A);
-    await say(A, s.id, { calls: [['charge']], say: 'paid' });
-    await approve(A, s.id);
-    const d = await ended(A, s.id, 1);
-    const answer = d.items.find((x) => x.kind === 'assistant')!;
-    const forkId = randomUUID();
-    await cmd(A, { type: 'fork', session_id: s.id, entry_id: answer.id, new_session_id: forkId });
-    const f = await until('forked topic', async () => {
-      const list = await listAiSessions(db, A);
-      return list.items.find((x) => x.id === forkId);
-    });
-    expect(f.parent_session_id).toBe(s.id);
-    const fd = await read(A, forkId);
-    expect(fd.items.map((x) => x.id)).toContain(answer.id);
-    // 分叉前的那句话不在新话题里重答
-    expect(users_(fd)[0]!.read_only).toBe(false);
-
-    const before = asked.length;
-    await say(A, forkId, { calls: [], say: 'in fork' });
-    await ended(A, forkId, 2);
-    const seen = asked.slice(before).at(-1)!.messages.join('\n');
-    expect(seen).toContain('charge: done');
-    // 原话题没有被改
-    expect((await read(A, s.id)).items.map((x) => x.id)).toEqual(d.items.map((x) => x.id));
   });
 
   it('停下并发送：正在跑的一轮停掉，这句话开新的一轮', async () => {

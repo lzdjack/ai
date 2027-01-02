@@ -152,6 +152,8 @@ const task = (
       paths: o.paths ?? [],
       aiNotes: null,
       parentTaskId: o.parent ?? null,
+      // 没说改哪个仓库的，就是这个项目的
+      projectId: o.on || o.repos?.length ? null : S.projectId,
       ...(o.on
         ? {
             node: {

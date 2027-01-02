@@ -15,6 +15,7 @@ import { KEPT_TABS, placedEntries } from '@cloudcraft/core-protocol';
 import type { Action } from '../../src/actions/define.ts';
 import { ACTIONS } from '../../src/actions/index.ts';
 import { MEMORY_ACTIONS } from '../../src/ai/action-names.ts';
+import { globalMay } from '../../src/ai/global-rules.ts';
 import { tr } from '../../src/service/i18n.ts';
 import { itemPageView } from '../../src/service/layout-service.ts';
 import type { AccessKeyList, ModuleWaits } from '@cloudcraft/core-protocol';
@@ -120,15 +121,22 @@ async function sameEitherWay(b: ActionBench, a: Action) {
   const s = await b.demoSpace(a);
   const { key } = await b.newKey(s, s.userId);
   const bySdk = await b.watching(s, async () => (await b.sdk(key, a, args(s))).refused);
-  check('SDK 做成了，改到的数据、留下的记录和说话一样', [
-    ...(bySdk.refused ? [bySdk.refused] : []),
-    ...differences(byTalk.changes, bySdk.changes),
-  ]);
-  const [k] = await b.runs(s);
-  check(
-    `SDK 做的，记录上写着用哪把钥匙说的（${k?.key_name}）`,
-    k?.said_via === 'sdk' && k.key_name ? [] : [JSON.stringify(k)],
-  );
+  if (!globalMay(a))
+    check('SDK 做不了（只查和分派），什么都没改', [
+      ...(bySdk.refused === 'ai.global_only_looks' ? [] : [String(bySdk.refused)]),
+      ...Object.keys(bySdk.changes),
+    ]);
+  else {
+    check('SDK 做成了，改到的数据、留下的记录和说话一样', [
+      ...(bySdk.refused ? [bySdk.refused] : []),
+      ...differences(byTalk.changes, bySdk.changes),
+    ]);
+    const [k] = await b.runs(s);
+    check(
+      `SDK 做的，记录上写着用哪把钥匙说的（${k?.key_name}）`,
+      k?.said_via === 'sdk' && k.key_name ? [] : [JSON.stringify(k)],
+    );
+  }
   const [r] = await b.runs(talked);
   check(
     `说话做的，记录上写着「${FROM[r?.client_source ?? ''] ?? '没记'}」、照哪句话做的`,
@@ -219,7 +227,8 @@ async function confirmAndLook(b: ActionBench) {
 
 /** 拿一把钥匙说一句，本人在电脑上点「同意」；说清楚每一步 */
 async function threeKeys(b: ActionBench) {
-  for (const a of ALONE) {
+  // 拿钥匙说的只查和分派，别的连勾都勾不上（docs/10 §17.16 第 8、9 条）
+  for (const a of ALONE.filter((x) => globalMay(x))) {
     say(`\n「${tr(`action.${a.id}.title`)}」（${a.id}）`);
     for (const [use, name] of [
       ['me', '我自己用'],
@@ -287,7 +296,7 @@ async function threeKeys(b: ActionBench) {
 
 /** 在一台电脑上把命令行的几种用法走一遍；终端里的样子原样打出来 */
 async function commandLine(b: ActionBench) {
-  const a = ACTIONS.find((x) => x.level === 'confirm')!;
+  const a = ACTIONS.find((x) => x.level === 'confirm' && globalMay(x))!;
   const s = await b.demoSpace(a);
   const pc = computer(b, s);
   const words = b.wordsOf(a, b.argsOf(s, a, a.examples[0]!));

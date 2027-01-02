@@ -23,6 +23,7 @@ import type { Action, ActionCard } from '../../src/actions/define.ts';
 import { ACTIONS, undoAll } from '../../src/actions/index.ts';
 import { cardOf, runAction } from '../../src/actions/run.ts';
 import type { DriveDeps } from '../../src/ai/drive.ts';
+import { globalMay } from '../../src/ai/global-rules.ts';
 import type { AiReviewer } from '../../src/ai/guard.ts';
 import { AI_WORKER_DEFAULTS } from '../../src/ai/settings.ts';
 import { aiWaker } from '../../src/ai/wake.ts';
@@ -46,9 +47,11 @@ import {
 import { insertRow } from '../../src/db/write.ts';
 import { notifications } from '../../src/realtime/notifications.ts';
 import {
+  createAiTopic,
   decideAiCard,
   ensureMain,
   listAiSessions,
+  openProjectSession,
   readAiSession,
 } from '../../src/service/ai-colleague-service.ts';
 import { signAccessToken } from '../../src/service/auth-crypto.ts';
@@ -876,6 +879,18 @@ export async function actionBench(o: BenchOptions = {}) {
       ? { name: a.at_hand!, args: args as never }
       : { name: DO_ACTION, args: { action: a.id, arguments: args } as never };
 
+  /** 这件事在哪段对话里说：全局 AI 做不了的去项目里说；看不到那个项目的人自己开一个话题说 */
+  async function talkIn(s: Space, userId: string, a?: Action): Promise<string> {
+    const who = { userId, workspaceId: s.workspaceId };
+    const all = (await listAiSessions(db, who)).items;
+    if (!a || globalMay(a)) return all.find((x) => x.kind === 'main')!.id;
+    return openProjectSession(db, who, s.projectId).then(
+      (x) => x.id,
+      async () =>
+        (all.find((x) => x.kind === 'topic' && !x.by_key) ?? (await createAiTopic(db, who, {}))).id,
+    );
+  }
+
   /**
    * 和 AI 同事说一句：假模型照剧本调工具。先确认的操作都出确认卡，点同意才做。`unasked`：审查认为人没说过要做，
    * 不用先确认的也一样先出卡
@@ -893,7 +908,7 @@ export async function actionBench(o: BenchOptions = {}) {
     } = {},
   ) {
     const who = { userId, workspaceId: s.workspaceId };
-    const main = (await listAiSessions(db, who)).items.find((x) => x.kind === 'main')!;
+    const main = { id: await talkIn(s, userId, a) };
     const script: Script = { calls: [[toolCall(a, args, o.as)]] };
     const text = JSON.stringify(script);
     saidSo = !o.unasked;
@@ -973,13 +988,16 @@ export async function actionBench(o: BenchOptions = {}) {
   const wordsOf = (a: Action, args: Args, as?: Talk) =>
     JSON.stringify({ calls: [[toolCall(a, args, as)]] } satisfies Script);
 
+  /** 拿钥匙说的做不了这件（docs/10 §17.16 第 9 条）时，手边也没有那个工具：照「找到了再做」说 */
+  const sdkWay = (a: Action): Talk | undefined => (globalMay(a) ? undefined : 'found');
+
   /** 别的程序拿着钥匙，经 SDK 说同一句话；要确认的由它点同意（连点两下） */
   async function sdk(key: string, a: Action, args: Args, o: { as?: Talk } & SayOptions = {}) {
     saidSo = true;
     const heard = asked.length;
     const cc = connect({ url, key });
     const events: TurnEvent[] = [];
-    for await (const e of await cc.say(wordsOf(a, args, o.as), o)) {
+    for await (const e of await cc.say(wordsOf(a, args, o.as ?? sdkWay(a)), o)) {
       events.push(e);
       if (e.type === 'confirm') await Promise.all([e.approve(), e.approve()]);
     }
@@ -987,15 +1005,7 @@ export async function actionBench(o: BenchOptions = {}) {
     return { refused: refusedBy(a, heard, carded), events };
   }
 
-  const mainOf = async (s: Space, userId: string) =>
-    (
-      await su.query<{ id: string }>(
-        "select id from ai_sessions where workspace_id = $1 and owner_user_id = $2 and kind = 'main'",
-        [s.workspaceId, userId],
-      )
-    ).rows[0]!.id;
-
-  /** 不经过模型，以这个人的身份在他的主对话里跑一个工具 */
+  /** 不经过模型，以这个人的身份在他说这件事的对话里跑一个工具 */
   const runTool = async (
     s: Space,
     userId: string,
@@ -1004,11 +1014,12 @@ export async function actionBench(o: BenchOptions = {}) {
     key: string,
     source: CallSource = {},
     said?: string,
+    a?: Action,
   ) =>
     tools
       .find((x) => x.name === name)!
       .run(args, {
-        sessionId: await mainOf(s, userId),
+        sessionId: await talkIn(s, userId, a),
         userId,
         workspaceId: s.workspaceId,
         idempotencyKey: key,
@@ -1021,8 +1032,11 @@ export async function actionBench(o: BenchOptions = {}) {
   /** 对话里「差一步，你来填」的卡，按先后排 */
   async function forms(s: DemoSpace, userId = s.userId) {
     const who = { userId, workspaceId: s.workspaceId };
-    const main = (await listAiSessions(db, who)).items.find((x) => x.kind === 'main')!;
-    return (await readAiSession(db, who, main.id, {})).items.flatMap((x) => x.form ?? []);
+    const talks = (await listAiSessions(db, who)).items.filter(
+      (x) => x.kind !== 'task' && !x.by_key,
+    );
+    const read = await Promise.all(talks.map((x) => readAiSession(db, who, x.id, {})));
+    return read.flatMap((d) => d.items.flatMap((x) => x.form ?? []));
   }
 
   /** 不管 AI 那边的工具，直接以 AI 的身份去做 */
@@ -1060,6 +1074,7 @@ export async function actionBench(o: BenchOptions = {}) {
         ...(card ? { confirmed: { by: s.userId, via: 'pc', card } } : {}),
       },
       wordsOf(a, args, as),
+      a,
     );
   }
 
