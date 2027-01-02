@@ -310,7 +310,7 @@ class _Server implements HttpClientAdapter {
         200,
         list([
           for (final (i, name) in ['网关', '考勤', '审批', 'OKR'].indexed)
-            {'id': 'p$i', 'name': name, 'slug': 'p$i', 'rev': 1},
+            {'id': 'p$i', 'name': name, 'slug': 'p$i', 'rev': 1, 'needs_you': 0, 'people': {'names': <String>[], 'total': 0}, 'last_at': '2027-01-01T00:00:00.000Z'},
         ]),
       ),
       'GET /projects/p1/environments' => _json(

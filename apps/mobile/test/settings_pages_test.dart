@@ -117,7 +117,7 @@ class _Server implements HttpClientAdapter {
     ]),
     'GET $_ws/projects' => _page([
       for (final (id, name) in [('p1', '考勤'), ('p2', '目标管理'), ('p3', '绩效')])
-        {'id': id, 'name': name, 'slug': id, 'rev': 1},
+        {'id': id, 'name': name, 'slug': id, 'rev': 1, 'needs_you': 0, 'people': {'names': <String>[], 'total': 0}, 'last_at': '2027-01-01T00:00:00.000Z'},
     ]),
     'GET $_ws/repos' => _page([
       for (final (id, p, path, mode) in [
