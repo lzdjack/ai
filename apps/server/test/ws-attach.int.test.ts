@@ -8,6 +8,8 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import { createDb, withWorkspaceTx, type Db } from '../src/db/client.ts';
+import { projects } from '../src/db/schema/index.ts';
+import { insertRow } from '../src/db/write.ts';
 import { publish } from '../src/service/changes.ts';
 import { startSysLoop, type SysLoop } from '../src/sys.ts';
 import { createTestDb, type TestDb } from './db.ts';
@@ -141,10 +143,11 @@ async function open(u: User, since?: number, recent?: number) {
 }
 type Conn = ReturnType<Awaited<ReturnType<typeof open>>>;
 
-/** `hello 3`, `change 4`, … or the close code */
+/** `hello 3`, `change 4`, … or the close code; that the task list moved is told besides, and read on its own */
 const brief = (c: Conn) =>
-  c.got.map((m) => {
+  c.got.flatMap((m) => {
     if (typeof m === 'number') return m;
+    if (m.op === 'work_updated') return [];
     const d = m.data as Json;
     return `${m.op as string} ${(d.seq ?? d.from) as number}`;
   });
@@ -335,4 +338,32 @@ describe('长连接建立途中', () => {
     expect(begun - before).toBe(1);
     witness.close();
   });
+});
+
+it('单子变了就说任务列表变了，只说是哪个项目；和列表无关的变更不说', async () => {
+  const u = await signUp('worklist');
+  const c = (await open(u))();
+  await until(() => c.got.length > 0, 'hello');
+  const projectId = await withWorkspaceTx(
+    db,
+    u,
+    async (tx, ctx) => (await insertRow(tx, ctx, projects, { name: '考勤', slug: 'kq' })).id,
+  );
+  const moved = (entity: 'ticket' | 'repo') =>
+    withWorkspaceTx(db, u, (tx, ctx) =>
+      publish(tx, ctx, {
+        entity,
+        entityId: crypto.randomUUID(),
+        op: 'upsert',
+        rev: ++rev,
+        projectId,
+        row: {},
+      }),
+    );
+  await moved('repo');
+  await moved('ticket');
+  const told = () => c.got.filter((m) => typeof m !== 'number' && m.op === 'work_updated');
+  await until(() => told().length > 0, 'the list moved');
+  expect(told().map((m) => (m as Json).data)).toEqual([{ project_id: projectId }]);
+  c.close();
 });

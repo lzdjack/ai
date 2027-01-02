@@ -20,6 +20,7 @@ import { fillUndos } from '../service/action-undo-view.ts';
 import { fillTaught } from '../service/teach-service.ts';
 import { transcript } from '../ai/read.ts';
 import type { Notifications } from './notifications.ts';
+import { ofSessions, workUpdated } from './work-updated.ts';
 
 /** 落后超过这么多条就让客户端重新读整个会话 */
 export const AI_RESYNC_ENTRIES = 2000;
@@ -148,18 +149,20 @@ export async function startAiStream(db: Db, notes: Notifications, conns: () => I
   const pumpUser = (c: AiConn) =>
     queue(c, async () => {
       if (!c.ai || c.key) return;
-      const rows = await asReader(db, c, (r) =>
-        r.orm
+      const { rows, places } = await asReader(db, c, async (r) => {
+        const changes = await r.orm
           .select({ seq: userChanges.userSeq, kind: userChanges.kind, ref: userChanges.refId })
           .from(userChanges)
           .where(and(eq(userChanges.userId, c.userId), gt(userChanges.userSeq, c.ai!.userLast)))
           .orderBy(asc(userChanges.userSeq))
-          .limit(500),
-      );
+          .limit(500);
+        return { rows: changes, places: await ofSessions(r.orm, changes) };
+      });
       for (const x of rows) {
         c.ai.userLast = x.seq!;
         send(c, { op: 'ai.user', data: { user_seq: x.seq!, kind: x.kind, ref_id: x.ref } });
       }
+      for (const m of workUpdated(places)) c.socket.send(m);
     });
 
   /** 正在生成的那段：从 offset 接着发，接不上就发快照 */

@@ -21,6 +21,7 @@ import { ACCESS_TTL_SECONDS, randomToken, sha256 } from '../service/auth-crypto.
 import { pgCode } from '../service/errors.ts';
 import type { Notifications } from './notifications.ts';
 import { startAiStream, type AiConn } from './ai-stream.ts';
+import { ofChanges, workUpdated } from './work-updated.ts';
 
 export const RESYNC_WINDOW = 1000;
 export const TICKET_SECONDS = 15;
@@ -133,6 +134,7 @@ export async function startHub(db: Db, notes: Notifications): Promise<Hub> {
             }),
           );
         }
+        for (const m of workUpdated(ofChanges(rows))) c.socket.send(m);
         if (rows.length === 500) pump(c);
       } catch (e) {
         cutIfLeft(c, e);

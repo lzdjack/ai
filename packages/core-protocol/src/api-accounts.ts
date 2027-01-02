@@ -334,5 +334,10 @@ export interface ChangeData {
 export type WsEnvelope =
   | { v: 1; op: 'change'; ts: string; data: ChangeData }
   | { v: 1; op: 'resync_required'; ts: string; data: { from: number } }
+  /**
+   * 任务列表（GET …/work）里有东西变了：只说是哪个项目的，空的是不在哪个项目里的，收到再读（docs/10 §17.16 第 21 条）。
+   * 本人自己的任务和对话变了也推，那一半要先发过 `ai.watch` 才收得到；断线重连时自己重读一次
+   */
+  | { v: 1; op: 'work_updated'; ts: string; data: { project_id: string | null } }
   /** `seq`: changes after it follow; `head`: the latest there was, so those up to it are from before */
   | { v: 1; op: 'hello'; ts: string; data: { workspace_id: string; seq: number; head: number } };
