@@ -22,6 +22,14 @@ export async function mayCreateIn(tx: Tx, userId: string, projectId: string): Pr
   );
 }
 
+/** The projects this person sees that a request could go to, in the order they were made. */
+export const placesOpen = (tx: Tx) =>
+  tx
+    .select({ id: projects.id, name: projects.name })
+    .from(projects)
+    .where(and(isNull(projects.deletedAt), eq(projects.status, 'active'), withRepo))
+    .orderBy(asc(projects.createdAt));
+
 /** 403 unless there is a project the person may make tickets in (or none yet, and their role allows it). */
 export async function assertMayRequest(tx: Tx, userId: string): Promise<void> {
   const rows = await tx

@@ -542,19 +542,20 @@ export const TicketSource = Type.Object({
 export type TicketSource = Static<typeof TicketSource>;
 
 const TicketFieldFilter = Type.String({ pattern: '^[^:]+:[^:]+:[^:]*$', maxLength: 5000 });
+/**
+ * 原单字段（06 §4.8）：`<连接器 id>:<key>:<值 id>`，各段先 encodeURIComponent，可重复；值 id 为空是「没填」。
+ * 同一字段的几个值是「或」，不同字段是「且」。
+ */
+export const TicketFieldQuery = Type.Optional(
+  Type.Union([TicketFieldFilter, Type.Array(TicketFieldFilter, { maxItems: 100 })]),
+);
 /** GET /v1/workspaces/:ws/tickets 查询筛选（AC9d，06 §16.18.2）：按类型或标签筛 */
 export const TicketListQuery = Type.Object(
   {
     kind: Type.Optional(TicketKind),
     phase: Type.Optional(Type.Enum(ITEM_PHASES)),
     label: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
-    /**
-     * 原单字段（06 §4.8）：`<连接器 id>:<key>:<值 id>`，各段先 encodeURIComponent，可重复；值 id 为空是「没填」。
-     * 同一字段的几个值是「或」，不同字段是「且」。
-     */
-    field: Type.Optional(
-      Type.Union([TicketFieldFilter, Type.Array(TicketFieldFilter, { maxItems: 100 })]),
-    ),
+    field: TicketFieldQuery,
   },
   { additionalProperties: false },
 );

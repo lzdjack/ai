@@ -20017,6 +20017,268 @@
         }
       }
     },
+    "/v1/workspaces/{ws}/work": {
+      "get": {
+        "operationId": "getWorkspacesWork",
+        "tags": [
+          "work"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "me",
+                "all"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "manual"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "needs_you",
+                "going",
+                "stopped",
+                "done"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "fixer",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/TicketKind"
+            }
+          },
+          {
+            "name": "phase",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "todo",
+                "doing",
+                "waiting",
+                "done"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "label",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40
+            }
+          },
+          {
+            "name": "field",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 5000,
+                  "pattern": "^[^:]+:[^:]+:[^:]*$"
+                },
+                {
+                  "type": "array",
+                  "maxItems": 100,
+                  "items": {
+                    "type": "string",
+                    "maxLength": 5000,
+                    "pattern": "^[^:]+:[^:]+:[^:]*$"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspaces/{ws}/work/{type}/{id}": {
+      "get": {
+        "operationId": "getWorkspacesWorkByTypeById",
+        "tags": [
+          "work"
+        ],
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "type",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "ticket",
+                "task",
+                "request",
+                "talk"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkDetail"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "ApiError",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/ws-ticket": {
       "post": {
         "operationId": "postWsTicket",
@@ -22931,12 +23193,13 @@
         "properties": {
           "page": {
             "enum": [
-              "tickets",
+              "home",
+              "project",
+              "work",
               "releases",
               "skills",
               "plugins",
-              "colleague",
-              "projects",
+              "project_settings",
               "ai",
               "runners",
               "connectors",
@@ -22951,9 +23214,8 @@
             "type": "string",
             "format": "uuid"
           },
-          "ticket_id": {
-            "type": "string",
-            "format": "uuid"
+          "work": {
+            "$ref": "#/components/schemas/WorkRef"
           },
           "tab": {
             "enum": [
@@ -23296,6 +23558,7 @@
               "card_action",
               "file",
               "ticket",
+              "task",
               "page"
             ],
             "type": "string"
@@ -23327,6 +23590,10 @@
           "rev": {
             "type": "integer",
             "minimum": 0
+          },
+          "task_id": {
+            "type": "string",
+            "format": "uuid"
           },
           "ticket_no": {
             "type": "string",
@@ -23533,6 +23800,22 @@
           "plan": {
             "type": "integer",
             "minimum": 1
+          },
+          "child": {
+            "type": "object",
+            "required": [
+              "title",
+              "session_id"
+            ],
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "session_id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
           }
         }
       },
@@ -34945,7 +35228,10 @@
           "id",
           "name",
           "slug",
-          "rev"
+          "rev",
+          "needs_you",
+          "people",
+          "last_at"
         ],
         "properties": {
           "id": {
@@ -34959,6 +35245,31 @@
           },
           "rev": {
             "type": "integer"
+          },
+          "needs_you": {
+            "type": "integer"
+          },
+          "people": {
+            "type": "object",
+            "required": [
+              "names",
+              "total"
+            ],
+            "properties": {
+              "names": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "total": {
+                "type": "integer"
+              }
+            }
+          },
+          "last_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -45414,6 +45725,407 @@
           "text": {
             "type": "string",
             "maxLength": 2000
+          }
+        }
+      },
+      "WorkChild": {
+        "type": "object",
+        "required": [
+          "session_id",
+          "name",
+          "steps",
+          "state",
+          "answerable"
+        ],
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "object",
+            "required": [
+              "done",
+              "total",
+              "now"
+            ],
+            "properties": {
+              "done": {
+                "type": "integer"
+              },
+              "total": {
+                "type": "integer"
+              },
+              "now": {
+                "type": "string",
+                "nullable": true
+              }
+            }
+          },
+          "state": {
+            "$ref": "#/components/schemas/AiTaskStateT"
+          },
+          "answerable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "WorkDetail": {
+        "type": "object",
+        "required": [
+          "row",
+          "session_id",
+          "foot",
+          "say",
+          "children",
+          "said"
+        ],
+        "properties": {
+          "row": {
+            "$ref": "#/components/schemas/WorkRow"
+          },
+          "session_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "foot": {
+            "$ref": "#/components/schemas/WorkFoot"
+          },
+          "say": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkSay"
+              }
+            ],
+            "nullable": true
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkChild"
+            }
+          },
+          "said": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkSaid"
+            }
+          }
+        }
+      },
+      "WorkFoot": {
+        "type": "object",
+        "required": [
+          "note",
+          "action",
+          "args"
+        ],
+        "properties": {
+          "note": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WorkLine"
+              }
+            ],
+            "nullable": true
+          },
+          "action": {
+            "enum": [
+              "task.agree_plan",
+              "item.change",
+              "item.approve",
+              "release.to_test",
+              "release.approve_merge",
+              "release.retest",
+              "release.approve",
+              "release.merge_main",
+              "release.to_production",
+              "release.retry",
+              "item.platform_done",
+              "item.hand_in",
+              "item.stop",
+              "task.stop"
+            ],
+            "type": "string",
+            "nullable": true
+          },
+          "args": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        }
+      },
+      "WorkLine": {
+        "type": "object",
+        "required": [
+          "key",
+          "params"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "WorkList": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor",
+          "has_more",
+          "counts"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkRow"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "nullable": true
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "counts": {
+            "type": "object",
+            "required": [
+              "needs_you",
+              "going",
+              "stopped",
+              "done"
+            ],
+            "properties": {
+              "needs_you": {
+                "type": "integer"
+              },
+              "going": {
+                "type": "integer"
+              },
+              "stopped": {
+                "type": "integer"
+              },
+              "done": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
+      "WorkRef": {
+        "type": "object",
+        "required": [
+          "type",
+          "id"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "ticket",
+              "task",
+              "request",
+              "talk"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "WorkRow": {
+        "type": "object",
+        "required": [
+          "ref",
+          "no",
+          "title",
+          "project",
+          "by",
+          "source",
+          "fixer",
+          "group",
+          "line",
+          "warn",
+          "updated_at"
+        ],
+        "properties": {
+          "ref": {
+            "$ref": "#/components/schemas/WorkRef"
+          },
+          "no": {
+            "type": "string",
+            "nullable": true
+          },
+          "title": {
+            "type": "string"
+          },
+          "project": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TicketAttachment"
+              }
+            ],
+            "nullable": true
+          },
+          "by": {
+            "type": "string",
+            "nullable": true
+          },
+          "source": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TicketSource"
+              }
+            ],
+            "nullable": true
+          },
+          "fixer": {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "me"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "me": {
+                "type": "boolean"
+              }
+            },
+            "nullable": true
+          },
+          "group": {
+            "enum": [
+              "needs_you",
+              "going",
+              "stopped",
+              "done"
+            ],
+            "type": "string"
+          },
+          "line": {
+            "$ref": "#/components/schemas/WorkLine"
+          },
+          "warn": {
+            "type": "boolean"
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name",
+                "why"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "why": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "WorkSaid": {
+        "type": "object",
+        "required": [
+          "id",
+          "by",
+          "text",
+          "at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "by": {
+            "enum": [
+              "me",
+              "ai"
+            ],
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "WorkSay": {
+        "type": "object",
+        "required": [
+          "to",
+          "hint"
+        ],
+        "properties": {
+          "to": {
+            "type": "object",
+            "required": [
+              "kind",
+              "id",
+              "ref"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "task",
+                  "project",
+                  "request"
+                ],
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "ref": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/WorkRef"
+                  }
+                ],
+                "nullable": true
+              }
+            }
+          },
+          "hint": {
+            "$ref": "#/components/schemas/WorkLine"
           }
         }
       },

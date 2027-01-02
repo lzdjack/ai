@@ -29,6 +29,7 @@ import { logRoutes } from './routes/log-routes.ts';
 import { deliveryRoutes } from './routes/delivery-routes.ts';
 import { intakeRoutes } from './routes/intake-routes.ts';
 import { requestRoutes } from './routes/request-routes.ts';
+import { workRoutes } from './routes/work-routes.ts';
 import { searchRoutes } from './routes/search-routes.ts';
 import { aiRoutes } from './routes/ai-routes.ts';
 import { aiWaker } from './ai/wake.ts';
@@ -230,6 +231,7 @@ export function buildApp(o: {
   hostRoutes(app, o.db, evidenceDir, o.sources, o.plugins);
   intakeRoutes(app, host, o.accounts, o.sources);
   requestRoutes(app, host, o.accounts, evidenceDir);
+  workRoutes(app, host.db, o.accounts);
   searchRoutes(app, o.db, o.accounts);
   workflowRoutes(app, host, o.accounts);
   skillRoutes(app, host, o.accounts, o.sources, o.aiTools ?? []);
