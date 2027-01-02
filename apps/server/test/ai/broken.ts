@@ -205,11 +205,8 @@ async function justChanged(b: ActionBench): Promise<Checked[]> {
   const a = action('item.change');
   const s = await b.demoSpace(a);
   const mate = await teammate(b, s, '周五');
-  const { rows } = await b.su.query<{ id: string }>(
-    "select id from ai_sessions where workspace_id = $1 and owner_user_id = $2 and kind = 'main'",
-    [s.workspaceId, s.userId],
-  );
-  const main = rows[0]!.id;
+  // 改单子在项目对话里说
+  const here = await b.talkIn(s, s.userId, a);
   const change = (no: string, value: string) => ({
     name: DO_ACTION,
     args: { action: a.id, arguments: severity(no, value) } as never,
@@ -225,7 +222,7 @@ async function justChanged(b: ActionBench): Promise<Checked[]> {
     body: {
       type: 'send',
       mode: 'auto',
-      session_id: main,
+      session_id: here,
       text: JSON.stringify(script),
       client_msg_id: crypto.randomUUID(),
     },
@@ -235,7 +232,7 @@ async function justChanged(b: ActionBench): Promise<Checked[]> {
   const other = await b.page(s, mate, a, severity('M-8', 'P1'));
   await held.free();
   const items = await b.until('the answer', async () => {
-    const d = await readAiSession(b.db, { userId: s.userId, workspaceId: s.workspaceId }, main, {});
+    const d = await readAiSession(b.db, { userId: s.userId, workspaceId: s.workspaceId }, here, {});
     return !d.turn && d.items.some((x) => x.text === '改了一张') && d.items;
   });
   const { rows: now } = await b.su.query<{ priority: string }>(

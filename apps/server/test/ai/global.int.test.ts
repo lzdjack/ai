@@ -256,8 +256,9 @@ describe('交给项目', () => {
     await speak(S, main, '这几个项目都升级一下', {
       here: { calls: [names.flatMap((x) => handTo(x))], say: 'many' },
     });
+    // 交过去的几个项目也在问模型，谁最后不一定：认这边有交接结果的那一次
     const said = asked
-      .at(-1)!
+      .findLast((x) => x.messages.some((m) => m.includes('ai.handoff_too_many')))!
       .messages.filter((m) => m.startsWith('toolResult'))
       .slice(-6);
     expect(said.filter((m) => m.includes('Handed to the project'))).toHaveLength(5);

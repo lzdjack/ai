@@ -1,4 +1,4 @@
-// AI 同事的任务（docs/06 §16.2 D6）：在主对话里开任务要先出确认卡，批准后建出任务会话，系统拼的任务单是它的第一条
+// AI 同事的任务（docs/06 §16.2 D6）：在项目对话里开任务要先出确认卡，批准后建出任务会话，系统拼的任务单是它的第一条
 // 输入；同一张单同时只有一个在做的顶层任务；任务状态由系统按记录推算（在问你、进行中、可能卡住、已停止、接着做）；
 // 拆子任务时路径重叠的退回，不重叠的直接各开一个；别的空间的人看不到。工作进程是正式代码，模型是假的。
 import crypto from 'node:crypto';
@@ -27,6 +27,7 @@ import {
   aiCommand,
   decideAiCard,
   listAiSessions,
+  openProjectSession,
   readAiSession,
   type Who,
 } from '../../src/service/ai-colleague-service.ts';
@@ -185,7 +186,8 @@ const approve = async (id: string) => {
 const lastAsked = () => asked.at(-1)!.messages.join('\n');
 const toolsOf = (d: AiSessionDetail, name: string) =>
   d.items.filter((x) => x.kind === 'tool' && x.tool?.name === name);
-const main = async () => (await listAiSessions(db, A)).items.find((x) => x.kind === 'main')!.id;
+/** 要动手的事在项目的对话里说；全局 AI 里没有开任务（global.int.test.ts） */
+const talk = async () => (await openProjectSession(db, A, S.projectId)).id;
 const startTask = (args: Record<string, string | string[]>): Script => ({
   calls: [[{ name: 'start_task', args }]],
   say: 'started',
@@ -194,8 +196,8 @@ const startTask = (args: Record<string, string | string[]>): Script => ({
 describe('AI 同事的任务', () => {
   let taskSession = '';
 
-  it('在主对话里开任务：先出卡，批准后建出任务会话，任务单是第一条；同一张单不能再开一个', async () => {
-    const m = await main();
+  it('在项目对话里开任务：先出卡，批准后建出任务会话，任务单是第一条；同一张单不能再开一个', async () => {
+    const m = await talk();
     await say(
       m,
       startTask({
@@ -253,13 +255,13 @@ describe('AI 同事的任务', () => {
     expect(tasks).toHaveLength(1);
   });
 
-  it('任务会话看不到用不到的 17 个工具（§16.24），主对话一个不少；模型照样去调也做不成', async () => {
+  it('任务会话看不到用不到的 17 个工具（§16.24），项目对话一个不少；模型照样去调也做不成', async () => {
     const offered = async (id: string, said: string) => {
       await say(id, { calls: [], say: said });
       await settled(id, said);
       return asked.at(-1)!.tools;
     };
-    const m = await main();
+    const m = await talk();
     const all = await offered(m, 'main tools');
     expect(all).toEqual(expect.arrayContaining(HIDDEN));
 

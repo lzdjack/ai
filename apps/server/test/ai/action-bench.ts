@@ -1181,6 +1181,7 @@ export async function actionBench(o: BenchOptions = {}) {
     page,
     card,
     talk,
+    talkIn,
     rerun,
     cardFor,
     forms,

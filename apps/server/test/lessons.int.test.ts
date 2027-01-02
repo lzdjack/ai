@@ -33,8 +33,7 @@ import { insertRow } from '../src/db/write.ts';
 import { notifications, type Notifications } from '../src/realtime/notifications.ts';
 import {
   aiCommand,
-  ensureMain,
-  listAiSessions,
+  openProjectSession,
   readAiSession,
 } from '../src/service/ai-colleague-service.ts';
 import { DEFAULT_FIND_SETTINGS, runFindCode } from '../src/service/find-code-service.ts';
@@ -709,18 +708,17 @@ describe('AI 同事用它', () => {
     expect(errors).toEqual([]);
   });
 
-  /** 在主对话里说一句，等它答完，看模型读到了什么 */
-  async function say(userId: string, text: string) {
+  /** 在一个项目的对话里说一句，等它答完，看模型读到了什么；全队的知识按项目带，全局 AI 里不带 */
+  async function say(userId: string, text: string, projectId = A.projectId) {
     const who = { userId, workspaceId: A.workspaceId };
-    await ensureMain(db, who);
-    const main = (await listAiSessions(db, who)).items.find((x) => x.kind === 'main')!.id;
+    const { id: here } = await openProjectSession(db, who, projectId);
     heard.delete(text);
     await aiCommand(
       db,
       who,
       {
         type: 'send',
-        session_id: main,
+        session_id: here,
         mode: 'auto',
         text,
         client_msg_id: crypto.randomUUID(),
@@ -728,7 +726,7 @@ describe('AI 同事用它', () => {
       aiWaker(db),
     );
     await expect
-      .poll(async () => heard.has(text) && (await readAiSession(db, who, main, {})).turn === null, {
+      .poll(async () => heard.has(text) && (await readAiSession(db, who, here, {})).turn === null, {
         timeout: 20_000,
         interval: 50,
       })
@@ -827,7 +825,7 @@ describe('AI 同事用它', () => {
     const forVeteran = (await say(veteran, '找一下：导出的文件')).at(-1)!;
     expect(forVeteran).toContain('- [team] 导出的文件名带上日期');
     expect(forVeteran).toContain('- [person] 导出的文件我习惯放桌面');
-    const forOutsider = await say(outsider, '找一下：导出的文件，结算单号');
+    const forOutsider = await say(outsider, '找一下：导出的文件，结算单号', secretId);
     expect(forOutsider.at(-1)).toContain('- [team] 结算单号以 JS 开头');
     expect(forOutsider.join('\n')).not.toMatch(/文件名带上日期|放桌面|导出走后台任务/);
     expect(teamPart(forOutsider)).toContain('[结算] 结算单号以 JS 开头');
