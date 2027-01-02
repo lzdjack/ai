@@ -7,15 +7,12 @@ import {
   type AiTaught,
   type TaughtLesson,
   type TaughtTicket,
-  type RememberedList,
 } from '@cloudcraft/core-protocol';
 import {
   BookIcon,
   CheckBoldIcon,
-  ChevronRightIcon,
   ClockIcon,
   MinusIcon,
-  UserIcon,
   WarnIcon,
   useT,
   type Translate,
@@ -322,117 +319,5 @@ export function TaughtCard(p: {
         </div>
       ) : null}
     </div>
-  );
-}
-
-// ---------- 主对话右栏 ----------
-
-function fateOf(x: AiTaught, t: Translate): [string, string][] {
-  const { ticket: k, lesson: l } = x;
-  const out: [string, string][] = [];
-  if (k?.state === 'moved' && k.to) out.push([k.no, t('teach.fate.ticket', { place: k.to.name })]);
-  if (l?.state === 'active') {
-    if (l.place) out.push([t('teach.fate.new'), t('teach.fate.new_to', { place: l.place })]);
-    out.push([t('teach.fate.team'), t('teach.fate.team_yes')]);
-  } else if (l?.state === 'pending') {
-    out.push([t('teach.fate.mine'), t('teach.fate.mine_yes')]);
-    out.push([t('teach.fate.team'), t('remembered.wait', { who: namesOf(l.deciders, t) })]);
-  }
-  return out;
-}
-
-const RECENT = 3;
-
-/** 以后会怎样、最近记住的、只想留给自己 */
-export function TeachRail(p: {
-  taught: AiTaught;
-  list: RememberedList | null;
-  onRemembered: () => void;
-}) {
-  const t = useT();
-  const fate = fateOf(p.taught, t);
-  // 刚教的那一句就在卡上，不再列一遍
-  const recent = (p.list?.items ?? [])
-    .filter((r) => r.ref.id !== p.taught.lesson?.id)
-    .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
-    .slice(0, RECENT);
-  return (
-    <>
-      {fate.length ? (
-        <div className="card aic-mini">
-          <div className="wb-mini">{t('teach.fate.title')}</div>
-          {fate.map(([a, b]) => (
-            <div key={a} className="wb-kv">
-              <span className="t2">{a}</span>
-              <span className="w6 ell aic-fate-v" title={b}>
-                {b}
-              </span>
-            </div>
-          ))}
-        </div>
-      ) : null}
-      {recent.length ? (
-        <div className="card aic-mini">
-          <div className="wb-mini">{t('teach.recent.title')}</div>
-          {recent.map((r) => {
-            const shared = r.ref.kind === 'shared';
-            const wait = r.status === 'pending';
-            return (
-              <div key={`${r.ref.kind}:${r.ref.id}`} className="row g8 aic-recent">
-                {wait ? (
-                  <ClockIcon className="is-wait" width={13} height={13} strokeWidth={2.4} />
-                ) : shared ? (
-                  <CheckBoldIcon className="is-ok" width={13} height={13} strokeWidth={2.4} />
-                ) : (
-                  <UserIcon className="is-on" width={13} height={13} strokeWidth={2.4} />
-                )}
-                <div className="col grow aic-taught-txt">
-                  <span className="f13">{r.text}</span>
-                  <span className="f12 t3">
-                    {wait
-                      ? r.can.decide
-                        ? t('teach.recent.wait_me')
-                        : t('remembered.wait', { who: namesOf(r.deciders, t) })
-                      : shared
-                        ? [
-                            t('teach.recent.team'),
-                            r.used_60d ? t('remembered.used', { n: r.used_60d }) : null,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')
-                        : t('remembered.scope.me')}
-                  </span>
-                </div>
-              </div>
-            );
-          })}
-          <button
-            type="button"
-            className="row g4 f12 wb-link rv-plain aic-recent-all"
-            onClick={p.onRemembered}
-          >
-            {t('teach.recent.all')}
-            <ChevronRightIcon width={12} height={12} />
-          </button>
-        </div>
-      ) : null}
-      <div className="card aic-mini">
-        <div className="wb-mini">{t('teach.mine.title')}</div>
-        <div className="f13 t2 rq-why">{t('teach.mine.sub')}</div>
-      </div>
-    </>
-  );
-}
-
-/** 第一屏那一行：团队教过的我都记得，点开就是「AI 记住的」 */
-export function TeamTaught(p: { n: number | undefined; onOpen: () => void }) {
-  const t = useT();
-  if (!p.n) return null;
-  return (
-    <button type="button" className="row g8 aic-team-taught" onClick={p.onOpen}>
-      <BookIcon width={15} height={15} />
-      <span className="f13 w6 grow">{t('teach.first', { n: p.n })}</span>
-      <ChevronRightIcon width={13} height={13} />
-    </button>
   );
 }

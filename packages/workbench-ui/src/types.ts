@@ -2,7 +2,6 @@
 // feeds them sample data shaped like the approved design.
 
 import type {
-  ItemGroup,
   AcceptanceCheckView,
   AiApprovalCard,
   DeliveryDecision,
@@ -12,32 +11,6 @@ import type {
 
 /** Status colours of 01 §3.3: review blue, blocked / asking orange, fixing teal, passed green, action red. */
 export type StatusTone = 'blue' | 'orange' | 'teal' | 'green' | 'red' | 'gray';
-
-/** Groups of the ticket list, by "what is waiting on you" (01 §3.3). */
-export type TicketGroupKey = ItemGroup;
-
-export interface TicketRowVM {
-  id: string;
-  title: string;
-  /** tone: fixed avatar colour (0–5), otherwise picked from the name */
-  reporter: { name: string; label: string; system?: boolean; tone?: number };
-  status: StatusTone;
-  /** connector name of the source, e.g. Tita / Jira; manual tickets have none */
-  source?: string;
-  /** the source pill is drawn outlined (a second connector style) */
-  sourceOutline?: boolean;
-  note: string;
-  noteTone?: 'orange' | 'red';
-  time?: string;
-  unread?: 'blue' | 'orange';
-  /** 0–100 while the Bot is fixing */
-  progress?: number;
-}
-
-export interface TicketGroupVM {
-  key: TicketGroupKey;
-  items: TicketRowVM[];
-}
 
 export interface EvidenceShotVM {
   image: string;

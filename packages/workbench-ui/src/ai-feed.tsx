@@ -1,11 +1,8 @@
-// AI 同事的「动态」收件箱与主动检查（AC7d，docs/06 §16.2 D13，定稿图 PC-AI同事-动态）：
-// 左栏「主对话」正下方点进来。中间按时间收主动检查的发现卡和定时跑完的结果，支持全部 / 未读 / 主动检查 / 定时
-// 筛选、单条暂时忽略（24h）、标已读与全部标为已读；右栏配置主动检查（默认关、4 项只读核对、检查频率与超时判定、
-// 立即检查一次）以及免打扰联动。
+// 全局 AI 的「动态」与主动检查（AC7d，docs/06 §16.2 D13；docs/10 §17.16 第 32 条）：主动检查发现的和定时跑完的结果，按时间列，能只看没看过的、
+// 暂时忽略（24h）、都标成看过；下面配主动检查（默认关、4 项只读核对、多久查一次、立即查一次）以及免打扰。
 import {
   AI_PROACTIVE_INTERVALS,
   AI_PROACTIVE_STALE_HOURS,
-  type AiFeedItem,
   type AiFeedList,
   type AiProactiveCheck,
   type AiProactiveConfig,
@@ -13,7 +10,6 @@ import {
   type UpdateAiProactiveConfigRequest,
 } from '@cloudcraft/core-protocol';
 import {
-  BellIcon,
   CheckIcon,
   ChevronRightIcon,
   Pick,
@@ -23,10 +19,11 @@ import {
   useT,
 } from '@cloudcraft/ui-kit';
 import { UiCardBlocks } from '@cloudcraft/ui-spec-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AiCardHandlers } from './ai-routine.tsx';
 import type { AiCalls } from './ai-data.ts';
 import { shortTime } from './ticket-map.ts';
+import { Waiting } from './work-list.tsx';
 
 export type FeedFilter = 'all' | 'unread' | 'proactive' | 'routine';
 
@@ -37,14 +34,20 @@ const CHECK_ORDER: readonly AiProactiveCheck[] = [
   'ops_health',
 ];
 
-/** 动态收件箱数据：左栏未读角标、中间列表和右栏主动检查配置共用一份 */
+/** 动态：按钮上没看过的件数、列表和主动检查的设置共用一份 */
 export function useAiFeed(calls: AiCalls) {
   const [data, setData] = useState<AiFeedList | null>(null);
+  const [failed, setFailed] = useState(false);
   const [filter, setFilter] = useState<FeedFilter>('all');
   const reload = useCallback(
     async (f: FeedFilter = filter) => {
-      const next = await calls.feed({ filter: f });
-      setData(next);
+      try {
+        setData(await calls.feed({ filter: f }));
+        setFailed(false);
+      } catch (e) {
+        setFailed(true);
+        throw e;
+      }
     },
     [calls, filter],
   );
@@ -53,6 +56,7 @@ export function useAiFeed(calls: AiCalls) {
   }, [reload, filter]);
   return {
     data,
+    failed,
     filter,
     setFilter,
     unread: data?.unread_count ?? 0,
@@ -67,193 +71,178 @@ function errMessage(e: unknown): string {
   return String(e);
 }
 
-/** 中间：动态收件箱列表 */
-export function AiFeedMain(p: {
+/** 对话头上「动态」点开的浮层（图 PC-全局AI-动态）：点一条看全、标成看过；下面能改主动检查的设置 */
+export function AiFeedPop(p: {
   book: AiFeedBook;
   calls: AiCalls;
   h: AiCardHandlers;
   onOpenRoutine: (scheduleId: string) => void;
   onReadChanged?: () => void;
+  onOpenNotify?: () => void;
+  onClose: () => void;
 }) {
   const t = useT();
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [readingAll, setReadingAll] = useState(false);
-  const items = p.book.data?.items ?? [];
-  const unread = p.book.unread;
-  const enabled = p.book.proactive?.enabled ?? false;
-
-  const markRead = async (item: AiFeedItem) => {
-    setBusyId(item.id);
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  const [setting, setSetting] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => box.current?.focus(), []);
+  const items = p.book.data?.items ?? null;
+  const act = async (what: () => Promise<unknown>) => {
+    setBusy(true);
     try {
-      await p.calls.readFeedItem(item.id);
+      await what();
       await p.book.reload();
       p.onReadChanged?.();
+    } catch {
+      // 没成就还是原来的样子，能再点
     } finally {
-      setBusyId(null);
+      setBusy(false);
     }
   };
-
-  const dismiss = async (item: AiFeedItem) => {
-    setBusyId(item.id);
-    try {
-      await p.calls.dismissFeedItem(item.id);
-      await p.book.reload();
-      p.onReadChanged?.();
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const markAllRead = async () => {
-    if (!unread || readingAll) return;
-    setReadingAll(true);
-    try {
-      await p.calls.readAllFeed();
-      await p.book.reload();
-      p.onReadChanged?.();
-    } finally {
-      setReadingAll(false);
-    }
-  };
-
-  const emptyText =
-    p.book.filter !== 'all'
-      ? t('aic.feed.empty_filter')
-      : enabled
-        ? t('aic.feed.empty_ok')
-        : t('aic.feed.empty_off');
-
   return (
-    <main className="glass panel col grow wb-main">
-      <div className="row g10 aic-head">
-        <span className="aic-ic is-lg">
-          <BellIcon width={16} height={16} />
-        </span>
-        <div className="col grow aic-head-txt">
-          <span className="f16 w7 ell">{t('aic.feed.title')}</span>
-          <span className="f12 t3 ell">{t('aic.feed.head')}</span>
+    <>
+      <div className="ik-popscrim" onClick={p.onClose} />
+      <div
+        ref={box}
+        className="cc-menu gl-feed"
+        role="dialog"
+        aria-label={t('aic.feed.title')}
+        tabIndex={-1}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return;
+          e.stopPropagation();
+          p.onClose();
+        }}
+      >
+        <div className="row g8 gl-feed-hd">
+          <b className="f15 grow">{t('aic.feed.title')}</b>
+          <button
+            type="button"
+            className="cc-btn cc-btn-sm cc-btn-ghost"
+            aria-expanded={setting}
+            onClick={() => setSetting(!setting)}
+          >
+            {t('gl.feed.settings')}
+          </button>
+          <button
+            type="button"
+            className="cc-btn cc-btn-sm cc-btn-ghost"
+            disabled={busy || !p.book.unread}
+            onClick={() => void act(() => p.calls.readAllFeed())}
+          >
+            {t('gl.feed.read_all')}
+          </button>
         </div>
-        <button
-          type="button"
-          className="cc-btn cc-btn-sm cc-btn-sec"
-          disabled={!unread || readingAll}
-          onClick={() => void markAllRead()}
-        >
-          <CheckIcon width={13} height={13} strokeWidth={2.4} />
-          {t('aic.feed.mark_all_read')}
-        </button>
-      </div>
-
-      <div className="row g10 aic-feed-bar">
-        <Seg<FeedFilter>
-          size="sm"
-          value={p.book.filter}
-          onChange={(k) => p.book.setFilter(k)}
-          items={[
-            { key: 'all', label: t('aic.feed.filter.all') },
-            {
-              key: 'unread',
-              label:
-                unread > 0
-                  ? t('aic.feed.filter.unread_n', { n: unread })
-                  : t('aic.feed.filter.unread'),
-            },
-            { key: 'proactive', label: t('aic.feed.filter.proactive') },
-            { key: 'routine', label: t('aic.feed.filter.routine') },
-          ]}
-        />
-        <span className="grow" />
-        <span className="f12 t3">{t('aic.feed.hint_retention')}</span>
-      </div>
-
-      <ScrollArea className="grow aic-mem-scroll" style={{ minHeight: 0 }}>
-        <div className="col g12 aic-feed-list">
-          {items.length ? (
-            items.map((item) => {
-              const isUnread = !item.read_at;
-              const isBusy = busyId === item.id;
-              const isProactive = item.kind === 'proactive';
-              const isDismissed =
-                !!item.dismissed_until && new Date(item.dismissed_until).getTime() > Date.now();
-              const footLeft = isProactive
-                ? t('aic.feed.foot.proactive')
-                : item.skill
-                  ? `${t('aic.routine.by_skill', { name: item.skill.name })} · ${t('aic.feed.foot.routine')}`
-                  : t('aic.feed.foot.routine');
-              return (
-                <div
-                  key={item.id}
-                  className={`card cc-uis aic-feed-card${isUnread ? ' is-unread' : ''}`}
-                >
-                  <div className="row g8 aic-feed-card-hd">
-                    {isUnread ? <span className="aic-feed-dot" aria-hidden="true" /> : null}
-                    <span className={`cc-tag ${isProactive ? 'cc-tag-b' : 'cc-tag-n'} aic-tag`}>
-                      {t(isProactive ? 'aic.feed.tag.proactive' : 'aic.feed.tag.routine')}
-                    </span>
-                    <span className="f14 w7 grow ell">{item.title}</span>
-                    <span className="f12 t3 aic-feed-when">{shortTime(item.created_at, t)}</span>
-                  </div>
-
-                  <div className="col g8">
-                    {item.card ? (
-                      <UiCardBlocks spec={item.card} onRef={p.h.onRef} onLink={p.h.onLink} />
-                    ) : item.summary ? (
-                      <div
-                        className={`cc-uis-text${item.tone === 'orange' ? ' is-orange' : item.tone === 'red' ? ' is-red' : ''}`}
-                      >
-                        {item.summary}
-                      </div>
-                    ) : null}
-                  </div>
-
-                  <div className="row g8 aic-feed-card-ft">
-                    <span className="f12 t3 grow ell">{footLeft}</span>
-                    {isProactive ? (
+        {setting ? (
+          <ScrollArea className="gl-feed-bd">
+            <div className="col g12 gl-feed-set">
+              <AiFeedRail book={p.book} calls={p.calls} onOpenNotify={p.onOpenNotify} />
+            </div>
+          </ScrollArea>
+        ) : (
+          <>
+            <div className="gl-feed-seg">
+              <Seg<FeedFilter>
+                size="xs"
+                value={p.book.filter}
+                onChange={(k) => p.book.setFilter(k)}
+                items={(['all', 'unread', 'proactive', 'routine'] as const).map((key) => ({
+                  key,
+                  label: t(`aic.feed.filter.${key}`),
+                }))}
+              />
+            </div>
+            <ScrollArea className="gl-feed-bd">
+              {items?.map((x) => {
+                const on = open === x.id;
+                const dismissed =
+                  !!x.dismissed_until && new Date(x.dismissed_until).getTime() > Date.now();
+                return (
+                  <div key={x.id} className={`gl-news${x.read_at ? ' is-old' : ''}`}>
+                    <i />
+                    <div className="grow" style={{ minWidth: 0 }}>
                       <button
                         type="button"
-                        className="cc-btn cc-btn-xs cc-btn-sec"
-                        disabled={isBusy || isDismissed}
-                        onClick={() => void dismiss(item)}
+                        className="rv-plain gl-news-hd"
+                        aria-expanded={on}
+                        onClick={() => {
+                          setOpen(on ? null : x.id);
+                          if (!x.read_at) void act(() => p.calls.readFeedItem(x.id));
+                        }}
                       >
-                        {t(isDismissed ? 'aic.feed.dismissed' : 'aic.feed.dismiss')}
+                        <b>{x.title}</b>
+                        <span className={`f12 t3${on ? '' : ' ell'}`}>
+                          {[
+                            t(
+                              x.kind === 'proactive'
+                                ? 'aic.feed.tag.proactive'
+                                : 'aic.feed.tag.routine',
+                            ),
+                            shortTime(x.created_at, t),
+                            on && x.card ? null : x.summary,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
                       </button>
-                    ) : null}
-                    {item.kind === 'routine' && item.schedule_id ? (
-                      <button
-                        type="button"
-                        className="f12 wb-link rv-plain w6 row g4"
-                        onClick={() => p.onOpenRoutine(item.schedule_id!)}
-                      >
-                        {t('aic.feed.to_routine')}
-                        <ChevronRightIcon width={12} height={12} />
-                      </button>
-                    ) : null}
-                    {isUnread ? (
-                      <button
-                        type="button"
-                        className="cc-btn cc-btn-xs cc-btn-sec"
-                        disabled={isBusy}
-                        onClick={() => void markRead(item)}
-                      >
-                        {t('aic.feed.mark_read')}
-                      </button>
-                    ) : (
-                      <span className="f12 t3">{t('aic.feed.read_done')}</span>
-                    )}
+                      {on ? (
+                        <div className="col g8 cc-uis gl-news-bd">
+                          {x.card ? (
+                            <UiCardBlocks spec={x.card} onRef={p.h.onRef} onLink={p.h.onLink} />
+                          ) : null}
+                          <div className="row g8">
+                            {x.kind === 'proactive' ? (
+                              <button
+                                type="button"
+                                className="cc-btn cc-btn-xs cc-btn-sec"
+                                disabled={busy || dismissed}
+                                onClick={() => void act(() => p.calls.dismissFeedItem(x.id))}
+                              >
+                                {t(dismissed ? 'aic.feed.dismissed' : 'aic.feed.dismiss')}
+                              </button>
+                            ) : null}
+                            {x.schedule_id ? (
+                              <button
+                                type="button"
+                                className="cc-btn cc-btn-xs cc-btn-sec"
+                                onClick={() => p.onOpenRoutine(x.schedule_id!)}
+                              >
+                                {t('aic.feed.to_routine')}
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
+                );
+              })}
+              {items && !items.length ? (
+                <div className="f13 t3 gl-feed-none">
+                  {t(
+                    p.book.filter !== 'all'
+                      ? 'aic.feed.empty_filter'
+                      : p.book.proactive?.enabled
+                        ? 'aic.feed.empty_ok'
+                        : 'gl.feed.empty_off',
+                  )}
                 </div>
-              );
-            })
-          ) : (
-            <div className="card aic-feed-empty f13 t3">{emptyText}</div>
-          )}
-        </div>
-      </ScrollArea>
-    </main>
+              ) : null}
+              {items ? null : p.book.failed ? (
+                <div className="f13 t3 gl-feed-none">{t('pj.failed')}</div>
+              ) : (
+                <Waiting rows={3} />
+              )}
+            </ScrollArea>
+          </>
+        )}
+      </div>
+    </>
   );
 }
 
-/** 右栏：主动检查设置（默认关）与免打扰联动 */
+/** 主动检查设置（默认关）与免打扰联动 */
 export function AiFeedRail(p: { book: AiFeedBook; calls: AiCalls; onOpenNotify?: () => void }) {
   const t = useT();
   const cfg: AiProactiveConfig | null = p.book.proactive;

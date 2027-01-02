@@ -1,0 +1,608 @@
+/* 全局 AI 和项目（01 §10.28；定稿图 PC-全局AI、PC-项目-*）；数值取自 scripts/gen-projects.py 开头那份样式。 */
+
+/* —— 三块的头 —— */
+.pj-hd {
+  height: 60px;
+  flex: none;
+  padding: 0 14px 0 18px;
+  align-items: center;
+  border-bottom: 1px solid var(--hair);
+}
+.pj-narrow {
+  display: none;
+}
+
+/* —— 左边一栏项目 —— */
+.pj-rail {
+  width: 212px;
+  flex: none;
+}
+.pj-rail-bd {
+  padding: 8px;
+}
+.pj-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 50px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 13px;
+  background: none;
+  color: var(--text);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pj-row:hover {
+  background: var(--hover-tint);
+}
+.pj-row.is-on {
+  background: var(--active-tint);
+}
+.pj-row-txt {
+  min-width: 0;
+}
+.pj-row-txt b,
+.pj-row-txt em {
+  display: block;
+  font-style: normal;
+}
+.pj-row-txt b {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 19px;
+}
+.pj-row-txt em {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-3);
+}
+.pj-tile {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink-blue);
+  background: color-mix(in srgb, var(--blue) 13%, transparent);
+}
+.pj-cnt {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  flex: none;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--btn-pri-bg);
+}
+.pj-rail.is-mini {
+  width: 60px;
+}
+.pj-rail.is-mini h2,
+.pj-rail.is-mini .pj-row-txt {
+  display: none;
+}
+.pj-rail.is-mini .pj-row {
+  justify-content: center;
+  padding: 7px 0;
+}
+.pj-rail.is-mini .pj-cnt {
+  position: absolute;
+  right: 0;
+  top: 2px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  font-size: 10.5px;
+}
+
+/* —— 右边那一块 —— */
+.pj-side {
+  width: 372px;
+  flex: none;
+}
+.pj-side-bd {
+  padding: 0 8px 16px;
+}
+.pj-item {
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 13px;
+  background: none;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 14px;
+  text-align: left;
+  align-items: center;
+}
+button.pj-item {
+  cursor: pointer;
+}
+button.pj-item:hover {
+  background: var(--hover-tint);
+}
+.pj-ib {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-2);
+  background: var(--fill);
+}
+.pj-card {
+  margin: 0 12px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  background: var(--fill);
+  font-size: 13.5px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.pj-pc {
+  margin: 14px 12px 0;
+}
+.pj-rest {
+  padding: 4px 12px;
+}
+.pj-mid {
+  width: min(680px, 100% - 56px);
+  margin: auto;
+}
+.pj-hello {
+  padding: 24px 0;
+}
+
+/* —— 任务列表 —— */
+.wk-gh {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 24px;
+  padding: 14px 12px 4px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-2);
+}
+.wk-gh em {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--text-3);
+}
+.wk-row {
+  display: flex;
+  gap: 11px;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 13px;
+  background: none;
+  color: var(--text);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wk-row:hover {
+  background: var(--hover-tint);
+}
+.wk-row.is-on {
+  background: var(--active-tint);
+}
+.wk-txt {
+  min-width: 0;
+}
+.wk-nm,
+.wk-sb {
+  display: block;
+}
+.wk-nm {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.wk-sb {
+  margin-top: 1px;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--text-2);
+}
+.wk-row.is-done .wk-nm {
+  font-weight: 500;
+  color: var(--text-2);
+}
+.wk-sb.is-warn,
+.wk-table td.is-warn {
+  color: var(--ink-orange);
+}
+.wk-face {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+}
+.wk-face > i {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 11px;
+  height: 11px;
+  box-sizing: border-box;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+}
+.wk-pick {
+  margin: 2px 10px 10px 57px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  background: var(--fill);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.wk-quote {
+  margin: 3px 0 10px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+.wk-why {
+  margin-top: 8px;
+}
+.wk-wrap {
+  flex-wrap: wrap;
+}
+.wk-places {
+  max-height: 216px;
+}
+.wk-none {
+  padding: 70px 30px;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--text-3);
+}
+.wk-more {
+  margin: 10px 12px 0;
+}
+.wk-said,
+.wk-stale {
+  margin: 12px 12px 0;
+  padding: 9px 12px;
+  border-radius: 12px;
+  line-height: 1.5;
+}
+.wk-said {
+  color: var(--ink-blue);
+  background: color-mix(in srgb, var(--blue) 11%, transparent);
+}
+.wk-stale {
+  align-items: center;
+  color: var(--ink-orange);
+  background: color-mix(in srgb, var(--orange) 11%, transparent);
+}
+.wk-wait {
+  padding: 12px;
+  align-items: center;
+}
+
+/* —— 全部任务 —— */
+.wk-all .pj-hd {
+  padding-left: 10px;
+}
+.wk-search {
+  width: 176px;
+  flex: 0 1 176px;
+  min-width: 110px;
+}
+.wk-chips {
+  padding: 10px 22px 0;
+}
+.wk-body {
+  padding: 6px 22px 20px;
+}
+.wk-table {
+  width: 100%;
+  table-layout: fixed;
+}
+.wk-table td {
+  height: 50px;
+  font-size: 13.5px;
+}
+.wk-table tbody tr {
+  cursor: pointer;
+}
+.wk-open {
+  min-width: 0;
+  font-size: 13.5px;
+  text-align: left;
+}
+.wk-state {
+  max-width: 100%;
+}
+.wk-pickable {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+}
+.wk-check {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  cursor: pointer;
+  opacity: 0;
+}
+.wk-table tr:hover .wk-check,
+.wk-table.is-picking .wk-check,
+.wk-check:focus-visible {
+  opacity: 1;
+}
+.wk-foot {
+  flex: none;
+  padding: 12px 22px;
+  align-items: center;
+  border-top: 1px solid var(--hair);
+}
+.wk-choose {
+  position: relative;
+  flex: none;
+}
+.wk-choose > .cc-btn {
+  max-width: 130px;
+}
+.wk-choose > .cc-btn.is-set {
+  color: var(--ink-blue);
+}
+.wk-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  display: block;
+  min-width: 170px;
+  max-width: 260px;
+  max-height: 320px;
+  overflow: auto;
+}
+.wk-menu .cc-menu-item {
+  width: 100%;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* —— 「动态」 —— */
+.gl-unread {
+  height: 18px;
+  padding: 0 6px;
+}
+.gl-feed {
+  position: absolute;
+  right: 14px;
+  top: 54px;
+  z-index: 41;
+  width: 392px;
+  max-width: calc(100% - 28px);
+  max-height: calc(100% - 70px);
+  padding: 6px 8px 10px;
+  display: flex;
+  flex-direction: column;
+  outline: 0;
+}
+.gl-feed-hd {
+  flex: none;
+  padding: 6px 4px 6px 10px;
+  align-items: center;
+}
+.gl-feed-seg {
+  flex: none;
+  padding: 2px 8px 6px;
+}
+.gl-feed-bd {
+  flex: 1;
+  min-height: 0;
+  max-height: min(560px, 62vh);
+}
+.cc-scroll.gl-feed-bd > .scroll-viewport {
+  max-height: min(560px, 62vh);
+}
+.gl-feed-set {
+  padding: 4px 6px;
+}
+.gl-feed-none {
+  padding: 40px 24px;
+  text-align: center;
+  line-height: 1.7;
+}
+.gl-news {
+  display: flex;
+  gap: 11px;
+  padding: 10px;
+  border-radius: 12px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.gl-news:hover {
+  background: var(--hover-tint);
+}
+.gl-news > i {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  margin-top: 7px;
+  border-radius: 50%;
+  background: var(--blue);
+}
+.gl-news.is-old > i {
+  background: none;
+}
+.gl-news-hd {
+  display: block;
+  width: 100%;
+  text-align: left;
+}
+.gl-news-hd b {
+  display: block;
+  font-weight: 600;
+}
+.gl-news-hd span {
+  display: block;
+  margin-top: 1px;
+}
+.gl-news-bd {
+  margin-top: 8px;
+}
+
+/* —— 对话 —— */
+.aic-aim {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 11px;
+}
+.aic-aim > .aic-orb {
+  margin-top: 1px;
+}
+.aic-aim-in {
+  min-width: 0;
+}
+.aic-by {
+  margin-bottom: -4px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--text-3);
+}
+.aic-mine {
+  margin: 8px 0;
+}
+.aic-aim .aic-say,
+.aic-aim .aic-ask,
+.aic-aim .aic-acts,
+.aic-aim .aic-tool,
+.aic-aim .aic-end,
+.aic-aim .aic-log {
+  padding-left: 0;
+}
+.aic-aim .aic-say {
+  font-size: 15px;
+}
+.aic-ln {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 34px;
+  margin-top: 3px;
+  padding: 0 10px 0 2px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.aic-ln:disabled {
+  cursor: default;
+}
+.aic-ln:hover:not(:disabled) {
+  background: var(--hover-tint);
+}
+.aic-ln > i {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  margin: -8px 0 0 6px;
+  border-left: 1.5px solid var(--border-ctl);
+  border-bottom: 1.5px solid var(--border-ctl);
+  border-bottom-left-radius: 7px;
+}
+.aic-ln > b {
+  font-weight: 600;
+}
+.aic-ln > em {
+  flex: none;
+  max-width: 60%;
+  font-style: normal;
+  color: var(--text-3);
+}
+/* 从别处过来看的那一句 */
+.aic-aim.is-sought,
+.aic-mine.is-sought {
+  border-radius: 14px;
+  outline: 2px solid color-mix(in srgb, var(--blue) 55%, transparent);
+  outline-offset: 7px;
+}
+
+.pj-row:focus-visible,
+.pj-item:focus-visible,
+.wk-row:focus-visible,
+.wk-check:focus-visible,
+.aic-ln:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+/* —— 窄窗口：先收项目栏，再把任务收到对话后面 —— */
+@media (max-width: 1199px) {
+  .pj-rail {
+    width: 60px;
+  }
+  .pj-rail h2,
+  .pj-rail .pj-row-txt {
+    display: none;
+  }
+  .pj-rail .pj-row {
+    justify-content: center;
+    padding: 7px 0;
+  }
+  .pj-rail .pj-cnt {
+    position: absolute;
+    right: 0;
+    top: 2px;
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    font-size: 10.5px;
+  }
+}
+@media (max-width: 999px) {
+  .pj-narrow {
+    display: inline-flex;
+  }
+  .pj-side {
+    display: none;
+  }
+  .pj-side.is-open {
+    display: flex;
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+    width: auto;
+    background: var(--surface);
+  }
+}

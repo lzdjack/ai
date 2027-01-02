@@ -1,7 +1,6 @@
-// The workbench screen (01 §3): shell + ticket list + conversation + info rail, on the ticket API
-// (P5b): the list groups by what waits on whom, the conversation shows each round's delivery card
-// with the before / after screenshots, and the assignee approves or sends back from the review row.
-// ?demo=1 keeps U1's sample data of the approved design for side-by-side checks.
+// The workbench screen (01 §3, §10.28): the shell with 全局 AI, 项目 and the other modules. Inside a project a
+// ticket opens in place: its conversation with each round's delivery card, and the assignee approves or
+// sends back from the review row. ?demo=1 shows one ticket of U1's sample data.
 import type {
   ItemFilterAt,
   ConnectorRow,
@@ -25,7 +24,10 @@ import type {
   TicketSummary,
   TicketTriageView,
   WorkbenchPage,
+  WorkDetail,
   WorkRef,
+  WorkRow,
+  WorkQuery,
   WorkspaceKey,
 } from '@cloudcraft/core-protocol';
 import {
@@ -36,6 +38,7 @@ import {
   KEPT_TABS,
   placedEntries,
   SEND_TO_PC,
+  TICKET_KINDS,
   aiSessionLink,
   grants,
   isRecording,
@@ -43,6 +46,7 @@ import {
 } from '@cloudcraft/core-protocol';
 import {
   AppShell,
+  ChevronLeftIcon,
   Dock,
   TopBar,
   applySkin,
@@ -54,9 +58,20 @@ import {
   type StatusPillProps,
 } from '@cloudcraft/ui-kit';
 import {
-  AiColleaguePage,
-  FEED,
-  REMEMBERED,
+  ALL,
+  GlobalPage,
+  ProjectPage,
+  mentions,
+  useWork,
+  workKey,
+  type AllFilter,
+  type ChatWorld,
+  type PlaceWorld,
+  type Seek,
+  type GlobalView,
+  allSessions,
+  TaskChat,
+  Waiting,
   useAlways,
   useOpened,
   useAboutTopic,
@@ -80,7 +95,6 @@ import {
   useReports,
   waitingNames,
   type SameNote,
-  type RequestWorld,
   ReopenDialog,
   checksOf,
   SettingsAccounts,
@@ -92,10 +106,6 @@ import {
   SkillsPage,
   platformOf,
   type PasswordCalls,
-  TicketFilter,
-  TicketList,
-  fieldParams,
-  type TicketFilterValue,
   LayoutBoard,
   LayoutSlot,
   LayoutHistory,
@@ -109,25 +119,21 @@ import {
   useItemPage,
   useLayouts,
   useLayoutView,
-  BoardRow,
   TicketRail,
   TicketTriageSection,
   TicketView,
   TopSearch,
   WorkflowEditor,
-  groupTickets,
   ticketRelease,
   ticketVM,
   type CodePlace,
   type TicketDetailVM,
-  type TicketGroupVM,
   type FixerWay,
   type Person,
   type RejectDraft,
   type SearchTarget,
   type SettingsSection,
   sourcePills,
-  type SourceNames,
   type TicketTab,
   type WizardStep,
   LogRawContext,
@@ -178,7 +184,6 @@ import {
   aboutModules,
   aboutNotices,
   aboutOrg,
-  aboutRequests,
   aboutTicket,
   aboutTickets,
   useLive,
@@ -187,6 +192,7 @@ import { usePluginSlots } from './plugin-slots.tsx';
 import { ReleasePage } from './release-page.tsx';
 import { useReleaseTab } from './release-tab.tsx';
 import { useReviewTabs } from './review-tab.tsx';
+import { useSpot } from './spot.ts';
 import after from './demo/evidence-after.png';
 import before from './demo/evidence-before.png';
 import demo from './demo/workbench.json';
@@ -219,7 +225,8 @@ function thisDevice(t: ReturnType<typeof useT>): NotifyDevice {
 function Shell(p: {
   me: Me;
   status: StatusPillProps[];
-  chatBadge?: number;
+  /** 等你处理的几件 */
+  workBadge?: number;
   releaseBadge?: number;
   /** null: a plugin's Dock page is open */
   active: DockKind | null;
@@ -264,9 +271,9 @@ function Shell(p: {
             onSelect={p.onDock}
             plugins={p.plugins}
             pluginPages={p.pluginPages}
-            top={[{ kind: 'ai', label: t('shell.dock.ai') }]}
+            top={[{ kind: 'ai', label: t('gl.name') }]}
             modules={[
-              { kind: 'chat', label: t('shell.dock.chat'), badge: p.chatBadge },
+              { kind: 'project', label: t('pj.name'), badge: p.workBadge },
               { kind: 'release', label: t('shell.dock.release'), badge: p.releaseBadge },
               { kind: 'skills', label: t('shell.dock.skills') },
             ]}
@@ -287,7 +294,9 @@ function Shell(p: {
 }
 
 /** 照配置或 AI 说的那样筛 */
-const filterFrom = (f: ItemFilterAt): TicketFilterValue => ({
+const filterFrom = (f: ItemFilterAt): AllFilter => ({
+  ...ALL,
+  scope: f.scope === 'mine' ? 'me' : 'all',
   kind: f.kind ?? '',
   phase: f.phase ?? '',
   label: f.label ?? '',
@@ -296,11 +305,9 @@ const filterFrom = (f: ItemFilterAt): TicketFilterValue => ({
 
 function DemoApp({ me }: { me: Me }) {
   const t = useT();
-  const [scope, setScope] = useState<'mine' | 'all'>('mine');
-  const [selected, setSelected] = useState('TK-20871');
   const [tab, setTab] = useState<TicketTab>('chat');
   const [ticket] = useState(demoTicket);
-  const [dock, setDock] = useState<DockKind>('chat');
+  const [dock, setDock] = useState<DockKind>('project');
   return (
     <Shell
       me={me}
@@ -310,19 +317,9 @@ function DemoApp({ me }: { me: Me }) {
         { id: 'bots', text: t('shell.status.bots_online', { count: demo.bots_online }), bot: true },
         ...demo.sources,
       ]}
-      chatBadge={demo.badges.chat}
+      workBadge={demo.badges.project}
       releaseBadge={demo.badges.release}
     >
-      <TicketList
-        page={DEFAULT_ITEM_PAGE}
-        groups={demo.groups as TicketGroupVM[]}
-        total={demo.total}
-        scope={scope}
-        onScope={setScope}
-        selected={selected}
-        onSelect={setSelected}
-        onNew={() => {}}
-      />
       <TicketView ticket={ticket} page={DEFAULT_ITEM_PAGE} tab={tab} onTab={setTab} />
       <TicketRail page={DEFAULT_ITEM_PAGE} rail={ticket.rail} />
     </Shell>
@@ -395,9 +392,8 @@ export function App(p: AppProps) {
 /** 每个页面在主菜单的哪一项、设置里的哪一页 */
 const PLACE: Record<WorkbenchPage, [DockKind, SettingsSection?]> = {
   home: ['ai'],
-  // 项目自己的页面在 PJ2c；现在它的对话在全局 AI 里打开
-  project: ['ai'],
-  work: ['chat'],
+  project: ['project'],
+  work: ['ai'],
   releases: ['release'],
   skills: ['skills'],
   plugins: ['market'],
@@ -411,6 +407,25 @@ const PLACE: Record<WorkbenchPage, [DockKind, SettingsSection?]> = {
   notify: ['settings', 'notify'],
 };
 
+const MINE: WorkQuery = { scope: 'me' };
+
+/** 等它出现就把焦点放过去；这中间在写东西的不抢 */
+function focusWhen(selector: string) {
+  const until = Date.now() + 3000;
+  let timer: ReturnType<typeof setTimeout>;
+  const look = () => {
+    const at = document.activeElement;
+    if (at?.matches('input, textarea, [contenteditable]')) return;
+    const el = document.querySelector<HTMLElement>(selector);
+    if (el) {
+      if (!el.matches('button')) el.tabIndex = -1;
+      el.focus({ preventScroll: !el.matches('button') });
+    } else if (Date.now() < until) timer = setTimeout(look, 50);
+  };
+  timer = setTimeout(look, 0);
+  return () => clearTimeout(timer);
+}
+
 function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, password }: AppProps) {
   const t = useT();
   const calls = useMemo(() => ticketCalls(ws), [ws]);
@@ -418,22 +433,20 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   const aiApi = useMemo(() => aiCalls(ws), [ws]);
   const setup = useMemo(() => onboardingCalls(ws), [ws]);
   const [items, setItems] = useState<TicketSummary[]>([]);
-  const [scope, setScope] = useState(DEFAULT_ITEM_PAGE.list.filter.scope);
-  const [filter, setFilter] = useState(() => filterFrom(DEFAULT_ITEM_PAGE.list.filter));
+  /** 「全部任务」按什么筛 */
+  const [filter, setFilter] = useState(ALL);
   const [availableLabels, setAvailableLabels] = useState<string[]>([]);
-  const [selected, setSelected] = useState<string | null>(null);
   // said or collected, and nobody knows yet whose code it is (06 §16.20.1)
   const requests = useMemo(() => requestCalls(ws), [ws]);
-  const [reports, setReports] = useState<RequestView[]>([]);
-  const [requestId, setRequestId] = useState<string | null>(null);
   const [detail, setDetail] = useState<TicketDetail | null>(null);
   /** the open ticket, when it could not be read */
-  const [lost, setLost] = useState<string | null>(null);
+  const [lost, setLost] = useState<{ id: string; gone: boolean } | null>(null);
   /** the AI's looks into the server logs for the open ticket, and who may read what it found */
   const [lookups, setLookups] = useState<LogLookup[]>([]);
   const [rawViewers, setRawViewers] = useState<LogSettings['raw_viewers']>();
   const [triageView, setTriageView] = useState<TicketTriageView | null>(null);
-  const [allProjects, setAllProjects] = useState<ProjectRow[]>([]);
+  const [allProjects, setAllProjects] = useState<ProjectRow[] | null>(null);
+  const [projectsLost, setProjectsLost] = useState(false);
   const [allMembers, setAllMembers] = useState<{ id: string; name: string }[]>([]);
   const [images, setImages] = useState<Record<string, string>>({});
   const [projects, setProjects] = useState<CodePlace[]>([]);
@@ -443,7 +456,37 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   // what the send-back dialog opens with
   const [draft, setDraft] = useState<RejectDraft | null>(null);
   const [busy, setBusy] = useState(false);
-  const [dock, setDock] = useState<DockKind>(entry?.dock ?? 'ai');
+  const asking = useRef<(go: () => void) => void>((go) => go());
+  /** 回到来过的地方：对话停在离开时的位置 */
+  const [resume, setResume] = useState(false);
+  /** 项目或全局 AI 的对话停在哪一句 */
+  const [seek, setSeek] = useState<Seek | null>(null);
+  const [spot, go] = useSpot(
+    ws,
+    entry?.dock ?? 'ai',
+    (next) => asking.current(next),
+    () => {
+      openLayout(null);
+      setWorkflowOf(null);
+      slots.closePage();
+      setNews(false);
+      setSeek(null);
+      setResume(true);
+      wantSeek.current = false;
+    },
+  );
+  const { dock, work } = spot;
+  const workAt = work && workKey(work);
+  /** 打开着的那一件：在哪个项目、任务的对话是哪段；`d` 空的是看不到 */
+  const [found, setFound] = useState<{ key: string; d: WorkDetail | null } | null>(null);
+  /** 从别处打开的：项目的对话要停在说它的那句 */
+  const wantSeek = useRef(true);
+  /** 关掉以后焦点回到列表里的哪一行 */
+  const focusRow = useRef<string | null>(null);
+  const setDock = (d: DockKind) => go({ dock: d });
+  const selected = work?.type === 'ticket' ? work.id : null;
+  /** 全局 AI 的「动态」开着 */
+  const [news, setNews] = useState(false);
   const [settingsProject, setSettingsProject] = useState<string | null>(entry?.projectId ?? null);
   // 设置 → 项目 → 流程模板 open for this project
   const [workflowOf, setWorkflowOf] = useState<{ id: string; name: string } | null>(null);
@@ -510,16 +553,16 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   );
   const pageEdit = useItemPage({ calls: lyCalls, follow: followLayouts, at: page });
   const itemPage = pageEdit.page;
-  // 打开时怎么筛：第一次读到团队的那份时用上，已经换过筛选的不动
+  // 「全部任务」打开时怎么筛：第一次读到团队的那份时用上，已经换过筛选的不动
   const { ready: pageReady } = pageEdit;
   useEffect(() => {
     if (!pageReady) return;
-    const own = DEFAULT_ITEM_PAGE.list.filter;
     const { filter: f } = itemPage.list;
-    setScope((x) => (x === own.scope ? f.scope : x));
-    setFilter((x) => (JSON.stringify(x) === JSON.stringify(filterFrom(own)) ? filterFrom(f) : x));
+    // 谁的不跟着：这里总是先看全部
+    setFilter((x) => (x === ALL ? { ...filterFrom(f), scope: 'all' } : x));
     // 只在第一次读到时
   }, [pageReady]);
+  const projectSession = useCallback((id: string) => api.projectSession(ws, id), [ws]);
   // bumped when a settings page resolved something: the menu badges are read again
   const [navVersion, setNavVersion] = useState(0);
   // the numbers of the settings menu; executors only show to who may see them
@@ -557,16 +600,11 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     selected ? { work_item_id: selected } : null,
     // 已经去别处了就不再拉回来
     (at) => {
-      if (dock === 'chat' && selected) openForMe(at, () => openTicket(selected, 'chat'));
+      if (dock === 'project' && selected) openForMe(at, () => openTicket(selected, 'chat'));
     },
   );
-  // 「Skills」里「在 AI 同事里看」打开的话题；at：停在这一句上（操作记录「去看这句话」）
-  const [aiOpen, setAi] = useState<{ id: string | null; at?: number }>({ id: null });
-  const setAiOpen = (id: string | null) => setAi({ id });
-  const openSaid = useCallback((id: string, at: number) => {
-    setAi({ id, at });
-    setDock('ai');
-  }, []);
+  const sessionRef = useRef<(id: string, entry?: number) => void>(() => {});
+  const openSaid = useCallback((id: string, at: number) => sessionRef.current(id, at), []);
   /** 从别处来，要在这张单上写打回的意见 */
   const [sendBackOn, setSendBackOn] = useState<string | null>(null);
   const [skillOpen, setSkillOpen] = useState<string | null>(null);
@@ -598,15 +636,12 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     (read: () => Promise<unknown>) => live.follow(read, aboutNotices),
     [live],
   );
-  // a ticket asked for by a cloudcraft:// link or a clicked notice, opened once the list has it
-  const [wanted, setWanted] = useState<string | null>(null);
-  // a ticket opened from the search: it stays open also when the list, which is filtered and has the
-  // latest 200 only, does not have it. A result about a delivery opens its own round of the release tab
+  // a ticket opened from the search: a result about a delivery opens its own round of the release tab
   const [searched, setSearched] = useState<SearchTarget | null>(null);
   /** the release tab goes back to the delivery under way */
   const leaveRound = () => setSearched((x) => x && { ticketId: x.ticketId });
   useEffect(() => {
-    if (dock !== 'chat') leaveRound();
+    if (dock !== 'project') leaveRound();
   }, [dock]);
   useEffect(
     () =>
@@ -629,8 +664,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     () =>
       onLink('ai_session', (to) => {
         if (to.workspace_id !== ws) return;
-        setAiOpen(to.session_id);
-        setDock('ai');
+        sessionRef.current(to.session_id);
       }),
     [ws],
   );
@@ -668,18 +702,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   // an answer for a ticket that is no longer open is dropped
   const openId = useRef(selected);
   openId.current = selected;
-  const loadList = useCallback(
-    () =>
-      calls
-        .list({
-          ...(filter.kind ? { kind: filter.kind } : {}),
-          ...(filter.phase ? { phase: filter.phase } : {}),
-          ...(filter.label ? { label: filter.label } : {}),
-          ...(filter.fields.length ? { field: fieldParams(filter.fields) } : {}),
-        })
-        .then(setItems),
-    [calls, filter],
-  );
+  const loadList = useCallback(() => calls.list({}).then(setItems), [calls]);
   const loadDetail = useCallback(
     (id: string) =>
       Promise.all([
@@ -700,28 +723,72 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           if (e instanceof ApiError && e.code === 'ticket.merged' && id === openId.current) {
             const to = e.data as { ticket_id: string; no: string; was: string };
             follow.current = { id: to.ticket_id, note: { kind: 'moved', was: to.was, no: to.no } };
-            setSearched({ ticketId: to.ticket_id });
-            setSelected(to.ticket_id);
+            go({ work: { type: 'ticket', id: to.ticket_id } });
             return;
           }
-          if (id === openId.current) setLost(id);
-          // gone, or no longer theirs to see: the list decides again what is open
-          if (e instanceof ApiError && e.status === 404) setSearched(null);
+          if (id === openId.current)
+            setLost({ id, gone: e instanceof ApiError && e.status === 404 });
           throw e;
         }),
     [calls, triageApi],
   );
+  // 打开一件：先问它在哪个项目；没放进项目的问题和任务在全局 AI 里打开
+  useEffect(() => {
+    if (!work || !workAt || dock !== 'project') return;
+    let live = true;
+    const { type, id } = work;
+    void (async () => {
+      const d = await api.work(ws, type, id).catch(() => null);
+      if (!live) return;
+      setFound({ key: workAt, d });
+      if (!d) return;
+      if (!d.row.project) {
+        const gl: GlobalView | null =
+          type === 'request'
+            ? { at: 'request', id }
+            : d.session_id
+              ? { at: 'session', id: d.session_id }
+              : null;
+        if (gl) go({ dock: 'ai', gl, work: null });
+        return;
+      }
+      go({ project: d.row.project.id });
+      if (!wantSeek.current) return;
+      const from =
+        type === 'ticket'
+          ? (await requests.reportsOf(id).catch(() => [])).map((x) => x.id)
+          : type === 'request'
+            ? [id]
+            : [];
+      if (!live) return;
+      wantSeek.current = false;
+      setSeek({
+        of: mentions({
+          ref: work,
+          session: d.session_id,
+          said: d.said.map((x) => x.id),
+          requests: from,
+        }),
+      });
+    })();
+    return () => {
+      live = false;
+    };
+  }, [ws, workAt, dock]);
+  // 打开一件，焦点进到标题；关掉回到那一行
+  useEffect(() => {
+    if (dock !== 'project') return;
+    const row = focusRow.current;
+    focusRow.current = null;
+    if (!workAt && !row) return;
+    return focusWhen(workAt ? '.wb-main h1' : `[data-work="${row}"]`);
+  }, [workAt, dock]);
   // the list and the open ticket follow the server (the change stream, 06 §3.7)
   useEffect(() => live.follow(loadList, aboutTickets), [live, loadList]);
-  const loadWaiting = useCallback(() => requests.open().then(setReports), [requests]);
-  useEffect(() => live.follow(loadWaiting, aboutRequests), [live, loadWaiting]);
-  // a ticket opened from anywhere takes the place of the report on screen
-  useEffect(() => setRequestId(null), [selected]);
   /** what became of a report that was sent or answered: its ticket, or its own row */
-  const openRequest = async (r: RequestView) => {
-    await Promise.all([loadList(), loadWaiting()]);
-    setRequestId(r.ticket ? null : r.id);
-    if (r.ticket) setSelected(r.ticket.id);
+  const openRequest = (r: RequestView) => {
+    void loadList();
+    openWork(r.ticket ? { type: 'ticket', id: r.ticket.id } : { type: 'request', id: r.id });
   };
   const nameOf = useCallback(
     (id: string) =>
@@ -763,8 +830,19 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       })),
     );
   }, [setup]);
-  useEffect(() => void loadProjects(), [loadProjects]);
-  const world: RequestWorld = {
+  const readProjects = useCallback(() => {
+    setProjectsLost(false);
+    loadProjects().catch(() => setProjectsLost(true));
+  }, [loadProjects]);
+  useEffect(readProjects, [readProjects]);
+  // 和我有关的任务（docs/10 §17.16 第 20 条）：全局 AI 右边列的就是它，菜单上的角标是它的「等你处理」
+  const readWork = useCallback((q: WorkQuery) => api.workList(ws, q), [ws]);
+  const mine = useWork(readWork, live, MINE);
+  // 项目那一栏的角标和谁看得到跟着它重读
+  useEffect(() => {
+    if (mine.at) setup.projects().then(setAllProjects, () => {});
+  }, [setup, mine.at]);
+  const world: PlaceWorld = {
     calls: requests,
     live,
     places: projects.filter((x) => x.ready),
@@ -775,9 +853,10 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     nameOf,
     onChanged: () => {
       void loadList();
-      void loadWaiting();
+      void mine.reload();
     },
     onOpenTicket: (id) => openTicket(id, 'chat'),
+    sourceName: (id) => connectors.find((c) => c.id === id)?.name ?? '',
     ...(setsModel ? { onModelSettings: () => toSettings('ai') } : {}),
   };
   const [said, readSaid] = useReports(world, detail?.id ?? null);
@@ -815,7 +894,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
                   from: detail.source?.external_key ?? detail.no,
                 },
               };
-            await openRequest(next);
+            openRequest(next);
           }),
         onMerge: (into: { ticket_id: string; no: string }) =>
           void sameRun(async () => {
@@ -826,7 +905,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
               note: { kind: 'moved', was, no: next.source?.external_key ?? next.no },
             };
             await loadList();
-            setSelected(next.id);
+            go({ work: { type: 'ticket', id: next.id } });
           }),
         onNotSame: (other: { ticket_id: string }) =>
           void sameRun(async () =>
@@ -974,7 +1053,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       }
     : undefined;
   useEffect(() => {
-    if (dock !== 'chat' && dock !== 'ai') return;
+    if (dock !== 'project' && dock !== 'ai') return;
     setup.connectors().then(setConnectors, () => {});
     setup.plugins().then(setPlugins, () => {});
     platform.teamAgent().then(
@@ -989,30 +1068,6 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     const id = setInterval(read, 60_000);
     return () => clearInterval(id);
   }, [intake, navVersion]);
-  const sourceNames = useMemo(() => {
-    const out: SourceNames = {};
-    connectors
-      .filter((c) => c.category === 'ticket_source')
-      .forEach((c, i) => (out[c.id] = { name: c.name, outline: i % 2 === 0 }));
-    return out;
-  }, [connectors]);
-  const { groups, total } = useMemo(
-    () =>
-      groupTickets(
-        items,
-        scope,
-        t,
-        sourceNames,
-        {
-          // the filters are about tickets
-          items: filter.kind || filter.phase || filter.label || filter.fields.length ? [] : reports,
-          me: me.id,
-          nameOf,
-        },
-        itemPage.list.groups,
-      ),
-    [items, scope, t, sourceNames, reports, filter, me.id, nameOf, itemPage.list.groups],
-  );
   // the open 缺修复人 issue of the ticket on screen
   const missingFixer = detail?.missing_fixer ? detail.id : null;
   useEffect(() => {
@@ -1031,19 +1086,6 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     ]);
     setFixer({ way, people, identities });
   };
-  // open the first ticket of the list
-  useEffect(() => {
-    if (wanted) {
-      // not in the list: an old one, or put with another ticket since; reading it tells
-      if (!items.some((x) => x.id === wanted)) setSearched({ ticketId: wanted });
-      setSelected(wanted);
-      setWanted(null);
-      return;
-    }
-    const first = groups.flatMap((g) => g.items).find((r) => items.some((x) => x.id === r.id));
-    if (selected && selected === searched?.ticketId) return;
-    if (!selected || !items.some((x) => x.id === selected)) setSelected(first?.id ?? null);
-  }, [groups, items, selected, wanted, searched]);
   // on the release dock: the first ready project whose release parameters are not all filled
   useEffect(() => {
     if (dock !== 'release') return;
@@ -1255,11 +1297,6 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
         lookups: lookups.filter((x) => x.ticket_id === detail.id),
       })
     : null;
-  const waiting = items.filter(
-    (x) =>
-      (x.is_assignee && (x.status === 'in_review' || x.status === 'needs_help')) ||
-      !!x.waiting_on_me,
-  ).length;
   const slots = usePluginSlots({
     ws,
     me,
@@ -1297,7 +1334,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     me,
     live,
     detail,
-    active: tab === 'release' && dock === 'chat',
+    active: tab === 'release' && dock === 'project',
     ...(tab === 'release' ? place : {}),
     connectors,
     onRollback: slots.openRollback,
@@ -1320,12 +1357,6 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   const waitsOnRelease = (id: string) =>
     !!releases?.items.some((x) => x.ticket_id === id && x.group === 'waiting');
   const releaseWaiting = releases?.items.filter((x) => x.group === 'waiting').length ?? 0;
-  const openReport = (id: string) => {
-    slots.closePage();
-    layoutHost.open(null);
-    setDock('chat');
-    setRequestId(id);
-  };
   // a notice clicked in the drawer: its ticket (the release tab for a release step), or the page
   // where a broken connector is fixed
   const openNotice = (n: NotificationItem) => {
@@ -1337,26 +1368,23 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
         noticeSource(n) === 'release' ? 'release' : n.event_type === SEND_TO_PC ? 'code' : 'chat',
       );
     } else if (n.ref_type === 'request' && n.ref_id) {
-      openReport(n.ref_id);
+      openWork({ type: 'request', id: n.ref_id });
     } else if (n.ref_type === 'ai_feed') {
-      slots.closePage();
-      setAiOpen(FEED);
-      setDock('ai');
+      openDock('ai');
+      setNews(true);
     } else if (n.event_type === 'ai_later') {
       // 别人拿钥匙要做的事：在「被拦记录」里点「做」才放行
       slots.closePage();
       setSettingsSection('ai');
       setDock('settings');
-    } else if ((n.ref_type === 'ai_session' || n.ref_type === 'ai_routine') && n.ref_id) {
-      slots.closePage();
-      setAiOpen(n.ref_id);
-      setDock('ai');
+    } else if (n.ref_type === 'ai_session' && n.ref_id) {
+      openSession(n.ref_id);
+    } else if (n.ref_type === 'ai_routine' && n.ref_id) {
+      toGlobal({ at: 'routine', id: n.ref_id });
     } else if (slots.openNotice(n)) {
       return;
     } else if (n.ref_type === 'shared_lesson') {
-      slots.closePage();
-      setAiOpen(REMEMBERED);
-      setDock('ai');
+      toGlobal({ at: 'remembered' });
     } else if (n.ref_type === 'team_agent' || n.ref_type === 'model') {
       slots.closePage();
       setSettingsSection('ai');
@@ -1367,12 +1395,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       setDock('settings');
     }
   };
-  const openTicket = (id: string, at: TicketTab) => {
-    if (!groups.some((g) => g.items.some((x) => x.id === id))) setScope('all');
-    setWanted(id);
-    setTab(at);
-    setDock('chat');
-  };
+  const openTicket = (id: string, at: TicketTab) => openWork({ type: 'ticket', id }, { at });
   const fillHere = (id: string, action: string) => {
     if (action === 'item.send_back') setSendBackOn(id);
     openTicket(id, action.startsWith('release.') ? 'release' : 'chat');
@@ -1420,27 +1443,41 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     item: layoutItem,
     ai: aiApi,
     tickets: items,
-    goAi: (id, text) => {
+    goAi: (_, text) => {
       setAiRefs(undefined);
       setAiText(text);
       setAiKey((k) => k + 1);
-      setAiOpen(id);
-      setDock('ai');
+      go({ dock: 'ai', gl: { at: 'chat' } });
     },
     goTicket: (id) => openTicket(id, 'chat'),
     goFill: fillHere,
     goLink: (href) => {
-      if (href.startsWith('/tickets')) setDock('chat');
+      if (href.startsWith('/tickets')) go({ dock: 'ai', gl: { at: 'all' } });
       else if (href.startsWith('/releases')) setDock('release');
       else if (href.startsWith('/settings')) setDock('settings');
     },
   });
-  const board = useLayoutView(
-    lyCalls,
-    'board',
-    {},
-    (dock === 'chat' || page?.page === 'board') && (!page || page.page === 'board'),
-  );
+  asking.current = layoutHost.leave;
+  // 改这个页面要对着真的一件看：没打开着的就用第一件
+  const sample = pageEdit.editing && !selected ? items[0]?.id : undefined;
+  useEffect(() => {
+    if (sample) go({ dock: 'project', work: { type: 'ticket', id: sample } });
+  }, [sample]);
+  // Esc 一层层关：开着的菜单、弹窗自己管；先回「对话」标签，再关掉这一件
+  const esc = useRef(() => {});
+  esc.current = () => (tab === 'chat' ? closeWork() : setTab('chat'));
+  useEffect(() => {
+    if (!workAt || dock !== 'project' || page) return;
+    const on = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return;
+      if (document.querySelector('[role="dialog"], [role="menu"], .ik-popscrim')) return;
+      if ((e.target as HTMLElement | null)?.closest?.('input, textarea, [contenteditable]')) return;
+      esc.current();
+    };
+    window.addEventListener('keydown', on);
+    return () => window.removeEventListener('keydown', on);
+  }, [workAt, dock, page]);
+  const board = useLayoutView(lyCalls, 'board', {}, page?.page === 'board');
   // 正在看的标签被团队去掉了：回到「对话」。早就去掉的自带标签，从「看日志」这类地方点进来的留着
   const barTabs = placedEntries(
     itemPage.tabs,
@@ -1463,45 +1500,75 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       draft={pageEdit.draft?.now.built[tab]}
     />
   );
-  const openDock = (d: DockKind, section?: SettingsSection) =>
+  /** 换到别处：正在改的没存会先问，别处打开着的收起来 */
+  const move = (next: () => void) =>
     layoutHost.leave(() => {
       layoutHost.open(null);
       setAiText(undefined);
       setAiRefs(undefined);
       setWorkflowOf(null);
+      setNews(false);
+      setSeek(null);
+      setResume(false);
       slots.closePage();
-      if (section) setSettingsSection(section);
-      setDock(d);
+      next();
     });
-  /** 一段对话：编号要先问服务端的，问到了再打开；看不到了就停在全局 AI */
-  const openSession = (read: () => Promise<string | null>) => {
-    openDock('ai');
-    void read()
-      .then((id) => id && setAiOpen(id))
-      .catch(() => {});
+  const openDock = (d: DockKind, section?: SettingsSection) =>
+    move(() => {
+      if (section) setSettingsSection(section);
+      go({
+        dock: d,
+        ...(d === 'ai' ? { gl: { at: 'chat' } } : d === 'project' ? { work: null } : {}),
+      });
+    });
+  const toGlobal = (gl: GlobalView) => move(() => go({ dock: 'ai', gl }));
+  const toProject = (project: string) => move(() => go({ dock: 'project', project, work: null }));
+  /** 打开一件任务，在它自己的项目里。`row`：列表里的那一行，项目已经知道了 */
+  const openWork = (ref: WorkRef, { at, row }: { at?: TicketTab; row?: WorkRow } = {}) =>
+    move(() => {
+      const project = row?.project?.id ?? null;
+      const inside = dock === 'project' && !!project && (project === spot.project || !spot.project);
+      wantSeek.current = !inside;
+      // 下一步在「发布」里等着我的，直接打开那个标签
+      const release =
+        ref.type === 'ticket' &&
+        waitsOnRelease(ref.id) &&
+        items.some((x) => x.id === ref.id && x.status === 'approved');
+      setTab(at ?? (release ? 'release' : 'chat'));
+      if (row && !project) go({ dock: 'ai', gl: { at: 'request', id: ref.id } });
+      else go({ dock: 'project', work: ref, ...(project ? { project } : {}) });
+    });
+  /** 打开一段对话，停在 `entry` 那一句：任务的在它的项目里打开，项目的就是那个项目 */
+  const openSession = (id: string, entry?: number) => {
+    const at = entry ? { id: entry } : null;
+    void allSessions(aiApi)
+      .then((all) => {
+        const s = all.find((x) => x.id === id);
+        if (s?.kind === 'task' && s.task && !at) return openWork({ type: 'task', id: s.task.id });
+        if (s?.kind === 'project' && s.project) toProject(s.project.id);
+        else toGlobal(s?.kind === 'main' ? { at: 'chat' } : { at: 'session', id });
+        setSeek(at);
+      })
+      // 读不到就停在全局 AI
+      .catch(() => openDock('ai'));
   };
-  const openWork = ({ type, id }: WorkRef, at?: TicketTab) => {
-    if (type === 'talk') return openSession(async () => id);
-    if (type === 'task') return openSession(() => api.work(ws, type, id).then((x) => x.session_id));
+  sessionRef.current = openSession;
+  /** 关掉打开着的那一件，回到这个项目的对话，焦点回到列表里的那一行 */
+  const closeWork = () =>
     layoutHost.leave(() => {
       layoutHost.open(null);
-      setWorkflowOf(null);
-      slots.closePage();
-      setRequestId(type === 'request' ? id : null);
-      if (type === 'ticket') openTicket(id, at ?? 'chat');
-      else setDock('chat');
+      focusRow.current = work && workKey(work);
+      setResume(true);
+      go({ work: null });
     });
-  };
   const openAt = (at: OpenAt) => {
-    if (at.work) return openWork(at.work, at.tab);
+    if (at.work?.type === 'talk') return openSession(at.work.id);
+    if (at.work) return openWork(at.work, at.tab ? { at: at.tab } : {});
     const { filter: only, project_id: project } = at;
-    if (project && at.page === 'project')
-      return openSession(() => api.projectSession(ws, project).then((s) => s.id));
+    if (project && at.page === 'project') return toProject(project);
     if (project) return layoutHost.leave(() => openProject(project));
-    if (only) {
-      setScope(only.scope);
-      setFilter(filterFrom(only));
-    }
+    if (only) setFilter(filterFrom(only));
+    if (at.page === 'work') return toGlobal({ at: 'all' });
     openDock(...PLACE[at.page]);
   };
   openRef.current = openAt;
@@ -1511,19 +1578,10 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     opened.show(at.name, back);
   };
   const search = useMemo(() => searchCall(ws), [ws]);
-  const openFound = (to: SearchTarget) =>
-    layoutHost.leave(() => {
-      layoutHost.open(null);
-      setWorkflowOf(null);
-      slots.closePage();
-      if (!groups.some((g) => g.items.some((x) => x.id === to.ticketId))) setScope('all');
-      setSearched(to);
-      setWanted(null);
-      setSelected(to.ticketId);
-      setRequestId(null);
-      setTab(to.release ? 'release' : 'chat');
-      setDock('chat');
-    });
+  const openFound = (to: SearchTarget) => {
+    openTicket(to.ticketId, to.release ? 'release' : 'chat');
+    setSearched(to);
+  };
   const shell = {
     me,
     sealed,
@@ -1545,7 +1603,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     widgets: slots.widgets,
     account,
     status: sourcePills(t, sources, () => openDock('settings', 'sources')),
-    chatBadge: waiting || undefined,
+    workBadge: mine.counts?.needs_you || undefined,
     releaseBadge: releaseWaiting || undefined,
     active: slots.page ? null : dock,
     onDock: (d: DockKind) => openDock(d),
@@ -1603,10 +1661,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
             blocked={aiBlocked}
             onBlockedClosed={() => setAiBlocked(false)}
             onOpenSkills={() => setDock('skills')}
-            onRemembered={() => {
-              setAiOpen(REMEMBERED);
-              setDock('ai');
-            }}
+            onRemembered={() => toGlobal({ at: 'remembered' })}
             onOpenTicket={(id) => openTicket(id, 'chat')}
           />
         ) : settingsSection === 'executors' ? (
@@ -1615,16 +1670,8 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
             nav={nav}
             serverUrl={window.location.origin}
             fingerprints={fingerprints}
-            onOpenTicket={(id) => {
-              if (!groups.some((g) => g.items.some((x) => x.id === id))) setScope('all');
-              setWanted(id);
-              setTab('chat');
-              setDock('chat');
-            }}
-            onShowTickets={() => {
-              setScope('all');
-              setDock('chat');
-            }}
+            onOpenTicket={(id) => openTicket(id, 'chat')}
+            onShowTickets={() => toGlobal({ at: 'all' })}
             onChanged={changed}
           />
         ) : settingsSection === 'connectors' ? (
@@ -1683,8 +1730,6 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
     );
   }
 
-  /** 改「列表」时把真的列表也显示出来 */
-  const inList = pageEdit.editing && ['fields', 'groups'].includes(pageEdit.part);
   const editingTab =
     pageEdit.editing && page?.tab ? ownTabEdit(pageEdit, layoutHost, page.tab) : null;
   if (page?.page === 'edit' && (!pageEdit.editing || editingTab))
@@ -1704,57 +1749,103 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
         <LayoutHistory host={layoutHost} {...page} plugins={slots.placed} />
       </Shell>
     );
+  const newDialog =
+    dialog === 'new' ? (
+      <NewRequestDialog
+        places={projects}
+        me={me.display_name}
+        meId={me.id}
+        loadFixers={calls.fixers}
+        onUpload={requests.upload}
+        onClose={() => setDialog(null)}
+        onSubmit={async (body) => {
+          const made = await requests.create(body);
+          setDialog(null);
+          openRequest(made);
+        }}
+      />
+    ) : null;
+  const chat: ChatWorld = {
+    calls: aiApi,
+    live,
+    myId: me.id,
+    tickets: items,
+    requests: world,
+    forms,
+    onUpload: requests.upload,
+    onFill: fillHere,
+    onChanged: () => {
+      void loadList();
+      void loadReleases();
+      void mine.reload();
+    },
+    onOpen: (at, from) => {
+      if (!from) return openAt(at);
+      // 就是正看着的这一页
+      if (at.page === 'home' && dock === 'ai') return;
+      if (at.page === 'project' && !at.work && dock === 'project' && at.project_id === spot.project)
+        return;
+      openForMe(at, () => openSession(from));
+    },
+    onDraft: (slot, draft) => layoutHost.open({ page: 'edit', slot, draft }),
+    onTickets: () => toGlobal({ at: 'all' }),
+    onReleases: () => openDock('release'),
+    onOpenSettings: (section) => toSettings(section),
+    onBlocked: () => toSettings('ai', true),
+    onRemembered: () => toGlobal({ at: 'remembered' }),
+    onProject: (project, ref) => (ref ? openWork(ref) : toProject(project)),
+    onSession: (id) => openSession(id),
+    onTicket: (id, at) => openTicket(id, at ?? 'chat'),
+  };
   if (dock === 'ai' && !page)
     return (
       <Shell {...shell}>
-        <AiColleaguePage
+        <GlobalPage
           key={ws + aiKey}
+          w={chat}
+          view={spot.gl}
+          onView={(gl) => toGlobal(gl)}
+          book={mine}
+          place={world}
+          onWork={(row) => openWork(row.ref, { row })}
+          projects={allProjects}
+          all={{
+            read: readWork,
+            filter,
+            onFilter: setFilter,
+            sources: connectors.filter((c) => c.category === 'ticket_source'),
+            people: allMembers,
+            kinds: TICKET_KINDS,
+            labels: availableLabels,
+            loadFields: calls.fieldFilters,
+            onAsk: (rows) => {
+              const names = rows.flatMap((x) => x.no ?? []);
+              move(() => {
+                setAiRefs([
+                  { kind: 'page', items: names, title: t('ai.ref.picked', { n: names.length }) },
+                ]);
+                setAiKey((k) => k + 1);
+                go({ gl: { at: 'chat' } });
+              });
+            },
+            onNew: () => setDialog('new'),
+          }}
+          news={news}
+          onNews={setNews}
           initialText={aiText}
           initialRefs={aiRefs}
-          onDraft={(slot, draft) => layoutHost.open({ page: 'edit', slot, draft })}
-          team={<LayoutSlot host={layoutHost} slot="ai_side" />}
-          calls={aiApi}
+          seek={seek}
+          resume={resume}
           thisComputer={thisComputer}
-          live={live}
-          me={me.display_name}
-          myId={me.id}
-          tickets={items}
-          releases={releases}
-          sources={Object.values(sourceNames).map((x) => x.name)}
-          open={aiOpen.id}
-          openAt={aiOpen.at ?? null}
-          onFill={fillHere}
-          onOpenTicket={(id, at) => openTicket(id, at ?? 'chat')}
-          onChanged={() => {
-            void loadList();
-            void loadReleases();
-          }}
-          onBlocked={() => toSettings('ai', true)}
-          onTickets={() => setDock('chat')}
           onOpenSkill={(id) => {
             setSkillOpen(id);
-            setDock('skills');
+            openDock('skills');
           }}
-          onReleases={() => setDock('release')}
-          onOpen={(at, from) => {
-            if (!from) return openAt(at);
-            if (at.page !== 'home' && at.page !== 'project')
-              openForMe(at, () => {
-                setAiOpen(from);
-                openDock('ai');
-              });
-          }}
-          onOpenSettings={(section) => toSettings(section)}
-          requests={world}
-          forms={forms}
-          onUpload={requests.upload}
-          reports={reports.filter(
-            (x) =>
-              x.can.answer &&
-              (x.handed_to ? x.handed_to.user_id === me.id : x.created_by === me.id),
-          )}
-          onOpenReport={openReport}
+          onRequest={openRequest}
+          onSettings={() => openDock('settings', 'projects')}
+          team={<LayoutSlot host={layoutHost} slot="ai_side" />}
         />
+        {newDialog}
       </Shell>
     );
 
@@ -1768,10 +1859,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           ai={{
             calls: aiApi,
             live,
-            onOpenTopic: (id) => {
-              setAiOpen(id);
-              setDock('ai');
-            },
+            onOpenTopic: openSession,
           }}
         />
       </Shell>
@@ -1819,15 +1907,216 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
             void loadList();
           }}
           onOpenTicket={(id, at) => {
-            if (!groups.some((g) => g.items.some((x) => x.id === id))) setScope('all');
-            setSelected(id);
-            setTab(at ?? 'release');
-            setDock('chat');
+            openTicket(id, at ?? 'release');
           }}
         />
         {always.toast}
       </Shell>
     );
+
+  const back = (
+    <button
+      type="button"
+      className="cc-icon-btn"
+      aria-label={t('pj.back_chat')}
+      onClick={closeWork}
+    >
+      <ChevronLeftIcon width={19} height={19} />
+    </button>
+  );
+  const note = (body: ReactNode) => (
+    <main className="glass panel col grow wb-main">
+      <header className="wb-head row">{back}</header>
+      {body}
+    </main>
+  );
+  const nothing = (text: string, retry?: () => void) =>
+    note(
+      <div className="col grow wb-empty">
+        <div className="f14 t2">{text}</div>
+        {retry ? (
+          <button
+            type="button"
+            className="cc-btn cc-btn-md cc-btn-sec"
+            style={{ marginTop: 14 }}
+            onClick={retry}
+          >
+            {t('wb.lost.retry')}
+          </button>
+        ) : null}
+      </div>,
+    );
+  const openNow = found?.key === workAt ? found : null;
+  const workNode = !work ? undefined : work.type === 'request' ? (
+    <RequestPane
+      key={work.id}
+      id={work.id}
+      world={world}
+      sourceName={world.sourceName}
+      back={back}
+      onTicket={openRequest}
+      onDrop={async (r) => {
+        await requests.drop(r);
+        closeWork();
+        world.onChanged();
+      }}
+    />
+  ) : work.type !== 'ticket' ? (
+    !openNow ? (
+      note(<Waiting rows={3} />)
+    ) : openNow.d?.session_id ? (
+      <TaskChat key={openNow.d.session_id} w={chat} id={openNow.d.session_id} left={back} />
+    ) : (
+      nothing(openNow.d ? t('pj.not_mine') : t('work.gone'))
+    )
+  ) : lost?.id === work.id && detail?.id !== work.id ? (
+    lost.gone ? (
+      nothing(t('work.gone'))
+    ) : (
+      nothing(t('wb.lost.title'), () => void loadDetail(work.id).catch(() => {}))
+    )
+  ) : vm && detail?.id === work.id ? (
+    <>
+      <TicketView
+        ticket={vm}
+        left={back}
+        aiEdits={aiEdits}
+        page={itemPage}
+        tab={tab}
+        onTab={(x) => {
+          leaveRound();
+          setTab(x);
+        }}
+        busy={busy}
+        reviewError={reviewError}
+        onApprove={() => void approve()}
+        onReject={() => openReject()}
+        onSendBack={openReject}
+        onFixer={fixerIssue ? (w) => void openFixer(w) : undefined}
+        onOpenRound={reviewTabs.openRound}
+        onRedo={(text) => void redo(text)}
+        onLater={doLater}
+        onAnswer={answerHalted}
+        onAddAccount={detail ? () => openProject(detail.project_id) : undefined}
+        onOpenPlan={openSession}
+        onAsk={listening ? answerHalted : topic.ask}
+        onOpenFile={setOpenFile}
+        onDecide={async (id, decision) => {
+          try {
+            return await topic.model.decide(id, decision);
+          } finally {
+            if (selected) void loadDetail(selected);
+            void loadList();
+          }
+        }}
+        onWithdraw={topic.model.withdraw}
+        onPlatformConfirm={platformConfirm}
+        onTakeover={askTakeover}
+        takeover={takeoverCalls}
+        second={secondCalls}
+        onRecall={sourceRecall}
+        onEditPage={
+          pageEdit.canEdit && !pageEdit.editing
+            ? () => layoutHost.open({ slot: 'item_page', page: 'edit' })
+            : undefined
+        }
+        panel={
+          ownTab || (slots.ticket?.panel ?? (tab === 'release' ? release.panel : reviewTabs.panel))
+        }
+        banner={pageEdit.editing ? <SeeNote /> : slots.ticket?.banner}
+        badges={slots.ticket?.badges}
+        pluginTabs={slots.ticket?.tabs}
+        tools={slots.ticket?.tools}
+        same={
+          detail && same ? (
+            <SameTop detail={detail} reports={said} me={me.id} note={sameNote} {...same} />
+          ) : undefined
+        }
+        found={
+          detail && origin?.ticket?.id === detail.id ? (
+            <FoundBlock
+              r={origin}
+              world={world}
+              onNext={(r) => {
+                void readSaid().catch(() => {});
+                if (r.ticket?.id !== detail.id) void openRequest(r);
+                else void loadDetail(detail.id);
+              }}
+            />
+          ) : undefined
+        }
+        triage={
+          detail && triageView ? (
+            <TicketTriageSection
+              ticketId={detail.id}
+              ticketNo={detail.source?.external_key ?? detail.no}
+              ticketStatus={detail.status}
+              sourceUrl={detail.source?.url ?? null}
+              round1QueueReason={
+                detail.rounds[0]?.status === 'queued'
+                  ? (detail.rounds[0].queue_reason ?? null)
+                  : null
+              }
+              view={triageView}
+              calls={triageApi}
+              projects={allProjects ?? []}
+              members={allMembers}
+              onUpdated={(next) => {
+                setTriageView(next);
+                void loadDetail(detail.id);
+                void loadList();
+              }}
+              onOpenTicketRef={(ref) => {
+                const key = ref.startsWith('ticket:') ? ref.slice('ticket:'.length) : ref;
+                const found = items.find(
+                  (x) => x.no === key || x.source?.external_key === key || x.id === key,
+                );
+                if (found) openTicket(found.id, 'chat');
+              }}
+            />
+          ) : null
+        }
+        timeline={slots.ticket?.timeline}
+      />
+      {onRelease ? (
+        release.rail
+      ) : reviewTabs.panel || ownTab ? null : (
+        <TicketRail
+          page={itemPage}
+          rail={vm.rail}
+          cards={slots.ticket?.rail}
+          team={
+            detail && (
+              <LayoutSlot key={detail.id} slot="ticket_side" ticket={detail.no} host={layoutHost} />
+            )
+          }
+          same={
+            detail && same ? (
+              <SameCards
+                detail={detail}
+                reports={said}
+                world={world}
+                sourceName={(id) => connectors.find((c) => c.id === id)?.name ?? ''}
+                onOpen={setOpenFile}
+                busy={same.busy}
+                onSplit={same.onSplit}
+              />
+            ) : undefined
+          }
+          waiting={waitingNext}
+          onRelease={() => setTab('release')}
+          onComplete={complete}
+          onPlatformConfirm={platformConfirm}
+          onTakeover={askTakeover}
+          onStop={stopRound}
+          onRestart={restartRound}
+          onReopen={() => setDialog('reopen')}
+        />
+      )}
+    </>
+  ) : (
+    note(<Waiting rows={3} />)
+  );
 
   return (
     <Shell {...shell}>
@@ -1840,245 +2129,30 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           onTab={setTab}
         />
       ) : null}
-      <SeeOnly on={pageEdit.editing}>
-        {pageEdit.editing && !inList ? null : (
-          <TicketList
-            page={itemPage}
-            groups={groups}
-            total={total}
-            scope={scope}
-            onScope={setScope}
-            selected={page ? '' : (requestId ?? selected ?? '')}
-            board={
-              <BoardRow
-                host={layoutHost}
-                active={!!page}
-                state={board}
-                help={items.filter((x) => x.status === 'needs_help').length}
-              />
-            }
-            onSelect={(id) => {
-              layoutHost.open(null);
-              setDock('chat');
-              const report = reports.some((x) => x.id === id);
-              setRequestId(report ? id : null);
-              if (report) return;
-              setSelected(id);
-              // its next step waits for the caller on the release tab: open it there, and only it
-              if (items.some((x) => x.id === id && x.status === 'approved') && waitsOnRelease(id))
-                setTab('release');
-              else if (tab === 'release' && id !== selected) setTab('chat');
-            }}
-            onNew={() => setDialog('new')}
-            mayPick={(id) => items.some((x) => x.id === id)}
-            onAsk={(ids) => {
-              const names = items
-                .filter((x) => ids.includes(x.id))
-                .map((x) => x.source?.external_key ?? x.no);
-              setAiText(undefined);
-              setAiRefs([
-                { kind: 'page', items: names, title: t('ai.ref.picked', { n: names.length }) },
-              ]);
-              setAiKey((k) => k + 1);
-              setAi({ id: null });
-              setDock('ai');
-            }}
-            filter={
-              <TicketFilter
-                value={filter}
-                onChange={setFilter}
-                labels={availableLabels}
-                loadFields={calls.fieldFilters}
-              />
-            }
-          />
-        )}
-        {page?.page === 'board' ? (
-          <LayoutBoard host={layoutHost} state={board} />
-        ) : requestId ? (
-          <RequestPane
-            key={requestId}
-            id={requestId}
-            world={world}
-            sourceName={(id) => sourceNames[id]?.name ?? ''}
-            onTicket={(r) => void openRequest(r)}
-            onDrop={async (r) => {
-              await requests.drop(r);
-              setRequestId(null);
-              await loadWaiting();
-            }}
-          />
-        ) : selected && lost === selected && detail?.id !== selected ? (
-          // never the ticket opened before it under its name
-          <main className="glass panel col grow wb-main wb-empty">
-            <div className="f15 w7">{t('wb.lost.title')}</div>
-            <div className="f13 t3" style={{ margin: '6px 0 14px' }}>
-              {t('wb.lost.sub')}
-            </div>
-            <button
-              type="button"
-              className="cc-btn cc-btn-md cc-btn-sec"
-              onClick={() => void loadDetail(selected).catch(() => {})}
-            >
-              {t('wb.lost.retry')}
-            </button>
-          </main>
-        ) : vm ? (
-          <>
-            <TicketView
-              ticket={vm}
-              aiEdits={aiEdits}
-              page={itemPage}
-              tab={tab}
-              onTab={(x) => {
-                leaveRound();
-                setTab(x);
-              }}
-              busy={busy}
-              reviewError={reviewError}
-              onApprove={() => void approve()}
-              onReject={() => openReject()}
-              onSendBack={openReject}
-              onFixer={fixerIssue ? (w) => void openFixer(w) : undefined}
-              onOpenRound={reviewTabs.openRound}
-              onRedo={(text) => void redo(text)}
-              onLater={doLater}
-              onAnswer={answerHalted}
-              onAddAccount={detail ? () => openProject(detail.project_id) : undefined}
-              onOpenPlan={(session) => {
-                setAiOpen(session);
-                setDock('ai');
-              }}
-              onAsk={listening ? answerHalted : topic.ask}
-              onOpenFile={setOpenFile}
-              onDecide={async (id, decision) => {
-                try {
-                  return await topic.model.decide(id, decision);
-                } finally {
-                  if (selected) void loadDetail(selected);
-                  void loadList();
-                }
-              }}
-              onWithdraw={topic.model.withdraw}
-              onPlatformConfirm={platformConfirm}
-              onTakeover={askTakeover}
-              takeover={takeoverCalls}
-              second={secondCalls}
-              onRecall={sourceRecall}
-              onEditPage={
-                pageEdit.canEdit && !pageEdit.editing
-                  ? () => layoutHost.open({ slot: 'item_page', page: 'edit' })
-                  : undefined
-              }
-              panel={
-                ownTab ||
-                (slots.ticket?.panel ?? (tab === 'release' ? release.panel : reviewTabs.panel))
-              }
-              banner={pageEdit.editing ? <SeeNote /> : slots.ticket?.banner}
-              badges={slots.ticket?.badges}
-              pluginTabs={slots.ticket?.tabs}
-              tools={slots.ticket?.tools}
-              same={
-                detail && same ? (
-                  <SameTop detail={detail} reports={said} me={me.id} note={sameNote} {...same} />
-                ) : undefined
-              }
-              found={
-                detail && origin?.ticket?.id === detail.id ? (
-                  <FoundBlock
-                    r={origin}
-                    world={world}
-                    onNext={(r) => {
-                      void readSaid().catch(() => {});
-                      if (r.ticket?.id !== detail.id) void openRequest(r);
-                      else void loadDetail(detail.id);
-                    }}
-                  />
-                ) : undefined
-              }
-              triage={
-                detail && triageView ? (
-                  <TicketTriageSection
-                    ticketId={detail.id}
-                    ticketNo={detail.source?.external_key ?? detail.no}
-                    ticketStatus={detail.status}
-                    sourceUrl={detail.source?.url ?? null}
-                    round1QueueReason={
-                      detail.rounds[0]?.status === 'queued'
-                        ? (detail.rounds[0].queue_reason ?? null)
-                        : null
-                    }
-                    view={triageView}
-                    calls={triageApi}
-                    projects={allProjects}
-                    members={allMembers}
-                    onUpdated={(next) => {
-                      setTriageView(next);
-                      void loadDetail(detail.id);
-                      void loadList();
-                    }}
-                    onOpenTicketRef={(ref) => {
-                      const key = ref.startsWith('ticket:') ? ref.slice('ticket:'.length) : ref;
-                      const found = items.find(
-                        (x) => x.no === key || x.source?.external_key === key || x.id === key,
-                      );
-                      if (found) openTicket(found.id, 'chat');
-                    }}
-                  />
-                ) : null
-              }
-              timeline={slots.ticket?.timeline}
-            />
-            {inList ? null : onRelease ? (
-              release.rail
-            ) : reviewTabs.panel || ownTab ? null : (
-              <TicketRail
-                page={itemPage}
-                rail={vm.rail}
-                cards={slots.ticket?.rail}
-                team={
-                  detail && (
-                    <LayoutSlot
-                      key={detail.id}
-                      slot="ticket_side"
-                      ticket={detail.no}
-                      host={layoutHost}
-                    />
-                  )
-                }
-                same={
-                  detail && same ? (
-                    <SameCards
-                      detail={detail}
-                      reports={said}
-                      world={world}
-                      sourceName={(id) => connectors.find((c) => c.id === id)?.name ?? ''}
-                      onOpen={setOpenFile}
-                      busy={same.busy}
-                      onSplit={same.onSplit}
-                    />
-                  ) : undefined
-                }
-                waiting={waitingNext}
-                onRelease={() => setTab('release')}
-                onComplete={complete}
-                onPlatformConfirm={platformConfirm}
-                onTakeover={askTakeover}
-                onStop={stopRound}
-                onRestart={restartRound}
-                onReopen={() => setDialog('reopen')}
-              />
-            )}
-          </>
-        ) : (
-          <main className="glass panel col grow wb-main wb-empty">
-            <div className="f15 w7">{t(items.length ? 'wb.empty.pick' : 'wb.empty.none')}</div>
-            <div className="f13 t3" style={{ marginTop: 6 }}>
-              {t('wb.empty.hint')}
-            </div>
-          </main>
-        )}
-      </SeeOnly>
+      {page ? (
+        <SeeOnly on={pageEdit.editing}>
+          {page.page === 'board' ? <LayoutBoard host={layoutHost} state={board} /> : workNode}
+        </SeeOnly>
+      ) : (
+        <ProjectPage
+          w={chat}
+          me={me.display_name}
+          projects={allProjects}
+          failed={projectsLost}
+          onRetry={readProjects}
+          id={spot.project}
+          onPick={toProject}
+          session={projectSession}
+          read={readWork}
+          repos={setup.repos}
+          place={world}
+          onWork={(row) => openWork(row.ref, { row })}
+          work={workNode}
+          seek={seek}
+          resume={resume}
+          onSettings={(id) => (id ? openProject(id) : openDock('settings', 'projects'))}
+        />
+      )}
       {taking ? (
         <SmallDialog
           title={t('wb.takeover.btn')}
@@ -2230,21 +2304,7 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
         />
       ) : null}
       {openFile ? <FileViewer file={openFile} image={calls.image} onClose={closeFile} /> : null}
-      {dialog === 'new' ? (
-        <NewRequestDialog
-          places={projects}
-          me={me.display_name}
-          meId={me.id}
-          loadFixers={calls.fixers}
-          onUpload={requests.upload}
-          onClose={() => setDialog(null)}
-          onSubmit={async (body) => {
-            const made = await requests.create(body);
-            setDialog(null);
-            await openRequest(made);
-          }}
-        />
-      ) : null}
+      {newDialog}
     </Shell>
   );
 }

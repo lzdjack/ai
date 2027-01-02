@@ -397,6 +397,8 @@ export function RequestPane(p: {
   /** it became a ticket */
   onTicket: (r: RequestView) => void;
   onDrop: (r: RequestView) => Promise<void>;
+  /** 回到来的地方 */
+  back?: React.ReactNode;
 }) {
   const t = useT();
   const { world: w, onTicket } = p;
@@ -411,6 +413,7 @@ export function RequestPane(p: {
   if (!r)
     return (
       <main className="glass panel col grow wb-main">
+        {p.back ? <header className="wb-head row">{p.back}</header> : null}
         {unread ? <RequestUnread unread={unread} onRetry={read} /> : null}
       </main>
     );
@@ -427,7 +430,10 @@ export function RequestPane(p: {
   return (
     <main className="glass panel col grow wb-main">
       <header className="wb-head">
-        <h1 className="ell">{r.title}</h1>
+        <div className="row g8">
+          {p.back}
+          <h1 className="ell">{r.title}</h1>
+        </div>
         <div className="f12 t3" style={{ marginTop: 2 }}>
           {[r.source?.key, state].filter(Boolean).join(' · ')}
         </div>

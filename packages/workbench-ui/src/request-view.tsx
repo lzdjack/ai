@@ -21,7 +21,7 @@ import {
   type Live,
   type Tone,
 } from '@cloudcraft/ui-kit';
-import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { TaskLine } from './ai-task.tsx';
 import { shortTime } from './ticket-map.ts';
 
@@ -45,6 +45,8 @@ export interface RequestCalls {
   handOver(r: RequestView): Promise<RequestView>;
   /** take back what was remembered of the place a person named */
   forget(r: RequestView): Promise<RequestView>;
+  /** 「不用修」 */
+  drop(r: RequestView): Promise<unknown>;
 }
 
 /** What the blocks need of the page around them. */
@@ -428,6 +430,91 @@ export function Where(p: {
   );
 }
 
+/** 先给 AI 觉得像的几个，别的搜出来选 */
+export function PlaceButtons(p: {
+  /** 像的排在前面 */
+  offered: Place[];
+  places: Place[];
+  busy: boolean;
+  onPlace: (id: string) => void;
+  onDrop?: (() => void) | undefined;
+}) {
+  const t = useT();
+  const [other, setOther] = useState(false);
+  const [q, setQ] = useState('');
+  const word = q.trim().toLowerCase();
+  const hits = p.places.filter((x) => x.name.toLowerCase().includes(word));
+  return (
+    <div className="col g8">
+      <div className="row g8 wk-wrap">
+        {p.offered.map((x, i) => (
+          <button
+            key={x.id}
+            type="button"
+            className={`cc-btn cc-btn-sm cc-btn-${i ? 'sec' : 'pri'}`}
+            disabled={p.busy}
+            onClick={() => p.onPlace(x.id)}
+          >
+            {x.name}
+          </button>
+        ))}
+        <button
+          type="button"
+          className="cc-btn cc-btn-sm cc-btn-sec"
+          aria-expanded={other}
+          disabled={p.busy}
+          onClick={() => setOther(!other)}
+        >
+          {t('place.other')}
+        </button>
+        {p.onDrop ? (
+          <button
+            type="button"
+            className="cc-btn cc-btn-sm cc-btn-ghost"
+            disabled={p.busy}
+            onClick={p.onDrop}
+          >
+            {t('place.drop')}
+          </button>
+        ) : null}
+      </div>
+      {other ? (
+        <div className="col g4">
+          <label className="cc-search cc-search-sm">
+            <SearchIcon width={14} height={14} />
+            <input
+              autoFocus
+              value={q}
+              aria-label={t('place.search')}
+              placeholder={t('place.search')}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Escape') return;
+                e.stopPropagation();
+                setOther(false);
+              }}
+            />
+          </label>
+          <div className="wk-places">
+            {hits.map((x) => (
+              <button
+                key={x.id}
+                type="button"
+                className="cc-menu-item"
+                disabled={p.busy}
+                onClick={() => p.onPlace(x.id)}
+              >
+                {x.name}
+              </button>
+            ))}
+            {hits.length ? null : <span className="f12 t3">{t('place.none')}</span>}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** the places a report may go to, those that fit it first */
 export const placesFor = <T extends { id: string }>(r: RequestView, places: T[]): T[] => {
   const first = [
@@ -631,6 +718,8 @@ export function NotHere(p: {
 export function AskBlock(p: {
   r: RequestView;
   world: RequestWorld;
+  /** 「不用修」也放在这里；它自己的那一页下面另有一个 */
+  canDrop?: boolean;
   onNext: (r: RequestView) => void;
 }) {
   const t = useT();
@@ -714,22 +803,23 @@ export function AskBlock(p: {
       {note}
       {!r.can.answer ? null : choose ? (
         <>
-          {offered.map((c) => (
-            <div key={c.project_id} className="row g8 rq-other">
-              <div className="col grow" style={{ minWidth: 0 }}>
-                <span className="f13 w6">{w.placeName(c.project_id)}</span>
-                <span className="f12 t3">{c.why}</span>
-              </div>
-              <button
-                type="button"
-                className="cc-btn cc-btn-sm cc-btn-sec"
-                disabled={busy}
-                onClick={() => answer({ place: c.project_id })}
-              >
-                {t('request.here')}
-              </button>
-            </div>
-          ))}
+          <PlaceButtons
+            offered={offered.map((c) => ({ id: c.project_id, name: w.placeName(c.project_id) }))}
+            places={places}
+            busy={busy}
+            onPlace={(place) => answer({ place })}
+            onDrop={
+              p.canDrop
+                ? () => void run(() => w.calls.drop(r).then(() => w.onChanged()))
+                : undefined
+            }
+          />
+          <div className="f12 t3">
+            {t('place.like', {
+              project: w.placeName(offered[0]!.project_id),
+              why: offered[0]!.why,
+            })}
+          </div>
           <div className="row g8">
             <button type="button" className="f12 w6 wb-link rv-plain" onClick={() => setSay(true)}>
               {t('request.none')}
@@ -883,7 +973,7 @@ export function RequestCard(p: { id: string; world: RequestWorld }) {
           ) : null}
         </>
       ) : r.ticket ? null : (
-        <AskBlock r={r} world={w} onNext={setR} />
+        <AskBlock r={r} world={w} canDrop onNext={setR} />
       )}
       {doing ? (
         <TaskLine
@@ -918,109 +1008,5 @@ export function RequestCard(p: { id: string; world: RequestWorld }) {
       {asking && r.can.move ? <NotHere r={r} world={w} busy={busy} onMove={move} /> : null}
       {error ? <div className="wb-err">{error}</div> : null}
     </div>
-  );
-}
-
-/** 主对话右栏：最近说的这张走到哪了，用上了记住的哪几条 */
-export function RequestRail(p: { id: string; world: RequestWorld }) {
-  const t = useT();
-  const { world: w } = p;
-  const [r] = useRequest(w, p.id);
-  const place = useFoundPlace(w, r);
-  if (!r || r.progress) return null;
-  const s = r.ticket?.status;
-  const over = s === 'in_review' || s === 'approved' || s === 'done';
-  const halted =
-    s === 'needs_help'
-      ? t('request.st.needs_help')
-      : r.ticket?.no_credit
-        ? t('wb.status.no_credit')
-        : null;
-  type Dot = 'done' | 'now' | 'ask' | 'next';
-  const steps: { dot: Dot; title: string; sub: string }[] = [
-    { dot: 'done', title: t('request.rail.heard'), sub: r.ticket?.title ?? r.title },
-    r.joined && r.ticket
-      ? {
-          dot: 'done',
-          title: t('same.rail.step'),
-          sub: t(r.joined.together ? 'same.together' : 'same.rail.step.sub', {
-            no: r.ticket.no,
-          }),
-        }
-      : r.ticket
-        ? {
-            dot: 'done',
-            title: t('request.rail.find'),
-            sub: r.place?.took_sec
-              ? t('request.rail.found', { place, n: r.place.took_sec })
-              : place,
-          }
-        : r.status === 'finding'
-          ? r.looking?.for === 'same'
-            ? { dot: 'now', title: t('same.finding'), sub: t('same.finding.sub') }
-            : { dot: 'now', title: t('request.rail.finding'), sub: t('request.finding.start') }
-          : {
-              dot: 'ask',
-              title: t('request.rail.find'),
-              sub: t(
-                r.can.attach
-                  ? 'request.rail.attach'
-                  : r.attach?.state === 'no_build'
-                    ? 'request.rail.no_build'
-                    : 'request.rail.not_found',
-              ),
-            },
-    {
-      dot: over ? 'done' : halted ? 'ask' : r.ticket ? 'now' : 'next',
-      title: t(over ? 'request.rail.fixed' : 'request.rail.fix'),
-      sub: halted ?? t('request.rail.fix.sub'),
-    },
-    {
-      dot: s === 'in_review' ? 'now' : over ? 'done' : 'next',
-      title: t('request.rail.see'),
-      sub: t('request.rail.see.sub'),
-    },
-  ];
-  const COLOR: Record<Dot, string> = {
-    done: 'var(--green)',
-    now: 'var(--teal)',
-    ask: 'var(--orange)',
-    next: 'var(--text-3)',
-  };
-  const used = r.evidence.filter((e) => e.kind === 'lesson');
-  return (
-    <>
-      <div className="card aic-mini">
-        <div className="wb-mini">{t('request.rail.title')}</div>
-        {steps.map((x, i) => (
-          <div key={i} className="wb-tl">
-            <div className="wb-tl-rail">
-              <span className="wb-tl-bul" style={{ background: COLOR[x.dot] }} />
-              {i < steps.length - 1 ? <i /> : null}
-            </div>
-            <div
-              className="grow"
-              style={{ minWidth: 0, ...(i < steps.length - 1 ? { paddingBottom: 8 } : {}) }}
-            >
-              <div className="f13 w6">{x.title}</div>
-              <div className="f12 t3 ell">{x.sub}</div>
-            </div>
-          </div>
-        ))}
-      </div>
-      {used.length ? (
-        <div className="card aic-mini">
-          <div className="wb-mini">{t('request.rail.used')}</div>
-          {used.map((e) => (
-            <Fragment key={e.ref}>
-              <div className="f13">{e.label}</div>
-              {e.by ? (
-                <div className="f12 t3">{t('request.rail.taught', { name: e.by })}</div>
-              ) : null}
-            </Fragment>
-          ))}
-        </div>
-      ) : null}
-    </>
   );
 }

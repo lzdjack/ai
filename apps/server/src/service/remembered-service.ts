@@ -45,6 +45,7 @@ export function listRemembered(
       const rows = await rememberedPage(tx, reader, {
         filter: q.filter ?? 'all',
         q: q.q?.trim() ?? '',
+        project: q.project ?? null,
         cursor: q.cursor ?? null,
         limit: PAGE + 1,
       });

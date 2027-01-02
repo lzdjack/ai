@@ -7,39 +7,6 @@ export const monthDay = (iso: string, t: Translate) => {
   const d = new Date(iso);
   return t('ly.md', { m: d.getMonth() + 1, d: d.getDate() });
 };
-export function BoardRow(p: {
-  state: ViewState;
-  active: boolean;
-  host: LayoutHost;
-  /** tickets in the list that need help, shown after 「团队自己搭的」 */
-  help?: number;
-}) {
-  const t = useT();
-  const v = p.state.view;
-  if (!v?.layout && !v?.can_edit && !p.state.error) return null;
-  return (
-    <button
-      type="button"
-      className={'wb-row row ly-board-row' + (p.active ? ' is-on' : '')}
-      onClick={() => p.host.open({ page: 'board', slot: 'board' })}
-    >
-      <span className="cc-uis-ic cc-btn-pri ly-board-icon">
-        <LayersIcon width={18} height={18} />
-      </span>
-      <span className="col g4">
-        <b className="wb-row-title">{t('ly.board')}</b>
-        <span className="wb-row-note">
-          {p.state.error ||
-            (v?.layout
-              ? [t('ly.team'), p.help ? t('ly.help_n', { n: p.help }) : '']
-                  .filter(Boolean)
-                  .join(' · ')
-              : t('ly.empty_slot'))}
-        </span>
-      </span>
-    </button>
-  );
-}
 export function LayoutBoard({ host, state }: { host: LayoutHost; state: ViewState }) {
   const t = useT(),
     v = state.view,

@@ -51,6 +51,8 @@ export const RememberedQuery = Type.Object(
   {
     filter: Type.Optional(Type.Enum([...REMEMBERED_FILTERS])),
     q: Type.Optional(Type.String({ maxLength: 100 })),
+    /** 只要记在这个项目上的 */
+    project: Type.Optional(Uuid),
     cursor: Type.Optional(
       Type.String({ pattern: '^[01]\\|[0-9T:.Z-]{20,32}\\|[0-9a-f-]{36}$', maxLength: 80 }),
     ),

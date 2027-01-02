@@ -171,12 +171,6 @@ export function useRemembered(calls: AiCalls) {
 }
 export type RememberedBook = ReturnType<typeof useRemembered>;
 
-/** 左栏那一行的小字 */
-export const rememberedSub = (l: RememberedList, t: Translate) =>
-  l.to_decide
-    ? t('remembered.row_pending', { n: l.total, m: l.to_decide })
-    : t('remembered.row', { n: l.total });
-
 const DAY = 86_400_000;
 const UNUSED_DAYS = 60;
 const UNDO_MS = 6_000;
@@ -625,6 +619,8 @@ export function RememberedMain(p: {
   /** 我是谁：「你教的」 */
   me: string;
   onOpenTicket: (id: string) => void;
+  /** 回到来的地方 */
+  back?: ReactNode;
 }) {
   const t = useT();
   const { book, calls } = p;
@@ -706,6 +702,7 @@ export function RememberedMain(p: {
   return (
     <main className="glass panel col grow wb-main">
       <div className="row g10 aic-head">
+        {p.back}
         <span className="aic-ic is-lg">
           <BookIcon width={16} height={16} />
         </span>

@@ -1,6 +1,6 @@
 // PC shell (01 §3, approved design PC-主界面): top bar 64px, icon-only Dock, three glass panels.
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import chatIcon from './assets/dock-chat.svg';
+import projectIcon from './assets/dock-project.svg';
 import releaseIcon from './assets/dock-release.svg';
 import settingsIcon from './assets/dock-settings.svg';
 import { useT } from './i18n.tsx';
@@ -220,11 +220,11 @@ export function TopBar(p: {
   );
 }
 
-export type DockKind = 'ai' | 'chat' | 'release' | 'skills' | 'market' | 'settings';
+export type DockKind = 'ai' | 'project' | 'release' | 'skills' | 'market' | 'settings';
 
 const DOCK_ICON: Record<DockKind, () => ReactNode> = {
   ai: () => <DockAiIcon />,
-  chat: () => <img src={chatIcon} alt="" />,
+  project: () => <img src={projectIcon} alt="" />,
   release: () => <img src={releaseIcon} alt="" width={24} height={24} />,
   skills: () => <DockSkillsIcon />,
   market: () => <DockMarketIcon />,

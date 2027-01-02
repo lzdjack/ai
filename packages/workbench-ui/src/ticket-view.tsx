@@ -772,6 +772,8 @@ export interface Placed {
 export function TicketView(
   p: {
     ticket: TicketDetailVM;
+    /** 标题左边的返回 */
+    left?: ReactNode;
     /** 事项的页面配置：标签和按钮放哪些、怎么排 */
     page: ItemPage;
     tab: TicketTab;
@@ -887,6 +889,7 @@ export function TicketView(
     <main className="glass panel col grow wb-main">
       <header className="wb-head">
         <div className="row g12">
+          {p.left}
           {k.source ? (
             k.source.icon ? (
               <span className="appic ob-mark">
