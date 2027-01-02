@@ -399,7 +399,9 @@ const reportWords = (x: AiReportItem, t: Translate): string =>
         })
       : x.merged
         ? t('ai.report.merged', { into: intoName(x.merged) })
-        : t(x.plan ? 'aic.task.plan.waiting' : `ai.report.${x.state}`),
+        : x.child
+          ? t(`ai.report.child_${x.state}`, { child: x.child.title })
+          : t(x.plan ? 'aic.task.plan.waiting' : `ai.report.${x.state}`),
     ...(x.left ? [t(`ai.report.left.${x.left}`)] : []),
   ].join(t('rt.dot'));
 
