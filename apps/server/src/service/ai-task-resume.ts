@@ -17,10 +17,12 @@ import {
 import { guardOf } from '../ai/guard.ts';
 import { postAiInbox } from '../ai/inbox.ts';
 import type { AiWorkerSettings } from '../ai/settings.ts';
+import { PLAN_FIRST } from '../ai/task-brief.ts';
 import { outOfCredit } from '../ai/turn-end.ts';
 import { AI_TASK_STEP } from '../orchestrator/flow.ts';
 import { completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { roundAsks, turnTail, workedSince } from '../repo/ai-task-repo.ts';
+import { planLocked } from '../repo/plan-repo.ts';
 import { runnerCanHostComputers, teamComputerRunner } from '../repo/computer-repo.ts';
 import { publish } from './changes.ts';
 import { usedUp } from './ai-usage-service.ts';
@@ -185,6 +187,9 @@ export async function afterTaskTurn(
     });
   };
   const n = Number(times ?? 0);
+  const planFirst = await planLocked(tx, task.id);
+  // 计划写好了：等人点头，不催
+  if (!end && planFirst && task.plan) return;
 
   // 「AI 只能看、不能改」打开着：等管理员关掉
   if (end === 'read_only') return again('resume', n, s.taskWaitMs, 'read_only');
@@ -214,7 +219,8 @@ export async function afterTaskTurn(
   // 没断，但话说完了没交改动：只有工作流的步骤才有「交」这件事
   if (!node) return;
   if (tail.missing) return giveUp('missing', tail.missing);
-  if (await childrenBusy(tx, task.id)) return again('nudge', n, s.taskWaitMs, 'children');
+  if (!planFirst && (await childrenBusy(tx, task.id)))
+    return again('nudge', n, s.taskWaitMs, 'children');
   if (n >= s.taskResumeMax) return giveUp('no_delivery');
   await again('nudge', n + 1, 0, null);
 }
@@ -336,7 +342,9 @@ export async function resumeTask(tx: Tx, r: Resume): Promise<'gone' | 'wait' | '
     payload: {
       text: kids.length
         ? `The sub-tasks have stopped working. Their branches: ${kids.map((k) => `${k.branch} (${k.title})`).join('; ')}. Fetch them, check what they pushed, merge what is right into this task's branch, then go on.`
-        : SAY[kind],
+        : (await planLocked(tx, r.task_id))
+          ? PLAN_FIRST
+          : SAY[kind],
       round_no: t.roundNo ?? 1,
       hidden: true,
     },

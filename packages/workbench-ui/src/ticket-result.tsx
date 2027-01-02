@@ -192,6 +192,15 @@ function Asides({
           ))}
         </Section>
       ) : null}
+      {r.notDone.length ? (
+        <Section title={t('wb.result.not_done', { n: r.notDone.length })}>
+          {r.notDone.map((x, i) => (
+            <div key={i} className="f13 t2 wb-res-nd">
+              {x}
+            </div>
+          ))}
+        </Section>
+      ) : null}
       {r.later.length ? (
         <Section title={t('wb.result.later', { n: r.later.length })}>
           {r.later.map((a) => (
@@ -255,7 +264,7 @@ export function ResultCard({
         {late}
         {diagnosis}
         {r.noLogs ? <div className="f12 t3">{r.noLogs}</div> : null}
-        {r.decisions.length || r.later.length ? (
+        {r.decisions.length || r.notDone.length || r.later.length ? (
           <div className="card wb-res is-asides">{asides}</div>
         ) : null}
       </>

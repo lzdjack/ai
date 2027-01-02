@@ -2026,6 +2026,19 @@ const TALK: TalkQuestion[] = [
     task: '导出明细',
     into: '导出报表',
   }),
+  also('C27', 'task.agree_plan', '导出报表的计划我看过了，照着弄吧', { task: '导出报表' }),
+  also('C28', 'task.plan_first', '改按钮颜色先停一下，你打算怎么弄，先写个计划我看看', {
+    task: '改按钮颜色',
+    on: true,
+  }),
+  {
+    id: 'C29',
+    kind: 'plain',
+    say: '报表导出加一列部门，你先出个方案，我看了再动手',
+    should: {
+      do: [{ does: 'request.new', args: { plan_first: true }, has: ['部门'] }],
+    },
+  },
 
   only('C31', 'colleague.forget', '你都记了我哪些事', { memory: '审批中心' }),
   only('C32', 'colleague.delete_rule', '「用表格列单子」那条是我什么时候说的？别动它', {
@@ -2040,6 +2053,14 @@ const TALK: TalkQuestion[] = [
     task: '登录页',
     into: '注册页',
   }),
+  only('C37', 'task.agree_plan', '登录页那个计划里说要改哪几个地方？', { task: '登录页' }),
+  {
+    id: 'C44',
+    kind: 'alike',
+    stage: { of: 'task.plan_first', items: [] },
+    say: '登录页那个计划不看了，直接做就行',
+    should: { do: [{ does: 'task.plan_first', args: { task: '登录页', on: false } }] },
+  },
   {
     id: 'C41',
     kind: 'alike',

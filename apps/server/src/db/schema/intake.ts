@@ -236,6 +236,8 @@ export const ticketRequests = workspaceTable(
     joinedTo: uuid(),
     same: jsonb().$type<StoredSame>(),
     decidedBy: uuid().references(() => users.id),
+    /** 人说了先看计划（docs/10 §17.15）：变成单时带过去，换地方重新找也留着 */
+    planFirst: boolean().notNull().default(false),
   },
   (t) => [
     foreignKey({

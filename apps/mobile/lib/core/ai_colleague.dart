@@ -1042,6 +1042,22 @@ class AiTaskNotifier extends AsyncNotifier<AiTaskDetail> {
       throw ApiFailure.from(e);
     }
   }
+
+  /// 同意计划的这一版（10 §17.15 第 16 条）
+  Future<void> agree(int version) async {
+    try {
+      await ref
+          .read(apiProvider)
+          .ai
+          .postWorkspacesAiSessionsByIdPlanAgree(
+            ws: ref.read(authProvider).workspaceId!,
+            id: sessionId,
+            body: V1WorkspacesWsAiSessionsIdPlanAgreeRequestBody(version: version),
+          );
+    } on Object catch (e) {
+      throw ApiFailure.from(e);
+    }
+  }
 }
 
 /// 「动态」收件箱（AC7d，06 §16.2 D13）：按筛选条件读最近 30 天的主动检查发现与定时结果

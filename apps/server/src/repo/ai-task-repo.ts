@@ -9,9 +9,11 @@ import {
   type AiQuestion,
   type AiTaskBrief,
 } from '@cloudcraft/core-protocol';
-import { sql } from 'drizzle-orm';
-import { ASK_PERSON_TOOL } from '../ai/task-brief.ts';
+import { eq, sql, type SQLWrapper } from 'drizzle-orm';
+import { ASK_PERSON_TOOL, TASK_STEPS_TOOL } from '../ai/task-brief.ts';
+import type { StepNote } from '../ai/task-steps.ts';
 import type { Orm, Tx } from '../db/client.ts';
+import { aiDurableSessions, aiSessions } from '../db/schema/index.ts';
 
 /** 这个写入单位里的任务单；子任务、重开都只有第一份算数 */
 export async function taskBriefOf(tx: Tx | Orm, durableSessionId: string) {
@@ -36,6 +38,29 @@ export async function taskFileChanges(
      group by c->>'path'
      order by c->>'path'`);
   return r.rows;
+}
+
+/**
+ * AI 现列的步骤（docs/10 §17.15 第 1 条）：这一轮里 task_steps 最新那次的结果；新一轮的材料投进来以后重新列。
+ * `durable` 是写入单位的那一列
+ */
+export const stepsSql = (durable: SQLWrapper | string) =>
+  sql<StepNote[] | null>`(select e.record->'model'->0->'details'->'steps'
+    from ai_record_entries e
+    where e.durable_session_id = ${durable} and e.record->>'kind' = 'pi.tool-result'
+      and e.record->'model'->0->>'toolName' = ${TASK_STEPS_TOOL}
+      and e.record->'model'->0->'details'->'steps' is not null
+      and e.id > coalesce((select max(m.id) from ai_record_entries m
+        where m.durable_session_id = ${durable} and m.record->>'kind' = ${AI_WORKFLOW_MATERIAL_ENTRY}
+          and m.record->'data'->>'hidden' is null and m.record->'data'->>'merged' is null), 0)
+    order by e.id desc limit 1)`;
+
+export async function stepsOf(tx: Tx | Orm, sessionId: string): Promise<StepNote[]> {
+  const [s] = await tx
+    .select({ steps: stepsSql(aiSessions.durableSessionId) })
+    .from(aiSessions)
+    .where(eq(aiSessions.id, sessionId));
+  return s?.steps ?? [];
 }
 
 /** 一轮里问过的一件事（ask_person 的结果）：自己定的（chose）、停下来问的（blocked），或没让它再停的（missing） */
@@ -162,3 +187,15 @@ export async function workedSince(
         and coalesce(record->'model'->0->>'isError', 'false') <> 'true') as ok`);
   return r.rows[0]?.ok === true;
 }
+
+/**
+ * 改任务以前先锁住它的会话，和 AI 工作进程一个顺序：那边拿着会话去记任务的「最后活动」，这边先改任务再往会话里投，
+ * 两边就互相等死了
+ */
+export const lockSessionOf = (tx: Tx, sessionId: string) =>
+  tx
+    .select({ id: aiDurableSessions.id })
+    .from(aiDurableSessions)
+    .innerJoin(aiSessions, eq(aiSessions.durableSessionId, aiDurableSessions.id))
+    .where(eq(aiSessions.id, sessionId))
+    .for('update', { of: aiDurableSessions });

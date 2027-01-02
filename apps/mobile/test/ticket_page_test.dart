@@ -135,6 +135,7 @@ Map<String, Object?> _delivery(String risk, List<(String, bool)> checks) => {
   'skills': null,
   'diagnosis': null,
   'decisions': <Object>[],
+  'not_done': <Object>[],
 };
 
 Map<String, Object?> _detail(
@@ -1845,11 +1846,29 @@ void main() {
       ..put({
         ..._detail('7', '导出按钮没反应', 'fixing', _round(status: 'fixing')),
         'no_credit': false,
-        'round_task': {'session_id': 's1', 'state': 'asking', 'step': 'plan', 'asked': null},
+        'round_task': {'session_id': 's1', 'state': 'asking', 'steps': <Object>[], 'plan': null, 'asked': null},
       });
     final l = await _start(tester, server);
     await _open(tester, '导出按钮没反应');
     expect(find.text(l.wbStatusTaskAsking), findsWidgets);
+  });
+
+  testWidgets('a plan waits for the nod (PJ5): the ticket says so, who answers for it gets a way to the plan', (
+    tester,
+  ) async {
+    final server = TicketServer();
+    Map<String, Object?> ticket(bool mine) => {
+      ..._detail('7', '导出按钮没反应', 'fixing', _round(status: 'fixing')),
+      'no_credit': false,
+      'is_assignee': mine,
+      'round_task': {'session_id': 's1', 'state': 'asking', 'steps': <Object>[], 'plan': 'waiting', 'asked': null},
+    };
+    server.put(ticket(true));
+    final l = await _start(tester, server);
+    await _open(tester, '导出按钮没反应');
+    expect(find.text(l.wbStatusPlanWaiting), findsWidgets);
+    expect(find.text(l.wbPlanWaiting), findsOneWidget);
+    expect(find.text(l.wbPlanOpen), findsOneWidget);
   });
 
   testWidgets('a result on the phone: changed twice is one new round, a thing left alone is done on its own', (

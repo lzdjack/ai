@@ -127,6 +127,7 @@ export const ENDPOINTS: Record<string, For> = {
   // AI 同事
   'POST ~/ai/commands': TALK,
   'POST ~/ai/sessions': 'colleague.new_topic',
+  'POST ~/ai/sessions/:id/plan/agree': 'task.agree_plan',
   'POST ~/ai/approvals/:id/decision': ANSWER,
   'POST ~/confirmations/:id/decide': ANSWER,
   'POST ~/ai/offers/answer': ANSWER,

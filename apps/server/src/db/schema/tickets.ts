@@ -159,6 +159,8 @@ export const tickets = projectTable(
     /** 只当标记用，走的是同一条路（docs/10 §17.7） */
     kind: text().$type<TicketKind>().notNull().default('bug'),
     contextMeta: jsonb().notNull().default({}),
+    /** 先看计划（docs/10 §17.15）：点头以前 AI 改不了代码，点头就清掉 */
+    planFirst: boolean().notNull().default(false),
   },
   (t) => [
     uniqueIndex('tickets_seq_key')

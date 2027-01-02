@@ -242,6 +242,7 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
   final text = switch (d.status) {
     TicketDetailStatus.pending => l.wbStatusPending,
     _ when queued(d) => l.wbStatusPending,
+    _ when halted?.plan ?? false => l.wbStatusPlanWaiting,
     _ when halted != null => halted.what == null ? l.wbStatusTaskAsking : l.wbStatusMissing(halted.what!),
     _ when unpaid => l.wbStatusNoCredit,
     TicketDetailStatus.fixing => human ? l.wbStatusHuman(round) : l.wbStatusFixing(round),
@@ -301,6 +302,7 @@ class Halted {
     required this.done,
     required this.access,
     required this.session,
+    this.plan = false,
   });
 
   /// null: it asks something else, in its conversation
@@ -316,6 +318,9 @@ class Halted {
 
   /// the task that asked and still listens; null: the round has to be started again
   final String? session;
+
+  /// it waits for a nod on its plan (10 §17.15)
+  final bool plan;
 }
 
 /// The model's account has no money left: the Bot goes on by itself once that is paid (ticket-map.ts `unpaid`).
@@ -330,6 +335,7 @@ Halted? haltedOf(TicketDetail d, [L? l]) {
   final task = d.roundTask;
   final asking = task?.state == AiTaskStateT.asking && r.status == TicketRoundStatus.fixing;
   final asked = asking ? task!.asked : null;
+  final plan = asking && asked == null && task!.plan == RoundTaskViewPlan.waiting;
   final what =
       asked?.text ??
       (d.status == TicketDetailStatus.needsHelp && r.executor == RoundExecutor.bot ? missingOf(r.reason ?? '') : null);
@@ -345,7 +351,8 @@ Halted? haltedOf(TicketDetail d, [L? l]) {
             if (s.milestones?.isNotEmpty ?? false) ...s.milestones! else _stepTitle(l, s),
     ],
     access: asked?.blocked == AiQuestionBlocked.access,
-    session: asked != null && d.isAssignee ? task!.sessionId : null,
+    session: (asked != null || plan) && d.isAssignee ? task!.sessionId : null,
+    plan: plan,
   );
 }
 

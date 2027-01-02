@@ -1171,9 +1171,11 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
       if (selected) await loadDetail(selected);
     }
   };
-  // 停下了: the task that asked still listens, or the round starts again with what was said
+  // 停下了: the task that asked, or that waits for a nod on its plan, still listens; else the round starts again
   const listening =
-    detail?.is_assignee && detail.round_task?.asked ? detail.round_task.session_id : null;
+    detail?.is_assignee && (detail.round_task?.asked || detail.round_task?.plan)
+      ? detail.round_task.session_id
+      : null;
   const answerHalted = async (text: string, refs?: AiRef[]) => {
     if (!listening) return retry(text);
     await aiApi.command({
@@ -1938,6 +1940,10 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
               onLater={doLater}
               onAnswer={answerHalted}
               onAddAccount={detail ? () => openProject(detail.project_id) : undefined}
+              onOpenPlan={(session) => {
+                setAiOpen(session);
+                setDock('ai');
+              }}
               onAsk={listening ? answerHalted : topic.ask}
               onOpenFile={setOpenFile}
               onDecide={async (id, decision) => {

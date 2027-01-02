@@ -8,8 +8,8 @@ import {
   AI_CLAIM_CITES,
   AI_CLAIM_UNVERIFIED,
   AI_MERGE_LEFT,
+  AI_STEP_STATES,
   AI_TASK_STATES,
-  AI_TASK_STEPS,
   GATE_LEVELS,
   GATE_RESULTS,
 } from './ai-colleague.ts';
@@ -21,7 +21,21 @@ import { DeliveryStages } from './workflow.ts';
 const uuid = Type.String({ format: 'uuid' });
 
 export const AiTaskStateT = Type.Enum([...AI_TASK_STATES]);
-export const AiTaskStepT = Type.Enum([...AI_TASK_STEPS]);
+
+/** AI 现列的一步；ms 是这一步用了多久，系统按先后两次报的时间算，还没做完、说不清的为空 */
+export const AiTaskStep = Type.Object({
+  title: Type.String(),
+  state: Type.Enum([...AI_STEP_STATES]),
+  ms: Nullable(Type.Integer()),
+});
+export type AiTaskStep = Static<typeof AiTaskStep>;
+
+/** 正在做第几步（从 1 数）：在做的那步，没有就是下一步要做的；都做完了、没列过的为空 */
+export function stepNow(steps: readonly AiTaskStep[]) {
+  const doing = steps.findIndex((s) => s.state === 'doing');
+  const at = doing < 0 ? steps.findIndex((s) => s.state === 'todo') : doing;
+  return at < 0 ? null : { n: at + 1, of: steps.length, title: steps[at]!.title };
+}
 
 /**
  * 任务单：系统按工作项和 AI 给的参数拼装，是任务会话的第一条输入。目标、验收标准里 AI 自己加的话放在 ai_notes，
@@ -72,6 +86,8 @@ export const AiTaskBrief = Type.Object({
   workflow_round: Type.Optional(Type.Integer({ minimum: 1 })),
   /** 盲写验收检查的任务（§16.12 第 2 步）：只写检查，不改代码，交上来以后才开始改 */
   writes_acceptance: Type.Optional(Type.Literal(true)),
+  /** 人说了先看计划（docs/10 §17.15）：点头以前什么都不改 */
+  plan_first: Type.Optional(Type.Literal(true)),
   at: Type.String(),
 });
 export type AiTaskBrief = Static<typeof AiTaskBrief>;
@@ -85,12 +101,38 @@ export const AiMergedInto = Type.Object({
 });
 export type AiMergedInto = Static<typeof AiMergedInto>;
 
+/** 计划里会改到的一处（docs/10 §17.15 第 23 条） */
+export const AiPlanTouch = Type.Object({
+  where: Type.String({ minLength: 1, maxLength: 200 }),
+  what: Type.String({ minLength: 1, maxLength: 200 }),
+});
+/** AI 写的计划：打算这么做、这次不做、怎么算做好、会改到 */
+export const AiTaskPlan = Type.Object({
+  /** 第几版：改一次加一，点头要带着看到的是哪一版 */
+  version: Type.Integer({ minimum: 1 }),
+  at: Type.String(),
+  /** 点过头的；以后再说先看计划，要等新的一版 */
+  agreed: Type.Boolean(),
+  steps: Type.Array(Type.String()),
+  not_doing: Type.Array(Type.String()),
+  done_when: Type.Array(Type.String()),
+  touches: Type.Array(AiPlanTouch),
+});
+export type AiTaskPlan = Static<typeof AiTaskPlan>;
+/** 计划里每一栏最多几条 */
+export const AI_PLAN_LINES_MAX = 12;
+
+/** 点头以前改不了代码：还在写计划，写好了等人点头 */
+export const AI_PLAN_WAITS = ['writing', 'waiting'] as const;
+
 /** 任务卡、左栏、右栏共用的一份：同一个任务各处显示的状态一样 */
 export const AiTaskSummary = Type.Object({
   id: uuid,
   state: AiTaskStateT,
-  /** 做到哪一步；还没开始报为空 */
-  step: Nullable(AiTaskStepT),
+  /** AI 现列的步骤，做的先后排；还没列是空的 */
+  steps: Type.Array(AiTaskStep),
+  /** 说了先看计划、还没点头（docs/10 §17.15）；没说过、点过头的为空 */
+  plan: Nullable(Type.Enum([...AI_PLAN_WAITS])),
   /** 负责人：任务以谁的身份跑 */
   owner_name: Type.String(),
   work_item_id: Nullable(uuid),
@@ -216,6 +258,8 @@ export type AiTaskResult = Static<typeof AiTaskResult>;
 export const AiTaskDetail = Type.Object({
   task: AiTaskSummary,
   brief: Nullable(AiTaskBrief),
+  /** 最新一版计划；没写过的为空。点过头的留着给人看 */
+  plan: Nullable(AiTaskPlan),
   changes: Type.Array(AiTaskRepoChange),
   /** 验收检查跑过没有：由检查运行器来跑（§16.12），没跑过时列任务单上的验收标准 */
   checks_run: Type.Boolean(),

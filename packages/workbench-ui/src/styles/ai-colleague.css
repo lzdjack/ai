@@ -1322,14 +1322,13 @@
   background: var(--btn-danger-bg);
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--red) 22%, transparent);
 }
-.aic-step-bar {
-  flex: 1;
-  min-width: 10px;
-  height: 2px;
-  background: var(--hair);
+.aic-step-name {
+  white-space: normal;
+  text-align: left;
 }
-.aic-step-bar.is-ok {
-  background: var(--green);
+.aic-task-line {
+  min-height: 28px;
+  text-align: left;
 }
 .aic-brief {
   padding: 12px 16px;
@@ -1401,6 +1400,34 @@
 .aic-qr:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+.aic-plan {
+  padding: 4px 18px;
+  border-radius: 20px;
+}
+.aic-plan-part {
+  padding: 12px 0;
+}
+.aic-plan-part + .aic-plan-part {
+  border-top: 1px solid var(--hair);
+}
+.aic-plan-steps {
+  margin: 0;
+  padding-left: 22px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.aic-plan-touch {
+  align-items: flex-start;
+}
+.aic-plan-touch svg {
+  flex: none;
+  margin-top: 4px;
+  color: var(--text-3);
+}
+.aic-plan-bar {
+  min-height: var(--ctl-md);
+  margin-bottom: 12px;
 }
 .aic-stopcard {
   padding: 14px 16px;

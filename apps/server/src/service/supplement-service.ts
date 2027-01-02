@@ -2,6 +2,7 @@
 // the round; the executor that runs an AI step of it hears of them with its heartbeats and tells back
 // what the model did with each: sent → read → adopted or declined. A step of the round started later
 // gets them with its task. The status only goes forward, so a late or repeated report changes nothing.
+import { planIfSaid } from './plan-service.ts';
 import crypto from 'node:crypto';
 import {
   maskSecrets,
@@ -104,6 +105,7 @@ export async function addSupplement(
       payload: { flow_instance_id: round.flowInstanceId, supplement_id: note.id },
     });
   await publishTicket(tx, ctx, t);
+  await planIfSaid(tx, ctx, ticketId, text);
 }
 
 /** What an AI step of the round is given with its task: what the Bot has not turned down. */

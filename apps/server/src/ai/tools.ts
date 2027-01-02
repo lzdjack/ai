@@ -67,6 +67,15 @@ import { ASKED_KINDS } from './refs.ts';
 import { withAiSessionTx, type AiSessionLease } from './sessions.ts';
 import type { AiWorkerSettings } from './settings.ts';
 import type { FixedRule } from './role-rules.ts';
+import { planLockedIn } from '../repo/plan-repo.ts';
+import {
+  AGREE_PLAN_TOOL,
+  ASK_PERSON_TOOL,
+  NOT_HERE_TOOL,
+  PLAN_FIRST,
+  TASK_STEPS_TOOL,
+  WRITE_PLAN_TOOL,
+} from './task-brief.ts';
 import type { Trip } from './breaker.ts';
 import type { StepDoor } from './step-door.ts';
 import {
@@ -549,6 +558,14 @@ async function decide(
   const session = await d.session(api.conversationId);
   const at = { sessionId: session.id, callKey: String(api.taskId) };
   const inTx = <T>(fn: (tx: Orm) => Promise<T>) => withAiSessionTx(d.db, d.lease, fn, d.settings);
+  // 说了先看计划、还没点头：会改东西的全拦，点了确认卡也不放（docs/10 §17.15 第 12 条）
+  if (
+    session.kind === 'task' &&
+    !BEFORE_PLAN.includes(tool.name) &&
+    (await classOf(tool, args, whoOf(session, d))).tier !== 'read' &&
+    (await inTx((tx) => planLockedIn(tx, session.id)))
+  )
+    return { block: `Not done: ${PLAN_FIRST}` };
   // 同一步里还有别的调用：前面没做成的后面停下，先一起出好的卡认过来，后面的能和这件合成一张
   const slots = live?.tools ?? [];
   const nth = slots.findIndex((s) => s.callId === call.id);
@@ -631,6 +648,17 @@ async function decide(
       return { block: NOT_RUN[gate.status] };
   }
 }
+
+/** 点头以前也能用的：报步骤、问人、写计划、点头、打开网页看、说代码不在这里；只读的不用列 */
+const BEFORE_PLAN = [
+  TASK_STEPS_TOOL,
+  ASK_PERSON_TOOL,
+  WRITE_PLAN_TOOL,
+  AGREE_PLAN_TOOL,
+  NOT_HERE_TOOL,
+  'computer_browser_open',
+  'computer_browser_look',
+];
 
 /** 和同一步里别的事一起算的：在电脑上跑的命令各归各，只看不改的可以一起做、没有先后 */
 const inStep = (t: AiTool) => !t.env && !atOnce(t);

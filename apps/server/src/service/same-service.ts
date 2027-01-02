@@ -26,6 +26,7 @@ import { findAgain } from './find-code-service.ts';
 import { permissionsOf } from './iam-service.ts';
 import { publishRequest } from './intake-service.ts';
 import { settleRequestNotices } from './notify-service.ts';
+import { planFirstOn } from './plan-service.ts';
 import { mayCreateIn } from './request-places.ts';
 import { filesOf, masked, stopMoved, ticketFor, TITLE_MAX } from './request-ticket.ts';
 import { isUsable } from './round-notice.ts';
@@ -247,6 +248,9 @@ export async function mergeTx(
   });
   const row = await joinTo(tx, ctx, mine, into, { ...how, priority: t.priority, patch });
   for (const q of more) if (q.id !== mine.id) await joinTo(tx, ctx, q, into, how);
+  // 停掉的那张还没点头的，人合到一起以后留下的那张也要先看计划（docs/10 §17.15 第 21 条）
+  if (t.planFirst && how.by === 'person' && into.ticketId)
+    await withAllProjects(tx, () => planFirstOn(tx, ctx, into.ticketId!, true));
   return row;
 }
 
@@ -409,6 +413,7 @@ async function sayAgain(tx: Tx, ctx: ActorCtx, userId: string, r: RequestRow): P
     fields: item ? { ...fields, title: masked(item.title).slice(0, TITLE_MAX) } : fields,
     createdBy: r.createdBy ?? userId,
     scopeUserId: r.scopeUserId ?? userId,
+    planFirst: r.planFirst,
     status: 'finding',
   });
   for (const f of await filesOf(tx, r.id))

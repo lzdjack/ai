@@ -13,7 +13,7 @@ import { Type, type TObject } from 'typebox';
 import { Value } from 'typebox/value';
 import { promptOf, type Action, type ActionCard } from '../actions/define.ts';
 import { ACTIONS } from '../actions/index.ts';
-import { cardOf, formOf, leftOf, runAction, titleOf } from '../actions/run.ts';
+import { cardOf, formOf, leftOf, runAction, titleOf, type ActionVia } from '../actions/run.ts';
 import { searchActions, type Found } from '../actions/search.ts';
 import { planUse, pluginNameOf, pluginTools, runUse } from '../service/assistant-plugins.ts';
 import { inRead, material, type LookupCtx } from '../service/assistant-tools.ts';
@@ -37,6 +37,24 @@ import { defineAiTool, type AiTool, type AiToolCall, type AiToolWho } from './to
 const inChat = (a: Action, args: Record<string, unknown>, who: AiToolWho) =>
   a.chat ? { ...args, [a.chat]: who.sessionId } : args;
 
+/** 这次操作是怎么来的：照哪句话、谁点的确认 */
+export const viaOf = (call: AiToolCall): ActionVia => {
+  const s = call.source;
+  return {
+    key: call.idempotencyKey,
+    clientSource: 'ai',
+    ...(s?.said ? { said: { sessionId: call.sessionId, ...s.said } } : {}),
+    turn: {
+      sessionId: call.sessionId,
+      no: call.turn,
+      said: call.said ?? '',
+      sure: call.approved === true,
+    },
+    ...(s?.confirmed ? { confirmed: s.confirmed } : {}),
+    ...(call.key ? { accessKey: call.key } : {}),
+  };
+};
+
 /** 以本人身份做一个登记过的操作；记下是照哪句话做的、谁点的确认 */
 export async function doAction(
   d: WorkToolDeps,
@@ -44,21 +62,7 @@ export async function doAction(
   a: Action,
   args: Record<string, unknown>,
 ) {
-  const s = call.source;
-  const once = () =>
-    runAction(d, ownerOf(call), a, inChat(a, args, call), {
-      key: call.idempotencyKey,
-      clientSource: 'ai',
-      ...(s?.said ? { said: { sessionId: call.sessionId, ...s.said } } : {}),
-      turn: {
-        sessionId: call.sessionId,
-        no: call.turn,
-        said: call.said ?? '',
-        sure: call.approved === true,
-      },
-      ...(s?.confirmed ? { confirmed: s.confirmed } : {}),
-      ...(call.key ? { accessKey: call.key } : {}),
-    });
+  const once = () => runAction(d, ownerOf(call), a, inChat(a, args, call), viaOf(call));
   // 同一个编号：上一次其实做成了的，再来得到的是那次的结果
   const { result, runId } =
     a.repeat === 'once' ? await once() : await retrying(once, d.retry ?? RETRY, call.signal);

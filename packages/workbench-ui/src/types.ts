@@ -206,7 +206,9 @@ export type FlowItemVM =
   /** 还差一件事：回原平台确认 (05 step 13); once confirmed it is a divider line instead */
   | { kind: 'platform'; platform: string; items: PlatformItemVM[] }
   /** 停下了，缺 ××× (01 §10.22): the one thing only a person has */
-  | ({ kind: 'halted' } & HaltedVM);
+  | ({ kind: 'halted' } & HaltedVM)
+  /** 说过先看计划：在写，或者写好了等他点头；给他去看的那段对话 (10 §17.15) */
+  | { kind: 'plan'; waiting: boolean; sessionId: string | null };
 
 /** one source report to be marked solved where it came from */
 export interface PlatformItemVM {
@@ -252,6 +254,8 @@ export interface ResultVM {
   what: string[];
   checks: string[];
   decisions: DeliveryDecision[];
+  /** what was not done or not tested, as it said itself */
+  notDone: string[];
   later: LaterAction[];
   /** what passing it leads to, beside the buttons */
   after: string;

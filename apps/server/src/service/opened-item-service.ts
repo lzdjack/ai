@@ -12,8 +12,9 @@ import type {
   AiSessionView,
   AiTaskState,
   AiWaitUntil,
+  DeliveryCard,
 } from '@cloudcraft/core-protocol';
-import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { postAiInbox } from '../ai/inbox.ts';
 import type { AiWaker } from '../ai/wake.ts';
 import { withWorkspaceTx, type Db, type Tx } from '../db/client.ts';
@@ -29,6 +30,7 @@ import {
   tickets,
 } from '../db/schema/index.ts';
 import { mergedInto, type RequestRow } from '../repo/request-repo.ts';
+import { decisionsOf } from './ai-task-resume.ts';
 import { tasksNow } from './ai-task-service.ts';
 import { taskMerged, ticketMerged, type Merged, type OpenedRef } from './merged-into.ts';
 import { filesOf, requestTitle } from './request-ticket.ts';
@@ -119,17 +121,17 @@ async function standing(tx: Tx, t: Ticket): Promise<Ticket | null> {
 }
 
 /** 正在做这一轮的任务停下来问人了；看不到那个任务的（负责人是别人）当还在做 */
-async function roundAsking(tx: Tx, t: Ticket): Promise<boolean> {
+async function roundAsking(tx: Tx, t: Ticket): Promise<Task | null> {
   const [r] = await tx
     .select({ flow: rounds.flowInstanceId })
     .from(rounds)
     .where(and(eq(rounds.ticketId, t.id), eq(rounds.roundNo, t.currentRound)));
-  if (!r?.flow) return false;
+  if (!r?.flow) return null;
   const doing = await tasksNow(
     tx,
     and(eq(aiTasks.workflowInstanceId, r.flow), eq(aiTasks.status, 'active'))!,
   );
-  return doing.some((x) => x.state === 'asking');
+  return doing.find((x) => x.state === 'asking') ?? null;
 }
 
 async function ticketState(tx: Tx, t: Ticket): Promise<AiOpenedState> {
@@ -144,16 +146,23 @@ async function ticketState(tx: Tx, t: Ticket): Promise<AiOpenedState> {
     case 'done':
       return (await isUsable(tx, t)) ? 'done' : 'dropped';
     default:
-      return (await roundAsking(tx, t)) ? 'asking' : 'working';
+      return 'working';
   }
 }
 
+/** 停下来是等他点头：是第几版计划（docs/10 §17.15 第 22 条） */
+const planOf = (x: Task | null) =>
+  x?.state === 'asking' && x.plan === 'waiting' ? { plan: x.task.plan!.version } : {};
+
 async function ofTicket(tx: Tx, ref: AiOpenedRef, t: Ticket): Promise<ItemNow> {
+  const state = await ticketState(tx, t);
+  const asking = state === 'working' ? await roundAsking(tx, t) : null;
   return {
+    ...planOf(asking),
     ref,
     no: ticketNo(t) || null,
     title: t.title,
-    state: await ticketState(tx, t),
+    state: asking ? 'asking' : state,
     ticket_id: t.id,
     session_id: null,
     mark: t.currentRound,
@@ -204,6 +213,7 @@ async function ofTask(tx: Tx, ref: AiOpenedRef, x: Task): Promise<ItemNow | null
   // 对话里开的任务不带着单子往下走，单子还没动静时照任务自己的算，不然它做完、停下来问都没人说
   if (now && now.state !== 'working') return now;
   return {
+    ...planOf(x),
     ref,
     no: now?.no ?? null,
     title: now?.title ?? x.title,
@@ -281,6 +291,30 @@ export async function itemStates(tx: Tx, refs: AiOpenedRef[]): Promise<Map<strin
     if (t) out.push(await ofTicket(tx, { type: 'ticket', id }, t));
   }
   return new Map(out.flatMap((x) => (x ? [[refKey(x.ref), x]] : [])));
+}
+
+/** 做完了要一起说的：它替人定了哪几处，什么没做、没测（§17.15 第 7 条）；交出来的那一轮记着，没有单的任务看它自己说的 */
+async function handedOver(tx: Tx, x: ItemNow): Promise<Pick<AiReportItem, 'decided' | 'not_done'>> {
+  const over = x.state === 'ready' || x.state === 'done';
+  if (x.merged || (!over && !(x.state === 'asking' && !x.ticket_id))) return {};
+  const [round] =
+    over && x.ticket_id
+      ? await tx
+          .select({ card: rounds.deliveryPayload })
+          .from(rounds)
+          .where(and(eq(rounds.ticketId, x.ticket_id), isNotNull(rounds.deliveryPayload)))
+          .orderBy(desc(rounds.roundNo))
+          .limit(1)
+      : [];
+  const card = round?.card as DeliveryCard | undefined;
+  const decided = card?.decisions ?? (x.ref.type === 'task' ? await decisionsOf(tx, x.ref.id) : []);
+  const notDone = card?.not_done ?? [];
+  return {
+    ...(decided.length
+      ? { decided: decided.map(({ question, chose }) => ({ question, chose })) }
+      : {}),
+    ...(notDone.length ? { not_done: notDone } : {}),
+  };
 }
 
 // ---------- 登记的等待 ----------
@@ -428,11 +462,13 @@ async function reportOne(tx: Tx, sessionId: string): Promise<string | null> {
   const once = new Map(
     [...waited, ...told.map((x) => x.item)].map((x) => [
       `${x.ticket_id ?? refKey(x.ref)} ${x.state}`,
-      reportLine(x),
+      x,
     ]),
   );
+  const items: AiReportItem[] = [];
+  for (const x of once.values()) items.push({ ...reportLine(x), ...(await handedOver(tx, x)) });
   const report: AiReport = {
-    items: [...once.values()],
+    items,
     wait: over ? { id: over.w.id, next: over.w.next, result: over.result } : null,
   };
   await postAiInbox(tx, {

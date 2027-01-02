@@ -16,6 +16,7 @@ import type {
   AiRoutineDetail,
   AiSessionSummary,
   AiTaskResult,
+  AiTaskPlan,
   AiTaskSummary,
   DidItem,
   ReleaseList,
@@ -111,6 +112,9 @@ import {
   TaskDid,
   TaskDot,
   TaskHead,
+  TaskPlanBar,
+  TaskPlanCard,
+  TaskLine,
   TaskQuestion,
   TaskRail,
   TaskStopped,
@@ -589,6 +593,8 @@ export interface AiConversationProps {
   onForked: (id: string) => void;
   /** 「事情到哪了」里点了没有单号的任务 */
   onOpenSession?: (id: string) => void;
+  /** 从这段对话开的任务，现在做到哪了；按会话找 */
+  taskOf?: (sessionId: string) => { id: string; title: string; task: AiTaskSummary } | null;
   onRemember: (entryId: number) => Promise<void>;
   /** 答卡以后（单子可能变了） */
   onDecided?: () => void;
@@ -608,6 +614,8 @@ export interface AiConversationProps {
   seek?: number | null | undefined;
   /** 任务：一轮做完的结果卡，放在对话最后（§16.12） */
   result?: ReactNode;
+  /** 任务：AI 先写的计划，和「就按这个做」（10 §17.15） */
+  plan?: { latest: AiTaskPlan; onAgree: () => Promise<unknown> };
   /** 任务：最近一次判定，改动写「还没提交」还是「已提交」看它 */
   taskResult?: AiTaskResult | null;
   /** 说一句就建的单（06 §16.20.1 第 43 条）：结果卡跟着单子变 */
@@ -783,7 +791,7 @@ export function AiConversation(p: AiConversationProps) {
     if (x.at) settledUntil(new Date(x.at).toISOString());
     // 搜日志各占一行，不收进去
     if (task && x.kind === 'tool' && !x.question && !x.log_lookup && !x.form) {
-      if (!x.step) tools.push(x);
+      if (!x.steps) tools.push(x);
       continue;
     }
     flushTools();
@@ -899,7 +907,17 @@ export function AiConversation(p: AiConversationProps) {
           }
         />,
       );
-    else if (x.kind === 'tool')
+    else if (x.kind === 'tool' && x.task_session_id && p.taskOf?.(x.task_session_id)) {
+      const { id, title, task: opened } = p.taskOf(x.task_session_id)!;
+      flow.push(
+        <TaskLine
+          key={x.id}
+          title={title}
+          task={opened}
+          onOpen={p.onOpenSession && (() => p.onOpenSession!(id))}
+        />,
+      );
+    } else if (x.kind === 'tool')
       flow.push(<ToolLine key={x.id} item={x} undo={undoOf(x)} onOpen={p.onOpen} />);
     else if (x.kind === 'turn_end')
       flow.push(
@@ -1019,6 +1037,7 @@ export function AiConversation(p: AiConversationProps) {
       .filter((x) => !d?.queued.some((q) => q.client_msg_id === x.client_msg_id))
       .map((x) => ({ client_msg_id: null, text: x.text, sending: true })),
   ];
+  const ended = task?.state === 'stopped' || task?.state === 'failed';
   const first = !!d && !items.length && !queued.length && p.head.kind === 'main';
 
   const into = task?.merged;
@@ -1150,6 +1169,9 @@ export function AiConversation(p: AiConversationProps) {
               ) : null}
             </div>
           ) : null}
+          {task?.plan === 'waiting' && !ended && p.plan ? (
+            <TaskPlanCard plan={p.plan.latest} />
+          ) : null}
           {d?.approvals.length ? (
             <AiLine>
               {d.approvals.length > 1
@@ -1214,6 +1236,13 @@ export function AiConversation(p: AiConversationProps) {
       </ScrollArea>
       <div className="aic-foot">
         {p.waits}
+        {task?.plan && !ended ? (
+          <TaskPlanBar
+            waiting={task.plan === 'waiting' && !!p.plan}
+            busy={busy}
+            onAgree={() => void run(() => p.plan!.onAgree())}
+          />
+        ) : null}
         {p.suggestions?.length && !first ? (
           <div className="row g8 aic-sugs">
             {p.suggestions.map((x) => (
@@ -1255,11 +1284,13 @@ export function AiConversation(p: AiConversationProps) {
             placeholder={t(
               running
                 ? 'aic.ph_steer'
-                : task?.state === 'asking'
-                  ? 'aic.task.ph_asking'
-                  : task?.state === 'stopped'
-                    ? 'aic.task.ph_stopped'
-                    : 'aic.ph',
+                : task?.plan === 'waiting'
+                  ? 'aic.task.ph_plan'
+                  : task?.state === 'asking'
+                    ? 'aic.task.ph_asking'
+                    : task?.state === 'stopped'
+                      ? 'aic.task.ph_stopped'
+                      : 'aic.ph',
             )}
             onChange={(e) => setText(e.target.value)}
             onPaste={(e) => {
@@ -1568,6 +1599,10 @@ function WorkItemCard(p: { ticket: TicketSummary; onOpen: () => void }) {
 
 // ---------- 整页 ----------
 
+/** 一行进度要的：任务会话的标题和做到哪了 */
+const lineOf = (s: AiSessionSummary | undefined) =>
+  s?.task ? { id: s.id, title: s.title ?? '', task: s.task } : null;
+
 export function AiColleaguePage(p: {
   onDraft?: (slot: UiSlot, id: string) => void;
   team?: ReactNode;
@@ -1791,10 +1826,11 @@ export function AiColleaguePage(p: {
   };
   const workTicket = summary?.work_item_id ? byId.get(summary.work_item_id) : undefined;
   // 任务的状态和步骤随回合变：每回一条、回合起停都重读一次任务详情，页头和右栏用新读到的
+  const [agreed, setAgreed] = useState(0);
   const task = useAiTask(
     p.calls,
     summary?.kind === 'task' ? id : null,
-    loadedHere ? `${d.items.length}:${d.turn?.state}` : null,
+    loadedHere ? `${d.items.length}:${d.turn?.state}:${agreed}` : null,
   );
   const taskNow = task?.task ?? summary?.task ?? null;
   useEffect(() => {
@@ -1929,6 +1965,7 @@ export function AiColleaguePage(p: {
             setPicked(next);
           }}
           onOpenSession={setPicked}
+          taskOf={(sid) => lineOf((list.items ?? []).find((s) => s.id === sid))}
           onRemember={async (entryId) => {
             if (!id) return;
             await p.calls.remember({ session_id: id, entry_id: entryId, scope: 'session' });
@@ -1972,8 +2009,30 @@ export function AiColleaguePage(p: {
               />
             ) : undefined
           }
+          plan={
+            id && task?.plan
+              ? {
+                  latest: task.plan,
+                  onAgree: async () => {
+                    await p.calls.agreePlan(id, task.plan!.version);
+                    setAgreed((n) => n + 1);
+                    void reload();
+                    p.onChanged();
+                  },
+                }
+              : undefined
+          }
           taskResult={task?.result ?? null}
-          requests={p.requests}
+          requests={{
+            ...p.requests,
+            taskOf: (ticketId) =>
+              lineOf(
+                (list.items ?? []).find(
+                  (s) => s.task?.work_item_id === ticketId && s.task.steps.length > 0,
+                ),
+              ),
+            onOpenTask: setPicked,
+          }}
           teach={{
             calls: p.calls,
             onRemembered: toRemembered,

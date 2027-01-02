@@ -172,6 +172,7 @@ Map<String, Object?> _ticketDetail({
         'skills': null,
         'diagnosis': null,
         'decisions': <Object>[],
+        'not_done': <Object>[],
       },
       'second_review': null,
       'later': <Object>[],

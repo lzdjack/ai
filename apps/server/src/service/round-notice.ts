@@ -156,6 +156,21 @@ export function tellDropped(
   });
 }
 
+/** 先看计划的：写好了，等他点头（docs/10 §17.15） */
+export const tellPlanReady = (
+  tx: Tx,
+  ctx: ActorCtx,
+  userId: string,
+  o: { ticket: NoticeTicket; key: string },
+) =>
+  notify(tx, ctx, userId, {
+    ...about(o.ticket),
+    eventType: 'round_needs_help',
+    dedupeKey: o.key,
+    title: tr('notify.plan_ready.title', { no: ticketNo(o.ticket) }),
+    body: o.ticket.title,
+  });
+
 /** 停下了：缺什么（问人的）或为什么（接不上的） */
 export const tellRoundStopped = (
   tx: Tx,
