@@ -42,9 +42,9 @@ type Session = typeof aiSessions.$inferSelect;
 const sessionRow = async (tx: Tx, id: string): Promise<Session> =>
   (await tx.select().from(aiSessions).where(eq(aiSessions.id, id)))[0]!;
 
-/** 原话和附件照搬；点卡片按钮是对着原来那张卡说的，带过去没有用 */
+/** 原话、附件和指着看的东西照搬；点的是卡上的按钮也带过去，那边照着做 */
 function wordsOf(lines: SpokenLine[]): Ask {
-  const refs = lines.flatMap((l) => l.ask.refs ?? []).filter((r) => r.kind !== 'card_action');
+  const refs = lines.flatMap((l) => l.ask.refs ?? []);
   return {
     text: lines.map((l) => l.ask.text).join('\n\n'),
     ...(refs.length ? { refs } : {}),
