@@ -68,6 +68,7 @@ function flow(id: string, repro: string, extra: Record<string, string> = {}) {
     model: null,
     claims: [],
     decisions: [],
+    not_done: [],
   });
 }
 

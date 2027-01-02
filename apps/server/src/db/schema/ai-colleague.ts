@@ -77,6 +77,7 @@ import {
   GATE_RESULTS,
   USER_CHANGE_KINDS,
   type AiMergeLeft,
+  type AiTaskPlan,
   type AiQueue,
 } from '@cloudcraft/core-protocol';
 import { LOGIN_CLIENTS } from '../events.ts';
@@ -754,6 +755,13 @@ export const aiTasks = workspaceTable(
     mergeIntoType: text().$type<(typeof AI_MERGE_INTO)[number]>(),
     /** 停掉时可能还有没推上去的改动，留在哪种电脑上 */
     mergeLeft: text().$type<AiMergeLeft>(),
+    /**
+     * 先看计划（docs/10 §17.15）：没有单号的任务，点头以前改不了代码，点头就清掉。带着单子的看单子上的那一个，
+     * 子任务看拆它的那个
+     */
+    planFirst: boolean().notNull().default(false),
+    /** 最新一版计划；点过头的留着 */
+    plan: jsonb().$type<AiTaskPlan>(),
   },
   (t): PgTableExtraConfigValue[] => [
     enumCheck('ai_tasks_merge_into_type_check', 'merge_into_type', AI_MERGE_INTO),

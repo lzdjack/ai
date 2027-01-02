@@ -40,15 +40,18 @@ import {
 } from '../db/schema/index.ts';
 import { updateRow } from '../db/write.ts';
 import { postAiInbox } from '../ai/inbox.ts';
+import { PLAN_FIRST } from '../ai/task-brief.ts';
 import { AI_TASK_STEP, BOT_STEP, pgOrchestrator } from '../orchestrator/flow.ts';
 import type { Plan } from '../orchestrator/advance.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
+import { needPlanAgreed } from '../repo/plan-repo.ts';
 import { getNodeRunWithFlow } from '../repo/runner-repo.ts';
 import { gatewayOf } from './ai-settings-service.ts';
 import { createTask, stopTurn } from './ai-task-service.ts';
 import { ApiFailure, pgCode } from './errors.ts';
 import { inWorkspace } from './iam-service.ts';
 import { moreLessons } from './lesson-service.ts';
+import { planFirstOn } from './plan-service.ts';
 import { lastRejection, preparedBranch, rejectionsOf } from './runner-service.ts';
 import { deliveryStepFinished } from './release-step-service.ts';
 import { accountText, tellAccount } from './account-added.ts';
@@ -400,12 +403,14 @@ const taskKindOf = (plan: Plan, nodeKey: string): 'code' | 'acceptance' =>
     : 'code';
 
 /** 这一步的材料：新开的任务跟着任务单一起给，接着做的作为一条消息 */
-function materialText({ roundNo, material }: Job, again: boolean) {
-  const head = again
-    ? `Round ${roundNo} of this ticket's workflow is on this task again. Go on on the same branch, push, then call request_check.`
-    : `This task does round ${roundNo} of this ticket's workflow.`;
+function materialText({ roundNo, material, ticket }: Job, again: boolean) {
+  const head = !again
+    ? `This task does round ${roundNo} of this ticket's workflow.`
+    : ticket.planFirst
+      ? `Round ${roundNo} of this ticket's workflow is on this task again. ${PLAN_FIRST}`
+      : `Round ${roundNo} of this ticket's workflow is on this task again. Go on on the same branch, push, then call request_check.`;
   return Object.keys(material).length
-    ? `${head}\nWhat this step of the workflow gives you (its instructions and Skills — read one of skills.catalog with read_skill and its ref when the task needs it — tests you must keep, the environment, review comments, checks that did not pass, what people said when they had this step run again, notes, screenshots of the replays):\n${JSON.stringify(material, null, 2)}`
+    ? `${head}\nWhat this step of the workflow gives you (its instructions and Skills — read one of skills.catalog with read_skill and its ref when the task needs it — tests you must keep, the environment, review comments, checks that did not pass, what people said when they had this step run again, the plan the person agreed to, notes, screenshots of the replays):\n${JSON.stringify(material, null, 2)}`
     : head;
 }
 
@@ -428,6 +433,7 @@ async function openAcceptance(tx: Tx, j: Job): Promise<AcceptanceOutcome | null>
     .limit(1);
   if (written) return { tests: written.tests, kept: true };
   if (await codeChanged(tx, j)) return { skipped: 'code_changed' };
+  await withPlan(tx, j);
   // 这张单另有人在做改代码任务：写了测试，下一步也开不了改代码的任务，不先写，交给人（单一写者，D6）
   const [writer] = await tx
     .select({ id: aiTasks.id })
@@ -467,9 +473,18 @@ async function openAcceptance(tx: Tx, j: Job): Promise<AcceptanceOutcome | null>
   return null;
 }
 
-/** 这张单的代码改过没有：工作流的改代码任务开过，或者以前有一轮交付过（人接手改的也算） */
+/** 这一轮里点过头的计划，交给后面的步骤照着做（docs/10 §17.15 第 15 条） */
+async function withPlan(tx: Tx, j: Job): Promise<void> {
+  const task = j.ticket.planFirst ? null : await codeTaskOf(tx, j.ticket.id);
+  if (!task?.plan || task.roundNo !== j.roundNo) return;
+  const { steps, not_doing, done_when, touches } = task.plan;
+  j.material = { ...j.material, agreed_plan: { steps, not_doing, done_when, touches } };
+}
+
+/** 这张单的代码改过没有：工作流的改代码任务开过（只写过计划的不算），或者以前有一轮交付过（人接手改的也算） */
 async function codeChanged(tx: Tx, j: Job): Promise<boolean> {
-  if (await codeTaskOf(tx, j.ticket.id)) return true;
+  const task = await codeTaskOf(tx, j.ticket.id);
+  if (task && (task.nodeRunId || (await pushedEver(tx, task.id)))) return true;
   const [delivered] = await tx
     .select({ id: rounds.id })
     .from(rounds)
@@ -484,6 +499,10 @@ async function codeChanged(tx: Tx, j: Job): Promise<boolean> {
   return !!delivered;
 }
 
+const pushedEver = async (tx: Tx, taskId: string) =>
+  (await tx.$count(gitPushes, and(eq(gitPushes.taskId, taskId), eq(gitPushes.outcome, 'pushed')))) >
+  0;
+
 /** 任务单上的目标：描述（没写就是标题）、附件名、后来别人说的同一个问题；复现步骤任务单另有一栏 */
 export const goalOf = async (tx: Tx, t: typeof tickets.$inferSelect) =>
   [t.body || t.title, filesText(t.attachments), await alsoSaid(tx, t)].filter(Boolean).join('\n\n');
@@ -492,6 +511,7 @@ export const goalOf = async (tx: Tx, t: typeof tickets.$inferSelect) =>
  * 以负责人的身份开任务，或让这张单的任务接着做（打回、检查没过回到 AI 节点：同一个任务、同一条分支，§16.2 D6）。
  */
 async function openTask(tx: Tx, j: Job) {
+  await withPlan(tx, j);
   const kept = await codeTaskOf(tx, j.ticket.id);
   if (!kept?.sessionId) return openNew(tx, j, 'code');
   if (kept.nodeRunId === j.runId) return;
@@ -584,7 +604,9 @@ function portText(j: PortJob) {
  * 试合并的冲突交给这张单的改代码任务（§6.5）：同一个任务、同一台电脑，分支换成这次的 port/ 分支；没有做过的（这一轮是
  * 人修的）就以负责人的身份开一个。
  */
-async function openPort(tx: Tx, j: PortJob) {
+async function openPort(tx: Tx, ctx: ActorCtx, j: PortJob) {
+  // 改动已经有人点过通过了，只是合不进去：不用再看计划
+  await planFirstOn(tx, ctx, j.ticket.id, false);
   const node = { workflowInstanceId: j.flowId, nodeRunId: j.runId, branch: j.port.branch };
   const kept = await codeTaskOf(tx, j.ticket.id);
   if (kept?.sessionId) {
@@ -737,6 +759,14 @@ async function noteRead(tx: Tx, ctx: ActorCtx, step: Extract<Step, { kind: 'note
   if (t) await publishTicket(tx, ctx, t);
 }
 
+/** 在等人点头（或者还在写计划）的时间不算超时 */
+async function planFirstIn(tx: Tx, ticketId: string | null): Promise<boolean> {
+  const [t] = ticketId
+    ? await tx.select({ on: tickets.planFirst }).from(tickets).where(eq(tickets.id, ticketId))
+    : [];
+  return t?.on === true;
+}
+
 /** 读这一步要做什么；节点已经不在跑、这一轮换了人做的，什么都不做 */
 async function stepOf(tx: Tx, lease: Lease): Promise<Step> {
   const [item] = (
@@ -777,7 +807,11 @@ async function stepOf(tx: Tx, lease: Lease): Promise<Step> {
   if (p.limit) {
     if (run.status !== 'running') return null;
     const task = await flowTask(tx, flow.id);
-    if (p.limit === 'timeout' && task && (await waitingToResume(tx, task.task_id)))
+    if (
+      p.limit === 'timeout' &&
+      task &&
+      ((await waitingToResume(tx, task.task_id)) || (await planFirstIn(tx, flow.ticketId)))
+    )
       return { kind: 'hold', runId: run.id };
     return {
       kind: 'limit',
@@ -802,6 +836,8 @@ async function stepOf(tx: Tx, lease: Lease): Promise<Step> {
   }
   const plan = flow.plan as Plan;
   const branch = await preparedBranch(tx, flow.id, plan);
+  // 说了先看计划：走到第一个 AI 节点先由改代码的任务写计划，材料也给改代码那一步的（docs/10 §17.15 第 15 条）
+  const codeKey = t.planFirst && plan.nodes.find((n) => n.node_kind === 'ai_agent')?.key;
   if (!branch) {
     await finishNode(tx, ctxOfLease(lease), flow.id, run.id, 'failed', {
       error: 'task.no_branch',
@@ -811,7 +847,10 @@ async function stepOf(tx: Tx, lease: Lease): Promise<Step> {
   return {
     kind: 'open',
     job: {
-      step: taskKindOf(plan, run.nodeKey) === 'acceptance' ? 'acceptance_test' : 'ai_agent',
+      step:
+        taskKindOf(plan, run.nodeKey) === 'acceptance' && !t.planFirst
+          ? 'acceptance_test'
+          : 'ai_agent',
       ws: lease.workspaceId,
       owner,
       flowId: flow.id,
@@ -819,7 +858,7 @@ async function stepOf(tx: Tx, lease: Lease): Promise<Step> {
       roundNo: round.roundNo,
       branch,
       ticket: t,
-      material: await materialOf(tx, t, flow.id, run.nodeKey, plan),
+      material: await materialOf(tx, t, flow.id, codeKey || run.nodeKey, plan),
     },
   };
 }
@@ -904,11 +943,11 @@ async function runOne(db: Db, lease: Lease) {
       db,
       opens ? step.job.owner : step.owner,
       opens ? step.job.ws : step.ws,
-      async (tx) => {
+      async (tx, ctx) => {
         if (step.kind === 'open' && step.job.step === 'acceptance_test')
           settled = await openAcceptance(tx, step.job);
         else if (step.kind === 'open') await openTask(tx, step.job);
-        else if (step.kind === 'port') await openPort(tx, step.job);
+        else if (step.kind === 'port') await openPort(tx, ctx, step.job);
         else if (step.kind === 'stop') await stopTask(tx, step.runId);
         else if (step.kind === 'account') await tellAccount(tx, step);
         else if (step.kind === 'note') await postNote(tx, step);
@@ -1011,6 +1050,8 @@ export interface CheckRequest {
   repro_tests: string[];
   /** 说明，一句一个结论，带它引用的检查项（§16.12 第 8 步） */
   claims: AiClaim[];
+  /** 要求里没做的、没测的（docs/10 §17.15 第 6 条） */
+  not_done?: string[];
   diagnosis?: { category: DiagnosisCategory; attempts: string[]; next_step?: string };
   /** 在页面上看得见 Bug 的步骤，和为什么不在页面上验：最多给一个（§16.21 第 2 条） */
   browser_repro?: TaskPageReproArgs;
@@ -1266,6 +1307,7 @@ export async function requestCheck(
   if (!t?.nodeRunId || !t.workflowInstanceId || !t.branch || t.kind !== 'code')
     throw new ApiFailure(409, 'task.not_a_node');
   if (t.status !== 'active') throw new ApiFailure(409, 'task.not_active');
+  await needPlanAgreed(tx, t.id);
   const [run] = await tx.select().from(nodeRuns).where(eq(nodeRuns.id, t.nodeRunId));
   const [flow] = await tx
     .select({ kind: flowInstances.kind, plan: flowInstances.plan })
@@ -1288,6 +1330,7 @@ export async function requestCheck(
     repro_tests: a.repro_tests,
     claims: a.claims,
     decisions: (await decisionsOf(tx, taskId)).slice(-DELIVERY_DECISIONS_MAX),
+    not_done: a.not_done ?? [],
     heads,
     task_id: taskId,
     model: routeModel(plan, run.nodeKey) ?? (await gatewayOf(tx))?.model ?? null,
@@ -1341,6 +1384,7 @@ async function portHandedIn(
     repro_tests: [],
     claims: a.claims,
     decisions: [],
+    not_done: [],
     heads: { [name]: head },
     task_id: t.id,
     model: null,

@@ -88,6 +88,7 @@ function flow(id: string, check: Record<string, string>, fix: Record<string, str
     model: null,
     claims: [],
     decisions: [],
+    not_done: [],
   };
   fs.writeFileSync(
     path.join(flowDir, 'state.json'),

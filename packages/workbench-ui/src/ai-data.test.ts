@@ -72,7 +72,8 @@ describe('任务会话头和改动说明', () => {
   const task = (over: Partial<AiTaskSummary>): AiTaskSummary => ({
     id: 't',
     state: 'running',
-    step: 'code',
+    steps: [],
+    plan: null,
     owner_name: '小刘',
     work_item_id: null,
     parent_task_id: null,
@@ -100,7 +101,7 @@ describe('任务会话头和改动说明', () => {
   it('改动写真实状态：没交过是还没提交，判定过的看审核到哪，判定之后又改的还没提交', () => {
     const [before, after] = ['2026-12-24T01:10:00Z', '2026-12-24T01:40:00Z'];
     expect(changeFate(task({}), null, before)).toBe('open');
-    expect(changeFate(task({ step: 'check' }), null, before)).toBe('submitted');
+    expect(changeFate(task({ state: 'review' }), null, before)).toBe('submitted');
     expect(changeFate(task({ state: 'review' }), result('review'), before)).toBe('submitted');
     expect(changeFate(task({ state: 'done' }), result('fixed'), before)).toBe('approved');
     expect(changeFate(task({}), result('rejected'), before)).toBe('rejected');

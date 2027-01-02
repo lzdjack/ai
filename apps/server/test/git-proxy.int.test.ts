@@ -413,6 +413,12 @@ describe('任务工作区经 Git 代理（AC6-2）', () => {
       await run(d, ['add', '.']);
       await run(d, ['commit', '-qm', 'export']);
       const head = await run(d, ['rev-parse', 'HEAD']);
+      // 说了先看计划、还没点头：自己的分支也推不上去（docs/10 §17.15 第 13 条）
+      const planFirst = (on: boolean) =>
+        su.query('update ai_tasks set plan_first = $2 where id = $1', [taskId, on]);
+      await planFirst(true);
+      expect(await push(d, {})).toMatch(/only this step's or task's/);
+      await planFirst(false);
       expect(await push(d, {})).toBe('ok');
       expect(await push(d, {}, 'HEAD:refs/heads/master')).toMatch(/only this step's or task's/);
       const rows = await su.query(
@@ -420,6 +426,7 @@ describe('任务工作区经 Git 代理（AC6-2）', () => {
         [taskId],
       );
       expect(rows.rows).toEqual([
+        { new_sha: head, outcome: 'refused', node_run_id: null },
         { new_sha: head, outcome: 'pushed', node_run_id: null },
         { new_sha: head, outcome: 'refused', node_run_id: null },
       ]);

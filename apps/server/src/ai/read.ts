@@ -16,7 +16,6 @@ import {
   type AiFileChange,
   type AiQuestion,
   type AiTaskBrief,
-  type AiTaskStep,
   type AiExplanation,
   type AiItem,
   type AiOpen,
@@ -38,6 +37,7 @@ import type { TaughtRecord } from '../service/teach-service.ts';
 import * as schema from '../db/schema/index.ts';
 import { outcomeOf } from './outlet.ts';
 import { askOf, ASKED_KINDS, textOf } from './refs.ts';
+import { shownSteps, type StepNote } from './task-steps.ts';
 import { TOO_MANY, USED_UP } from './turn-end.ts';
 
 export interface Reader {
@@ -279,7 +279,7 @@ export interface ToolCards {
   question?: AiQuestion;
   /** 想停下来问但没让问的：缺的是什么 */
   missing?: string;
-  step?: AiTaskStep;
+  steps?: StepNote[];
   task_session_id?: string;
   request_id?: string;
   /** 教一次：哪张单从哪到哪、记了哪一条；显示什么由读的一方按本人此刻的权限补 */
@@ -561,6 +561,7 @@ export async function transcript(
           ...(tr.details?.did ? { did: tr.details.did } : {}),
           ...(tr.details?.changed ? { changed: true } : {}),
         },
+        ...(tr.details?.steps ? { steps: shownSteps(tr.details.steps) } : {}),
         ...(tr.details?.suggestion ? { suggestion: tr.details.suggestion } : {}),
         ...(tr.details?.explanation ? { explanation: tr.details.explanation } : {}),
         ...(tr.details?.form ? { form: { ...tr.details.form, done: false } } : {}),
@@ -569,7 +570,6 @@ export async function transcript(
           'command',
           'question',
           'layout_draft',
-          'step',
           'task_session_id',
           'request_id',
           'undid',

@@ -51,6 +51,8 @@ import { fillForms } from './ai-form-service.ts';
 import { fillLookups } from './log-lookup-service.ts';
 import { inWorkspace, readInWorkspace } from './iam-service.ts';
 import { notify } from './notify-service.ts';
+import { planInTask } from './plan-service.ts';
+import { wantsPlan } from './plan-words.ts';
 import { spokenVia } from './request-source.ts';
 import { tr } from './i18n.ts';
 import { postAiInbox } from '../ai/inbox.ts';
@@ -712,8 +714,11 @@ export async function aiCommand(
 
   if ('duplicate' in prepared) return { client_msg_id: id, status: 'duplicate', reason: null };
   if ('reject' in prepared) return rejected(id, prepared.reject ?? null);
-  const fresh = await inWorkspace(db, who.userId, who.workspaceId, async (tx) => {
+  const fresh = await inWorkspace(db, who.userId, who.workspaceId, async (tx, ctx) => {
     let any = false;
+    // 对任务说了先看计划：这句话还没到 AI 那里就先拦住（docs/10 §17.15 第 10 条）
+    const { taskId } = prepared.row;
+    if (taskId && 'text' in cmd && wantsPlan(cmd.text)) await planInTask(tx, ctx, taskId);
     if (who.key && prepared.posts.some((p) => p.kind === 'message' || p.kind === 'steer'))
       await spendMessage(tx, who.key);
     for (const p of prepared.posts) {

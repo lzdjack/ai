@@ -165,6 +165,38 @@ const jobs = async (x: Ready) => {
         );
     });
 };
+/** 其中两个说过先看计划，计划写好了，等他点头 */
+const planned = async (x: Ready) => {
+  await jobs(x);
+  for (const title of ['导出报表', '登录页']) {
+    const { rows } = await x.su.query<{ session: string }>(
+      `update ai_tasks set plan_first = true, plan = $2 from ai_sessions s
+        where s.id = ai_tasks.session_id and s.title = $1 and ai_tasks.owner_user_id = $3
+        returning ai_tasks.session_id as session`,
+      [
+        title,
+        JSON.stringify({
+          version: 1,
+          at: new Date().toISOString(),
+          agreed: false,
+          steps: [`${title}加一列`],
+          not_doing: [],
+          done_when: ['页面上看得到这一列'],
+          touches: [],
+        }),
+        x.s.userId,
+      ],
+    );
+    x.picked.set(`${title}的会话`, rows[0]!.session);
+  }
+  // 点头、先停下都会叫醒任务里的 AI；这里只看操作自己改了什么，先占着不让它开工
+  await x.su.query(
+    `update ai_durable_sessions d set lease_owner = 'bench', lease_expires_at = now() + interval '1 hour'
+      from ai_sessions s join ai_tasks t on t.session_id = s.id
+      where s.durable_session_id = d.id and t.owner_user_id = $1`,
+    [x.s.userId],
+  );
+};
 /** 全队共用的几条：在用的，或者等点头的 */
 const taught =
   (status: 'active' | 'pending', texts: string[], place?: string) => async (x: Ready) => {
@@ -357,6 +389,21 @@ export const COLLEAGUE_STAGES: Record<string, Stage> = {
   'task.merge': {
     ...own,
     ready: jobs,
+    no_button: true,
+    press: async () => null,
+  },
+  'task.agree_plan': {
+    ...own,
+    ready: planned,
+    press: async ({ args, id }) => ({
+      url: `/ai/sessions/${id(`${args.task as string}的会话`)}/plan/agree`,
+      body: { version: args.version },
+    }),
+  },
+  // 只能在对话里说；真的拦没拦住，plan.int.test.ts 里有
+  'task.plan_first': {
+    ...own,
+    ready: planned,
     no_button: true,
     press: async () => null,
   },

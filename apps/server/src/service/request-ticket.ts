@@ -148,6 +148,11 @@ export async function ticketFor(
     });
     made = { ticketId: ticket.id, projectId, made: true };
   }
+  // 说了先看计划的（docs/10 §17.15 第 8 条）
+  if (r.planFirst)
+    await withAllProjects(tx, () =>
+      updateRow(tx, ctx, tickets, made.ticketId, { planFirst: true } as never),
+    );
   if (old)
     await withAllProjects(tx, () =>
       updateRow(tx, ctx, tickets, old.id, {

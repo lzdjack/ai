@@ -2,13 +2,23 @@
 import type { AiReport, AiReportItem, AiTaskSummary } from '@cloudcraft/core-protocol';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { ReportCard, TaskHead, taskSub } from './ai-task.tsx';
+import {
+  ReportCard,
+  TaskHead,
+  TaskLine,
+  TaskStepList,
+  progressOf,
+  taskSub,
+  TaskPlanBar,
+  TaskPlanCard,
+} from './ai-task.tsx';
 
 const into = { no: 'M-12', title: '导出报表慢', ticket_id: 'k1', session_id: null };
 const task = (x: Partial<AiTaskSummary>): AiTaskSummary => ({
   id: 't1',
   state: 'running',
-  step: 'code',
+  steps: [],
+  plan: null,
   owner_name: '林某',
   work_item_id: null,
   parent_task_id: null,
@@ -71,4 +81,53 @@ it('回报：并走了的能点到留下的那件，没合成的说为什么', (
     'ai.report.not_merged',
   );
   expect(html({})).toContain('ai.report.dropped');
+});
+
+it('步骤：没做完一步一行，都做完收成一行；对话里只占一行', () => {
+  const t = (k: string) => k;
+  const steps = [
+    { title: '加导出按钮', state: 'done' as const, ms: 190_000 },
+    { title: '导出的列', state: 'doing' as const, ms: null },
+  ];
+  const html = renderToStaticMarkup(<TaskStepList task={task({ steps })} />);
+  for (const x of ['加导出按钮', '导出的列', 'aic.task.steps.ms', 'aic-spin'])
+    expect(html).toContain(x);
+  const done = steps.map((s) => ({ ...s, state: 'done' as const }));
+  const over = renderToStaticMarkup(<TaskStepList task={task({ steps: done })} />);
+  expect(over).toContain('aic.task.steps.done');
+  expect(over).not.toContain('加导出按钮');
+  expect(renderToStaticMarkup(<TaskStepList task={task({})} />)).toBe('');
+  expect(progressOf(task({ steps }), t)).toBe('aic.task.steps.at');
+  expect(progressOf(task({ steps: done }), t)).toBe('aic.task.steps.done');
+  expect(taskSub(task({ steps }), t)).toBe('aic.task.list.running');
+  // 还没列步骤的只写状态
+  expect(taskSub(task({}), t)).toBe('aic.task.state.running');
+  const line = renderToStaticMarkup(<TaskLine title="审批单加导出" task={task({ steps })} />);
+  for (const x of ['审批单加导出', 'aic.task.steps.at']) expect(line).toContain(x);
+});
+
+it('先写的计划：四块内容，空的不显示；写好了才有按钮；左栏和回报写等你点头', () => {
+  const t = (k: string) => k;
+  const plan = {
+    version: 2,
+    at: '2027-01-01T00:00:00Z',
+    agreed: false,
+    steps: ['表里加一列归档时间', '详情加归档'],
+    not_doing: ['批量归档'],
+    done_when: ['归档后列表里看不到'],
+    touches: [{ where: '审批服务', what: '1 张表' }],
+  };
+  const html = renderToStaticMarkup(<TaskPlanCard plan={plan} />);
+  for (const x of [...plan.steps, '批量归档', '归档后列表里看不到', 'aic.task.plan.touch'])
+    expect(html).toContain(x);
+  const less = renderToStaticMarkup(
+    <TaskPlanCard plan={{ ...plan, not_doing: [], touches: [] }} />,
+  );
+  expect(less).not.toContain('aic.task.plan.not_doing');
+  expect(less).not.toContain('aic.task.plan.touches');
+  const bar = (waiting: boolean) =>
+    renderToStaticMarkup(<TaskPlanBar waiting={waiting} busy={false} onAgree={() => {}} />);
+  expect(bar(true)).toContain('aic.task.plan.agree');
+  expect(bar(false)).not.toContain('<button');
+  expect(taskSub(task({ state: 'asking', plan: 'waiting' }), t)).toBe('aic.task.plan.waiting');
 });

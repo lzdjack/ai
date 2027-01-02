@@ -93,6 +93,8 @@ export interface AiCalls extends DidCalls {
   aiGuard(): Promise<AiGuardView>;
   /** 任务详情右栏（§16.2 D6）：来源、代码改动、验收检查、这个任务的电脑、子任务 */
   task(sessionId: string): Promise<AiTaskDetail>;
+  /** 「就按这个做」：点的是看到的那一版，刚改过的会被拒（10 §17.15） */
+  agreePlan(sessionId: string, version: number): Promise<AiTaskDetail>;
   /** 定时（AC7a）：列表、详情、暂停继续、删除、打开看过了 */
   routines(): Promise<AiRoutineList>;
   routine(id: string): Promise<AiRoutineDetail>;
@@ -773,6 +775,6 @@ export function changeFate(
       : result.stage === 'rejected'
         ? 'rejected'
         : 'approved';
-  if (x.state === 'review' || x.step === 'check' || x.step === 'review') return 'submitted';
+  if (x.state === 'review') return 'submitted';
   return x.state === 'done' ? null : 'open';
 }

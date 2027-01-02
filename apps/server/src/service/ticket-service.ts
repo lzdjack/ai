@@ -15,7 +15,6 @@ import {
   ROUND_ACTIVE,
   type CompleteTicketRequest,
   type RetryRoundRequest,
-  AI_TASK_AI_STEPS,
   DEFAULT_RISK_RULES,
   SEND_TO_PC,
   evidenceName,
@@ -168,6 +167,7 @@ import {
   tellRoundStopped,
   type NoticeTicket,
 } from './round-notice.ts';
+import { planIfSaid } from './plan-service.ts';
 import { activeFallbackOwner, canSeeProject } from './ticket-owner.ts';
 import {
   enqueueTriageTx,
@@ -181,7 +181,7 @@ import {
   triageResults,
   type StoredTriageSuggestion,
 } from '../db/schema/index.ts';
-import { grants, RELEASE_UNFINISHED } from '@cloudcraft/core-protocol';
+import { grants, RELEASE_UNFINISHED, stepNow } from '@cloudcraft/core-protocol';
 
 export const ROUND_DELIVER = 'round_deliver';
 export const deliverKey = (roundId: string) => `round_deliver:${roundId}`;
@@ -2048,16 +2048,17 @@ export function ticketDetail(
               .filter((x) => x.flowInstanceId === flowId && x.nodeKey === n.key)
               .sort((a, b) => b.attemptNo - a.attemptNo)[0];
             // an AI step is done by a task (06 §16.2 D6): its progress is the task's steps
-            const at = last?.status === 'running' ? working.round_task?.step : undefined;
+            const listed = last?.status === 'running' ? (working.round_task?.steps ?? []) : [];
             return {
               key: n.key,
               title: n.title ?? null,
               status: last?.status ?? 'pending',
               ...(last?.status === 'running' && last.errorRaw ? { waits: last.errorRaw } : {}),
-              ...(isAiTaskNode(n.node_kind)
+              ...(isAiTaskNode(n.node_kind) && listed.length
                 ? {
-                    milestones: AI_TASK_AI_STEPS.map((x) => tr(`aic.task.step.${x}`)),
-                    milestone: at ? tr(`aic.task.step.${at}`) : null,
+                    milestones: listed.map((x) => x.title),
+                    // all done and not handed in yet: still at the last one
+                    milestone: stepNow(listed)?.title ?? listed.at(-1)!.title,
                   }
                 : {}),
             };
@@ -2381,6 +2382,7 @@ export async function sendBackIn(
     location,
   });
   await noteCorrection(tx, ctx, 'review', t.projectId, category);
+  await planIfSaid(tx, ctx, t.id, comment);
   return round.roundNo;
 }
 
@@ -2971,6 +2973,7 @@ export async function retryIn(
   await settleTicketNotices(tx, ctx, t.id, { events: ['round_needs_help'] });
   await pgOrchestrator.signal(tx, ctx, flow.id, { type: 'rework', toNodeKey: to });
   if (req.already_done) await settleStep(tx, flow.id, to, userId);
+  await planIfSaid(tx, ctx, t.id, note);
   await publish(tx, ctx, {
     entity: 'ticket',
     entityId: fresh.id,
@@ -3301,6 +3304,7 @@ async function deliverOne(
         summary: String(d.summary ?? ''),
         verification: String(d.verification ?? ''),
         decisions: human ? [] : (task?.decisions ?? []),
+        not_done: human ? [] : (task?.not_done ?? []),
         repos: repoFacts,
         checks: Object.entries(verdict).map(([key, ok]) => ({ key, ok: !!ok })),
         ...(vo.failed_checks ? { failed_checks: vo.failed_checks as FailedCheck[] } : {}),

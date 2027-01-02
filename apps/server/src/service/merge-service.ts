@@ -17,7 +17,6 @@ import {
   type Tx,
 } from '../db/client.ts';
 import {
-  aiDurableSessions,
   aiInbox,
   aiSessions,
   aiTasks,
@@ -32,7 +31,7 @@ import {
 import { redact } from '../db/write.ts';
 import { claimWork, completeWork, enqueueWork } from '../orchestrator/queue.ts';
 import { primaryOf } from '../repo/request-repo.ts';
-import { taskBriefOf } from '../repo/ai-task-repo.ts';
+import { lockSessionOf, taskBriefOf } from '../repo/ai-task-repo.ts';
 import { goalOf } from './ai-node-service.ts';
 import { requeue } from './ai-task-resume.ts';
 import { stopTurn, taskBranch, tasksNow } from './ai-task-service.ts';
@@ -42,6 +41,7 @@ import { tr } from './i18n.ts';
 import { SAVE_LEASE_SECONDS, saveTask } from './merge-save.ts';
 import type { OpenedRef } from './merged-into.ts';
 import { itemStates, noteOpened, refKey, reportLine } from './opened-item-service.ts';
+import { planFirstOn, planInTask } from './plan-service.ts';
 import { mayCreateIn } from './request-places.ts';
 import { filesOf, masked } from './request-ticket.ts';
 import { heldTickets, mergeTx, needCancel } from './same-service.ts';
@@ -247,18 +247,6 @@ const keyOf = (r: PieceRef) => `${AI_MERGE_WORK}:${r.type}:${r.id}`;
 
 /** 停之前在做、在排队的，合不成时要接着做；停下来问人的、人自己停的照旧等人 */
 const ON = ['running', 'queued', 'stuck', 'no_credit'];
-
-/**
- * 改任务以前先锁住它的会话，和 AI 工作进程一个顺序：那边拿着会话去记任务的「最后活动」，这边先改任务再往会话里投，
- * 两边就互相等死了
- */
-const sessionFirst = (tx: Tx, sessionId: string) =>
-  tx
-    .select({ id: aiDurableSessions.id })
-    .from(aiDurableSessions)
-    .innerJoin(aiSessions, eq(aiSessions.durableSessionId, aiDurableSessions.id))
-    .where(eq(aiSessions.id, sessionId))
-    .for('update', { of: aiDurableSessions });
 
 /** 任务留着，代码推得上去；记上并到哪，停下正在跑的回合。先碰会话、再改任务，和 AI 工作进程的顺序一样 */
 async function hold(tx: Tx, t: TreeTask, into: PieceRef, id: string): Promise<SavingTask> {
@@ -479,7 +467,7 @@ async function notMerged(tx: Tx, ctx: ActorCtx, lease: Lease, job: MergeJob, cod
   const why = tr(`error.${code}`);
   for (const t of job.tasks)
     await readAs(tx, t.owner, async () => {
-      await sessionFirst(tx, t.session_id);
+      await lockSessionOf(tx, t.session_id);
       const [free] = await tx
         .update(aiTasks)
         .set({ mergeInto: null, mergeIntoType: null })
@@ -530,11 +518,12 @@ async function finish(
   left: Map<string, AiMergeLeft>,
 ): Promise<void> {
   const tree = await tasksOf(tx, gone);
+  const gonePlan = gone.type === 'task' && !gone.task.parentTaskId && gone.task.planFirst;
   const about = await aboutOf(tx, gone, kept, tree, [...left.values()]);
   for (const t of tree)
     if (t.active)
       await readAs(tx, t.owner, async () => {
-        if (t.session) await sessionFirst(tx, t.session);
+        if (t.session) await lockSessionOf(tx, t.session);
         await tx
           .update(aiTasks)
           .set({
@@ -562,6 +551,11 @@ async function finish(
     });
     request = mine!.id;
   }
+  // 停掉的任务还没点头的，留下的那件也要先看计划（docs/10 §17.15 第 21 条）；单子和单子的 mergeTx 里带过去了
+  if (gonePlan && kept.type === 'ticket')
+    await withAllProjects(tx, () => planFirstOn(tx, ctx, kept.ticket.id, true));
+  if (gonePlan && kept.type === 'task')
+    await readAs(tx, kept.task.ownerUserId, () => planInTask(tx, ctx, kept.task.id));
   if (kept.type === 'ticket')
     await toTicket(tx, ctx, kept.ticket, gone, { about, files, by, request, left });
   else if (gone.type === 'task') await toTask(tx, kept.task, gone, about, files);
@@ -630,7 +624,7 @@ async function toTask(
   files: CarriedFile[],
 ) {
   await readAs(tx, kept.ownerUserId, async () => {
-    await sessionFirst(tx, kept.sessionId!);
+    await lockSessionOf(tx, kept.sessionId!);
     const more = gone.task.repos.filter((r) => !kept.repos.includes(r));
     const repos = [...kept.repos, ...more];
     await tx

@@ -10,8 +10,14 @@ import { NoPage } from './browser-repro.ts';
 import { Nullable, Page } from './schema-kit.ts';
 import { SUPPLEMENT_STATUSES, type IsolationTier } from './runner-transport.ts';
 import { UsedSkill } from './skills.ts';
-import { AI_TASK_STATES, AI_TASK_STEPS } from './ai-colleague.ts';
-import { AcceptanceCheckView, AiClaim, AiQuestion } from './api-ai-task.ts';
+import { AI_TASK_STATES } from './ai-colleague.ts';
+import {
+  AcceptanceCheckView,
+  AI_PLAN_WAITS,
+  AiClaim,
+  AiQuestion,
+  AiTaskStep,
+} from './api-ai-task.ts';
 import { DeliveryStages } from './workflow.ts';
 
 /** What a release waits for a person to do, wherever it is told: the ticket list, 等你决定, find_tickets. */
@@ -418,6 +424,7 @@ export const DeliveryDecision = Type.Object({
 export type DeliveryDecision = Static<typeof DeliveryDecision>;
 /** a card shows this many of them at most */
 export const DELIVERY_DECISIONS_MAX = 10;
+export const DELIVERY_NOT_DONE_MAX = 10;
 
 /**
  * 「要你点头才做」一件（06 §16.20.1 U3）：修的时候先没做的动作。todo 还没点，doing 点了、AI 还没去做，
@@ -489,6 +496,8 @@ export const DeliveryCard = Type.Object({
   claims: Type.Array(AiClaim),
   /** 替你定的: what the task settled by itself this round, collected from its session (06 §16.20.1 U2) */
   decisions: Type.Array(DeliveryDecision),
+  /** 没做的: what was asked for and not done, or done and not tested, as the task said when it handed in */
+  not_done: Type.Array(Type.String()),
 });
 export type DeliveryCard = Static<typeof DeliveryCard>;
 
@@ -641,7 +650,10 @@ export type TicketList = Static<typeof TicketList>;
 export const RoundTaskView = Type.Object({
   session_id: Type.String(),
   state: Type.Enum(AI_TASK_STATES),
-  step: Nullable(Type.Enum(AI_TASK_STEPS)),
+  /** the steps it listed, in order; empty until it has (10 §17.15) */
+  steps: Type.Array(AiTaskStep),
+  /** the person wants to see a plan first (10 §17.15): being written, or waiting for the nod */
+  plan: Nullable(Type.Enum([...AI_PLAN_WAITS])),
   /** what it stopped to ask and nobody answered yet (06 §16.20.1 U2) */
   asked: Nullable(AiQuestion),
 });

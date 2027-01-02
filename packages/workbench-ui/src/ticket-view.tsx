@@ -302,6 +302,8 @@ interface ReviewActions {
   /** 停下了: answers what is missing; 去加账号 */
   onAnswer?: ((text: string) => Promise<void>) | undefined;
   onAddAccount?: (() => void) | undefined;
+  /** 去看 AI 先写的计划 */
+  onOpenPlan?: ((sessionId: string) => void) | undefined;
   busy?: boolean;
   /** error returned when the review failed (shown as .cc-toast, never swallowed) */
   reviewError?: string | null;
@@ -512,6 +514,19 @@ function Flow({ item, actions }: { item: FlowItemVM; actions: FlowActions }) {
     return (
       <div style={{ marginLeft: 40 }}>
         <HaltedCard h={item} onAnswer={actions.onAnswer} onAddAccount={actions.onAddAccount} />
+      </div>
+    );
+  if (item.kind === 'plan')
+    return (
+      <div className="card row g10 wb-plan" style={{ marginLeft: 40 }}>
+        <span className="f13 w6 grow">
+          {t(item.waiting ? 'wb.plan.waiting' : 'aic.task.plan.writing')}
+        </span>
+        {item.waiting && item.sessionId && actions.onOpenPlan ? (
+          <Button variant="pri" onClick={() => actions.onOpenPlan!(item.sessionId!)}>
+            {t('wb.plan.open')}
+          </Button>
+        ) : null}
       </div>
     );
   if (item.kind === 'takeover')
@@ -1013,6 +1028,7 @@ export function TicketView(
                     actions={{
                       onAnswer: p.onAnswer,
                       onAddAccount: p.onAddAccount,
+                      onOpenPlan: p.onOpenPlan,
                       onFixer: p.onFixer,
                       onOpenRound: p.onOpenRound,
                       onDecide: p.onDecide,

@@ -2,6 +2,7 @@
 // 8～10, PC-AI同事-说一句就修): its code is being looked for, was found, is asked for, or someone else looks.
 // The report's own page, the top of its ticket and the card in the conversation are made of these.
 import type {
+  AiTaskSummary,
   ChangeData,
   RequestEvidence,
   RequestJoined,
@@ -21,6 +22,7 @@ import {
   type Tone,
 } from '@cloudcraft/ui-kit';
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { TaskLine } from './ai-task.tsx';
 import { shortTime } from './ticket-map.ts';
 
 type Translate = ReturnType<typeof useT>;
@@ -63,6 +65,9 @@ export interface RequestWorld {
   /** after an answer: the lists read again */
   onChanged: () => void;
   onOpenTicket: (ticketId: string) => void;
+  /** the task that works on a ticket, when the caller has it among their conversations: how far it is */
+  taskOf?: (ticketId: string) => { id: string; title: string; task: AiTaskSummary } | null;
+  onOpenTask?: (sessionId: string) => void;
   /** set for those who may set up a model */
   onModelSettings?: () => void;
 }
@@ -809,6 +814,7 @@ export function RequestCard(p: { id: string; world: RequestWorld }) {
       setR(await w.calls.split(r));
       w.onChanged();
     });
+  const doing = r.ticket && w.taskOf?.(r.ticket.id);
   return (
     <div className="card col g10 rq-card">
       <div className="row g8">
@@ -879,6 +885,13 @@ export function RequestCard(p: { id: string; world: RequestWorld }) {
       ) : r.ticket ? null : (
         <AskBlock r={r} world={w} onNext={setR} />
       )}
+      {doing ? (
+        <TaskLine
+          title=""
+          task={doing.task}
+          onOpen={w.onOpenTask && (() => w.onOpenTask!(doing.id))}
+        />
+      ) : null}
       {r.ticket ? (
         <div className="row g8 rq-foot">
           <span className="f12 t3 grow">{r.ticket.no}</span>

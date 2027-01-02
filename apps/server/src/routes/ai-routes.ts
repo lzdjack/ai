@@ -44,6 +44,7 @@ import { Type, type Static } from 'typebox';
 import type { AiWaker } from '../ai/wake.ts';
 import { newTopic, readFeed, sendCard } from '../actions/colleague/inbox.ts';
 import { confirmed, editMemory, forget, remember } from '../actions/colleague/memory.ts';
+import { agreePlan } from '../actions/colleague/plans.ts';
 import { checkNow, proactive } from '../actions/colleague/proactive.ts';
 import { dropRoutine, editRoutine } from '../actions/colleague/routines.ts';
 import { dropWait } from '../actions/colleague/waits.ts';
@@ -178,6 +179,23 @@ export function aiRoutes(
     `${B}/sessions/:id/task`,
     { schema: { params: One, response: { 200: AiTaskDetail } } },
     async (req) => readAiTask(db, who(req), (req.params as Static<typeof One>).id),
+  );
+  app.post(
+    `${B}/sessions/:id/plan/agree`,
+    {
+      schema: {
+        params: One,
+        headers: ActionHeaders,
+        body: Type.Object({ version: Type.Integer({ minimum: 1 }) }),
+        response: { 200: AiTaskDetail },
+      },
+    },
+    async (req) => {
+      const { id } = req.params as Static<typeof One>;
+      const { task } = await readAiTask(db, who(req), id);
+      await act(req, agreePlan, { task: task.id, ...(req.body as { version: number }) });
+      return readAiTask(db, who(req), id);
+    },
   );
   app.get(
     `${B}/sessions/:id/guard`,

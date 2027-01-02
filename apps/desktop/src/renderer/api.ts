@@ -1258,6 +1258,8 @@ export function aiCalls(ws: string): AiCalls {
     routineSeen: (id) => call<unknown>('POST', `${a}/routines/${id}/seen`),
     routineResults: () => call<AiRoutineResultList>('GET', `${a}/routine-results`),
     waits: (id) => call<AiWaitList>('GET', `${a}/sessions/${id}/waits`),
+    agreePlan: (id, version) =>
+      call<AiTaskDetail>('POST', `${a}/sessions/${id}/plan/agree`, { version }),
     cancelWait: (id) => call<unknown>('DELETE', `${a}/waits/${id}`),
     remembered: (q) => {
       const s = new URLSearchParams();

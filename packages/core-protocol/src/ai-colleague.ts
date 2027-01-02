@@ -290,10 +290,9 @@ export const AI_TASK_STATES = [
   'running',
 ] as const;
 export type AiTaskState = (typeof AI_TASK_STATES)[number];
-/** 任务的步骤（定稿图 PC-AI同事-任务详情）：前四步 AI 做到哪自己报，后两步是系统的（检查运行器、人审核） */
-export const AI_TASK_STEPS = ['read', 'plan', 'code', 'self_test', 'check', 'review'] as const;
-export type AiTaskStep = (typeof AI_TASK_STEPS)[number];
-export const AI_TASK_AI_STEPS = ['read', 'plan', 'code', 'self_test'] as const;
+/** 任务的步骤是 AI 现列的（docs/10 §17.15 第 1 条）：一步现在怎么样，一共最多几步 */
+export const AI_STEP_STATES = ['todo', 'doing', 'done'] as const;
+export const AI_STEPS_MAX = 12;
 /** 任务单（§16.2 D6）：系统拼装、作为任务会话的第一条输入；data 是结构化的任务单 */
 export const AI_TASK_BRIEF_ENTRY = 'cc.task_brief';
 /** 工作流材料（06 §17.1 第 8 条）：工作流节点投给任务的材料，模型当输入读、界面不显示成用户消息 */

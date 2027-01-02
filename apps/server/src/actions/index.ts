@@ -15,6 +15,7 @@ import { checkNow, proactive } from './colleague/proactive.ts';
 import { dropRoutine, editRoutine, newRoutine } from './colleague/routines.ts';
 import { dropWait, wait } from './colleague/waits.ts';
 import { addRule, deleteRule, editRule } from './colleague/rules.ts';
+import { agreePlan, planFirst } from './colleague/plans.ts';
 import { mergeTask } from './colleague/tasks.ts';
 import { undoDone } from './colleague/undo.ts';
 import { arrangePage, defaultLayout, revertLayout, saveLayout } from './layout/layouts.ts';
@@ -346,6 +347,8 @@ const DOES = [
   connectComputer,
   removeComputer,
   mergeTask,
+  agreePlan,
+  planFirst,
   // 打开、筛选
   openPage,
   openItem,

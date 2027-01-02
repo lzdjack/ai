@@ -55,6 +55,17 @@ class _AiTaskPageState extends ConsumerState<AiTaskPage> {
     await _do(ref.read(aiSessionProvider(widget.id).notifier).stop);
   }
 
+  /// 「就按这个做」：点的是看到的那一版；刚改过的会被拒，重读一次就看到新的
+  Future<void> _agree(AiTaskPlan plan) async {
+    try {
+      await ref.read(aiTaskProvider(widget.id).notifier).agree(plan.version);
+    } finally {
+      ref
+        ..invalidate(aiTaskProvider(widget.id))
+        ..invalidate(aiSessionsProvider);
+    }
+  }
+
   void _openTicket(String ticketId) => Navigator.of(context).push(
     CupertinoPageRoute<void>(
       builder: (ctx) => ChangePage(
@@ -82,7 +93,8 @@ class _AiTaskPageState extends ConsumerState<AiTaskPage> {
     final r = detail?.result;
     final bug = detail?.brief?.workItem?.kind == TicketKind.bug;
     final pad = MediaQuery.paddingOf(context).bottom;
-    final dock = r != null && r.stage == AiTaskResultStage.review;
+    final plan = aiPlanWaits(task) ? detail?.plan : null;
+    final dock = plan == null && r != null && r.stage == AiTaskResultStage.review;
     final pc = detail?.computer;
     return CcPushedPage(
       child: Column(
@@ -134,8 +146,14 @@ class _AiTaskPageState extends ConsumerState<AiTaskPage> {
                     sessionId: widget.id,
                     task: task,
                     taskResult: r,
-                    tail: r == null ? null : AicTaskResultCard(result: r, bug: bug, onOpenTicket: _openTicket),
-                    bottom: dock ? AicResultDock.room + pad : 12 + pad + CcSize.mInputH + 14,
+                    tail: plan != null
+                        ? AicPlanCard(plan)
+                        : r == null
+                        ? null
+                        : AicTaskResultCard(result: r, bug: bug, onOpenTicket: _openTicket),
+                    bottom: dock
+                        ? AicResultDock.room + pad
+                        : 12 + pad + CcSize.mInputH + 14 + (plan == null ? 0 : AicPlanDock.more),
                     onForked: widget.onOpen,
                   ),
                 ),
@@ -145,6 +163,16 @@ class _AiTaskPageState extends ConsumerState<AiTaskPage> {
                     right: 0,
                     bottom: pad,
                     child: AicResultDock(result: r, bug: bug, onUnbuilt: widget.onUnbuilt),
+                  )
+                else if (plan != null)
+                  Positioned(
+                    left: 10,
+                    right: 10,
+                    bottom: 12 + pad,
+                    child: AicPlanDock(
+                      onAgree: _busy ? null : () => unawaited(_do(() => _agree(plan))),
+                      composer: AicComposer(sessionId: widget.id, placeholder: l.aicTaskPhPlan, plain: true),
+                    ),
                   )
                 else
                   Positioned(

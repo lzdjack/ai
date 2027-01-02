@@ -192,6 +192,7 @@ const CARD: DeliveryCard = {
   model: null,
   claims: [],
   decisions: [],
+  not_done: [],
 };
 /** 一张等审核的单：修单怎么走到这里由 tickets.int.test.ts 测 */
 async function inReview(projectId: string, title: string) {

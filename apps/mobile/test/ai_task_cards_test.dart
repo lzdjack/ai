@@ -4,6 +4,7 @@
 import 'package:cloudcraft/api/models/ai_item.dart';
 import 'package:cloudcraft/api/models/ai_report.dart';
 import 'package:cloudcraft/api/models/ai_session_detail.dart';
+import 'package:cloudcraft/api/models/ai_task_plan.dart';
 import 'package:cloudcraft/api/models/ai_task_summary.dart';
 import 'package:cloudcraft/core/ai_colleague.dart';
 import 'package:cloudcraft/core/theme.dart';
@@ -31,7 +32,12 @@ final _question = _item(3, 'tool', {
 final _taskJson = <String, Object?>{
   'id': 't1',
   'state': 'stopped',
-  'step': 'code',
+  'steps': [
+    {'title': '看代码', 'state': 'done', 'ms': 120000},
+    {'title': '改导出', 'state': 'doing', 'ms': null},
+    {'title': '自己跑一遍', 'state': 'todo', 'ms': null},
+  ],
+  'plan': null,
   'owner_name': '本机目录验收',
   'work_item_id': null,
   'parent_task_id': null,
@@ -121,8 +127,10 @@ void main() {
       expect(find.text(l.aicTaskStopUncommitted), findsOneWidget);
       expect(find.text(l.aicTaskStopNotStarted), findsOneWidget);
       expect(find.text(l.aicTaskStopInFlight), findsOneWidget);
-      // stopped while coding: self test and the system's checks never ran
-      expect(find.text(l.aicTaskStepSelfTest), findsOneWidget);
+      // stopped at the second step: that one, the one after it and the system's checks are not done
+      expect(find.text('看代码'), findsNothing);
+      expect(find.text('改导出'), findsOneWidget);
+      expect(find.text('自己跑一遍'), findsOneWidget);
       expect(find.text(l.aicTaskStepCheck), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
@@ -130,13 +138,8 @@ void main() {
 
   testWidgets('merged into another (PJ1c): the head says where, leads there, and has nothing to stop', (tester) async {
     const into = {'no': 'M-12', 'title': '导出报表慢', 'ticket_id': 'k1', 'session_id': null};
-    AiTaskSummary task(String state, [String? left]) => AiTaskSummary.fromJson({
-      ..._taskJson,
-      'state': state,
-      'stopped_at': null,
-      'merged': into,
-      'merge_left': left,
-    });
+    AiTaskSummary task(String state, [String? left]) =>
+        AiTaskSummary.fromJson({..._taskJson, 'state': state, 'stopped_at': null, 'merged': into, 'merge_left': left});
     var opened = 0;
     Widget head(AiTaskSummary x) => AicTaskHead(
       title: '按钮点不动',
@@ -227,5 +230,61 @@ void main() {
     final entries = topicFlow(AiSessionView(detail: detail), l);
     expect(entries.whereType<TopicAsked>(), isEmpty);
     expect(entries.whereType<TopicAnswer>().map((e) => e.text), ['开始排查。']);
+  });
+
+  testWidgets('a plan: its four parts, the empty ones left out; the dock sends the nod (PJ5)', (tester) async {
+    AiTaskPlan plan(List<String> notDoing) => AiTaskPlan.fromJson({
+      'version': 2,
+      'at': _at,
+      'agreed': false,
+      'steps': ['表里加一列归档时间', '详情加归档'],
+      'not_doing': notDoing,
+      'done_when': ['归档后列表里看不到'],
+      'touches': [
+        {'where': '审批服务', 'what': '1 张表'},
+      ],
+    });
+    var agreed = 0;
+    for (final dark in [false, true]) {
+      final l = await _pump(
+        tester,
+        Column(
+          children: [
+            AicPlanCard(plan(['批量归档'])),
+            AicPlanDock(onAgree: () => agreed++, composer: const SizedBox(height: 48)),
+          ],
+        ),
+        dark: dark,
+      );
+      expect(find.text('1. 表里加一列归档时间'), findsOneWidget);
+      expect(find.text(l.aicTaskPlanNotDoing), findsOneWidget);
+      expect(find.text('审批服务：1 张表'), findsOneWidget);
+      expect(find.text(l.aicTaskPlanLocked), findsOneWidget);
+      await tester.tap(find.text(l.aicTaskPlanAgree));
+      expect(tester.takeException(), isNull);
+    }
+    expect(agreed, 2);
+    final l = await _pump(tester, AicPlanCard(plan([])));
+    expect(find.text(l.aicTaskPlanNotDoing), findsNothing);
+  });
+
+  testWidgets('how far it is, on one line; waiting for the nod says so (PJ5)', (tester) async {
+    AiTaskSummary task(Map<String, Object?> more) =>
+        AiTaskSummary.fromJson({..._taskJson, 'state': 'running', 'stopped_at': null, ...more});
+    var opened = 0;
+    final l = await _pump(tester, AicTaskLine(title: '审批单加导出', task: task({}), onOpen: () => opened++));
+    await tester.tap(find.text(l.aicTaskStepsAt(2, 3, '改导出')));
+    expect(opened, 1);
+    final done = task({
+      'steps': [
+        {'title': '看代码', 'state': 'done', 'ms': 1},
+      ],
+    });
+    expect(aiTaskProgress(done.steps, l), l.aicTaskStepsDone(1));
+    expect(aiTaskProgress(const [], l), isNull);
+    expect(aiTaskSub(task({}), l, DateTime.now()), l.aicTaskListRunning(2, 3));
+    final waits = task({'state': 'asking', 'plan': 'waiting'});
+    expect(aiTaskSub(waits, l, DateTime.now()), l.aicTaskPlanWaiting);
+    expect(aiPlanWaits(task({'state': 'stopped', 'plan': 'waiting'})), isFalse);
   });
 }
