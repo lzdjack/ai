@@ -160,14 +160,14 @@ Map<String, Object?> _triage({String status = 'done', List<Map<String, Object?>>
               },
               'f': {
                 'type': 'field',
-                'props': {'key': 'priority', 'label': '优先级', 'value': 'P1'},
+                'props': {'key': 'severity', 'label': '严重程度', 'current': 'P2', 'value': 'P1', 'reason': '影响所有人', 'confidence': 'high'},
               },
             },
           },
     'suggestions': [
       if (status == 'done')
         {
-          'key': 'priority',
+          'key': 'severity',
           'value': 'P1',
           'display_value': 'P1',
           'current_value': 'P2',
@@ -334,6 +334,14 @@ class _Server implements HttpClientAdapter {
       'GET /tickets/1/triage' when triage != null => _json(200, triage!),
       'GET /tickets/1/log-lookups' => _list(lookups),
       'GET /tickets/1/delivery' when env => _json(200, _deliveryView),
+      'GET /projects/p1/readiness' || 'GET /projects/p2/readiness' => _json(200, {
+        'project': {'id': 'p1', 'name': '审批'},
+        'items': [
+          {'key': 'code', 'ok': true, 'fix_url': null},
+        ],
+        'ready': true,
+      }),
+      'GET /projects/p1/environments' || 'GET /projects/p2/environments' => _list(const []),
       'GET /item-page' when itemPage != null => _json(200, {'layout': null, 'can_edit': true, 'page': itemPage}),
       'GET /projects' => _list([
         for (final (id, name) in [('p1', '审批'), ('p2', '考勤')])
@@ -506,7 +514,7 @@ final _ops = <String, _Op>{
     await t.pump();
     await _word(t, _l.wbRejectSubmit);
   }, 'POST /tickets/1/review', body: {'decision': 'reject', 'comment': '还是卡'}),
-  'item.retry': _op(_info(), _ticket('needs_help', can: ['item.retry'], round: {'reason': 'repro_failed'}), (t) async {
+  'item.retry': _op(_info(), _ticket('needs_help', can: ['item.retry'], round: {'reason': 'repro_failed', 'flow_id': 'f1'}), (t) async {
     await _word(t, _l.mLogRetry);
     await t.enterText(find.byType(CupertinoTextField).last, '用管理员账号');
     await t.pump();
@@ -603,7 +611,7 @@ final _ops = <String, _Op>{
     _ticket('fixing', can: ['item.recall_decide'], more: {'source_recall': _recall}),
     (t) async {
       await _word(t, _l.mTkCancel);
-      await _word(t, _l.mTkCancel);
+      await _word(t, _l.wbRecallCancelSure);
     },
     'POST /tickets/1/source-recall',
     body: {'decision': 'cancel'},
@@ -684,7 +692,7 @@ final _ops = <String, _Op>{
     _ticket('fixing'),
     triage: _triage(),
     (t) => _word(t, _l.triageActionAdopt),
-    'POST /tickets/1/triage/tr1/fields/priority/adopt',
+    'POST /tickets/1/triage/tr1/fields/severity/adopt',
   ),
   'item.retriage': _op(_page(), _ticket('fixing'), triage: _triage(status: 'failed'), (t) async {
     await _word(t, _l.triageActionRetriage);
@@ -797,7 +805,7 @@ final _deliveryView = {
       'env_code': 'e1',
       'name': '测试环境',
       'tier': 'test_gate',
-      'entry_url': null,
+      'entry_url': 'http://test.demo.local',
       'live_version': 'v1.4.3',
       'previous_version': null,
       'rolled_back': null,

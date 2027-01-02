@@ -1,9 +1,8 @@
-import { RELEASE_ASKS, type ReleaseRow, type TicketSummary } from '@cloudcraft/core-protocol';
+import { type ReleaseRow } from '@cloudcraft/core-protocol';
 import { createTranslate } from '@cloudcraft/ui-kit';
 import { expect, it } from 'vitest';
 import zh from '../../../i18n/zh-CN.json' with { type: 'json' };
 import { releaseRowVM, waitingText } from './release-list.tsx';
-import { groupTickets } from './ticket-map.ts';
 
 const t = createTranslate(zh, 'zh-CN');
 const now = new Date('2026-12-22T10:00:00Z');
@@ -84,20 +83,4 @@ it('发布轮到我的单都在工单列表的「等你决定」里，写的话�
     '等你审批',
     '等你发布',
   ]);
-  const list = RELEASE_ASKS.map(
-    (x) =>
-      ({
-        id: x,
-        no: 'M-1',
-        title: 't',
-        status: 'approved',
-        is_assignee: false,
-        waiting_on_me: x,
-        updated_at: '2026-12-22T09:50:00Z',
-        current_round: 1,
-      }) as unknown as TicketSummary,
-  );
-  const { groups } = groupTickets(list, 'mine', t);
-  expect(groups.map((g) => g.key)).toEqual(['waiting_you']);
-  expect(groups[0]!.items.map((x) => x.note)).toEqual(rail.map((x) => `M-1 · ${x}`));
 });

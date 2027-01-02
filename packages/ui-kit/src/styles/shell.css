@@ -399,14 +399,14 @@ span.cc-dock-ic.is-tile img {
 .cc-dock-ic.is-ai svg {
   z-index: 1;
 }
-.cc-dock-ic.is-chat {
+.cc-dock-ic.is-project {
   background: linear-gradient(#fff, #e8eef7);
 }
-.cc-dock-ic.is-chat img {
+.cc-dock-ic.is-project img {
   width: 30px;
   height: 30px;
 }
-html.dark .cc-dock-ic.is-chat {
+html.dark .cc-dock-ic.is-project {
   background: linear-gradient(#3a4157, #262b3c);
 }
 .cc-dock-ic.is-release {

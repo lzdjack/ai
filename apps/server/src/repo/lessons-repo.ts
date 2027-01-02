@@ -429,12 +429,19 @@ const remembered = (r: Reader): SQL => sql`
 export async function rememberedPage(
   tx: Tx,
   r: Reader,
-  o: { filter: 'all' | 'pending' | 'mine'; q: string; cursor: string | null; limit: number },
+  o: {
+    filter: 'all' | 'pending' | 'mine';
+    q: string;
+    project: string | null;
+    cursor: string | null;
+    limit: number;
+  },
 ): Promise<RememberedRaw[]> {
   const where = [
     o.filter === 'pending' ? sql`x.pending` : null,
     o.filter === 'mine' ? sql`(x.kind <> 'shared' or x.by_id = ${r.userId}::uuid)` : null,
     o.q ? sql`strpos(lower(x.text), lower(${o.q})) > 0` : null,
+    o.project ? sql`x.project_id = ${o.project}::uuid` : null,
   ];
   if (o.cursor) {
     const [mine, at, id] = o.cursor.split('|');

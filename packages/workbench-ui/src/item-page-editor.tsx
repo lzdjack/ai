@@ -206,7 +206,6 @@ export function ownTabEdit(edit: ItemPageEdit, host: LayoutHost, id: string): Ow
 const PARTS: { key: string; parts: PagePart[] }[] = [
   { key: 'tabs', parts: ['tabs'] },
   { key: 'actions', parts: ['actions'] },
-  { key: 'list', parts: ['fields', 'groups'] },
   { key: 'side', parts: ['side'] },
 ];
 const segOf = (part: PagePart) => PARTS.find((x) => x.parts.includes(part))!.key;
@@ -530,33 +529,7 @@ export function ItemPageEditor(p: {
       <ScrollArea className="grow">
         <div className="col g4 ip-list">
           {!draft && !edit.error ? <UiLayout view={null} /> : null}
-          {segOf(part) === 'list' && draft ? (
-            <>
-              <div className="ip-sec">{t('ip.per_row')}</div>
-              {list('fields')}
-              <div className="ip-sec">{t('ip.group_order')}</div>
-              {list('groups')}
-              <label className="ly-field" style={{ paddingTop: 10 }}>
-                <span>{t('ip.default_scope')}</span>
-                <select
-                  className="cc-select cc-select-sm"
-                  value={draft.now.list.filter.scope}
-                  onChange={(e) => {
-                    const scope = e.target.value === 'all' ? 'all' : 'mine';
-                    edit.change((page) => ({
-                      ...page,
-                      list: { ...page.list, filter: { ...page.list.filter, scope } },
-                    }));
-                  }}
-                >
-                  <option value="mine">{t('wb.list.mine')}</option>
-                  <option value="all">{t('wb.list.all')}</option>
-                </select>
-              </label>
-            </>
-          ) : (
-            list(part)
-          )}
+          {list(part)}
           {part === 'actions' ? <div className="f12 t3 ip-note">{t('ip.actions_note')}</div> : null}
           {part === 'side' ? <div className="f12 t3 ip-note">{t('ip.side_note')}</div> : null}
         </div>

@@ -316,6 +316,8 @@ export function AiRoutineMain(p: {
   onMain: () => void;
   /** 卡上点了什么；按钮发进主对话 */
   h: AiCardHandlers;
+  /** 回到来的地方 */
+  back?: ReactNode;
 }) {
   const t = useT();
   const r = p.detail ?? p.routine;
@@ -330,6 +332,7 @@ export function AiRoutineMain(p: {
   return (
     <main className="glass panel col grow wb-main">
       <div className="row g10 aic-head">
+        {p.back}
         <span className="aic-ic is-lg">
           <ClockIcon width={16} height={16} />
         </span>

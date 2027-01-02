@@ -1,75 +1,10 @@
-/* AI 同事页（01 §4，定稿图 PC-AI同事、PC-AI同事-话题、PC-空状态-2 第 1 格）；数值取自 reference/src/v5/pc.css 的
-   .orb / .gbord / .sug / .go / .aid / .me / .g10h / .divd 和 scripts/pages_pc.py 的 ai_left、p_ai、p_aitopic。 */
+/* 和 AI 同事的对话（01 §4、§10.28）；数值取自 reference/src/v5/pc.css 的 .orb / .gbord / .aid / .me / .divd 和
+   scripts/gen-projects.py。 */
 
-/* —— 左栏 —— */
-.aic-left {
-  width: 270px;
-  flex: none;
-  padding: 16px 10px 10px;
-  border-radius: 24px;
-  overflow: hidden;
-}
-.aic-left-hd {
-  padding: 0 8px 8px;
-  align-items: center;
-}
-.aic-search {
-  margin: 0 6px 6px;
-  height: var(--ctl-sm);
-  padding: 0 10px;
-  border-radius: var(--r-sm);
-  background: var(--well);
-  border: 1px solid var(--hair);
-  color: var(--text-3);
-}
-.aic-search input {
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--text);
-  font-family: inherit;
-}
-.aic-search input::placeholder {
-  color: var(--text-3);
-}
-.aic-search:focus-within {
-  border-color: var(--border-ctl-hover);
-}
-.aic-row {
-  width: 100%;
-  padding: 9px 10px;
-  border: 0;
-  border-radius: 12px;
-  background: none;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-  align-items: center;
-}
-.aic-row:hover {
-  background: var(--fill);
-}
-.aic-row.is-on {
-  background: linear-gradient(180deg, var(--btn-pri-bg), var(--btn-pri-active));
-  color: #fff;
-  box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--btn-pri-bg) 88%, transparent);
-}
-.aic-row.is-on .aic-row-sub {
-  color: rgba(255, 255, 255, 0.82);
-}
-.aic-row.is-on .aic-ic {
-  background: rgba(255, 255, 255, 0.18);
-  color: #fff;
-}
 .aic-row-txt {
   min-width: 0;
   gap: 2px;
 }
-.aic-row:focus-visible,
-.aic-sug:focus-visible,
-.aic-go:focus-visible,
-.aic-ex:focus-visible,
 .aic-send:focus-visible,
 .aic-act:focus-visible {
   outline: 2px solid var(--focus-ring);
@@ -107,42 +42,6 @@
 .aic-dot.is-run {
   background: var(--teal);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--teal) 18%, transparent);
-}
-.aic-gh {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-3);
-  padding: 14px 10px 6px;
-  letter-spacing: 0.3px;
-}
-.aic-gh span {
-  min-width: 18px;
-  height: 16px;
-  padding: 0 5px;
-  border-radius: 8px;
-  background: var(--fill);
-  font-size: 10.5px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-2);
-}
-/* 第一次打开：主对话下面留两个虚线位置 */
-.aic-ph {
-  height: 62px;
-  margin: 8px 4px 0;
-  border-radius: 12px;
-  border: 1.5px dashed var(--hair);
-}
-.aic-ph.is-s {
-  height: 46px;
-}
-.aic-ph-note {
-  padding: 10px 6px 0;
-  line-height: 1.5;
 }
 
 /* —— 光球、AI 小标 —— */
@@ -196,7 +95,10 @@
   justify-content: flex-end;
 }
 .aic-flow {
-  padding: 28px 40px 8px;
+  width: min(680px, 100% - 56px);
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: 28px 0 8px;
 }
 .aic-div {
   display: flex;
@@ -550,58 +452,19 @@
   line-height: 1.6;
 }
 
-/* 主对话里还没说过话 */
-.aic-hello {
-  align-items: center;
-  text-align: center;
-  gap: 4px;
-  padding-bottom: 12px;
-}
-.aic-hello-h {
-  margin-top: 16px;
-  font-size: 19px;
-  font-weight: 700;
-}
-
 /* 输入区 */
 .aic-foot {
-  padding: 6px 40px 18px;
+  width: min(680px, 100% - 56px);
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: 6px 0 20px;
 }
 .aic-waits {
   margin-bottom: 10px;
 }
-.aic-sugs {
-  margin-bottom: 10px;
-  overflow: hidden;
-}
-.aic-sug {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 13px;
-  border-radius: 16px;
-  font-size: 13px;
-  color: var(--text-2);
-  background: var(--glass-2);
-  border: 1px solid var(--stroke);
-  white-space: nowrap;
-  cursor: pointer;
-}
-.aic-sug svg {
-  color: var(--ink-purple);
-}
-.aic-sug:hover:not(:disabled) {
-  color: var(--text);
-  border-color: var(--border-ctl-hover);
-}
-.aic-sug:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
 .aic-box {
   position: relative;
-  height: 54px;
+  height: 56px;
   padding: 0 7px 0 18px;
   background: var(--glass-2);
   border-radius: 18px;
@@ -666,91 +529,6 @@
   cursor: default;
 }
 
-/* —— 第一次打开（PC-空状态-2 第 1 格） —— */
-/* PC-空状态-2 ①：靠左上，和对话页的内容区对齐 */
-.aic-first {
-  align-items: flex-start;
-  justify-content: flex-start;
-}
-.aic-first-in {
-  width: 640px;
-  max-width: 100%;
-  padding: 56px 44px 0;
-  align-items: flex-start;
-}
-.aic-first-in .aic-hello-h {
-  font-size: 22px;
-}
-.aic-first-sub {
-  margin-top: 6px;
-}
-.aic-first-ex {
-  width: 100%;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  margin-top: 14px;
-}
-.aic-ex {
-  padding: 10px 12px;
-  border: 0;
-  border-radius: 12px;
-  background: var(--fill);
-  color: var(--text);
-  font-size: 12.5px;
-  line-height: 1.5;
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  text-align: left;
-  cursor: pointer;
-}
-.aic-ex .cc-tag {
-  flex: none;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: 5px;
-  font-size: 10.5px;
-  font-weight: 700;
-}
-.aic-ex:hover:not(:disabled) {
-  box-shadow: inset 0 0 0 1px var(--border-ctl-hover);
-}
-.aic-first-box {
-  width: 100%;
-  margin-top: 12px;
-  height: 38px;
-  padding: 0 6px 0 12px;
-  border-radius: 12px;
-  background: var(--well);
-  border: 1px solid var(--hair);
-  align-items: center;
-}
-.aic-first-box:focus-within {
-  border-color: var(--border-ctl-hover);
-}
-.aic-first-send {
-  width: 28px;
-  height: 28px;
-  flex: none;
-  border: 0;
-  padding: 0;
-  border-radius: 9px;
-  color: #fff;
-  background: var(--btn-pri-bg);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-.aic-first-send:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-.aic-first-note {
-  margin-top: 8px;
-}
-
 /* —— 右栏 —— */
 .aic-mini {
   padding: 12px 14px;
@@ -784,24 +562,6 @@
 }
 .aic-dec-ic.is-teal {
   background: linear-gradient(160deg, #4fd6e6, #16a3c0);
-}
-.aic-go {
-  flex: none;
-  height: var(--ctl-xs);
-  padding: 0 11px;
-  border: 0;
-  border-radius: 14px;
-  background: var(--btn-pri-bg);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  cursor: pointer;
-}
-.aic-go.is-sec {
-  background: var(--fill);
-  color: var(--text);
 }
 .aic-rule {
   padding: 7px 0;
@@ -1782,11 +1542,6 @@
 }
 
 /* —— AI 记住的（SE5a，定稿图 PC-AI同事-AI记住的、-各种状态） —— */
-.aic-left-foot {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--hair);
-}
 .rm-search {
   width: 220px;
   flex: none;
@@ -1925,67 +1680,7 @@
   padding: 8px 40px 18px;
 }
 
-/* —— 「动态」收件箱与主动检查（AC7d，定稿图 PC-AI同事-动态） —— */
-.aic-row-badge {
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 9px;
-  background: var(--btn-pri-bg);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-}
-.aic-row.is-on .aic-row-badge {
-  background: rgba(255, 255, 255, 0.24);
-}
-.aic-feed-bar {
-  padding: 12px 24px 4px;
-  flex: none;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.aic-feed-list {
-  padding: 8px 24px 36px;
-}
-.aic-feed-card {
-  width: auto;
-  max-width: 100%;
-  padding: 14px 16px;
-  gap: 0;
-}
-.aic-feed-card.is-unread {
-  border-color: color-mix(in srgb, var(--blue) 36%, var(--stroke));
-}
-.aic-feed-card-hd {
-  margin-bottom: 10px;
-}
-.aic-feed-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--blue);
-  flex: none;
-}
-.aic-feed-when {
-  flex: none;
-  white-space: nowrap;
-}
-.aic-feed-card-ft {
-  margin-top: 11px;
-  padding-top: 9px;
-  border-top: 1px solid var(--hair);
-  flex-wrap: wrap;
-}
-.aic-feed-empty {
-  padding: 28px 20px;
-  text-align: center;
-  line-height: 1.6;
-}
+/* —— 「动态」里的主动检查（AC7d） —— */
 .aic-feed-default-tag {
   height: 18px;
   font-size: 10.5px;
@@ -2076,8 +1771,7 @@
 .aic-taught.is-unsaid {
   border-color: color-mix(in srgb, var(--orange) 38%, var(--stroke));
 }
-.aic-taught .rq-row > .is-wait,
-.aic-recent > .is-wait {
+.aic-taught .rq-row > .is-wait {
   color: var(--ink-orange);
 }
 .aic-taught .rq-row > .is-off {
@@ -2138,49 +1832,6 @@
 }
 .aic-taught-new {
   line-height: 1.5;
-}
-.aic-fate-v {
-  margin-left: 12px;
-}
-.aic-recent {
-  align-items: flex-start;
-  padding: 7px 0;
-  line-height: 1.45;
-}
-.aic-recent > svg {
-  flex: none;
-  margin-top: 2px;
-}
-.aic-recent > .is-ok {
-  color: var(--ink-green);
-}
-.aic-recent > .is-on {
-  color: var(--ink-blue);
-}
-.aic-recent-all {
-  margin-top: 6px;
-}
-.aic-team-taught {
-  width: 100%;
-  max-width: 420px;
-  margin-top: 12px;
-  padding: 9px 12px;
-  border: 0;
-  border-radius: 12px;
-  background: var(--fill);
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-}
-.aic-team-taught > svg {
-  flex: none;
-  color: var(--text-3);
-}
-.aic-team-taught > svg:first-child {
-  color: var(--ink-purple);
-}
-.aic-team-taught:hover {
-  box-shadow: inset 0 0 0 1px var(--border-ctl-hover);
 }
 
 /* 从操作记录过来看的那一句 */

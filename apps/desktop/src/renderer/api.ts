@@ -12,6 +12,8 @@ import { askClash, clashOf } from '@cloudcraft/workbench-ui';
 import type {
   AiProjectSession,
   WorkDetail,
+  WorkList,
+  WorkQuery,
   WorkType,
   CliLoginCode,
   CliLoginRequest,
@@ -440,6 +442,14 @@ export const api = {
   /** 本人在一个项目里的对话，没有就建 */
   projectSession: (ws: string, project: string) =>
     call<AiProjectSession>('POST', `/v1/workspaces/${ws}/ai/projects/${project}/session`),
+  /** 任务列表：右栏的一份，或者「全部任务」筛出来的 */
+  workList: (ws: string, { field, ...q }: WorkQuery) => {
+    const s = new URLSearchParams(
+      Object.entries(q).flatMap(([k, v]) => (v === undefined ? [] : [[k, String(v)]])),
+    );
+    for (const f of [field ?? []].flat()) s.append('field', f);
+    return call<WorkList>('GET', `/v1/workspaces/${ws}/work?${s}`);
+  },
   /** 任务列表里的一件 */
   work: (ws: string, type: WorkType, id: string) =>
     call<WorkDetail>('GET', `/v1/workspaces/${ws}/work/${type}/${id}`),
@@ -1274,6 +1284,7 @@ export function aiCalls(ws: string): AiCalls {
       const s = new URLSearchParams();
       if (q?.filter) s.set('filter', q.filter);
       if (q?.q) s.set('q', q.q);
+      if (q?.project) s.set('project', q.project);
       if (q?.cursor) s.set('cursor', q.cursor);
       const qs = s.toString();
       return call<RememberedList>('GET', `/v1/workspaces/${ws}/remembered${qs ? `?${qs}` : ''}`);
