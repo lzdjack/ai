@@ -1,6 +1,6 @@
 // AI 同事的「动态」收件箱与主动检查（07 AC7d，移动端-AI同事-动态）：
-// 从「话题和任务」最上方进入「动态」，展示主动检查结果卡与定时结果卡、筛选分段、单条忽略与标已读、全部已读；
-// 右上角齿轮进入「主动检查」设置（默认关、4 项开关、免打扰状态、立即检查一次）。
+// 从全局 AI 右上角的铃铛进入「动态」，展示主动检查结果卡与定时结果卡、筛选分段、单条忽略与标已读、全部已读；
+// 最下面一行进入「主动检查」设置（默认关、4 项开关、免打扰状态、立即检查一次）。
 import 'dart:convert';
 
 import 'package:cloudcraft/app.dart';
@@ -298,7 +298,7 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('AC7d 动态收件箱：话题列表进入、筛选、暂时忽略、全部已读，并进主动检查设置开启与立即检查', (t) async {
+  testWidgets('AC7d 动态收件箱：全局 AI 的铃铛进入、筛选、暂时忽略、全部已读，并进主动检查设置开启与立即检查', (t) async {
     final srv = FeedServer();
     const keychain = MethodChannel(
       'plugins.it_nomads.com/flutter_secure_storage',
@@ -344,14 +344,8 @@ void main() {
     await t.tap(find.widgetWithText(CcPrimaryButton, l.authLogin));
     await _settle(t);
 
-    // 打开「话题和任务」，最上方看到「动态」卡片与未读数字 2
-    await t.tap(find.byIcon(CupertinoIcons.chat_bubble_2));
-    await _settle(t);
-    expect(find.text(l.aicFeedTitle), findsOneWidget);
-    expect(find.text('2'), findsOneWidget);
-
-    // 点进「动态」，看到主动检查发现卡和定时早报卡
-    await t.tap(find.text(l.aicFeedTitle));
+    // 全局 AI 右上角的铃铛上是未读数 2，点进「动态」，看到主动检查发现卡和定时早报卡
+    await t.tap(find.byWidgetPredicate((w) => w is Semantics && w.properties.label == l.mGlFeedN(2)));
     await _settle(t);
     expect(find.text('超时待审核 · 2 张工单超 24 小时未审'), findsOneWidget);
     expect(find.text('每天 09:00 早报'), findsOneWidget);
@@ -361,13 +355,13 @@ void main() {
     await _settle(t);
     expect(srv.dismissedF1, isTrue);
 
-    // 点「全部已读」清零剩余未读
-    await t.tap(find.text(l.mAicFeedReadAll));
+    // 点「都看过了」清零剩余未读
+    await t.tap(find.text(l.mFeedReadAll));
     await _settle(t);
     expect(srv.readF2, isTrue);
 
-    // 点右上角齿轮进入「主动检查」设置：看到免打扰时段 22:00 – 08:00、管理员标记
-    await t.tap(find.byIcon(CupertinoIcons.settings));
+    // 点最下面一行进入「主动检查」设置：看到免打扰时段 22:00 – 08:00、管理员标记
+    await t.tap(find.text(l.mAicFeedSettingsTitle).last);
     await _settle(t);
     expect(find.text(l.mAicFeedSettingsTitle), findsAtLeastNWidgets(2));
     expect(find.text('22:00 – 08:00'), findsOneWidget);

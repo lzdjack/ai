@@ -180,7 +180,7 @@ void main() {
   ProviderContainer container(WidgetTester tester) => ProviderScope.containerOf(tester.element(find.byType(CcApp)));
 
   Future<void> bell(WidgetTester tester) async {
-    container(tester).read(shellTabProvider.notifier).select(CcTab.chat);
+    container(tester).read(shellTabProvider.notifier).select(CcTab.project);
     await _settle(tester);
     await tester.tap(find.byIcon(CupertinoIcons.bell));
     await _settle(tester);
@@ -245,7 +245,7 @@ void main() {
       await _settle(tester);
     }
 
-    container(tester).read(shellTabProvider.notifier).select(CcTab.chat);
+    container(tester).read(shellTabProvider.notifier).select(CcTab.project);
     await _settle(tester);
     await tapped('s2');
     expect(tester.widget<AiTopicPage>(find.byType(AiTopicPage)).id, 's2');

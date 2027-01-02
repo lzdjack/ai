@@ -8,6 +8,7 @@ import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/ticket.dart';
 import '../core/tickets.dart';
+import '../core/work.dart';
 import '../core/triage.dart';
 import '../gen/tokens.dart';
 import '../l10n/app_localizations.dart';
@@ -105,6 +106,7 @@ class _FieldsPartState extends ConsumerState<FieldsPart> {
     // 标题那一行和列表也跟着换，不等通知
     ref.invalidate(ticketProvider(widget.data['ticket_id']! as String));
     ref.invalidate(ticketsProvider);
+    ref.invalidate(workProvider);
     widget.onSaved?.call();
   }
 

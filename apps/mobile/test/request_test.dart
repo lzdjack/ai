@@ -3,13 +3,12 @@
 // ticket list until it is a ticket, whose page then opens with where it was found.
 import 'dart:convert';
 
-import 'package:cloudcraft/api/export.dart';
 import 'package:cloudcraft/app.dart';
 import 'package:cloudcraft/core/attachments.dart';
 import 'package:cloudcraft/core/outbox.dart';
 import 'package:cloudcraft/core/request.dart';
 import 'package:cloudcraft/core/session.dart';
-import 'package:cloudcraft/core/tickets.dart';
+import 'package:cloudcraft/core/work.dart';
 import 'package:cloudcraft/l10n/app_localizations.dart';
 import 'package:cloudcraft/main.dart' show noRetry;
 import 'package:cloudcraft/pages/new_ticket_page.dart';
@@ -26,6 +25,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'phase.dart';
+
+import 'work_fake.dart';
 
 final _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -244,6 +245,16 @@ class _Server implements HttpClientAdapter {
           : _json(200, request!);
     }
     Object list(List<Object?> items) => {'items': items, 'next_cursor': null, 'has_more': false};
+    if (p == '/work') {
+      final r = request;
+      return _json(
+        200,
+        workList([
+          if (r != null && r['ticket'] == null)
+            workRow(type: 'request', id: r['id']! as String, title: r['title']! as String, project: null),
+        ]),
+      );
+    }
     if (p == '/requests') {
       final r = request;
       final ofTicket = o.queryParameters['ticket_id'];
@@ -366,7 +377,7 @@ void main() {
     addTearDown(tester.platformDispatcher.clearLocalesTestValue);
   }
 
-  /// Signed in, on the ticket list.
+  /// Signed in, on 全部任务.
   Future<void> start(WidgetTester tester) async {
     phone(tester);
     await tester.pumpWidget(
@@ -390,8 +401,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.widgetWithText(CcPrimaryButton, _l.authLogin));
     await _settle(tester);
-    await tester.tap(find.byWidgetPredicate((w) => w is Semantics && w.properties.label == _l.shellDockChat));
-    await _settle(tester);
+    await toAllWork(tester);
   }
 
   ProviderContainer app(WidgetTester tester) => ProviderScope.containerOf(tester.element(find.byType(CcApp)));
@@ -412,7 +422,7 @@ void main() {
 
   testWidgets('one sentence, a picture and a recording: handed over once, and it says what it is at', (tester) async {
     await start(tester);
-    await tester.tap(find.byIcon(CupertinoIcons.add));
+    await tester.tap(find.byIcon(CupertinoIcons.plus));
     await _settle(tester);
     expect(find.text(_l.requestTitle), findsOneWidget);
     // nothing said yet: nothing goes
@@ -486,7 +496,7 @@ void main() {
 
   testWidgets('自己填更多: only what was chosen is said', (tester) async {
     await start(tester);
-    await tester.tap(find.byIcon(CupertinoIcons.add));
+    await tester.tap(find.byIcon(CupertinoIcons.plus));
     await _settle(tester);
     await tester.enterText(find.byType(CupertinoTextField), _said);
     await tester.tap(find.text(_l.requestMore));
@@ -714,7 +724,7 @@ void main() {
     expect(find.text('补卡提交后一直转圈'), findsNothing);
 
     server.request = _request({'status': 'waiting', 'reason': 'not_found'});
-    app(tester).invalidate(openRequestsProvider);
+    app(tester).invalidate(workProvider);
     await _settle(tester);
     server.failure = (500, {'code': 'app.error', 'message': '出错了'});
     await tester.tap(find.text('补卡提交后一直转圈'));
@@ -746,14 +756,14 @@ void main() {
     // on the way back the list stays what is underneath
     await open(tester, {'status': 'waiting', 'reason': 'not_found'});
     await found();
-    await tester.tap(find.descendant(of: find.byType(CcNavBar), matching: find.text(_l.wbListTitle)));
+    await tester.tap(find.descendant(of: find.byType(CcNavBar), matching: find.text(_l.mWorkAll)));
     await _settle(tester);
     expect(find.byType(TicketPage), findsNothing);
-    expect(find.byIcon(CupertinoIcons.add), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.plus), findsOneWidget);
 
     // under the menu: the menu goes on, the page beneath is the ticket's, and back leads to the list
     server.request = _request({'status': 'waiting', 'reason': 'not_found'});
-    app(tester).invalidate(openRequestsProvider);
+    app(tester).invalidate(workProvider);
     await _settle(tester);
     await tester.tap(find.text('补卡提交后一直转圈'));
     await _settle(tester);
@@ -764,10 +774,10 @@ void main() {
     await tester.tap(find.text(_l.mkCancel));
     await _settle(tester);
     expect(find.byType(TicketPage), findsOneWidget);
-    await tester.tap(find.descendant(of: find.byType(CcNavBar), matching: find.text(_l.wbListTitle)));
+    await tester.tap(find.descendant(of: find.byType(CcNavBar), matching: find.text(_l.mWorkAll)));
     await _settle(tester);
     expect(find.byType(TicketPage), findsNothing);
-    expect(find.byIcon(CupertinoIcons.add), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.plus), findsOneWidget);
   });
 
   testWidgets('a guess is fixed at once; 换成 goes on elsewhere, and 都不是 looks again without the ticket', (tester) async {
@@ -798,7 +808,7 @@ void main() {
       'ticket': _ticket,
     });
     await start(tester);
-    Navigator.of(tester.element(find.byIcon(CupertinoIcons.add)))
+    Navigator.of(tester.element(find.byIcon(CupertinoIcons.plus)))
         .push(
           CupertinoPageRoute<void>(
             builder: (_) => TicketPage(id: 't1', onUnbuilt: () {}),
@@ -837,7 +847,7 @@ void main() {
   testWidgets('in the conversation it is a card, and a gone one leaves nothing', (tester) async {
     server.request = _request({'status': 'waiting', 'reason': 'not_found'});
     await start(tester);
-    Navigator.of(tester.element(find.byIcon(CupertinoIcons.add)))
+    Navigator.of(tester.element(find.byIcon(CupertinoIcons.plus)))
         .push(
           CupertinoPageRoute<void>(
             builder: (_) => CupertinoPageScaffold(
@@ -861,7 +871,7 @@ void main() {
     server.offline = true;
     app(tester).read(onlineProvider.notifier).set(false);
     await _settle(tester);
-    await tester.tap(find.byIcon(CupertinoIcons.add));
+    await tester.tap(find.byIcon(CupertinoIcons.plus));
     await _settle(tester);
     expect(find.text(_l.mOfflineNew), findsOneWidget);
     expect(find.text(_l.mOfflineAuto), findsOneWidget);
@@ -894,67 +904,10 @@ void main() {
     expect(find.byType(RequestPage), findsOneWidget);
   });
 
-  test('the list has the caller’s own and what they are asked to look at, before the tickets', () {
-    RequestView r(String id, Map<String, Object?> x) => RequestView.fromJson(_request({'id': id, 'title': id, ...x}));
-    final groups = groupTickets(
-      const [],
-      _l,
-      DateTime.now(),
-      reports: (
-        items: [
-          r('looking', {}),
-          r('mine', {'status': 'waiting', 'reason': 'not_found'}),
-          r('to connect', {
-            'status': 'waiting',
-            'reason': 'not_connected',
-            'attach': {'repo': 'gate-sdk', 'state': 'ask', 'granted_by': null},
-            'can': {'answer': true, 'restart': false, 'move': false, 'attach': true, 'split': false},
-          }),
-          r('to build', {
-            'status': 'waiting',
-            'reason': 'failed',
-            'attach': {'repo': 'gate-sdk', 'state': 'no_build', 'granted_by': null},
-          }),
-          r('collected', {'status': 'waiting', 'reason': 'quota', 'created_by': null}),
-          r('not mine', {'status': 'waiting', 'reason': 'not_found', 'created_by': 'u3'}),
-          r('asked', {
-            'status': 'waiting',
-            'reason': 'handed_over',
-            'created_by': 'u2',
-            'handed_to': {'user_id': 'u1', 'name': '林某', 'at': null},
-          }),
-          r('with another', {
-            'status': 'waiting',
-            'reason': 'handed_over',
-            'progress': 'fixing',
-            'handed_to': {'user_id': 'u2', 'name': '王敏', 'at': null},
-          }),
-        ],
-        me: 'u1',
-        names: {'u2': '王敏'},
-      ),
-    );
-    expect(
-      {
-        for (final e in groups.entries) e.key: [for (final x in e.value) (x.title, x.note)],
-      },
-      {
-        TicketGroup.waitingYou: [
-          ('mine', _l.requestRowWaiting),
-          ('to connect', _l.requestRowAttach),
-          ('to build', _l.requestRowNoBuild),
-          ('collected', _l.requestRowPick),
-          ('asked', _l.requestRowAsked('王敏')),
-        ],
-        TicketGroup.botFixing: [('looking', _l.requestRowFinding), ('with another', _l.requestPgFixing)],
-      },
-    );
-  });
-
   group('several people said the same (06 §16.22; 定稿图 `移动端-工单-同一个问题只修一遍`)', () {
     Future<void> ticket(WidgetTester tester) async {
       await start(tester);
-      Navigator.of(tester.element(find.byIcon(CupertinoIcons.add)))
+      Navigator.of(tester.element(find.byIcon(CupertinoIcons.plus)))
           .push(
             CupertinoPageRoute<void>(
               builder: (_) => TicketPage(id: 't1', onUnbuilt: () {}),
@@ -1013,7 +966,7 @@ void main() {
     testWidgets('还没好 in the notice opens the new ticket, not the one it was taken off', (tester) async {
       server.request = _both().last;
       await start(tester);
-      Navigator.of(tester.element(find.byIcon(CupertinoIcons.add)))
+      Navigator.of(tester.element(find.byIcon(CupertinoIcons.plus)))
           .push(
             CupertinoPageRoute<void>(
               builder: (context) => CupertinoPageScaffold(

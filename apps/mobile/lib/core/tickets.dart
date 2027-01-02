@@ -57,16 +57,6 @@ LastNight? lastNight(List<TicketSummary> items, DateTime now) {
 /// stream says a ticket changed (core/live.dart). Without network, the list the phone last read (07 M3h).
 final ticketsProvider = AsyncNotifierProvider<TicketsNotifier, List<TicketSummary>>(TicketsNotifier.new);
 
-/// When the list on screen was read from the server (from the phone's copy, when it was kept): what 没联网 says
-/// (没联网 · 显示的是 10:32 同步的工单).
-final ticketsReadAtProvider = NotifierProvider<ReadAtNotifier, DateTime?>(ReadAtNotifier.new);
-
-class ReadAtNotifier extends Notifier<DateTime?> {
-  @override
-  DateTime? build() => null;
-  void set(DateTime? at) => state = at;
-}
-
 class TicketsNotifier extends AsyncNotifier<List<TicketSummary>> {
   @override
   Future<List<TicketSummary>> build() async {
@@ -74,17 +64,14 @@ class TicketsNotifier extends AsyncNotifier<List<TicketSummary>> {
     if (ws == null) return const [];
     final api = ref.read(apiProvider);
     final kept = ref.read(localStoreProvider);
-    final at = ref.read(ticketsReadAtProvider.notifier);
     try {
       final items = (await api.tickets.getWorkspacesTickets(ws: ws)).items;
-      at.set(DateTime.now());
       await keepTickets(kept, ws, items);
       return items;
     } on Object catch (e) {
       final f = ApiFailure.from(e);
       final k = f.offline ? await kept.read(ws, 'tickets') : null;
       if (k == null) throw f;
-      at.set(k.at);
       return [for (final x in k.body! as List) TicketSummary.fromJson(x as Map<String, Object?>)];
     }
   }

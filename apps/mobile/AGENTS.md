@@ -13,7 +13,7 @@
 
 - 接口客户端 `lib/api/`、颜色尺寸 `lib/gen/tokens.dart`、词条 `lib/l10n/`、`*.g.dart`、`assets/` 都是生成物，**不进仓库、不手改**。新检出或改了 `openapi.json`、`tokens/theme.css`、`i18n/*.json` 后跑 `pnpm mobile:gen`（在仓库根，Node 24）。
 - 接口缺字段或类型不对：改服务端路由的 TypeBox → `pnpm gen` → `pnpm mobile:gen`，不在 Dart 里补。新用到的接口先在 `apps/server/src/openapi.test.ts` 的清单里补返回类型。
-- 加文案：在 `i18n/zh-CN.json`、`en-US.json`、`en-US.source.json`（带指纹）加同一个键，`pnpm i18n:check` 过了再 `pnpm mobile:gen`。键名转驼峰：`m.home.search` → `L.of(context).mHomeSearch`。不要跑 `pnpm i18n:sync`（会调模型翻译）。
+- 加文案：在 `i18n/zh-CN.json`、`en-US.json`、`en-US.source.json`（带指纹）加同一个键，`pnpm i18n:check` 过了再 `pnpm mobile:gen`。键名转驼峰：`m.home.retry` → `L.of(context).mHomeRetry`。不要跑 `pnpm i18n:sync`（会调模型翻译）。
 - 读代码时不读生成物（`lib/api/**`、`lib/l10n/app_localizations*.dart` 很大）；要看某个模型只 grep 那个文件。
 
 ## 3. 写代码的约定
@@ -21,7 +21,7 @@
 - **界面库用 `package:cupertino_ui/cupertino_ui.dart`**，不 import `package:flutter/material.dart` 或 `cupertino.dart`（3.47 起弃用）。定稿图是 iOS 风格，不引 Material。
 - 颜色、尺寸只用 token：`context.cc.xxx`（`lib/core/theme.dart`，亮暗自动切）、`CcSize`、`CcBlur`；不写 `Color(0x...)` 字面量（透明除外）。
 - 现成组件在 `lib/ui/widgets.dart`（`CcGlass` 毛玻璃、`CcInput`、`CcSegmented`、`CcPrimaryButton`、`CcAvatar`、`CcCount`……）和 `lib/ui/tab_bar.dart`（浮动底栏）；新页面先用这些，不够再扩展。
-- **状态管理用 Riverpod 3（手写 provider，不用代码生成）**，理由见 `docs/02`「手机端骨架」。页面只读 provider，不直接调接口：登录状态 `authProvider`（`lib/core/session.dart`），工单列表 `ticketsProvider`、底栏角标 `waitingCountProvider`（`lib/core/tickets.dart`）。新数据照这个样子加 provider；按编号取的（工单详情、评论）用 `family` + `autoDispose`；数据从哪来（接口、以后的本地库和实时流）只写在 provider 里。页面用 `ConsumerWidget` / `ConsumerStatefulWidget`，不再加 `ChangeNotifier`、Bloc 之类的第二套。
+- **状态管理用 Riverpod 3（手写 provider，不用代码生成）**，理由见 `docs/02`「手机端骨架」。页面只读 provider，不直接调接口：登录状态 `authProvider`（`lib/core/session.dart`），任务列表 `workProvider`、底栏角标 `workWaitingProvider`（`lib/core/work.dart`；分组和第二行由服务端算好，手机不自己算）。新数据照这个样子加 provider；按编号取的（工单详情、评论）用 `family` + `autoDispose`；数据从哪来（接口、以后的本地库和实时流）只写在 provider 里。页面用 `ConsumerWidget` / `ConsumerStatefulWidget`，不再加 `ChangeNotifier`、Bloc 之类的第二套。
 - 调接口只在 provider 里：`ref.read(apiProvider).<分组>.<方法>`，令牌、续签、语言头都在拦截器里。失败统一是 `ApiFailure`，`message` 已经是服务端按用户语言渲染好的话，直接显示；`offline` 时显示本地的「连不上服务」。几个请求一起发（`(a, b).wait`）也一样：`on Object catch (e) { throw ApiFailure.from(e); }` 就能拿到第一个失败的原因，不要单独接 `ParallelWaitError`（引入了 Riverpod 的文件里 `AsyncError` 是 Riverpod 的，写了也接不住）。
 - 业务规则从 PC 端移植时照抄来源并注明（例：`lib/core/tickets.dart` 对应 `packages/workbench-ui/src/ticket-map.ts`），两边不一致时以 PC 为准。
 - 自己定义的类型别和生成的模型重名（`Tone` 撞过 `api/models/tone.dart`，改成了 `RowTone`）。

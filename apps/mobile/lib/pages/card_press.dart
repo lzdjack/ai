@@ -11,6 +11,7 @@ import '../core/session.dart';
 import '../core/theme.dart';
 import '../core/ticket.dart';
 import '../core/tickets.dart' show ticketsProvider;
+import '../core/work.dart';
 import 'review_dock.dart' show showRejectSheet;
 import 'open_work.dart';
 
@@ -56,6 +57,7 @@ Future<String?> pressCard(
     }
   } else {
     ref.invalidate(ticketsProvider);
+    ref.invalidate(workProvider);
   }
   return r.text;
 }

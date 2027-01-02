@@ -15,6 +15,7 @@ import 'logs.dart' show lookupHidden, lookupRound;
 import 'push.dart' show newUuid;
 import 'session.dart';
 import 'tickets.dart' show shortTime, ticketsProvider;
+import 'work.dart';
 
 /// One ticket's detail; the actions on it return the detail as it is afterwards.
 final ticketProvider = AsyncNotifierProvider.autoDispose.family<TicketNotifier, TicketDetail, String>(
@@ -78,6 +79,7 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
     }
     // the list's groups and the tab's badge change with it
     ref.invalidate(ticketsProvider);
+    ref.invalidate(workProvider);
   }
 
   /// 打回 this round under this number: pressed again without an answer to the first, it is not sent back twice
@@ -138,7 +140,10 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
             id: id,
             body: MergeTicketRequest(into: into, rev: state.requireValue.rev),
           );
-      if (ref.mounted) ref.invalidate(ticketsProvider);
+      if (ref.mounted) {
+        ref.invalidate(ticketsProvider);
+        ref.invalidate(workProvider);
+      }
       return next;
     } on Object catch (e) {
       throw ApiFailure.from(e);
@@ -220,6 +225,7 @@ class TicketNotifier extends AsyncNotifier<TicketDetail> {
     await tellSession(ref, session, text);
     await reload();
     ref.invalidate(ticketsProvider);
+    ref.invalidate(workProvider);
   }
 
   /// Marks an approved / delivered ticket complete (05 step 14, 06 §17.1 #5).

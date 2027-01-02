@@ -22,6 +22,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'phase.dart';
+import 'work_fake.dart';
 
 final _png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
@@ -421,7 +422,7 @@ Future<void> _start(WidgetTester tester, _FakeServer server, {PickedRecording? F
       retry: noRetry,
       overrides: [
         sessionConfigProvider.overrideWithValue(
-          SessionConfig(baseUrl: 'http://cc.test', keychain: MemoryTokenStore(), adapter: server),
+          SessionConfig(baseUrl: 'http://cc.test', keychain: MemoryTokenStore(), adapter: WithWork(server)),
         ),
         // the album: a small picture, or the recording the test puts there
         picturePickerProvider.overrideWithValue((_) async => (name: 'shot.png', type: 'image/png', bytes: _png)),
@@ -440,13 +441,6 @@ Future<void> _start(WidgetTester tester, _FakeServer server, {PickedRecording? F
   await tester.tap(find.widgetWithText(CcPrimaryButton, lookupL(const Locale('zh')).authLogin));
   await _settle(tester);
 
-  final chat = find.byWidgetPredicate(
-    (w) => w is Semantics && w.properties.label == lookupL(const Locale('zh')).shellDockChat,
-  );
-  if (chat.evaluate().isNotEmpty) {
-    await tester.tap(chat);
-    await _settle(tester);
-  }
 }
 
 void main() {
@@ -494,8 +488,7 @@ void main() {
     });
 
     await _start(tester, server);
-    await tester.tap(find.text('满减优惠券金额计算不对'));
-    await _settle(tester);
+    await openWorkNamed(tester, '满减优惠券金额计算不对');
 
     // the result says what it proves; nothing to confirm on its own
     expect(find.byType(AcceptanceCheckCard), findsNothing);
@@ -545,8 +538,7 @@ void main() {
 
     await _start(tester, server);
 
-    await tester.tap(find.text('满减优惠券金额计算不对'));
-    await _settle(tester);
+    await openWorkNamed(tester, '满减优惠券金额计算不对');
 
     await tester.tap(find.text('通过'));
     await _settle(tester);
@@ -701,8 +693,7 @@ void main() {
 
     await _start(tester, server);
 
-    await tester.tap(find.text('下单页加优惠券说明'));
-    await _settle(tester);
+    await openWorkNamed(tester, '下单页加优惠券说明');
 
     await tester.tap(find.text('发布'));
     await _settle(tester);
@@ -824,8 +815,7 @@ void main() {
           return (200, {'items': <Object>[], 'next_cursor': null, 'has_more': false, 'people': <String, Object>{}});
         });
         await _start(tester, server);
-        await tester.tap(find.text('下单页加优惠券说明'));
-        await _settle(tester);
+        await openWorkNamed(tester, '下单页加优惠券说明');
         await tester.tap(find.text('发布'));
         await _settle(tester);
         await tester.tap(find.widgetWithText(CcPrimaryButton, l.relGateTitle));

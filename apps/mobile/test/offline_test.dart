@@ -468,8 +468,8 @@ void main() {
       expect(app.read(onlineProvider), isFalse);
       final list = await app.read(ticketsProvider.future);
       expect([for (final x in list) x.title], ['分组切换后列表卡住']);
-      final keptAt = app.read(ticketsReadAtProvider)!;
-      expect(keptAt.isBefore(DateTime.now()), isTrue);
+      int reads() => server.calls.where((c) => c == 'GET /v1/workspaces/ws1/tickets').length;
+      final had = reads();
       app.listen(ticketProvider('1'), (_, _) {}, onError: (_, _) {});
       expect((await app.read(ticketProvider('1').future)).title, '分组切换后列表卡住');
 
@@ -480,10 +480,9 @@ void main() {
       expect(stream.urls.last.queryParameters['since'], '41');
       final mes = server.calls.where((c) => c == 'GET /v1/me').length;
       await stream.say('hello', {'workspace_id': 'ws1', 'seq': 41});
-      await _until('the list is read again', () => app.read(ticketsReadAtProvider)!.isAfter(keptAt));
+      await _until('the list is read again', () => reads() > had);
       expect(app.read(onlineProvider), isTrue);
       expect(server.calls.where((c) => c == 'GET /v1/me').length, mes + 1);
-      expect(app.read(ticketsReadAtProvider)!.isAfter(keptAt), isTrue);
 
       // a ticket read once and closed again: kept, though no longer on screen
       server.tickets['9'] = '首页头像偶尔不显示';

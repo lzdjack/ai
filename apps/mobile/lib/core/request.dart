@@ -11,6 +11,7 @@ import 'local_store.dart';
 import 'new_ticket.dart';
 import 'session.dart';
 import 'tickets.dart';
+import 'work.dart';
 import 'triage.dart';
 
 /// what it is at while its code is looked for has no change of its own: read again this often
@@ -57,6 +58,7 @@ Future<RequestView> splitRequest(WidgetRef ref, RequestView r) async {
     // refused too: someone else may have been first
     container.invalidate(requestProvider(r.id), asReload: true);
     container.invalidate(ticketsProvider);
+    container.invalidate(workProvider);
   }
 }
 
@@ -172,6 +174,7 @@ class RequestNotifier extends AsyncNotifier<RequestView?> {
   Future<void> drop(RequestView r) async {
     try {
       await ref.read(apiProvider).requests.deleteWorkspacesRequestsById(ws: _ws, id: r.id, rev: r.rev);
+      if (ref.mounted) ref.invalidate(workProvider);
     } on Object catch (e) {
       throw _failed(e);
     }
@@ -186,6 +189,7 @@ class RequestNotifier extends AsyncNotifier<RequestView?> {
         // it is looked for again, or became a ticket
         ref.invalidateSelf(asReload: true);
             ref.invalidate(ticketsProvider);
+            ref.invalidate(workProvider);
       }
       return next;
     } on Object catch (e) {
