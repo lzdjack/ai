@@ -39,6 +39,7 @@
   flex: none;
 }
 .wp-menu {
+  position: absolute;
   right: 14px;
   left: auto;
   top: 54px;
@@ -118,6 +119,10 @@
 }
 
 /* —— 中间 —— */
+.wp > .cc-scroll > .scroll-viewport {
+  -webkit-mask-image: linear-gradient(transparent, #000 18px, #000 calc(100% - 26px), transparent);
+  mask-image: linear-gradient(transparent, #000 18px, #000 calc(100% - 26px), transparent);
+}
 .wp-flat {
   min-height: 0;
   min-width: 0;
@@ -151,7 +156,8 @@
   align-self: flex-end;
   padding: 9px 15px;
   border-radius: 18px 18px 5px 18px;
-  background: var(--btn-pri-bg);
+  background: linear-gradient(180deg, var(--btn-pri-bg), var(--btn-pri-active));
+  box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--btn-pri-bg) 88%, transparent);
   color: #fff;
   font-size: 14.5px;
   line-height: 1.55;
@@ -217,10 +223,6 @@
   font-weight: 400;
   color: var(--text-3);
 }
-.wp-ste .is-ok .aic-step-ck {
-  background: none;
-  color: var(--ink-green);
-}
 .wp-ste .is-run .aic-step-ck {
   background: none;
   box-shadow: none;
@@ -276,6 +278,9 @@
 }
 
 /* —— 结果卡 —— */
+.wp .wb-res-top {
+  padding: 12px 0 10px;
+}
 .wp .wb-res > .wb-res-sec:first-child {
   border-top: 0;
 }
@@ -287,6 +292,16 @@
 }
 .wp .wb-res-shots > :only-child {
   grid-column: 1 / -1;
+}
+.wp .wb-res-shots .wb-shot-col {
+  width: auto;
+  min-width: 0;
+}
+.wp .wb-res-shots .wb-shot {
+  height: 178px;
+}
+.wp .wb-res-more {
+  margin: 6px 0 0 -11px;
 }
 
 /* —— 分成几件同时做 —— */
@@ -411,6 +426,7 @@
   width: 36px;
   height: 36px;
   border-radius: 11px;
+  background: var(--btn-pri-bg);
 }
 .wp-box.is-small {
   height: 42px;

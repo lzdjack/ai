@@ -46,6 +46,7 @@ import {
   AppShell,
   Dock,
   TopBar,
+  CheckIcon,
   applySkin,
   useLocalePref,
   useT,
@@ -768,6 +769,14 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
   );
   const workNow = useWorkNow(ws, live, dock === 'project' ? work : null);
   const found = workNow.now;
+  // 这张单变了（点了哪个按钮、填了什么）：底部的按钮和状态跟着重读，不等推送
+  const { reload: reloadWork } = workNow;
+  const openDetail = useRef(detail);
+  useEffect(() => {
+    const was = openDetail.current;
+    openDetail.current = detail;
+    if (was && detail && was !== detail && was.id === detail.id) void reloadWork();
+  }, [detail, reloadWork]);
   // 打开一件：先问它在哪个项目；没放进项目的问题和任务在全局 AI 里打开
   const placed = useRef<string | null>(null);
   useEffect(() => {
@@ -2153,6 +2162,10 @@ function LiveApp({ me, onMe, workspaceId: ws, entry, onOpenWizard, account, pass
           : wd.foot.action
             ? {
                 label: mainName(wd.foot.action),
+                icon:
+                  wd.foot.action === 'item.approve' ? (
+                    <CheckIcon width={14} height={14} strokeWidth={2.6} />
+                  ) : null,
                 quiet: wd.foot.action.endsWith('.stop'),
                 run: press,
               }

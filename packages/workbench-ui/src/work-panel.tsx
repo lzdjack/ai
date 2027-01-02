@@ -71,11 +71,23 @@ function OpenMenu(p: {
   onPick: (key: string) => void;
   /** 已经放大了就没有这一项 */
   onBig?: (() => void) | undefined;
-  onClose: () => void;
+  /** `back`：焦点回到「打开」上 */
+  onClose: (back: boolean) => void;
 }) {
   const t = useT();
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => box.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus(), []);
+  const shut = useRef(p.onClose);
+  shut.current = p.onClose;
+  useEffect(() => {
+    box.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    // 点别处就收起来；点「打开」自己由它收
+    const away = (e: PointerEvent) => {
+      const at = e.target as Element;
+      if (!box.current?.contains(at) && !at.closest('[aria-haspopup="menu"]')) shut.current(false);
+    };
+    document.addEventListener('pointerdown', away);
+    return () => document.removeEventListener('pointerdown', away);
+  }, []);
   const own = p.items.filter((x) => x.from === 'own');
   const added = p.items.filter((x) => x.from !== 'own');
   const row = (x: WorkTab) => {
@@ -99,34 +111,31 @@ function OpenMenu(p: {
     );
   };
   return (
-    <>
-      <div className="ik-popscrim" onClick={p.onClose} />
-      <div
-        ref={box}
-        className="cc-menu wp-menu"
-        role="menu"
-        aria-label={t('pj.open')}
-        onKeyDown={(e) => {
-          step(e);
-          if (e.key !== 'Escape') return;
-          e.preventDefault();
-          p.onClose();
-        }}
-      >
-        {own.map(row)}
-        {added.length ? <div className="cc-menu-divider" /> : null}
-        {added.map(row)}
-        {p.onBig ? (
-          <>
-            <div className="cc-menu-divider" />
-            <button type="button" role="menuitem" className="cc-menu-item" onClick={p.onBig}>
-              <ExpandIcon width={15} height={15} />
-              {t('pj.big')}
-            </button>
-          </>
-        ) : null}
-      </div>
-    </>
+    <div
+      ref={box}
+      className="cc-menu wp-menu"
+      role="menu"
+      aria-label={t('pj.open')}
+      onKeyDown={(e) => {
+        step(e);
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        p.onClose(true);
+      }}
+    >
+      {own.map(row)}
+      {added.length ? <div className="cc-menu-divider" /> : null}
+      {added.map(row)}
+      {p.onBig ? (
+        <>
+          <div className="cc-menu-divider" />
+          <button type="button" role="menuitem" className="cc-menu-item" onClick={p.onBig}>
+            <ExpandIcon width={15} height={15} />
+            {t('pj.big')}
+          </button>
+        </>
+      ) : null}
+    </div>
   );
 }
 
@@ -163,9 +172,9 @@ export function WorkPanel(p: WorkPanelProps) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const { tabs, big } = p;
-  const shut = () => {
+  const shut = (back: boolean) => {
     setOpen(false);
-    button.current?.focus();
+    if (back) button.current?.focus();
   };
   // 放大时能打开的都排成标签，不用再进菜单
   const row = tabs
@@ -286,7 +295,13 @@ const same = (a: WorkTab) => (b: WorkTab) => a.key === b.key;
 export function WorkFoot(p: {
   note: string | null;
   /** 那一个按钮；没有按钮时只写在等谁 */
-  main?: { label: string; quiet?: boolean; disabled?: boolean; run: () => void } | null;
+  main?: {
+    label: string;
+    icon?: ReactNode;
+    quiet?: boolean;
+    disabled?: boolean;
+    run: () => void;
+  } | null;
   busy: boolean;
   /** 刚才那一下没成，为什么 */
   error: string | null;
@@ -347,7 +362,7 @@ export function WorkFoot(p: {
               disabled={p.busy || main.disabled}
               onClick={main.run}
             >
-              {p.busy ? <LoaderIcon width={13} height={13} className="aic-spin" /> : null}
+              {p.busy ? <LoaderIcon width={13} height={13} className="aic-spin" /> : main.icon}
               {main.label}
             </button>
           ) : null}

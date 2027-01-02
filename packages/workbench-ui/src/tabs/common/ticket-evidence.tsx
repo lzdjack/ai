@@ -346,9 +346,9 @@ export function TicketEvidence(p: {
           <table className="rv-tbl">
             <thead>
               <tr>
-                <th style={{ width: '30%' }}>{t('rv.ev.col_plan')}</th>
+                <th style={{ width: '28%' }}>{t('rv.ev.col_plan')}</th>
                 <th>{t('rv.ev.col_actual')}</th>
-                <th style={{ width: '12%' }}>{t('rv.ev.col_result')}</th>
+                <th style={{ width: '20%' }}>{t('rv.ev.col_result')}</th>
                 <th style={{ width: '13%' }}>{t('rv.ev.col_evidence')}</th>
               </tr>
             </thead>

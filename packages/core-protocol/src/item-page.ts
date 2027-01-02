@@ -45,28 +45,27 @@ export const ITEM_GROUPINGS = ['waiting_on'] as const;
 /** 列表每行第二排能放的自带字段；头像、状态点、标题不在这里，去不掉 */
 export const LIST_FIELDS = ['source', 'note'] as const;
 
-/** 右栏自带的块 */
+/** 「任务信息」里自带的块，没配过时照这个先后（定稿图 PC-项目-任务信息） */
 export const SIDE_BLOCKS = [
-  'same',
-  'result',
-  'logs',
-  'acceptance',
-  'complete',
   'who',
-  'source_fields',
-  'plugin_data',
-  // 只有手机的「工单信息」里有；电脑上在标题那一行
   'came_from',
-  'history',
-  'fixer_tip',
+  'source_fields',
   'env',
+  'history',
+  'same',
+  'complete',
+  'result',
   'progress',
-  'used',
   'next',
+  'acceptance',
+  'logs',
+  'used',
+  'plugin_data',
   'reopen',
   'recall_tip',
   'doubt_tip',
   'after_confirm',
+  'fixer_tip',
   'triage_tip',
   'team',
 ] as const;
