@@ -14,9 +14,11 @@ import { useBench } from './action-checks.ts';
 const bench = useBench();
 const did = async (b: ActionBench, s: DemoSpace, of: string, userId = s.userId) =>
   (await b.call(s, userId, 'GET', `/action-runs?${of}`)).body as DidList;
+/** 改单子只能在项目对话里说，要撤回的都在那一段里说 */
+const HERE = { inProject: true };
 const chat = async (b: ActionBench, s: DemoSpace) =>
   ((await b.call(s, s.userId, 'GET', '/ai/sessions')).body as AiSessionList).items.find(
-    (x) => x.kind === 'main',
+    (x) => x.kind === 'project',
   )!.id;
 const read = async (b: ActionBench, s: DemoSpace) =>
   (await b.call(s, s.userId, 'GET', `/ai/sessions/${await chat(b, s)}`)).body as AiSessionDetail;
@@ -35,7 +37,7 @@ const severity = (b: ActionBench, s: DemoSpace) => b.nowOf(s, change);
 it('说「撤回」撤的是最近的一件，再说一次撤上一件；说得出是哪件的按那几个字找；没有了就说没有', async () => {
   const b = bench();
   const s = await b.demoSpace(change);
-  const say = (a: Action, args: object) => b.talk(s, s.userId, a, args as never);
+  const say = (a: Action, args: object) => b.talk(s, s.userId, a, args as never, HERE);
   const was = await severity(b, s);
   expect(await say(undoOne, {})).toBe('action.nothing_done');
   expect(await say(remember, { text: '周报只写上线的' })).toBeNull();
@@ -62,7 +64,7 @@ it('说「撤回」撤的是最近的一件，再说一次撤上一件；说得�
 it('同一样东西改过两次、再加两件别的，一次全撤回去；清单上写的就是真去撤的结果', async () => {
   const b = bench();
   const s = await b.demoSpace(change);
-  const say = (a: Action, args: object) => b.talk(s, s.userId, a, args as never);
+  const say = (a: Action, args: object) => b.talk(s, s.userId, a, args as never, HERE);
   const was = [await severity(b, s), await texts(b, s)];
   for (const value of ['P1', 'P0'])
     expect(await say(change, { item: 'M-8', field: 'severity', value })).toBeNull();
@@ -80,6 +82,7 @@ it('同一样东西改过两次、再加两件别的，一次全撤回去；清�
       undoAll,
       {},
       {
+        ...HERE,
         unasked: {
           by: 'pc',
           card: async (c) => {
@@ -103,7 +106,7 @@ it('同一样东西改过两次、再加两件别的，一次全撤回去；清�
 it('后来又改过的、撤不回的不动，写清楚为什么；别人的看不到也撤不了；页面上撤过的那一行跟着变', async () => {
   const b = bench();
   const s = await b.demoSpace(change);
-  const say = (a: Action, args: object) => b.talk(s, s.userId, a, args as never);
+  const say = (a: Action, args: object) => b.talk(s, s.userId, a, args as never, HERE);
   expect(await say(change, { item: 'M-8', field: 'severity', value: 'P1' })).toBeNull();
   expect(await say(remember, { text: '周报只写上线的' })).toBeNull();
   const of = `session_id=${await chat(b, s)}`;
@@ -139,14 +142,14 @@ it('后来又改过的、撤不回的不动，写清楚为什么；别人的看�
 it('改了又撤掉的，前面那次还能撤；撤掉以后别人又改成别的，就不动', async () => {
   const b = bench();
   const s = await b.demoSpace(editRule);
-  const say = (a: Action, args: object) => b.talk(s, s.userId, a, args as never);
+  const say = (a: Action, args: object) => b.talk(s, s.userId, a, args as never, HERE);
   const item = { item: 'M-8', field: 'severity' };
   const t = await b.demoSpace(change);
   const was = await severity(b, t);
   for (const value of ['P1', 'P0'])
-    expect(await b.talk(t, t.userId, change, { ...item, value })).toBeNull();
-  expect(await b.talk(t, t.userId, undoOne, {})).toBeNull();
-  expect(await b.talk(t, t.userId, undoOne, {})).toBeNull();
+    expect(await b.talk(t, t.userId, change, { ...item, value }, HERE)).toBeNull();
+  expect(await b.talk(t, t.userId, undoOne, {}, HERE)).toBeNull();
+  expect(await b.talk(t, t.userId, undoOne, {}, HERE)).toBeNull();
   expect(await severity(b, t)).toEqual(was);
   // 忘掉的也能找回来
   expect(await say(remember, { text: '早会改到十点' })).toBeNull();
@@ -158,14 +161,14 @@ it('改了又撤掉的，前面那次还能撤；撤掉以后别人又改成别�
 it('撤不回的说清楚怎么补救，不去撤更早的那件；插件做的也列出来', async () => {
   const b = bench();
   const s = await b.demoSpace(stop);
-  const say = (a: Action, args: object) => b.talk(s, s.userId, a, args as never);
+  const say = (a: Action, args: object) => b.talk(s, s.userId, a, args as never, HERE);
   expect(await say(remember, { text: '周报只写上线的' })).toBeNull();
   expect(await say(stop, stop.examples[0]!.args)).toBeNull();
   expect(await say(undoOne, {})).toBe('action.one_way');
   expect(await texts(b, s)).toEqual(['周报只写上线的']);
   await b.installVisits(s);
   const plan = { id: `${VISITS}.plan`, level: 'confirm' } as unknown as Action;
-  await b.talk(s, s.userId, plan, { customer: '王总' }).catch(() => null);
+  await b.talk(s, s.userId, plan, { customer: '王总' }, HERE).catch(() => null);
   const { items } = await did(b, s, `session_id=${await chat(b, s)}`);
   expect(items.map((x) => x.state)).toEqual(['no', 'no', 'can']);
   expect(items.slice(0, 2).every((x) => x.why)).toBe(true);

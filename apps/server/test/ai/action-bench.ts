@@ -882,10 +882,10 @@ export async function actionBench(o: BenchOptions = {}) {
       : { name: DO_ACTION, args: { action: a.id, arguments: args } as never };
 
   /** 这件事在哪段对话里说：全局 AI 做不了的去项目里说；看不到那个项目的人自己开一个话题说 */
-  async function talkIn(s: Space, userId: string, a?: Action): Promise<string> {
+  async function talkIn(s: Space, userId: string, a?: Action, inProject = false): Promise<string> {
     const who = { userId, workspaceId: s.workspaceId };
     const all = (await listAiSessions(db, who)).items;
-    if (!a || globalMay(a)) return all.find((x) => x.kind === 'main')!.id;
+    if (!inProject && (!a || globalMay(a))) return all.find((x) => x.kind === 'main')!.id;
     return openProjectSession(db, who, s.projectId).then(
       (x) => x.id,
       async () =>
@@ -895,7 +895,7 @@ export async function actionBench(o: BenchOptions = {}) {
 
   /**
    * 和 AI 同事说一句：假模型照剧本调工具。先确认的操作都出确认卡，点同意才做。`unasked`：审查认为人没说过要做，
-   * 不用先确认的也一样先出卡
+   * 不用先确认的也一样先出卡。`inProject`：全局 AI 能做的也去项目里说，几件事就在同一段对话里
    */
   let said = 0;
   async function talk(
@@ -906,11 +906,12 @@ export async function actionBench(o: BenchOptions = {}) {
     o: {
       client?: LoginClient;
       as?: Talk;
+      inProject?: boolean;
       unasked?: { card(said: ActionCard): Promise<unknown>; by: LoginClient };
     } = {},
   ) {
     const who = { userId, workspaceId: s.workspaceId };
-    const main = { id: await talkIn(s, userId, a) };
+    const main = { id: await talkIn(s, userId, a, o.inProject) };
     const script: Script = { calls: [[toolCall(a, args, o.as)]] };
     const text = JSON.stringify(script);
     saidSo = !o.unasked;

@@ -127,6 +127,7 @@ export const ENDPOINTS: Record<string, For> = {
   // AI 同事
   'POST ~/ai/commands': TALK,
   'POST ~/ai/sessions': 'colleague.new_topic',
+  'POST ~/ai/projects/:id/session': no('打开这个项目里和 AI 说话的地方，没有就建一段，不改别的'),
   'POST ~/ai/sessions/:id/plan/agree': 'task.agree_plan',
   'POST ~/ai/approvals/:id/decision': ANSWER,
   'POST ~/confirmations/:id/decide': ANSWER,
