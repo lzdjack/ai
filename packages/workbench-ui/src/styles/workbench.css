@@ -17,6 +17,7 @@
 @import './logs.css';
 @import './ai-colleague.css';
 @import './projects.css';
+@import './work.css';
 @import './runner-setup.css';
 @import './triage.css';
 /* 工作台三栏的内容（01 §3.3～§3.5，定稿图 PC-主界面）；数值取自 reference/src/v4/apple-chat.html（v=10、sel=5、ic=3） */
@@ -211,12 +212,6 @@
   font-size: 19px;
   font-weight: 700;
 }
-.wb-flow {
-  padding: 12px 26px 6px;
-  justify-content: flex-end;
-  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 56px);
-  mask-image: linear-gradient(180deg, transparent 0, #000 56px);
-}
 .wb-divider {
   display: flex;
   align-items: center;
@@ -253,22 +248,6 @@
   width: 96px;
   height: 96px;
   flex: none;
-}
-.wb-botav {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  background: linear-gradient(160deg, #5e8bff, #b157f0);
-  color: #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-}
-.wb-steps {
-  padding: 8px 12px;
-  border-radius: 12px;
-  background: var(--fill);
 }
 .wb-step {
   display: inline-flex;
@@ -535,12 +514,6 @@
   border-radius: 12px;
   border: 1px solid var(--hair);
 }
-.wb-flow-log {
-  color: inherit;
-}
-.wb-flow-log:hover {
-  color: var(--ink-blue);
-}
 .wb-gap {
   margin-left: 1em;
 }
@@ -644,51 +617,6 @@
 .wb-del {
   color: var(--ink-red);
 }
-.wb-composer {
-  padding: 4px 22px 16px;
-}
-.wb-touched {
-  padding: 4px 26px 2px;
-}
-.wb-composer-box {
-  height: 52px;
-  padding: 0 6px 0 8px;
-  border-radius: 16px;
-  background: var(--glass-2);
-  border: 1px solid var(--border-ctl);
-  box-shadow: 0 4px 14px -8px rgba(0, 0, 0, 0.25);
-}
-.wb-composer-tag {
-  height: 36px;
-  padding: 0 10px 0 6px;
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--purple) 12%, transparent);
-  flex: none;
-}
-.wb-composer-tag > span:first-child {
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  background: linear-gradient(135deg, #5e8bff, #b157f0);
-  color: #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.wb-send {
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
-  background: var(--btn-pri-bg);
-  color: #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
-}
 .wb-ack {
   padding: 9px 14px;
   border-radius: 14px;
@@ -710,39 +638,6 @@
   align-items: center;
   justify-content: center;
   flex: none;
-}
-.wb-ai {
-  padding: 12px 16px;
-  border-radius: 18px;
-  min-width: 0;
-}
-.wb-ai-text {
-  color: var(--text);
-  line-height: 1.7;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.wb-ai-text.is-failed {
-  color: var(--ink-red);
-}
-.wb-composer-box:focus-within {
-  border-color: var(--focus-ring);
-  box-shadow: 0 0 0 3px var(--focus-halo);
-}
-.wb-composer-input {
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--text);
-  font-family: inherit;
-}
-.wb-composer-input::placeholder {
-  color: var(--text-3);
-}
-.wb-send:disabled {
-  opacity: 0.45;
-  cursor: default;
 }
 
 /* —— 右侧信息栏 —— */
@@ -941,15 +836,6 @@
   color: var(--ink-red);
   margin-top: 8px;
 }
-.wb-flow-scroll {
-  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 56px);
-  mask-image: linear-gradient(180deg, transparent 0, #000 56px);
-}
-.wb-flow-scroll .wb-flow {
-  -webkit-mask-image: none;
-  mask-image: none;
-  box-sizing: border-box;
-}
 .wb-empty {
   align-items: center;
   justify-content: center;
@@ -990,7 +876,6 @@
 
 /* 我来接手 (design PC-工作台-边界补全 ②) */
 .wb-takeover {
-  margin-left: 40px;
   padding: 16px 18px;
   border-radius: 20px;
   box-shadow:
@@ -1075,19 +960,6 @@
   border-radius: 12px;
   border: 1px solid var(--hair);
   background: var(--glass-2);
-}
-.wb-review-toast-row {
-  display: flex;
-  justify-content: center;
-  padding: 0 16px 8px;
-}
-.wb-review-toast {
-  max-width: 100%;
-  border-color: color-mix(in srgb, var(--red) 45%, transparent);
-}
-.wb-review-toast svg {
-  flex: none;
-  color: var(--ink-red);
 }
 /* 说一句就行 (PC-新建工单-说一句) */
 .wb-req {
@@ -1305,26 +1177,8 @@
 }
 
 /* 一次看完结果（01 §10.22, PC-工单-一次看完结果） */
-.wb-flow.has-result {
-  justify-content: flex-start;
-  -webkit-mask-image: none;
-  mask-image: none;
-}
-/* the card is what one reads first: its title is not faded out under the tabs */
-.wb-flow-scroll:has(.wb-flow.has-result) {
-  -webkit-mask-image: none;
-  mask-image: none;
-}
-.wb-res-wrap,
-.wb-flow.has-result > * {
-  flex: none;
-}
-.wb-res-wrap {
-  scroll-margin-top: 12px;
-}
 .wb-res {
-  margin-left: 40px;
-  padding: 14px 18px 6px;
+  padding: 3px 16px;
 }
 .wb-res-top {
   padding-bottom: 6px;
@@ -1345,9 +1199,6 @@
 .wb-res-what {
   line-height: 1.6;
   overflow-wrap: anywhere;
-}
-.wb-res-files {
-  margin-top: 6px;
 }
 .wb-res-checks {
   display: grid;
@@ -1413,13 +1264,6 @@
   padding: 5px 0;
   line-height: 1.45;
   overflow-wrap: anywhere;
-}
-.wb-plan {
-  padding: 12px 16px;
-}
-.wb-res-bar {
-  padding: 12px 22px;
-  border-top: 1px solid var(--hair);
 }
 .wb-halt {
   padding: 14px 18px;

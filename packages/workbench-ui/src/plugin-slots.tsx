@@ -28,7 +28,7 @@ import {
   useT,
   type Tone,
 } from '@cloudcraft/ui-kit';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { errText } from './onboarding-parts.tsx';
 import { PluginFields, fieldArguments, fieldsFilled, type FieldValues } from './plugin-fields.tsx';
 import { refusal } from './plugin-read.ts';
@@ -49,7 +49,6 @@ export interface PluginCalls extends PluginSettingsCalls {
 
 /** The SLOT_LIMITS of core-protocol, read here as numbers (01 §3.2). */
 export const DOCK_OUTSIDE = 4;
-export const TICKET_TABS = 2;
 export const TOPBAR_CAPSULES = 2;
 /** the top bar stays on screen for hours: a capsule that is down asks again this often by itself */
 const CAPSULE_RETRY_MS = 30_000;
@@ -871,50 +870,5 @@ export function PluginDockItems(p: {
         </span>
       ) : null}
     </div>
-  );
-}
-
-/** Plugin tabs past the second, in a menu at the end of the tab row. */
-export function MoreTabs(p: {
-  items: { key: string; label: string }[];
-  active: string;
-  onPick: (key: string) => void;
-}): ReactNode {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  if (!p.items.length) return null;
-  const on = p.items.find((v) => v.key === p.active);
-  return (
-    <span className="pl-more">
-      <button
-        type="button"
-        className={`cc-btn cc-btn-xs cc-btn-ghost pl-moretabs${on ? ' is-on' : ''}`}
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-      >
-        {on ? on.label : t('pl.tabs.more', { count: p.items.length })}
-        <ChevronDownIcon width={12} height={12} />
-      </button>
-      {open ? (
-        <>
-          <div className="ik-popscrim" onClick={() => setOpen(false)} />
-          <div className="cc-menu ik-pop">
-            {p.items.map((v) => (
-              <button
-                key={v.key}
-                type="button"
-                className={`cc-menu-item${on === v ? ' is-selected' : ''}`}
-                onClick={() => {
-                  setOpen(false);
-                  p.onPick(v.key);
-                }}
-              >
-                {v.label}
-              </button>
-            ))}
-          </div>
-        </>
-      ) : null}
-    </span>
   );
 }

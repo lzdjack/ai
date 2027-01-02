@@ -6,7 +6,6 @@ import {
   Nothing,
   PreviewDialog,
   DoubtStrip,
-  ReviewBar,
   RoundPick,
   secondReviewVM,
   TicketCode,
@@ -18,7 +17,6 @@ import {
   type PreviewStart,
   type ReviewCalls,
   type SecondReviewCalls,
-  type TicketTab,
 } from '@cloudcraft/workbench-ui';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
@@ -27,13 +25,10 @@ const TABS = ['code', 'evidence', 'log'];
 export function useReviewTabs(o: {
   calls: ReviewCalls;
   detail: TicketDetail | null;
-  tab: TicketTab;
-  onTab: (t: TicketTab) => void;
+  tab: string;
+  onTab: (t: string) => void;
   /** the caller reviews the last round now */
   canReview: boolean;
-  busy: boolean;
-  reviewError?: string | null;
-  onApprove: () => void;
   onReject: (draft?: string) => void;
   /** the last round is stuck and the caller may send the Bot back */
   onRetry?: ((note: string, done?: boolean) => Promise<void>) | undefined;
@@ -187,20 +182,6 @@ export function useReviewTabs(o: {
                 onOpen: (round, d) => d.file && setFile({ round, key: d.file, line: d.line }),
               }
             }
-          />
-        ) : null}
-        {reviewing && o.tab !== 'log' && !rounds.at(-1)!.delivery!.diagnosis ? (
-          <ReviewBar
-            sha={rounds.at(-1)!.delivery!.repos[0]?.head_sha.slice(0, 7) ?? ''}
-            round={no!}
-            attached={attached}
-            onDetach={() => setAttached(null)}
-            busy={o.busy}
-            reviewError={o.reviewError}
-            toMain={detail?.after_approve?.goes === 'main'}
-            onApprove={o.onApprove}
-            onReject={() => o.onReject()}
-            openDoubts={second?.state === 'found' ? second.open : 0}
           />
         ) : null}
       </>

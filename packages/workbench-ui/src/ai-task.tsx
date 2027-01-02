@@ -16,13 +16,10 @@ import type {
 } from '@cloudcraft/core-protocol';
 import { checksOf, stepNow } from '@cloudcraft/core-protocol';
 import {
-  CheckIcon,
-  CloseIcon,
   CodeIcon,
   EyeIcon,
   FileIcon,
   HelpIcon,
-  LoaderIcon,
   MessageQuestionIcon,
   MonitorIcon,
   PlayIcon,
@@ -38,6 +35,7 @@ import { lookOf } from './ai-computer.tsx';
 import { ticketNo } from './ai-colleague-map.ts';
 import { AcceptanceRail, NextRail } from './ai-result.tsx';
 import { shortTime } from './ticket-map.ts';
+import { StepMark, StepRows, StepsDone, type StepLook } from './work-steps.tsx';
 
 /** 做到哪了，一行写完（10 §17.15 第 4 条）：第几步、在做什么，或者都做完了；没列步骤的没有 */
 export function progressOf(x: Pick<AiTaskSummary, 'steps'>, t: Translate): string | null {
@@ -210,7 +208,45 @@ export function TaskHead(p: {
   );
 }
 
-type StepLook = 'ok' | 'run' | 'ask' | 'stop' | 'todo';
+/** 任务页里的同几个按钮；停下是底部那一个按钮的事（docs/10 §17.16 第 24 条） */
+export function TaskActs(p: {
+  task: AiTaskSummary;
+  busy: boolean;
+  onView?: (() => void) | undefined;
+  onGoOn: () => void;
+  onInto?: (() => void) | undefined;
+}) {
+  const t = useT();
+  const x = p.task;
+  const stopped = !x.merged && (x.state === 'stopped' || x.state === 'failed');
+  if (!p.onView && !stopped && !(x.merged && p.onInto)) return null;
+  return (
+    <div className="row g8 wrap">
+      {p.onView ? (
+        <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={p.onView}>
+          <EyeIcon width={13} height={13} />
+          {t('aic.task.view')}
+        </button>
+      ) : null}
+      {x.merged && p.onInto ? (
+        <button type="button" className="cc-btn cc-btn-sm cc-btn-sec" onClick={p.onInto}>
+          {t('aic.task.merged.open', { into: intoName(x.merged) })}
+        </button>
+      ) : null}
+      {stopped ? (
+        <button
+          type="button"
+          className="cc-btn cc-btn-sm cc-btn-sec"
+          disabled={p.busy}
+          onClick={p.onGoOn}
+        >
+          <PlayIcon width={13} height={13} />
+          {t('aic.task.go_on')}
+        </button>
+      ) : null}
+    </div>
+  );
+}
 
 /** 在做的那一步：任务停着就停在那，在问人就等人 */
 const lookOfStep = (s: AiTaskStep, state: AiTaskState): StepLook =>
@@ -223,22 +259,6 @@ const lookOfStep = (s: AiTaskStep, state: AiTaskState): StepLook =>
         : ['stopped', 'failed', 'no_credit', 'cancelled', 'done'].includes(state)
           ? 'stop'
           : 'run';
-
-function StepMark({ look }: { look: StepLook }) {
-  return (
-    <span className="aic-step-ck">
-      {look === 'ok' ? (
-        <CheckIcon width={11} height={11} strokeWidth={2.6} />
-      ) : look === 'ask' ? (
-        <HelpIcon width={12} height={12} />
-      ) : look === 'stop' ? (
-        <CloseIcon width={10} height={10} />
-      ) : look === 'run' ? (
-        <LoaderIcon width={11} height={11} className="aic-spin" />
-      ) : null}
-    </span>
-  );
-}
 
 /** 会话头下面一行：做到第几步了 */
 function TaskProgress({ task }: { task: AiTaskSummary }) {
@@ -265,45 +285,13 @@ const took = (ms: number, t: Translate) =>
 /** AI 现列的步骤，一步一行；都做完了收成一行，点开看每步用了多久 */
 export function TaskStepList({ task }: { task: AiTaskSummary }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
-  const { steps } = task;
-  if (!steps.length) return null;
-  const all = !stepNow(steps);
-  const rows = (
-    <div className="col g8">
-      {steps.map((s) => {
-        const look = lookOfStep(s, task.state);
-        return (
-          <div key={s.title} className={`row g8 f13 aic-step is-${look}`}>
-            <StepMark look={look} />
-            <span className="grow aic-step-name">{s.title}</span>
-            {s.ms === null ? null : <span className="f12 t3">{took(s.ms, t)}</span>}
-          </div>
-        );
-      })}
-    </div>
-  );
-  return (
-    <div className="card aic-mini">
-      {all ? (
-        <button
-          type="button"
-          className="row g8 f13 rv-plain aic-step is-ok"
-          aria-expanded={open}
-          onClick={() => setOpen((v) => !v)}
-        >
-          <StepMark look="ok" />
-          <span className="grow aic-step-name">
-            {t('aic.task.steps.done', { n: steps.length })}
-          </span>
-          <span className="f12 t3">{open ? '▾' : '▸'}</span>
-        </button>
-      ) : (
-        <div className="wb-mini">{t('aic.task.steps')}</div>
-      )}
-      {!all || open ? rows : null}
-    </div>
-  );
+  if (!task.steps.length) return null;
+  const rows = task.steps.map((s) => ({
+    name: s.title,
+    look: lookOfStep(s, task.state),
+    note: s.ms === null ? undefined : took(s.ms, t),
+  }));
+  return stepNow(task.steps) ? <StepRows rows={rows} /> : <StepsDone rows={rows} />;
 }
 
 /** 主对话里的一行进度：从这段对话开的那件事做到哪了；点了打开它 */
@@ -828,6 +816,8 @@ export function useAiTask(calls: AiCalls, sessionId: string | null, key: string 
 
 export function TaskRail(p: {
   detail: AiTaskDetail;
+  /** 步骤已经写在别处了 */
+  noSteps?: boolean;
   ticket: TicketSummary | undefined;
   onOpenTicket: (id: string) => void;
   onOpenSession: (id: string) => void;
@@ -839,7 +829,7 @@ export function TaskRail(p: {
   const pc = computer ? lookOf(computer, task.state === 'running', t) : null;
   return (
     <>
-      <TaskStepList task={task} />
+      {p.noSteps ? null : <TaskStepList task={task} />}
       {plan && !task.plan ? <AgreedPlan plan={plan} /> : null}
       {w ? (
         <div className="card aic-mini">

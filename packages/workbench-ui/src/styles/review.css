@@ -176,17 +176,6 @@
   max-width: 460px;
 }
 
-/* —— 审核条 —— */
-.rv-bar {
-  padding: 12px 22px;
-  border-top: 1px solid var(--hair);
-  flex: none;
-}
-.rv-attached {
-  gap: 8px;
-  max-width: 320px;
-}
-
 /* —— 代码改动 —— */
 .rv-toolbar {
   padding: 10px 22px;

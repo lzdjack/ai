@@ -373,19 +373,6 @@ span.pl-fold-it {
 .pl-answer.is-bad {
   color: var(--ink-red);
 }
-.pl-more {
-  position: relative;
-  flex: none;
-  margin-left: 6px;
-}
-.pl-more > .cc-menu {
-  right: 0;
-  left: auto;
-  min-width: 160px;
-}
-.pl-moretabs.is-on {
-  color: var(--ink-blue);
-}
 
 /* 「插件设置」抽屉没有可设的项 */
 .pl-settings-empty {

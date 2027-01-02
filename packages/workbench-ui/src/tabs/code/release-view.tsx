@@ -2,6 +2,7 @@
 // PC-发布-等复测, PC-发布-复测通过, PC-合回主分支-MR审核, PC-发正式, PC-发布-失败,
 // PC-第一次发布-配账号): one skeleton for every state — title row, environments, five-step bar, what
 // goes out and who acts, the stage table — plus its rail (test records, the production gates, the log).
+import type { WorkMainAction } from '@cloudcraft/core-protocol';
 import {
   ArrowRightIcon,
   BoxIcon,
@@ -88,6 +89,8 @@ function AccountLine(p: { text?: string; onChange: () => void }) {
 }
 
 export interface ReleaseActions {
+  /** 这一步的按钮已经在任务页最下面了，这里不再放一个（docs/10 §17.16 第 24 条） */
+  below?: WorkMainAction | null;
   busy?: boolean;
   error?: string | null;
   onTester: (id: string) => void;
@@ -151,17 +154,19 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
                 <UndoIcon />
                 {t('rel.review.reject')}
               </Button>
-              <Button
-                variant="pri"
-                size="lg"
-                className="grow"
-                style={{ justifyContent: 'center' }}
-                onClick={a.onApproveMr}
-                disabled={a.busy}
-              >
-                <CheckBoldIcon />
-                {t('rel.review.approve')}
-              </Button>
+              {a.below === 'release.approve_merge' ? null : (
+                <Button
+                  variant="pri"
+                  size="lg"
+                  className="grow"
+                  style={{ justifyContent: 'center' }}
+                  onClick={a.onApproveMr}
+                  disabled={a.busy}
+                >
+                  <CheckBoldIcon />
+                  {t('rel.review.approve')}
+                </Button>
+              )}
             </div>
             <AccountLine text={s.actions.account} onChange={() => a.onAccount('code')} />
           </>
@@ -198,17 +203,19 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
               <UndoIcon />
               {t('rel.review.reject')}
             </Button>
-            <Button
-              variant="pri"
-              size="lg"
-              className="grow"
-              style={{ justifyContent: 'center' }}
-              onClick={a.onApprove}
-              disabled={a.busy}
-            >
-              <CheckBoldIcon />
-              {t('rel.rec.pass')}
-            </Button>
+            {a.below === 'release.approve' ? null : (
+              <Button
+                variant="pri"
+                size="lg"
+                className="grow"
+                style={{ justifyContent: 'center' }}
+                onClick={a.onApprove}
+                disabled={a.busy}
+              >
+                <CheckBoldIcon />
+                {t('rel.rec.pass')}
+              </Button>
+            )}
           </div>
         ) : null}
         <div className="f12 t3" style={{ marginTop: 8, lineHeight: 1.6 }}>
@@ -230,16 +237,18 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
         {vm.retryKey ? (
           <>
             <span className="grow" style={{ minHeight: 16 }} />
-            <Button
-              variant="pri"
-              size="lg"
-              style={{ justifyContent: 'center' }}
-              onClick={a.onRetry}
-              disabled={a.busy}
-            >
-              <RefreshIcon />
-              {s.label}
-            </Button>
+            {a.below === 'release.retry' ? null : (
+              <Button
+                variant="pri"
+                size="lg"
+                style={{ justifyContent: 'center' }}
+                onClick={a.onRetry}
+                disabled={a.busy}
+              >
+                <RefreshIcon />
+                {s.label}
+              </Button>
+            )}
             <div className="f12 t2" style={{ marginTop: 10, lineHeight: 1.6 }}>
               {s.note}
             </div>
@@ -335,16 +344,18 @@ export function SideCard({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
       </div>
       {s.start ? (
         <>
-          <Button
-            variant="pri"
-            size="lg"
-            style={{ justifyContent: 'center', marginTop: 14 }}
-            onClick={a.onStart}
-            disabled={a.busy || !s.start.enabled}
-          >
-            <BoxIcon width={15} height={15} />
-            {s.start.label}
-          </Button>
+          {a.below === 'release.to_test' ? null : (
+            <Button
+              variant="pri"
+              size="lg"
+              style={{ justifyContent: 'center', marginTop: 14 }}
+              onClick={a.onStart}
+              disabled={a.busy || !s.start.enabled}
+            >
+              <BoxIcon width={15} height={15} />
+              {s.start.label}
+            </Button>
+          )}
           {s.start.missing ? (
             <div
               className="f12"
@@ -576,9 +587,12 @@ export function ReleasePanel({
   vm,
   a,
   bare,
+  after,
 }: {
   vm: ReleaseVM;
   a: ReleaseActions;
+  /** 一起滚的，接在最后：任务页里是测试记录、正式环境的门禁、日志 */
+  after?: ReactNode;
   /** the Dock's detail names the round, environment and state in its own header */
   bare?: boolean;
 }) {
@@ -661,15 +675,18 @@ export function ReleasePanel({
             {tr.startBtn ? (
               <div className="row g10 wb-trunk-foot">
                 <span className="f13 t2 grow">{tr.beforeFoot}</span>
-                <Button
-                  variant="pri"
-                  size="lg"
-                  disabled={a.busy}
-                  onClick={tr.startBtn.kind === 'start' ? a.onStart : a.onRequestMain}
-                >
-                  <MergeIcon width={16} height={16} />
-                  {tr.startBtn.label}
-                </Button>
+                {a.below ===
+                (tr.startBtn.kind === 'start' ? 'release.to_test' : 'release.merge_main') ? null : (
+                  <Button
+                    variant="pri"
+                    size="lg"
+                    disabled={a.busy}
+                    onClick={tr.startBtn.kind === 'start' ? a.onStart : a.onRequestMain}
+                  >
+                    <MergeIcon width={16} height={16} />
+                    {tr.startBtn.label}
+                  </Button>
+                )}
               </div>
             ) : null}
           </Card>
@@ -682,6 +699,7 @@ export function ReleasePanel({
             </div>
           ) : null}
         </div>
+        {after}
       </ScrollArea>
     );
   }
@@ -827,11 +845,28 @@ export function ReleasePanel({
           </table>
         </Card>
       </div>
+      {after}
     </ScrollArea>
   );
 }
 
-export function ReleaseRail({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
+/** 侧栏「发布」里是右边单独一栏；任务页里接在发布过程下面 */
+const RailBox = (p: { inside?: boolean | undefined; children: ReactNode }) =>
+  p.inside ? (
+    <div className="col g12 wb-rel wb-rel-more">{p.children}</div>
+  ) : (
+    <aside className="glass panel col g12 wb-rail">{p.children}</aside>
+  );
+
+export function ReleaseRail({
+  vm,
+  a,
+  inside,
+}: {
+  vm: ReleaseVM;
+  a: ReleaseActions;
+  inside?: boolean;
+}) {
   const t = useT();
   const [completing, setCompleting] = useState(false);
   const [completeErr, setCompleteErr] = useState<string | null>(null);
@@ -851,7 +886,7 @@ export function ReleaseRail({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
       }
     };
     return (
-      <aside className="glass panel col g12 wb-rail">
+      <RailBox inside={inside}>
         <Card
           className={`wb-rail-card${tr.merged && tr.canComplete ? ' is-you' : ''}`}
           style={{ padding: '12px 14px' }}
@@ -905,11 +940,11 @@ export function ReleaseRail({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
             <div className="f13 t3">{r.logEmpty}</div>
           )}
         </Card>
-      </aside>
+      </RailBox>
     );
   }
   return (
-    <aside className="glass panel col g12 wb-rail">
+    <RailBox inside={inside}>
       <Card
         className={`wb-rail-card${r.highlightRecords ? ' is-you' : ''}`}
         style={{ padding: '12px 14px' }}
@@ -927,16 +962,18 @@ export function ReleaseRail({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
               </div>
               {x.decide ? (
                 <div className="row g8" style={{ padding: '2px 0 8px' }}>
-                  <Button
-                    variant="ok"
-                    className="grow"
-                    style={{ justifyContent: 'center' }}
-                    disabled={a.busy}
-                    onClick={() => a.onPass(x.decide!)}
-                  >
-                    <CheckBoldIcon />
-                    {t('rel.rec.pass')}
-                  </Button>
+                  {a.below === 'release.retest' ? null : (
+                    <Button
+                      variant="ok"
+                      className="grow"
+                      style={{ justifyContent: 'center' }}
+                      disabled={a.busy}
+                      onClick={() => a.onPass(x.decide!)}
+                    >
+                      <CheckBoldIcon />
+                      {t('rel.rec.pass')}
+                    </Button>
+                  )}
                   <Button
                     variant="red"
                     className="grow"
@@ -980,7 +1017,7 @@ export function ReleaseRail({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
               >
                 {g.label}
               </span>
-              {g.main && r.mainRequest ? (
+              {g.main && r.mainRequest && a.below !== 'release.merge_main' ? (
                 <Button variant="pri" size="sm" onClick={a.onRequestMain} disabled={a.busy}>
                   {r.mainRequest.label}
                 </Button>
@@ -993,20 +1030,22 @@ export function ReleaseRail({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
         ))}
         {r.showProd ? (
           <>
-            <Button
-              variant={r.prod.enabled ? 'pri' : 'sec'}
-              style={{
-                width: '100%',
-                justifyContent: 'center',
-                marginTop: 8,
-                ...(r.prod.enabled ? {} : { opacity: 0.46 }),
-              }}
-              disabled={!r.prod.enabled || a.busy}
-              onClick={a.onReleaseProd}
-            >
-              <RocketIcon />
-              {t('rel.prod')}
-            </Button>
+            {a.below === 'release.to_production' ? null : (
+              <Button
+                variant={r.prod.enabled ? 'pri' : 'sec'}
+                style={{
+                  width: '100%',
+                  justifyContent: 'center',
+                  marginTop: 8,
+                  ...(r.prod.enabled ? {} : { opacity: 0.46 }),
+                }}
+                disabled={!r.prod.enabled || a.busy}
+                onClick={a.onReleaseProd}
+              >
+                <RocketIcon />
+                {t('rel.prod')}
+              </Button>
+            )}
             <AccountLine text={r.prod.account} onChange={() => a.onAccount('provider')} />
             <div className="f12 t3" style={{ marginTop: 8 }}>
               {r.prod.who}
@@ -1030,6 +1069,6 @@ export function ReleaseRail({ vm, a }: { vm: ReleaseVM; a: ReleaseActions }) {
           <div className="f13 t3">{r.logEmpty}</div>
         )}
       </Card>
-    </aside>
+    </RailBox>
   );
 }

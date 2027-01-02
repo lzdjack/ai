@@ -26,11 +26,17 @@
     "id": "TK-20871",
     "source": {
       "code": "TITA",
-      "name": "Tita"
+      "name": "Tita",
+      "platform": "Tita"
     },
     "title": "审批中心：发起审批时点击分组，界面卡住",
-    "priority": "P1",
-    "metaAfter": "审批 / 发起审批 · 修复人 林某 · 执行 Bot-01",
+    "sub": "审批 · 王某提的",
+    "about": {
+      "kind": "Bug",
+      "priority": "P1",
+      "labels": ["发起审批"],
+      "yours": true
+    },
     "state": {
       "tone": "blue",
       "text": "待我审核 · 第 2 轮"
@@ -39,10 +45,21 @@
       "code": 3,
       "evidence": 4
     },
+    "delivered": true,
     "flow": [
       {
+        "kind": "user",
+        "text": "发起审批时点第二个分组，整个页面就卡住了，只能刷新。",
+        "note": "昨天 21:50",
+        "from": {
+          "name": "王某",
+          "source": "Tita TK-20871"
+        }
+      },
+      {
         "kind": "divider",
-        "text": "第 1 轮 · 昨天 22:40 交付 · 你打回了"
+        "text": "第 1 轮 · 昨天 22:40 交付 · 你打回了",
+        "round": 1
       },
       {
         "kind": "user",
@@ -51,7 +68,8 @@
       },
       {
         "kind": "divider",
-        "text": "第 2 轮 · 今天 14:10 开始"
+        "text": "第 2 轮 · 今天 14:10 开始",
+        "round": 2
       },
       {
         "kind": "bot",
@@ -105,6 +123,10 @@
       }
     ],
     "rail": {
+      "who": {
+        "fixer": "林某",
+        "by": "王某"
+      },
       "timeline": [
         {
           "tone": "green",

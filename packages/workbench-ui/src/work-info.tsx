@@ -1,4 +1,5 @@
-// Right-hand info rail (01 §3.5, §10.15): acceptance check, completion, timeline, environments, progress.
+// 「打开 › 任务信息」（docs/10 §17.16 第 34 条；图 PC-项目-任务信息）：原来工单页右栏的全部内容和不常用的操作。放哪几块、先后照团队的
+// 页面配置（`side`），没有内容的不显示；最下面一排是操作，做不了但值得说的写原因。
 import {
   KEPT_SIDE,
   placedEntries,
@@ -15,7 +16,6 @@ import {
   EyeIcon,
   LockIcon,
   Pill,
-  ScrollArea,
   useT,
 } from '@cloudcraft/ui-kit';
 import { Fragment, useState, type ReactNode } from 'react';
@@ -23,7 +23,6 @@ import { LogRailCards } from './log-lookups.tsx';
 import { Dialog } from './review-dialogs.tsx';
 import { ReopenCard } from './round-reopen.tsx';
 import { shortTime } from './ticket-map.ts';
-import type { Placed } from './ticket-view.tsx';
 import type { ResultStepVM, TicketDetailVM } from './types.ts';
 
 const BUL: Record<string, string> = {
@@ -35,9 +34,25 @@ const BUL: Record<string, string> = {
   gray: 'var(--text-3)',
 };
 
-export function TicketRail({
+/** 最下面那一排里的一个 */
+export interface InfoAct {
+  key: string;
+  label: string;
+  /** 现在做不了：为什么 */
+  why?: string | null;
+  run?: () => void;
+  quiet?: boolean;
+}
+
+/** 插件的一样东西，和它在页面配置里的编号 */
+export interface Placed {
+  id: string;
+  node: ReactNode;
+}
+
+export function WorkInfo({
   page,
-  rail,
+  ticket,
   waiting,
   onComplete,
   onPlatformConfirm,
@@ -49,16 +64,25 @@ export function TicketRail({
   cards,
   team,
   same,
+  triage,
+  tools,
+  acts,
 }: {
   /** 事项的页面配置：放哪几块、怎么排 */
   page: ItemPage;
-  rail: TicketDetailVM['rail'];
+  ticket: TicketDetailVM;
   /** plugins' cards (ticket.sidebar.cards) */
-  cards?: Placed[];
+  cards?: Placed[] | undefined;
   /** the team's own block */
   team?: ReactNode;
   /** 几个人都遇到了, on top of the others (06 §16.22) */
   same?: ReactNode;
+  /** 负责人、类型、标签这些，能改 */
+  triage?: ReactNode;
+  /** 插件的按钮（ticket.actions） */
+  tools?: Placed[] | undefined;
+  /** 不在上面哪一块里的操作 */
+  acts?: InfoAct[] | undefined;
   /** the other tickets that wait for the caller: how many, and the next one */
   waiting?: { count: number; title: string; onNext: () => void } | undefined;
   /** closes the approved ticket; confirmed: the caller saw what is not done yet and goes on */
@@ -75,8 +99,11 @@ export function TicketRail({
   /** opens the 发布 tab, where what waits for the caller is answered */
   onRelease?: (() => void) | undefined;
 }) {
+  const { rail } = ticket;
   const t = useT();
   const [confirming, setConfirming] = useState(false);
+  // 团队给「去原单看」改过名、或者去掉了
+  const source = page.actions.find((e) => e.id === 'open_source');
   const confirm = () => {
     const one = rail.progress.confirm;
     if (!onPlatformConfirm || !one || confirming) return;
@@ -116,8 +143,8 @@ export function TicketRail({
       rail.completion && onComplete ? (
         <CompleteCard facts={rail.completion} onComplete={onComplete} />
       ) : null,
-    who:
-      rail.who && !rail.result ? (
+    who: (
+      <>
         <Card style={{ padding: '8px 14px' }}>
           <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
             {t('wb.rail.who')}
@@ -132,6 +159,7 @@ export function TicketRail({
               </span>
             )}
           </div>
+          {ticket.about.yours ? <div className="f12 t3">{t('wb.meta.yours')}</div> : null}
           {rail.who.owner ? (
             <div className="wb-kv">
               <span className="t2">{t('wb.rail.source_owner')}</span>
@@ -148,8 +176,52 @@ export function TicketRail({
               </span>
             </div>
           ) : null}
+          <div className="wb-kv">
+            <span className="t2">{t('wb.rail.tester')}</span>
+            <span className="f12">{rail.env.tester}</span>
+          </div>
+          {rail.who.by ? (
+            <div className="wb-kv">
+              <span className="t2">{t('pj.info.by')}</span>
+              <span className="f12 ell" style={{ marginLeft: 12 }}>
+                {rail.who.by}
+              </span>
+            </div>
+          ) : null}
         </Card>
-      ) : null,
+        {triage}
+      </>
+    ),
+    came_from: (
+      <Card style={{ padding: '12px 14px' }}>
+        <div className="row g8">
+          <span className="wb-mini grow" style={{ marginBottom: 0 }}>
+            {t('ip.side.came_from')}
+          </span>
+          {ticket.source?.url && source && !source.off ? (
+            <a className="f12 w6 wb-link" href={ticket.source.url} target="_blank" rel="noreferrer">
+              {source.name ?? t('wb.open_source', { source: ticket.source.platform })}
+            </a>
+          ) : null}
+        </div>
+        {(
+          [
+            ['no', ticket.id],
+            ['from', ticket.source?.name ?? t('wb.meta.manual')],
+            ['kind', ticket.about.kind],
+            ['priority', ticket.about.priority],
+            ['labels', ticket.about.labels.join(t('triage.sep'))],
+          ] as const
+        ).map(([key, value]) =>
+          value ? (
+            <div key={key} className="wb-kv">
+              <span className="t2">{t(`pj.info.${key}`)}</span>
+              <span className={`f12 ell wb-kv-v${key === 'no' ? ' mono' : ''}`}>{value}</span>
+            </div>
+          ) : null,
+        )}
+      </Card>
+    ),
     source_fields: rail.sourceFields ? (
       <Card style={{ padding: '12px 14px' }}>
         <div className="row g8">
@@ -191,7 +263,7 @@ export function TicketRail({
         ))}
       </Card>
     ) : null,
-    history: rail.result ? null : (
+    history: (
       <Card style={{ padding: '12px 14px' }}>
         <div className="wb-mini">{t('wb.rail.history')}</div>
         {rail.timeline.map((e, i) => (
@@ -233,118 +305,112 @@ export function TicketRail({
         </div>
       </Card>
     ) : null,
-    env:
-      rail.fixerTip || rail.result ? null : (
-        <Card style={{ padding: '8px 14px' }}>
-          <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
-            {t('wb.rail.env')}
-          </div>
+    env: (
+      <Card style={{ padding: '8px 14px' }}>
+        <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
+          {t('wb.rail.env')}
+        </div>
+        <div className="wb-kv">
+          <span className="t2">{t('wb.rail.env_test')}</span>
+          <span className="mono f12">
+            {rail.env.test}{' '}
+            {rail.env.testNote ? <span className="t3">· {rail.env.testNote}</span> : null}
+          </span>
+        </div>
+        <div className="wb-kv">
+          <span className="t2">{t('wb.rail.env_prod')}</span>
+          <span className="mono f12">{rail.env.prod}</span>
+        </div>
+      </Card>
+    ),
+    progress: (
+      <Card style={{ padding: '8px 14px' }}>
+        <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
+          {t('wb.rail.progress')}
+        </div>
+        <div className="wb-kv">
+          <span className="t2">{t('wb.rail.code_review')}</span>
+          {rail.progress.codeReviewWaiting ? (
+            <Pill tone="blue" style={{ height: 22 }}>
+              {t('wb.rail.waiting_you')}
+            </Pill>
+          ) : rail.progress.codeReview ? (
+            <span className="f12 t3">{rail.progress.codeReview}</span>
+          ) : null}
+        </div>
+        {rail.progress.second ? (
           <div className="wb-kv">
-            <span className="t2">{t('wb.rail.env_test')}</span>
-            <span className="mono f12">
-              {rail.env.test}{' '}
-              {rail.env.testNote ? <span className="t3">· {rail.env.testNote}</span> : null}
+            <span className="t2">{t('wb.rail.second')}</span>
+            <span
+              className={`f12${rail.progress.second.tone === 'muted' ? ' t3' : ' w6'}`}
+              style={
+                rail.progress.second.tone === 'muted'
+                  ? undefined
+                  : { color: `var(--ink-${rail.progress.second.tone})` }
+              }
+            >
+              {rail.progress.second.text}
             </span>
           </div>
-          <div className="wb-kv">
-            <span className="t2">{t('wb.rail.env_prod')}</span>
-            <span className="mono f12">{rail.env.prod}</span>
-          </div>
-          <div className="wb-kv">
-            <span className="t2">{t('wb.rail.tester')}</span>
-            <span className="f13">{rail.env.tester}</span>
-          </div>
-        </Card>
-      ),
-    progress:
-      rail.fixerTip || rail.result ? null : (
-        <Card style={{ padding: '8px 14px' }}>
-          <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
-            {t('wb.rail.progress')}
-          </div>
-          <div className="wb-kv">
-            <span className="t2">{t('wb.rail.code_review')}</span>
-            {rail.progress.codeReviewWaiting ? (
-              <Pill tone="blue" style={{ height: 22 }}>
-                {t('wb.rail.waiting_you')}
-              </Pill>
-            ) : rail.progress.codeReview ? (
-              <span className="f12 t3">{rail.progress.codeReview}</span>
+        ) : null}
+        <div className="wb-kv">
+          <span className="t2">
+            {t(rail.progress.trunk ? 'rel.step.merge_main' : 'wb.rail.release')}
+          </span>
+          {rail.progress.releaseLocked ? (
+            <span className="row g4 f12 w6" style={{ color: 'var(--ink-orange)' }}>
+              <LockIcon width={12} height={12} />
+              {rail.progress.release}
+            </span>
+          ) : rail.progress.releaseMine && onRelease ? (
+            <button
+              type="button"
+              className="f12 w6"
+              style={{ color: 'var(--ink-orange)' }}
+              onClick={onRelease}
+            >
+              {rail.progress.release} ›
+            </button>
+          ) : (
+            <span className="f12 t3">{rail.progress.release}</span>
+          )}
+        </div>
+        <div className="wb-kv">
+          <span className="t2">{t('wb.rail.platform')}</span>
+          <span
+            className={`f12${rail.progress.platformPending ? '' : ' t3'}`}
+            style={rail.progress.platformPending ? { color: 'var(--ink-purple)' } : undefined}
+          >
+            {rail.progress.platform}
+          </span>
+        </div>
+        {rail.progress.confirm && onPlatformConfirm ? (
+          <div className="row g8" style={{ padding: '8px 0 4px' }}>
+            <Button
+              size="sm"
+              className="grow"
+              style={{ justifyContent: 'center' }}
+              disabled={confirming}
+              onClick={confirm}
+            >
+              {t('wb.rail.confirmed_on_source')}
+            </Button>
+            {rail.progress.confirm.url ? (
+              <a
+                className="cc-btn cc-btn-sec cc-btn-sm"
+                style={{ padding: '0 10px' }}
+                href={rail.progress.confirm.url}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={t('wb.rail.open_source')}
+              >
+                <ExternalIcon />
+              </a>
             ) : null}
           </div>
-          {rail.progress.second ? (
-            <div className="wb-kv">
-              <span className="t2">{t('wb.rail.second')}</span>
-              <span
-                className={`f12${rail.progress.second.tone === 'muted' ? ' t3' : ' w6'}`}
-                style={
-                  rail.progress.second.tone === 'muted'
-                    ? undefined
-                    : { color: `var(--ink-${rail.progress.second.tone})` }
-                }
-              >
-                {rail.progress.second.text}
-              </span>
-            </div>
-          ) : null}
-          <div className="wb-kv">
-            <span className="t2">
-              {t(rail.progress.trunk ? 'rel.step.merge_main' : 'wb.rail.release')}
-            </span>
-            {rail.progress.releaseLocked ? (
-              <span className="row g4 f12 w6" style={{ color: 'var(--ink-orange)' }}>
-                <LockIcon width={12} height={12} />
-                {rail.progress.release}
-              </span>
-            ) : rail.progress.releaseMine && onRelease ? (
-              <button
-                type="button"
-                className="f12 w6"
-                style={{ color: 'var(--ink-orange)' }}
-                onClick={onRelease}
-              >
-                {rail.progress.release} ›
-              </button>
-            ) : (
-              <span className="f12 t3">{rail.progress.release}</span>
-            )}
-          </div>
-          <div className="wb-kv">
-            <span className="t2">{t('wb.rail.platform')}</span>
-            <span
-              className={`f12${rail.progress.platformPending ? '' : ' t3'}`}
-              style={rail.progress.platformPending ? { color: 'var(--ink-purple)' } : undefined}
-            >
-              {rail.progress.platform}
-            </span>
-          </div>
-          {rail.progress.confirm && onPlatformConfirm ? (
-            <div className="row g8" style={{ padding: '8px 0 4px' }}>
-              <Button
-                size="sm"
-                className="grow"
-                style={{ justifyContent: 'center' }}
-                disabled={confirming}
-                onClick={confirm}
-              >
-                {t('wb.rail.confirmed_on_source')}
-              </Button>
-              {rail.progress.confirm.url ? (
-                <a
-                  className="cc-btn cc-btn-sec cc-btn-sm"
-                  style={{ padding: '0 10px' }}
-                  href={rail.progress.confirm.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label={t('wb.rail.open_source')}
-                >
-                  <ExternalIcon />
-                </a>
-              ) : null}
-            </div>
-          ) : null}
-        </Card>
-      ),
+        ) : null}
+      </Card>
+    ),
     used: rail.used ? (
       <Card style={{ padding: '8px 14px' }}>
         <div className="wb-mini" style={{ margin: '4px 0 2px' }}>
@@ -427,22 +493,40 @@ export function TicketRail({
     ) : null,
     team,
   };
+  const can = acts?.filter((x) => x.run) ?? [];
+  const cannot = acts?.filter((x) => !x.run && x.why) ?? [];
+  const placed = placedEntries(
+    page.actions,
+    [],
+    (tools ?? []).map((x) => x.id),
+  );
   return (
-    <aside className="glass panel col g12 wb-rail">
-      <ScrollArea style={{ flex: 1, minHeight: 0 }}>
-        <div className="col g12">
-          {placedEntries(
-            page.side,
-            KEPT_SIDE,
-            (cards ?? []).map((x) => x.id),
-          ).map((e) => (
-            <Fragment key={e.id}>
-              {blocks[e.id as SideBlock] ?? cards?.find((x) => x.id === e.id)?.node}
-            </Fragment>
-          ))}
+    <div className="wp-info">
+      {placedEntries(
+        page.side,
+        KEPT_SIDE,
+        (cards ?? []).map((x) => x.id),
+      ).map((e) => (
+        <Fragment key={e.id}>
+          {blocks[e.id as SideBlock] ?? cards?.find((x) => x.id === e.id)?.node}
+        </Fragment>
+      ))}
+      <div className="row g8 wrap">
+        {can.map((x) => (
+          <Button key={x.key} variant={x.quiet ? 'ghost' : 'sec'} onClick={x.run}>
+            {x.label}
+          </Button>
+        ))}
+        {placed.map((e) => (
+          <Fragment key={e.id}>{tools?.find((x) => x.id === e.id)?.node}</Fragment>
+        ))}
+      </div>
+      {cannot.map((x) => (
+        <div key={x.key} className="f12 t3">
+          {t('pj.info.cannot', { what: x.label, why: x.why! })}
         </div>
-      </ScrollArea>
-    </aside>
+      ))}
+    </div>
   );
 }
 

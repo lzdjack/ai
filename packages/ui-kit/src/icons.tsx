@@ -554,6 +554,11 @@ export const PackageIcon = line(
     <path d="M3.3 7L12 12l8.7-5M12 22V12" />
   </>,
 );
+export const ListIcon = line(
+  15,
+  1.8,
+  <path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01" />,
+);
 export const ChevronRightIcon = line(16, 2.4, <path d="M9 18l6-6-6-6" />);
 export const ChevronLeftIcon = line(16, 2.4, <path d="M15 18l-6-6 6-6" />);
 export const ChevronDownIcon = line(13, 1.8, <path d="M6 9l6 6 6-6" />);

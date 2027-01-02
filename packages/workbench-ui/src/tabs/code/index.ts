@@ -21,6 +21,7 @@ export const CODE_TABS: TabCard[] = [
     group: 'code',
     step: 'human_gate',
     count: (k) => k.counts.code,
+    hidden: (k) => !k.counts.code,
     prepare: code.prepare,
   },
   {
@@ -29,7 +30,7 @@ export const CODE_TABS: TabCard[] = [
     from: 'own',
     group: 'code',
     step: 'release_deploy',
-    hidden: (k) => !!k.noCode,
+    hidden: (k) => !!k.noCode || !k.delivered,
     prepare: releaseTab.prepare,
   },
 ];

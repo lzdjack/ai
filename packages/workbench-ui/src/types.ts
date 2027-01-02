@@ -3,7 +3,6 @@
 
 import type {
   AcceptanceCheckView,
-  AiApprovalCard,
   DeliveryDecision,
   LaterAction,
   LogLookup,
@@ -111,15 +110,16 @@ export interface DeliveryVM {
 export type StepState = 'done' | 'now' | 'warn' | 'wait' | 'todo';
 
 export type FlowItemVM =
-  | { kind: 'divider'; text: string; tone?: 'orange' }
+  /** round：第几轮从这里开始 */
+  | { kind: 'divider'; text: string; tone?: 'orange'; round?: number }
   | {
       kind: 'user';
       text: string;
       note: string;
-      /** what a ticket made by hand was made with: the triage comes after it */
+      /** what the ticket was made with: the triage comes after it */
       opening?: true;
-      /** still waiting for the AI to read it: it may be taken back */
-      withdraw?: string;
+      /** 不是看的人自己写的：谁说的，在哪个平台说的 */
+      from?: { name: string; source: string | null };
       /** what came with it: pictures of a send-back (M3d-3), files the ticket was made with */
       shots?: { id: string; label: string; image?: string; video?: boolean }[];
     }
@@ -151,15 +151,6 @@ export type FlowItemVM =
       x: LogLookup;
       /** the last one the reader may not open: says so once */ shut?: true;
     }
-  /** the ticket AI's answer; pending while it is on its way */
-  | {
-      kind: 'ai';
-      state: 'committed' | 'pending' | 'failed';
-      text: string;
-      at: string;
-    }
-  /** what the ticket's AI would do, waiting for the caller (06 §16.9 确认卡) */
-  | { kind: 'ai_card'; card: AiApprovalCard }
   /** a collected report whose assignee matches no member (06 §4.4): the three ways out */
   | { kind: 'nofixer'; body: string; hasOwner: boolean }
   /** 「我来接手」: the person's round (06 §3.1), until it is delivered or given back */
@@ -270,28 +261,20 @@ export interface TicketDetailVM {
   recall?: SourceRecallVM;
   /** a collected ticket: its connector, plugin icon and the report on the platform */
   source?: { code: string; name: string; platform: string; icon?: string; url?: string };
-  /** collected without a fixer found: the meta line says 修复人 待指定 */
-  fixerPending?: boolean;
   title: string;
-  /** meta line before the priority, the priority, and after it */
-  priority: string;
-  /** 分诊或手动打上的标签（01 §10.17 直接展示在标题元信息里） */
-  labels?: string[];
-  metaAfter: string;
-  /** 不是从平台收来的：图标是铅笔，元信息最后写「手动建单」 */
-  manual?: boolean;
+  /** 标题下面的一行：在哪个仓库、谁提的 */
+  sub: string;
+  /** 「任务信息」里的「原单」：编号、类型、优先级、标签（01 §10.17） */
+  about: { kind: string; priority: string; labels: string[]; yours: boolean };
   state: { tone: StatusTone; text: string };
   counts: { code: number; evidence: number };
+  /** 有一轮交付过：证据、发布才有东西可看 */
+  delivered: boolean;
   /** it ended without a change: there is nothing to release */
   noCode?: boolean;
   /** waits for a review: shown above the conversation */
   result?: ResultVM;
   flow: FlowItemVM[];
-  /** the bottom bar: asks the ticket's AI */
-  composer: {
-    /** the ticket's AI is answering: what is sent now is read at its next step */
-    running: boolean;
-  };
   rail: {
     /** the server logs the AI looked into; left out: it never did (01 §10.25) */
     logs?: {
@@ -302,9 +285,9 @@ export interface TicketDetailVM {
       from: string | null;
       words: { query: string; result: string }[];
     };
-    /** 这一轮的验收检查：只看。待审核时内容在结果卡里，不再出这张 */
+    /** 这一轮的验收检查：只看 */
     acceptance?: AcceptanceCheckView;
-    /** in review: how it got here and what comes next, in place of the timeline and the progress */
+    /** in review: how it got here and what comes next */
     result?: { title: string; steps: ResultStepVM[]; next: ResultStepVM[] };
     /** approved and the caller may close it: 「修复完成 · 由你点」 (05 step 14) */
     completion?: {
@@ -316,13 +299,13 @@ export interface TicketDetailVM {
       /** left out: the ticket needs no confirmation on its source */
       platformConfirmed?: boolean;
     };
-    /** collected tickets: who handles it (fixer, the report's owner on the platform) */
-    who?: { fixer: string | null; owner?: string; suggested?: string };
+    /** who handles it: the fixer, the report's owner on the platform, who tests it, who said it */
+    who: { fixer: string | null; owner?: string; suggested?: string; by: string | null };
     /** the fields brought from the report (06 §4.8); value null: 没填 */
     sourceFields?: { from: string; items: { name: string; value: string | null }[]; note: string };
     /** what plugins put on it (docs/10 §7.5); long: under its name, not beside it */
     pluginData?: { key: string; name: string; value: string; long: boolean; note: string }[];
-    /** no fixer yet: the hint card on matching members takes the place of environments / progress */
+    /** no fixer yet: the hint card on matching members */
     fixerTip?: boolean;
     /** 分得不对时: tip card shown when team agent has triaged this ticket */
     triageTip?: boolean;

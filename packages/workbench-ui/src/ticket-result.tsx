@@ -1,20 +1,19 @@
-// 一次看完结果 (01 §10.22, PC-工单-一次看完结果): the card above the conversation of a ticket that waits
-// for its reviewer — what changed, what was checked, what was settled for them, what waits for a nod —
-// with one 「通过」 under it; and the card of a round that really stopped (停下了，缺 ×××).
+// 一次看完结果 (01 §10.22): what changed, what was checked, what was settled for the reviewer, what waits
+// for a nod; and the card of a round that really stopped (停下了，缺 ×××). 「通过」 is at the foot of the task.
 import {
   BranchIcon,
   Button,
-  CheckBoldIcon,
   CheckIcon,
-  UndoIcon,
+  ChevronRightIcon,
   UsersIcon,
   useT,
   WarnIcon,
+  type Translate,
 } from '@cloudcraft/ui-kit';
 import type { DeliveryDecision, LaterAction } from '@cloudcraft/core-protocol';
 import { useContext, useState, type ReactNode } from 'react';
 import { AiVerifyMe } from './ai-cards.tsx';
-import { FailedChecks, ReviewToast } from './review-parts.tsx';
+import { FailedChecks } from './review-parts.tsx';
 import { SameLine } from './same-view.tsx';
 import { DoubtBox, type SecondReviewCalls } from './second-review.tsx';
 import type { HaltedVM, ResultVM } from './types.ts';
@@ -229,7 +228,7 @@ export function ResultCard({
   onLater?: ((id: string, strongAuth: boolean) => Promise<void>) | undefined;
   /** 按这句再做一遍: what was said after it was done, as the reason to send it back */
   onLate?: ((text: string) => void) | undefined;
-  onOpen?: ((round: number, what: 'code' | 'prev' | 'log') => void) | undefined;
+  onOpen?: ((round: number, what: 'code' | 'prev' | 'evidence' | 'log') => void) | undefined;
   second?: SecondReviewCalls | undefined;
   /** the pictures before and after, when the browser left any */
   shots?: ReactNode;
@@ -281,43 +280,33 @@ export function ResultCard({
         </span>
       </div>
       {late.length ? <div className="col g8 sm-late">{late}</div> : null}
-      <Section title={t('wb.result.what')}>
-        {r.what.map((x, i) => (
-          <div key={i} className="f13 wb-res-what">
-            {x}
-          </div>
-        ))}
-        <div className="row g8 f12 t3 wb-res-files">
-          <BranchIcon width={13} height={13} />
-          <span>
-            {t('wb.delivery.files', { n: d.files.count })}{' '}
-            <span className="wb-add">+{d.files.add}</span>{' '}
-            <span className="wb-del">−{d.files.del}</span>
-          </span>
+      {shots ? (
+        <section className="wb-res-sec">
+          {shots}
           {onOpen ? (
             <button
               type="button"
-              className="wb-link w6 rv-plain"
-              onClick={() => onOpen(r.round, 'code')}
+              className="cc-btn cc-btn-sm cc-btn-ghost wb-res-more"
+              onClick={() => onOpen(r.round, 'evidence')}
             >
-              {t('wb.result.see_code')}
+              {t('pj.see_shots')}
+              <ChevronRightIcon width={13} height={13} />
             </button>
           ) : null}
-          {onOpen && d.diffFromLast ? (
-            <button
-              type="button"
-              className="wb-link w6 rv-plain"
-              onClick={() => onOpen(r.round, 'prev')}
-            >
-              {t('wb.delivery.diff_from_last')}
-            </button>
-          ) : null}
-        </div>
+        </section>
+      ) : null}
+      <Section title={t('wb.result.what')}>
+        {r.what.map((x, i) => (
+          <div key={i} className="f14 wb-res-what">
+            {x}
+          </div>
+        ))}
       </Section>
+      {asides}
       <Section title={t('wb.result.checked')}>
         <div className="wb-res-checks">
           {r.checks.map((c) => (
-            <span key={c} className="row g6 f12">
+            <span key={c} className="row g6 f13">
               <span className="ck">
                 <CheckIcon />
               </span>
@@ -325,13 +314,12 @@ export function ResultCard({
             </span>
           ))}
           {d.noPage ? (
-            <span className="row g6 f12 wb-no-page">
+            <span className="row g6 f13 wb-no-page">
               <span className="ck">–</span>
               <span>{d.noPage}</span>
             </span>
           ) : null}
         </div>
-        {shots}
         {d.failed ? (
           <FailedChecks failed={d.failed} onLog={onOpen ? () => onOpen(r.round, 'log') : undefined}>
             <div className="f12 t3 wb-unheld-in" style={{ paddingTop: 6 }}>
@@ -342,78 +330,46 @@ export function ResultCard({
         {r.noLogs ? <div className="f12 t3 wb-res-nolog">{r.noLogs}</div> : null}
         {doubts ? <DoubtBox s={doubts} calls={second} /> : null}
       </Section>
-      {asides}
+      <Section title={t('pj.where_changed')}>
+        <div className="row g8 f13">
+          <BranchIcon width={14} height={14} style={{ color: 'var(--text-3)', flex: 'none' }} />
+          <span className="grow">
+            {t('wb.delivery.files', { n: d.files.count })}{' '}
+            <span className="wb-add">+{d.files.add}</span>{' '}
+            <span className="wb-del">−{d.files.del}</span>
+          </span>
+          {onOpen && d.diffFromLast ? (
+            <Button size="sm" variant="ghost" onClick={() => onOpen(r.round, 'prev')}>
+              {t('wb.delivery.diff_from_last')}
+            </Button>
+          ) : null}
+          {onOpen ? (
+            <Button size="sm" onClick={() => onOpen(r.round, 'code')}>
+              {t('pj.see_code')}
+            </Button>
+          ) : null}
+        </div>
+      </Section>
     </div>
   );
 }
 
-/** Under the result: what passing it leads to, 打回, 通过 — or 按改的再做一遍 once something is changed. */
-export function ResultBar({
-  r,
-  changes,
-  busy,
-  error,
-  onApprove,
-  onReject,
-  onRedo,
-}: {
-  r: ResultVM;
-  changes: Changes;
-  busy?: boolean | undefined;
-  error?: string | null | undefined;
-  onApprove?: (() => void) | undefined;
-  onReject?: (() => void) | undefined;
-  /** the changes as one opinion: one new round for all of them */
-  onRedo?: ((text: string) => void) | undefined;
-}) {
-  const t = useT();
-  const changed = Object.keys(changes).map(Number);
-  const noCode = !!r.delivery.diagnosis;
-  const redo = () =>
-    onRedo?.(
-      [
+/** 改了的那几处合成一条意见：再做一遍只多一轮 */
+export const redoText = (r: ResultVM, changes: Changes, t: Translate) => {
+  const at = Object.keys(changes).map(Number);
+  return !at.length
+    ? null
+    : [
         t('wb.result.redo_head'),
-        ...changed.map((i) =>
+        ...at.map((i) =>
           t('wb.result.redo_line', {
             question: r.decisions[i]!.question,
             from: r.decisions[i]!.chose,
             to: changes[i]!,
           }),
         ),
-      ].join('\n'),
-    );
-  return (
-    <div className="col g8 wb-res-bar">
-      <div className="row g10">
-        <span className="f12 t2 grow">
-          {changed.length ? t('wb.result.after_redo', { n: changed.length }) : r.after}
-        </span>
-        <Button variant={noCode ? 'sec' : 'red'} onClick={onReject} disabled={busy}>
-          <UndoIcon />
-          {t(noCode ? 'wb.diagnosis.recheck' : 'wb.result.reject')}
-        </Button>
-        <Button
-          variant="pri"
-          style={{ padding: '0 26px' }}
-          onClick={changed.length ? redo : onApprove}
-          disabled={busy}
-        >
-          {changed.length ? null : <CheckBoldIcon />}
-          {t(
-            changed.length
-              ? 'wb.result.redo'
-              : noCode
-                ? 'wb.diagnosis.close'
-                : r.toMain
-                  ? 'wb.result.approve_main'
-                  : 'wb.result.approve',
-          )}
-        </Button>
-      </div>
-      {error ? <ReviewToast text={error} /> : null}
-    </div>
-  );
-}
+      ].join('\n');
+};
 
 /** 停下了，缺 ×××: what is done, the one thing that is missing and where to add it (01 §10.22). */
 export function HaltedCard({

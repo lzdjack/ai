@@ -81,7 +81,6 @@
   align-items: center;
   gap: 8px;
   padding: 6px 12px;
-  margin-left: 40px;
   border-radius: var(--r-md);
   background: var(--fill);
   border: 1px solid var(--hair);
@@ -110,7 +109,6 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-left: 40px;
   padding: 8px 12px;
   border-radius: var(--r-md);
   background: var(--fill);

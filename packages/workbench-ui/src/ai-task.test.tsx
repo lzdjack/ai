@@ -95,7 +95,8 @@ it('步骤：没做完一步一行，都做完收成一行；对话里只占一�
   const done = steps.map((s) => ({ ...s, state: 'done' as const }));
   const over = renderToStaticMarkup(<TaskStepList task={task({ steps: done })} />);
   expect(over).toContain('aic.task.steps.done');
-  expect(over).not.toContain('加导出按钮');
+  // 点开才看每一步
+  expect(over).toMatch(/^<details class="[^"]*"><summary>/);
   expect(renderToStaticMarkup(<TaskStepList task={task({})} />)).toBe('');
   expect(progressOf(task({ steps }), t)).toBe('aic.task.steps.at');
   expect(progressOf(task({ steps: done }), t)).toBe('aic.task.steps.done');

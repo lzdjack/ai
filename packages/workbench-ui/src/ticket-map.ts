@@ -12,8 +12,6 @@ import type {
 } from '@cloudcraft/core-protocol';
 import { helpReasonText, isRecording, missingOf, ROUND_STOPPED } from '@cloudcraft/core-protocol';
 import type { Translate } from '@cloudcraft/ui-kit';
-import { lineText, type AiSessionModel } from './ai-data.ts';
-import { failedText } from './ai-refs.tsx';
 import { codePlace, lookupRail, noLogs } from './log-map.ts';
 import { clock, noPageLine, provenByTests, videoName } from './round-map.ts';
 import type {
@@ -422,58 +420,6 @@ function resultRail(
   };
 }
 
-/** What the ticket page shows of the caller's work-item topic (06 §16.9): ai-data's model of it */
-export type TicketTopic = Pick<AiSessionModel, 'detail' | 'streaming' | 'sent' | 'line'>;
-
-/**
- * The caller's work-item topic as the bottom of the ticket's conversation: what was asked, one answer per
- * question (its steps are the AI 同事 page's to show), the answer on its way, cards and what waits to be read.
- */
-function topicFlow(m: TicketTopic, t: Translate): FlowItemVM[] {
-  const d = m.detail;
-  if (!d) return [];
-  const out: FlowItemVM[] = [];
-  let answer: Extract<FlowItemVM, { kind: 'ai' }> | null = null;
-  const say = (text: string, at: string | null, state: 'committed' | 'failed') => {
-    const when = at ? shortTime(at, t) : '';
-    if (answer && answer.state === state) {
-      answer.text = `${answer.text}\n\n${text}`;
-      if (when) answer.at = when;
-      return;
-    }
-    answer = { kind: 'ai', state, text, at: when };
-    out.push(answer);
-  };
-  for (const x of d.items) {
-    if (x.kind === 'user') {
-      answer = null;
-      out.push({
-        kind: 'user',
-        text: x.text,
-        note: t('wb.ai.asked_note', { at: x.at ? shortTime(x.at, t) : '' }),
-      });
-    } else if (x.kind === 'assistant' && x.text) say(x.text, x.at, 'committed');
-    else if (x.kind === 'turn_end' && x.end) say(failedText(x.end, t), x.at, 'failed');
-    else if (x.kind === 'tool' && x.log_lookup) {
-      answer = null;
-      out.push({ kind: 'log', x: x.log_lookup });
-    } else if (x.kind === 'segment' || x.kind === 'compaction') answer = null;
-  }
-  if (d.turn) out.push({ kind: 'ai', state: 'pending', text: m.streaming?.text ?? '', at: '' });
-  for (const c of d.approvals) out.push({ kind: 'ai_card', card: c });
-  for (const q of d.queued)
-    out.push({
-      kind: 'user',
-      text: q.text,
-      note: q.client_msg_id ? (lineText(m.line, t) ?? t('aic.queued')) : t('aic.queued_read'),
-      ...(q.client_msg_id ? { withdraw: q.client_msg_id } : {}),
-    });
-  for (const q of m.sent)
-    if (!d.queued.some((x) => x.client_msg_id === q.client_msg_id))
-      out.push({ kind: 'user', text: q.text, note: t('aic.sending') });
-  return out;
-}
-
 const SUPPLEMENT_TONE = { adopted: 'g', declined: 'o', read: 'b', sent: 'n', late: 'o' } as const;
 
 /** The last word on a note to the Bot: one it had not read when the round ended was too late. */
@@ -577,8 +523,6 @@ export function ticketVM(
     source?: { name: string; platform: string; icon?: string };
     /** the open 缺修复人 issue of the ticket, if any */
     issue?: IdentityIssueRow | null;
-    /** the caller's work-item topic about this ticket */
-    ai?: TicketTopic | null;
     /** where its release stands, as the Dock 「发布」 row says it (ticketRelease) */
     release?: { text: string; mine: boolean; tester?: string; prod?: string } | null;
     /** an emergency rollback took its change off production (the list row's prod_rolled_back) */
@@ -589,16 +533,18 @@ export function ticketVM(
     reports?: RequestView[];
     /** the caller */
     me?: string;
+    myName?: string;
+    /** 谁提的，在原平台上那个人的名字（WorkRow.by） */
+    by?: string | null;
     /** the AI's looks into the server logs, whoever's conversation they were made in */
     lookups?: LogLookup[];
   },
 ): TicketDetailVM {
   const { t } = o;
-  // those in the caller's own topic stand there, among what was said
-  const inTopic = new Set(o.ai?.detail?.items.map((x) => x.log_lookup?.id));
   const lookups = [...(o.lookups ?? [])].sort((a, b) => a.at.localeCompare(b.at));
-  const lines = (xs: LogLookup[]) =>
-    xs.filter((x) => !inTopic.has(x.id)).map((x) => ({ kind: 'log' as const, x }));
+  const lines = (xs: LogLookup[]) => xs.map((x) => ({ kind: 'log' as const, x }));
+  const by = o.by ?? d.created_by_name;
+  const byMe = !d.source && !!by && by === o.myName;
   const nofixer = d.missing_fixer && d.status !== 'done';
   const owner = o.issue?.external_id
     ? { name: o.issue.external_display ?? o.issue.external_id, id: o.issue.external_id }
@@ -638,6 +584,7 @@ export function ticketVM(
     const prev = d.rounds[i - 1];
     flow.push({
       kind: 'divider',
+      round: r.round_no,
       text: t('wb.flow.round', {
         round: r.round_no,
         at: shortTime(r.started_at, t),
@@ -652,25 +599,19 @@ export function ticketVM(
                 : r.cause,
       }),
     });
-    // a ticket made by hand opens with what its maker wrote: nothing else shows it before the delivery
-    if (i === 0 && !d.source)
-      flow.push({
+    // it opens with what was said: the caller's own words, or whose they are and where they were said
+    if (i === 0)
+      flow.unshift({
         kind: 'user',
         opening: true,
-        text: d.body,
+        text: d.body || d.title,
         note: [
-          ...(d.created_by_name
-            ? [
-                t('wb.flow.created_note', {
-                  name: d.created_by_name,
-                  at: shortTime(r.started_at, t),
-                }),
-              ]
-            : []),
+          shortTime(r.started_at, t),
           r.repro_env.name
             ? t('wb.flow.created_in', { env: r.repro_env.name })
             : t('wb.flow.created_off'),
         ].join(' · '),
+        ...(byMe ? {} : { from: { name: by ?? '', source: o.source?.platform ?? null } }),
         ...(d.attachments.length
           ? {
               shots: d.attachments.map((a) => ({
@@ -947,8 +888,6 @@ export function ticketVM(
         }),
       });
   }
-  // the ticket AI answers below everything else: the newest is at the bottom
-  if (o.ai) flow.push(...topicFlow(o.ai, t));
   // 缺修复人 belongs to the moment the report came in: before the rounds (01 §10.16)
   if (nofixer) {
     const platform = o.source?.platform ?? '';
@@ -974,6 +913,8 @@ export function ticketVM(
     );
   }
   const card = last?.delivery ?? null;
+  // 新的一轮还没交付时，看得到的是上一次交付的
+  const shown = d.rounds.findLast((x) => x.delivery)?.delivery;
   // nothing to release: the Bot concludes so (and waits for the fixer), or the ticket was closed so
   const noCode =
     d.close_reason === 'no_code_fix' || (d.status === 'in_review' && !!card?.diagnosis);
@@ -1152,7 +1093,6 @@ export function ticketVM(
           },
         }
       : {}),
-    ...(nofixer ? { fixerPending: true } : {}),
     ...(recalled
       ? {
           recall: {
@@ -1166,15 +1106,26 @@ export function ticketVM(
         }
       : {}),
     title: d.title,
-    priority: d.priority,
-    ...(d.labels?.length ? { labels: d.labels } : {}),
-    metaAfter: [
+    sub: [
       o.projectName,
-      t(`item_kind.${d.kind}.name`),
-      ...(fixers && !nofixer ? [t('wb.meta.fixers', { fixers })] : []),
-      ...(d.owner_likely && d.is_assignee && d.status !== 'done' ? [t('wb.meta.yours')] : []),
-    ].join(' · '),
-    ...(d.source ? {} : { manual: true }),
+      ...new Set(shown?.repos.map((x) => x.repo) ?? []),
+      byMe
+        ? t('pj.said_me')
+        : by
+          ? t(o.source ? 'pj.said_in' : 'pj.said_by', {
+              name: by,
+              platform: o.source?.platform ?? '',
+            })
+          : null,
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    about: {
+      kind: t(`item_kind.${d.kind}.name`),
+      priority: d.priority,
+      labels: d.labels,
+      yours: d.owner_likely && d.is_assignee && d.status !== 'done',
+    },
     state: waitingReporterMe
       ? { tone: 'orange', text: t('triage.pill.waiting_me') }
       : (r1Queue === 'waiting_owner' || nofixer) && latestTriage?.status === 'done'
@@ -1215,18 +1166,16 @@ export function ticketVM(
                                 ),
                               },
     counts: {
-      code: card ? card.repos.reduce((n, r) => n + r.files.length, 0) : 0,
-      evidence: card ? card.screenshots.length + card.videos.length : 0,
+      code: shown ? shown.repos.reduce((n, r) => n + r.files.length, 0) : 0,
+      evidence: shown ? shown.screenshots.length + shown.videos.length : 0,
     },
+    delivered: !!shown,
     ...(noCode ? { noCode } : {}),
     ...(result ? { result } : {}),
     flow,
-    composer: {
-      running: !!o.ai?.detail?.turn,
-    },
     rail: {
       ...(rail ? { logs: { ...rail, cause, code: cause && codePlace(cause) } } : {}),
-      ...(last?.acceptance && !result ? { acceptance: last.acceptance } : {}),
+      ...(last?.acceptance ? { acceptance: last.acceptance } : {}),
       ...(result && last
         ? {
             result: resultRail(
@@ -1254,21 +1203,18 @@ export function ticketVM(
             },
           }
         : {}),
-      ...(d.source || triageSuggestedName
-        ? {
-            who: {
-              fixer: nofixer ? null : fixers || null,
-              ...(nofixer
-                ? {
-                    owner: owner
-                      ? `${owner.name} · ${owner.id} · ${t('wb.rail.unlinked')}`
-                      : t('wb.rail.nobody'),
-                  }
-                : {}),
-              ...(triageSuggestedName ? { suggested: triageSuggestedName } : {}),
-            },
-          }
-        : {}),
+      who: {
+        fixer: nofixer ? null : fixers || null,
+        ...(nofixer && d.source
+          ? {
+              owner: owner
+                ? `${owner.name} · ${owner.id} · ${t('wb.rail.unlinked')}`
+                : t('wb.rail.nobody'),
+            }
+          : {}),
+        ...(triageSuggestedName ? { suggested: triageSuggestedName } : {}),
+        by: by ?? null,
+      },
       ...(d.source_fields && o.source
         ? {
             sourceFields: {

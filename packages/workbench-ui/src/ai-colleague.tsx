@@ -71,6 +71,7 @@ import { Waiting } from './work-list.tsx';
 import { LogLookupCard } from './log-lookups.tsx';
 import { failedText, RefChips, RefIcon, RefQuote, refKey, refPlace } from './ai-refs.tsx';
 import {
+  TaskActs,
   TaskBrief,
   ReportCard,
   progressOf,
@@ -97,7 +98,7 @@ export function AiOrb({ size }: { size: number }) {
   );
 }
 
-const errorOf = (e: unknown, t: Translate) =>
+export const errorOf = (e: unknown, t: Translate) =>
   e instanceof AiRefused
     ? tOr(t, `aic.refused.${e.reason}`, 'aic.refused.other')
     : t('aic.refused.other');
@@ -105,7 +106,7 @@ const errorOf = (e: unknown, t: Translate) =>
 // ---------- 中间：一条条 ----------
 
 /** AI 这边的一条：左边留着头像的位置，一串里只有第一条有头像和名字 */
-function Said(p: {
+export function Said(p: {
   first: boolean;
   sought?: boolean;
   spot?: RefObject<HTMLDivElement | null> | null;
@@ -341,7 +342,7 @@ function TurnEnd({ item, onGoOn }: { item: AiItem; onGoOn: (() => void) | null }
 /** 等模型的第一个字，等了这么久就说一声 */
 const SLOW_MS = 10_000;
 
-function Thinking({ asking }: { asking: boolean }) {
+export function Thinking({ asking }: { asking: boolean }) {
   const t = useT();
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -406,6 +407,8 @@ export interface AiConversationProps {
   /** 对话头最左边（返回）和最右边（动态） */
   left?: ReactNode;
   right?: ReactNode;
+  /** 放在任务页里：只要对话本身，头、输入框、按钮都是任务页的（docs/10 §17.16 第 33 条）。步骤和拆出来的几件写在它下面 */
+  bare?: { below?: ReactNode } | undefined;
   /** 一句话都还没说过时 */
   empty?: ReactNode;
   /** 输入框上面：这段对话在等什么 */
@@ -917,6 +920,136 @@ export function AiConversation(p: AiConversationProps) {
   const into = task?.merged;
   const [intoTicket, intoSession] = [into?.ticket_id, into?.session_id];
   const openTicket = p.requests?.onOpenTicket;
+  const goInto =
+    intoTicket && openTicket
+      ? () => openTicket(intoTicket)
+      : intoSession && p.onOpenSession
+        ? () => p.onOpenSession!(intoSession)
+        : undefined;
+  const goOn = () => void run(() => m.send(t('aic.task.go_on_say')));
+  const flowNode = (
+    <>
+      {m.failed && !d ? <div className="f13 t3">{t('aic.failed')}</div> : null}
+      {m.failed || d ? null : <Waiting rows={3} />}
+      {d?.has_more && items[0]?.kind !== 'compaction' ? (
+        <button type="button" className="f12 aic-more" onClick={() => void m.older()}>
+          {t('aic.older')}
+        </button>
+      ) : null}
+      {first ? p.empty : null}
+      {flow.map((x, i) => {
+        const on = x.at !== undefined && x.at === sought;
+        if (x.who === 'me')
+          return (
+            <div
+              key={i}
+              ref={on ? spot : undefined}
+              className={`col aic-mine${on ? ' is-sought' : ''}`}
+            >
+              {x.node}
+            </div>
+          );
+        return (
+          <Said key={i} first={flow[i - 1]?.who !== 'ai'} sought={on} spot={on ? spot : null}>
+            {x.node}
+          </Said>
+        );
+      })}
+      {p.bare?.below}
+      {p.result}
+      {running ? (
+        <Said first={flow.at(-1)?.who !== 'ai'}>
+          {s?.text ? (
+            <div className={`f14 aic-say${s.live ? '' : ' is-stale'}`}>
+              <AiText text={s.text} />
+              {s.live ? <i className="aic-caret" /> : null}
+            </div>
+          ) : d?.turn?.state === 'waiting' ? (
+            <span className="row g6 f12 t3 aic-say">
+              <LoaderIcon width={12} height={12} className="aic-spin" />
+              {t('aic.waiting_card')}
+            </span>
+          ) : (
+            <Thinking asking={!!d?.turn?.asking} />
+          )}
+          {s && !s.live ? <span className="f12 aic-warn aic-say">{t('aic.retrying')}</span> : null}
+        </Said>
+      ) : null}
+      {task?.plan === 'waiting' && !ended && p.plan ? <TaskPlanCard plan={p.plan.latest} /> : null}
+      {d?.approvals.map((c, i) => (
+        <Said key={c.id} first={!i && !running && flow.at(-1)?.who !== 'ai'}>
+          {i ? null : (
+            <span className="f12 t3">
+              {d.approvals.length > 1
+                ? t('aic.card.lines', { n: d.approvals.length })
+                : t('aic.card.line')}
+            </span>
+          )}
+          <AiCard
+            card={c}
+            onDecide={async (dec) => {
+              const out = await m.decide(c.id, dec);
+              const note = decidedNote(out, t);
+              p.onDecided?.();
+              if (!out.decided_by_name) return note;
+              setLate(note ? { turn: d?.turn?.id, note } : null);
+              return null;
+            }}
+          />
+        </Said>
+      ))}
+      {late && (!d?.turn || d.turn.id === late.turn) ? (
+        <div className="row g8 f13 aic-held is-blue">
+          <CheckIcon width={14} height={14} />
+          <span className="grow">{late.note}</span>
+        </div>
+      ) : null}
+      {line && !d?.queued.some((q) => q.client_msg_id) ? (
+        <span className="row g6 f12 t3">
+          <ClockIcon width={12} height={12} />
+          {line}
+        </span>
+      ) : null}
+      {queued.map((q, i) => (
+        <div key={q.client_msg_id ?? `s${i}`} className="col g4 aic-queued">
+          <div className="aic-me is-queued">{q.text}</div>
+          {'masked' in q && q.masked ? <span className="f12 t3">{t('request.masked')}</span> : null}
+          <span className="row g6 f12 t3">
+            <ClockIcon width={12} height={12} />
+            {'sending' in q
+              ? t('aic.sending')
+              : q.client_msg_id
+                ? (line ?? t('aic.queued'))
+                : t('aic.queued_read')}
+            {q.client_msg_id && !('sending' in q) ? (
+              <button
+                type="button"
+                className="f12 w6 wb-link rv-plain"
+                onClick={() => void run(() => m.withdraw(q.client_msg_id!))}
+              >
+                {t('aic.withdraw')}
+              </button>
+            ) : null}
+          </span>
+        </div>
+      ))}
+      <div ref={end} />
+    </>
+  );
+  if (p.bare)
+    return (
+      <div className="col g12 wp-talk">
+        {task ? (
+          <TaskActs task={task} busy={busy} onView={p.onViewTask} onGoOn={goOn} onInto={goInto} />
+        ) : null}
+        {flowNode}
+        {error ? (
+          <div className="f12 aic-err" role="alert">
+            {error}
+          </div>
+        ) : null}
+      </div>
+    );
   return (
     <main className="glass panel col grow wb-main">
       {p.head.kind === 'task' ? (
@@ -927,14 +1060,8 @@ export function AiConversation(p: AiConversationProps) {
           busy={busy}
           onView={p.onViewTask}
           onStop={() => void run(() => m.stop())}
-          onGoOn={() => void run(() => m.send(t('aic.task.go_on_say')))}
-          onInto={
-            intoTicket && openTicket
-              ? () => openTicket(intoTicket)
-              : intoSession && p.onOpenSession
-                ? () => p.onOpenSession!(intoSession)
-                : undefined
-          }
+          onGoOn={goOn}
+          onInto={goInto}
         />
       ) : (
         <div className="row g10 aic-head">
@@ -999,118 +1126,7 @@ export function AiConversation(p: AiConversationProps) {
         />
       ) : null}
       <ScrollArea className="grow aic-flow-scroll" style={{ minHeight: 0 }}>
-        <div className="col g12 aic-flow">
-          {m.failed && !d ? <div className="f13 t3">{t('aic.failed')}</div> : null}
-          {m.failed || d ? null : <Waiting rows={3} />}
-          {d?.has_more && items[0]?.kind !== 'compaction' ? (
-            <button type="button" className="f12 aic-more" onClick={() => void m.older()}>
-              {t('aic.older')}
-            </button>
-          ) : null}
-          {first ? p.empty : null}
-          {flow.map((x, i) => {
-            const on = x.at !== undefined && x.at === sought;
-            if (x.who === 'me')
-              return (
-                <div
-                  key={i}
-                  ref={on ? spot : undefined}
-                  className={`col aic-mine${on ? ' is-sought' : ''}`}
-                >
-                  {x.node}
-                </div>
-              );
-            return (
-              <Said key={i} first={flow[i - 1]?.who !== 'ai'} sought={on} spot={on ? spot : null}>
-                {x.node}
-              </Said>
-            );
-          })}
-          {p.result}
-          {running ? (
-            <Said first={flow.at(-1)?.who !== 'ai'}>
-              {s?.text ? (
-                <div className={`f14 aic-say${s.live ? '' : ' is-stale'}`}>
-                  <AiText text={s.text} />
-                  {s.live ? <i className="aic-caret" /> : null}
-                </div>
-              ) : d?.turn?.state === 'waiting' ? (
-                <span className="row g6 f12 t3 aic-say">
-                  <LoaderIcon width={12} height={12} className="aic-spin" />
-                  {t('aic.waiting_card')}
-                </span>
-              ) : (
-                <Thinking asking={!!d?.turn?.asking} />
-              )}
-              {s && !s.live ? (
-                <span className="f12 aic-warn aic-say">{t('aic.retrying')}</span>
-              ) : null}
-            </Said>
-          ) : null}
-          {task?.plan === 'waiting' && !ended && p.plan ? (
-            <TaskPlanCard plan={p.plan.latest} />
-          ) : null}
-          {d?.approvals.map((c, i) => (
-            <Said key={c.id} first={!i && !running && flow.at(-1)?.who !== 'ai'}>
-              {i ? null : (
-                <span className="f12 t3">
-                  {d.approvals.length > 1
-                    ? t('aic.card.lines', { n: d.approvals.length })
-                    : t('aic.card.line')}
-                </span>
-              )}
-              <AiCard
-                card={c}
-                onDecide={async (dec) => {
-                  const out = await m.decide(c.id, dec);
-                  const note = decidedNote(out, t);
-                  p.onDecided?.();
-                  if (!out.decided_by_name) return note;
-                  setLate(note ? { turn: d?.turn?.id, note } : null);
-                  return null;
-                }}
-              />
-            </Said>
-          ))}
-          {late && (!d?.turn || d.turn.id === late.turn) ? (
-            <div className="row g8 f13 aic-held is-blue">
-              <CheckIcon width={14} height={14} />
-              <span className="grow">{late.note}</span>
-            </div>
-          ) : null}
-          {line && !d?.queued.some((q) => q.client_msg_id) ? (
-            <span className="row g6 f12 t3">
-              <ClockIcon width={12} height={12} />
-              {line}
-            </span>
-          ) : null}
-          {queued.map((q, i) => (
-            <div key={q.client_msg_id ?? `s${i}`} className="col g4 aic-queued">
-              <div className="aic-me is-queued">{q.text}</div>
-              {'masked' in q && q.masked ? (
-                <span className="f12 t3">{t('request.masked')}</span>
-              ) : null}
-              <span className="row g6 f12 t3">
-                <ClockIcon width={12} height={12} />
-                {'sending' in q
-                  ? t('aic.sending')
-                  : q.client_msg_id
-                    ? (line ?? t('aic.queued'))
-                    : t('aic.queued_read')}
-                {q.client_msg_id && !('sending' in q) ? (
-                  <button
-                    type="button"
-                    className="f12 w6 wb-link rv-plain"
-                    onClick={() => void run(() => m.withdraw(q.client_msg_id!))}
-                  >
-                    {t('aic.withdraw')}
-                  </button>
-                ) : null}
-              </span>
-            </div>
-          ))}
-          <div ref={end} />
-        </div>
+        <div className="col g12 aic-flow">{flowNode}</div>
       </ScrollArea>
       <div className="aic-foot">
         {p.waits}

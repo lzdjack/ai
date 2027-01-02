@@ -1,5 +1,5 @@
 // 项目（docs/10 §17.16 第 20、28～31 条；图 PC-项目-项目里的对话、PC-项目-资料、PC-项目-刚建好的项目）：左边一栏项目，中间是本人和 AI 同事在
-// 这个项目里的对话，右边是它的任务、资料。打开一件任务时，中间和右边换成 `work` 给的。
+// 这个项目里的对话，右边是它的任务、资料。打开一件任务时右边换成它，对话还在；放大看时只剩它。
 import type {
   AiProjectSession,
   ProjectRow,
@@ -110,8 +110,8 @@ export function ProjectPage(p: {
   repos: () => Promise<RepoRow[]>;
   place: PlaceWorld;
   onWork: (r: WorkRow) => void;
-  /** 打开着的那一件：中间和右边都换成它 */
-  work?: ReactNode;
+  /** 打开着的那一件：右边换成它。看着打开的标签时左边那栏收窄，放大看时对话先收起来（第 30 条） */
+  work?: { node: ReactNode; look: 'result' | 'tab' | 'big' } | undefined;
   seek?: Seek | null;
   resume?: boolean;
   onSettings: (projectId: string | null) => void;
@@ -144,11 +144,17 @@ export function ProjectPage(p: {
     );
   return (
     <>
-      <Rail projects={list} on={now?.id ?? null} me={p.me} mini={!!p.work} onPick={p.onPick} />
-      {p.work ? (
-        p.work
-      ) : now ? (
+      <Rail
+        projects={list}
+        on={now?.id ?? null}
+        me={p.me}
+        mini={p.work?.look === 'tab'}
+        onPick={p.onPick}
+      />
+      {now ? (
         <One key={now.id} {...p} w={w} project={now} />
+      ) : p.work ? (
+        p.work.node
       ) : (
         <main className="glass panel col grow wb-main wb-empty">
           <div className="f14 t3">{t('pj.gone')}</div>
@@ -196,111 +202,115 @@ function One(p: ComponentProps<typeof ProjectPage> & { project: ProjectRow }) {
   const noCode = repos?.length === 0;
   return (
     <>
-      {session ? (
-        <SessionChat
-          w={w}
-          id={session}
-          head={{ kind: 'project', name: project.name }}
-          sessions={sessions}
-          book={memory}
-          rows={book.rows}
-          seek={p.seek}
-          resume={p.resume}
-          right={pane.button}
-          empty={(send) => (
-            <Hello title={t('pj.hello')} sub={t('pj.hello_sub')}>
-              <button
-                type="button"
-                className="cc-btn cc-btn-md cc-btn-sec"
-                onClick={() => send(t('pj.ex.plan'))}
-              >
-                {t('pj.ex.plan')}
-              </button>
-              {noCode ? (
+      <div className="pj-chat" hidden={p.work?.look === 'big'}>
+        {session ? (
+          <SessionChat
+            w={w}
+            id={session}
+            head={{ kind: 'project', name: project.name }}
+            sessions={sessions}
+            book={memory}
+            rows={book.rows}
+            seek={p.seek}
+            resume={p.resume}
+            right={pane.button}
+            empty={(send) => (
+              <Hello title={t('pj.hello')} sub={t('pj.hello_sub')}>
                 <button
                   type="button"
                   className="cc-btn cc-btn-md cc-btn-sec"
-                  onClick={() => p.onSettings(id)}
+                  onClick={() => send(t('pj.ex.plan'))}
                 >
-                  {t('pj.ex.code')}
+                  {t('pj.ex.plan')}
                 </button>
-              ) : null}
-            </Hello>
-          )}
-        />
-      ) : (
-        <main className="glass panel col grow wb-main">
-          <div className="row g10 aic-head">
-            <h1 className="f16 w7 grow ell">{project.name}</h1>
-            {pane.button}
-          </div>
-          {failed ? <Stale at={null} onRetry={load} /> : <Waiting rows={3} />}
-        </main>
-      )}
-      <SidePane
-        pane={pane}
-        tasks={
-          <WorkGroups
-            book={book}
-            onOpen={p.onWork}
-            place={p.place}
-            onAll={w.onTickets}
-            empty={
-              <div className="wk-none">
-                {t('pj.empty')}
-                <br />
-                {t('pj.empty_sub')}
-              </div>
-            }
+                {noCode ? (
+                  <button
+                    type="button"
+                    className="cc-btn cc-btn-md cc-btn-sec"
+                    onClick={() => p.onSettings(id)}
+                  >
+                    {t('pj.ex.code')}
+                  </button>
+                ) : null}
+              </Hello>
+            )}
           />
-        }
-        files={
-          <>
-            <Group
-              title={t('remembered.title')}
-              act={{ name: t('pj.see_all'), run: w.onRemembered }}
-            >
-              <Remembered name={project.name} id={id} w={w} />
-            </Group>
-            <Group
-              title={t('pj.code')}
-              act={{ name: t('pj.in_settings'), run: () => p.onSettings(id) }}
-            >
-              {repos?.map((r) => (
-                <Item
-                  key={r.id}
-                  icon={
-                    <span className="pj-ib">
-                      <GitIcon width={16} height={16} />
-                    </span>
-                  }
-                  name={r.path.split('/').at(-1) ?? r.path}
-                  sub={repoText(r, t)}
-                />
-              ))}
-              {noCode ? <div className="pj-card t3">{t('pj.no_code')}</div> : null}
-            </Group>
-            <Group
-              title={t('pj.who')}
-              act={{ name: t('pj.in_settings'), run: () => p.onSettings(id) }}
-            >
-              {project.people.names.map((n) => (
-                <Item
-                  key={n}
-                  icon={<Avatar name={n} label={n.slice(0, 2)} size={34} />}
-                  name={n === p.me ? t('pj.you') : n}
-                  sub={n === p.me ? p.me : t('pj.can_see')}
-                />
-              ))}
-              {project.people.total > project.people.names.length ? (
-                <div className="f12 t3 pj-rest">
-                  {t('pj.people_rest', { n: project.people.total - project.people.names.length })}
+        ) : (
+          <main className="glass panel col grow wb-main">
+            <div className="row g10 aic-head">
+              <h1 className="f16 w7 grow ell">{project.name}</h1>
+              {pane.button}
+            </div>
+            {failed ? <Stale at={null} onRetry={load} /> : <Waiting rows={3} />}
+          </main>
+        )}
+      </div>
+      {p.work?.node ?? (
+        <SidePane
+          pane={pane}
+          tasks={
+            <WorkGroups
+              book={book}
+              onOpen={p.onWork}
+              place={p.place}
+              onAll={w.onTickets}
+              empty={
+                <div className="wk-none">
+                  {t('pj.empty')}
+                  <br />
+                  {t('pj.empty_sub')}
                 </div>
-              ) : null}
-            </Group>
-          </>
-        }
-      />
+              }
+            />
+          }
+          files={
+            <>
+              <Group
+                title={t('remembered.title')}
+                act={{ name: t('pj.see_all'), run: w.onRemembered }}
+              >
+                <Remembered name={project.name} id={id} w={w} />
+              </Group>
+              <Group
+                title={t('pj.code')}
+                act={{ name: t('pj.in_settings'), run: () => p.onSettings(id) }}
+              >
+                {repos?.map((r) => (
+                  <Item
+                    key={r.id}
+                    icon={
+                      <span className="pj-ib">
+                        <GitIcon width={16} height={16} />
+                      </span>
+                    }
+                    name={r.path.split('/').at(-1) ?? r.path}
+                    sub={repoText(r, t)}
+                  />
+                ))}
+                {noCode ? <div className="pj-card t3">{t('pj.no_code')}</div> : null}
+              </Group>
+              <Group
+                title={t('pj.who')}
+                act={{ name: t('pj.in_settings'), run: () => p.onSettings(id) }}
+              >
+                {project.people.names.map((n) => (
+                  <Item
+                    key={n}
+                    icon={<Avatar name={n} label={n.slice(0, 2)} size={34} />}
+                    name={n === p.me ? t('pj.you') : n}
+                    sub={n === p.me ? p.me : t('pj.can_see')}
+                  />
+                ))}
+                {project.people.total > project.people.names.length ? (
+                  <div className="f12 t3 pj-rest">
+                    {t('pj.people_rest', { n: project.people.total - project.people.names.length })}
+                  </div>
+                ) : null}
+              </Group>
+            </>
+          }
+        />
+      )}
     </>
   );
 }

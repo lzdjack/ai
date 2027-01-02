@@ -37,6 +37,7 @@ import {
   useMoved,
   type AiCalls,
   type AiLive,
+  type AiSessionModel,
 } from './ai-data.ts';
 import type { FormWorld } from './ai-form.tsx';
 import { useRemembered, type RememberedBook } from './ai-memory.tsx';
@@ -44,12 +45,12 @@ import type { OfferWorld } from './ai-offers.tsx';
 import { refsUsed } from './ai-refs.tsx';
 import { TaskResultCard } from './ai-result.tsx';
 import type { AiCardHandlers } from './ai-routine.tsx';
-import { TaskRail, useAiTask } from './ai-task.tsx';
+import { TaskPlanCard, TaskRail, TaskStepList, useAiTask } from './ai-task.tsx';
 import { AiWaits } from './ai-waits.tsx';
 import { pressCard, type Fill } from './card-press.ts';
 import type { RequestWorld } from './request-view.tsx';
 import type { UploadFile } from './ticket-files.tsx';
-import { workKey, workText } from './work-list.tsx';
+import { Waiting, workKey, workText } from './work-list.tsx';
 
 /** 对话要用到的接口和去处；两个页面共用一份 */
 export interface ChatWorld {
@@ -149,12 +150,17 @@ export function SessionChat(p: {
   offers?: OfferWorld;
   initialText?: string;
   initialRefs?: AiRef[];
+  /** 放在任务页里：`model` 是任务页底部说话用的那一份，`kids` 是拆出来的几件，`stamp` 变了就重读任务 */
+  inside?: { model: AiSessionModel; kids: ReactNode; stamp: string };
 }) {
   const t = useT();
   const { w, id, sessions } = p;
   const { calls } = w;
   const reload = useCallback(() => void sessions.reload(), [sessions.reload]);
-  const model = useAiSession(calls, w.live, id, reload, (at) => w.onOpen(at, id ?? undefined));
+  const own = useAiSession(calls, w.live, p.inside ? null : id, reload, (at) =>
+    w.onOpen(at, id ?? undefined),
+  );
+  const model = p.inside?.model ?? own;
   const d = model.detail;
   const here = d?.session.id === id;
   const summary = sessions.items?.find((s) => s.id === id) ?? d?.session ?? null;
@@ -206,7 +212,7 @@ export function SessionChat(p: {
   const task = useAiTask(
     calls,
     summary?.kind === 'task' ? id : null,
-    here && d ? `${d.items.length}:${d.turn?.state}:${agreed}` : null,
+    here && d ? `${d.items.length}:${d.turn?.state}:${agreed}:${p.inside?.stamp}` : null,
   );
   const taskNow = task?.task ?? summary?.task ?? null;
   const ticket = summary?.work_item_id
@@ -233,6 +239,16 @@ export function SessionChat(p: {
         key={id ?? ''}
         model={model}
         head={head}
+        bare={
+          p.inside && {
+            below: (
+              <>
+                {taskNow ? <TaskStepList task={taskNow} /> : null}
+                {p.inside.kids}
+              </>
+            ),
+          }
+        }
         left={p.left}
         right={p.right}
         empty={p.empty?.((text) => void model.send(text).catch(() => {}))}
@@ -366,11 +382,42 @@ export function SessionChat(p: {
   );
 }
 
-/** 在项目里打开着的一个任务 */
-export function TaskChat(p: { w: ChatWorld; id: string; left: ReactNode }) {
-  const sessions = useAiSessions(p.w.calls);
-  const book = useRemembered(p.w.calls);
-  return <SessionChat {...p} sessions={sessions} book={book} rows={null} rail />;
+/** 没有单号的任务在任务页里的「结果」：它自己的那段对话，底部的按钮和输入框是任务页的 */
+export function TaskTalk(p: {
+  w: ChatWorld;
+  id: string;
+  model: AiSessionModel;
+  kids: ReactNode;
+  stamp: string;
+}) {
+  const { w, id, ...inside } = p;
+  const sessions = useAiSessions(w.calls);
+  const book = useRemembered(w.calls);
+  return <SessionChat w={w} id={id} sessions={sessions} book={book} rows={null} inside={inside} />;
+}
+
+/** 先写的计划，给有单号的任务：还没点头的那一版（没有单号的在它自己的对话里） */
+export function TaskPlan(p: { calls: AiCalls; id: string; stamp: string }) {
+  const task = useAiTask(p.calls, p.id, p.stamp);
+  return task?.plan && task.task.plan === 'waiting' ? <TaskPlanCard plan={task.plan} /> : null;
+}
+
+/** 没有单号的任务的「任务信息」：计划、验收检查、改动、子任务、它的电脑 */
+export function TaskInfo(p: { w: ChatWorld; id: string; model: AiSessionModel }) {
+  const { w, id } = p;
+  const d = p.model.detail;
+  const task = useAiTask(w.calls, id, d ? `${d.items.length}:${d.turn?.state}` : null);
+  if (!task) return <Waiting rows={3} />;
+  const ticket = task.brief?.work_item;
+  return (
+    <TaskRail
+      detail={task}
+      noSteps
+      ticket={ticket ? w.tickets.find((x) => x.id === ticket.id) : undefined}
+      onOpenTicket={w.onTicket}
+      onOpenSession={w.onSession}
+    />
+  );
 }
 
 /** 一段对话里说起这一件的是哪几句：开它的那一步、说过它的话、回报里有它的 */

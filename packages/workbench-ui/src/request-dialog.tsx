@@ -388,6 +388,71 @@ export function RequestUnread(p: { unread: Unread; onRetry: () => void }) {
   );
 }
 
+/** What was said, what is being looked for, and what it asks. */
+function RequestBody(p: {
+  r: RequestView;
+  onNext: (r: RequestView) => void;
+  world: RequestWorld;
+  sourceName: (connectorId: string) => string;
+  onDrop: (r: RequestView) => Promise<void>;
+}) {
+  const t = useT();
+  const { r, world: w } = p;
+  const { busy, error, run } = useRun();
+  const by = r.created_by ? w.nameOf(r.created_by) : p.sourceName(r.source?.connector_id ?? '');
+  return (
+    <>
+      <div className="col g6" style={{ alignItems: 'flex-end' }}>
+        {r.text ? <div className="wb-me">{r.text}</div> : null}
+        {r.files.length ? (
+          <div className="col g6 wb-req-got">
+            {r.files.map((f) => (
+              <FileRow key={f.id} file={f} />
+            ))}
+          </div>
+        ) : null}
+        <span className="f12 t3">
+          {by} · {shortTime(r.created_at, t)}
+        </span>
+      </div>
+      {r.masked ? <span className="f12 t3">{t('request.masked')}</span> : null}
+      {r.status === 'finding' ? <Finding r={r} /> : <AskBlock r={r} world={w} onNext={p.onNext} />}
+      {r.can.answer ? (
+        <button
+          type="button"
+          className="f12 t3 rv-plain"
+          style={{ alignSelf: 'flex-end' }}
+          disabled={busy}
+          onClick={() => void run(() => p.onDrop(r))}
+        >
+          {t('request.drop')}
+        </button>
+      ) : null}
+      {error ? <div className="wb-err">{error}</div> : null}
+    </>
+  );
+}
+
+/** The same inside a task's page, whose head and foot are the page's own (docs/10 §17.16 第 33 条). */
+export function RequestInside(p: {
+  id: string;
+  world: RequestWorld;
+  sourceName: (connectorId: string) => string;
+  /** it became a ticket */
+  onTicket: (r: RequestView) => void;
+  onDrop: (r: RequestView) => Promise<void>;
+}) {
+  const [r, setR, { unread, read }] = useRequest(p.world, p.id);
+  const made = r?.ticket ? r : null;
+  const tell = useRef(p.onTicket);
+  tell.current = p.onTicket;
+  useEffect(() => {
+    if (made) tell.current(made);
+  }, [made]);
+  if (!r) return unread ? <RequestUnread unread={unread} onRetry={read} /> : null;
+  return <RequestBody r={r} onNext={setR} {...p} />;
+}
+
 /** A report before its ticket is made (or, for whoever asked another to look, instead of it). */
 export function RequestPane(p: {
   id: string;
@@ -403,7 +468,6 @@ export function RequestPane(p: {
   const t = useT();
   const { world: w, onTicket } = p;
   const [r, setR, { unread, read }] = useRequest(w, p.id);
-  const { busy, error, run } = useRun();
   const made = r?.ticket ? r : null;
   const tell = useRef(onTicket);
   tell.current = onTicket;
@@ -417,7 +481,6 @@ export function RequestPane(p: {
         {unread ? <RequestUnread unread={unread} onRetry={read} /> : null}
       </main>
     );
-  const by = r.created_by ? w.nameOf(r.created_by) : p.sourceName(r.source?.connector_id ?? '');
   const state = r.progress
     ? null
     : t(
@@ -440,33 +503,7 @@ export function RequestPane(p: {
       </header>
       <ScrollArea style={{ flex: 1, minHeight: 0 }}>
         <div className="col g14 wb-req-pane">
-          <div className="col g6" style={{ alignItems: 'flex-end' }}>
-            {r.text ? <div className="wb-me">{r.text}</div> : null}
-            {r.files.length ? (
-              <div className="col g6 wb-req-got">
-                {r.files.map((f) => (
-                  <FileRow key={f.id} file={f} />
-                ))}
-              </div>
-            ) : null}
-            <span className="f12 t3">
-              {by} · {shortTime(r.created_at, t)}
-            </span>
-          </div>
-          {r.masked ? <span className="f12 t3">{t('request.masked')}</span> : null}
-          {r.status === 'finding' ? <Finding r={r} /> : <AskBlock r={r} world={w} onNext={setR} />}
-          {r.can.answer ? (
-            <button
-              type="button"
-              className="f12 t3 rv-plain"
-              style={{ alignSelf: 'flex-end' }}
-              disabled={busy}
-              onClick={() => void run(() => p.onDrop(r))}
-            >
-              {t('request.drop')}
-            </button>
-          ) : null}
-          {error ? <div className="wb-err">{error}</div> : null}
+          <RequestBody r={r} onNext={setR} {...p} />
         </div>
       </ScrollArea>
     </main>

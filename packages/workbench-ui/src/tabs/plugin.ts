@@ -11,6 +11,7 @@ export const pluginTab = (v: PluginViewItem): TabCard => ({
   id: placeId(v),
   name: { text: v.title },
   from: 'plugin',
+  by: v.module_name,
   group: 'common',
   ...(v.ui ? { prepare: frame.prepare } : {}),
 });

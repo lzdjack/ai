@@ -9,6 +9,7 @@ import type {
   ReleaseStage,
   TicketDetail,
   StartTestReleaseRequest,
+  WorkMainAction,
 } from '@cloudcraft/core-protocol';
 import { useT } from '@cloudcraft/ui-kit';
 import {
@@ -39,6 +40,8 @@ export function useReleaseTab(o: {
   stage?: ReleaseStage;
   /** the Dock draws the round, environment and state in its own header */
   bare?: boolean;
+  /** 任务页最下面那一个按钮现在是哪一步：面板里同一步的按钮就不放了，右边那栏接在下面 */
+  foot?: WorkMainAction | null;
   /** 看回滚详情 ›: open the emergency rollback page on a rollback (absent when its plugin is off) */
   onRollback?: ((id: string) => void) | null;
   /** 进入工单看第 N 轮 ›: the ticket's conversation */
@@ -59,7 +62,15 @@ export function useReleaseTab(o: {
   place: string;
   /** 复测打回时勾了「以后都这样」 */
   onAlways: ReturnType<typeof useAlways>['remember'];
-}): { panel: ReactNode; rail: ReactNode; dialogs: ReactNode; vm: ReleaseVM | null } {
+}): {
+  panel: ReactNode;
+  rail: ReactNode;
+  dialogs: ReactNode;
+  vm: ReleaseVM | null;
+  busy: boolean;
+  /** 最下面那个按钮点了什么：交回去的是服务端给的那几样；选过的测试负责人照这里选的 */
+  press: (action: WorkMainAction, args: Record<string, unknown>, label: string) => void;
+} {
   const t = useT();
   const tab = releaseTab.use(o.active);
   const calls = useMemo(() => deliveryCalls(o.ws), [o.ws]);
@@ -128,12 +139,7 @@ export function useReleaseTab(o: {
     }
   };
 
-  if (!o.detail || !view || view.ticket_id !== o.detail.id)
-    return { panel: null, rail: null, dialogs: null, vm: null };
-  if (!tab.value)
-    return { panel: <LaterWait failed={tab.failed} />, rail: null, dialogs: null, vm: null };
-  const { BundlePanel, ReleasePanel, ReleaseRail, releaseVM, SideCard } = tab.value;
-  const id = o.detail.id;
+  const id = ticketId ?? '';
   const startOnce = async (body: StartTestReleaseRequest) => {
     const about = JSON.stringify([id, body]);
     if (unsettled.current?.about !== about) unsettled.current = { about, key: crypto.randomUUID() };
@@ -145,6 +151,50 @@ export function useReleaseTab(o: {
       throw e;
     }
   };
+  const press = (action: WorkMainAction, args: Record<string, unknown>, label: string) => {
+    const { detail } = o;
+    if (!detail) return;
+    const run: Partial<Record<WorkMainAction, () => Promise<unknown>>> = {
+      'release.to_test': () => {
+        const who = tester ?? view?.tester_id;
+        return startOnce({
+          round_no: Number(args.round ?? detail.current_round),
+          ...(who ? { tester_id: who } : {}),
+        });
+      },
+      'release.approve_merge': () =>
+        calls.reviewMerge(id, {
+          decision: 'approve',
+          expected_head_sha: String(args.head ?? ''),
+        }),
+      'release.retest': async () => {
+        const records = (view ?? (await calls.view(id))).test_records;
+        const one =
+          args.release_task_id ?? records.find((x) => x.result === 'pending')?.release_task_id;
+        await calls.retest(id, { decision: 'pass', release_task_id: String(one ?? '') });
+      },
+      'release.approve': () => calls.approve(id, { decision: 'approve' }),
+      'release.merge_main': () => calls.requestMain(id),
+      'release.to_production': () => calls.releaseProd(id),
+      'release.retry': () => calls.retry(id, String(args.node_key ?? '')),
+    };
+    if (run[action]) void act(label, run[action]);
+  };
+  if (!o.detail || !view || view.ticket_id !== o.detail.id || !tab.value)
+    return {
+      // 点了按钮、还没读到就没成的，先把原因写出来
+      panel: error ? (
+        <div className="wb-err wb-rel">{error}</div>
+      ) : o.active ? (
+        <LaterWait failed={tab.failed} />
+      ) : null,
+      rail: null,
+      dialogs: null,
+      vm: null,
+      busy,
+      press,
+    };
+  const { BundlePanel, ReleasePanel, ReleaseRail, releaseVM, SideCard } = tab.value;
   const vm = releaseVM(view, {
     ticket: o.detail,
     me: o.me.id,
@@ -159,6 +209,7 @@ export function useReleaseTab(o: {
   const startLabel =
     vm.side.kind === 'tester' && vm.side.start ? vm.side.start.label : t('rel.prod');
   const a: ReleaseActions = {
+    below: o.foot ?? null,
     busy,
     error,
     onTester: setTester,
@@ -302,10 +353,17 @@ export function useReleaseTab(o: {
     panel: bundlePage ? (
       <BundlePanel vm={vm} a={a} side={<SideCard vm={vm} a={a} />} />
     ) : (
-      <ReleasePanel vm={vm} a={a} bare={o.bare} />
+      <ReleasePanel
+        vm={vm}
+        a={a}
+        bare={o.bare}
+        after={o.bare ? undefined : <ReleaseRail vm={vm} a={a} inside />}
+      />
     ),
-    rail: bundlePage ? null : <ReleaseRail vm={vm} a={a} />,
+    rail: bundlePage || !o.bare ? null : <ReleaseRail vm={vm} a={a} />,
     dialogs,
     vm,
+    busy,
+    press,
   };
 }

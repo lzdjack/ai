@@ -476,8 +476,8 @@ export function ItemPageEditor(p: {
             const next = PARTS.find((x) => x.key === k)!.parts[0]!;
             edit.setPart(next);
             setNaming(null);
-            // 右栏只在「对话」旁边看得到
-            if (next === 'side') p.onTab('chat');
+            // 这两处都在「任务信息」里
+            p.onTab(next === 'side' || next === 'actions' ? 'info' : 'chat');
           }}
           items={PARTS.map((x) => ({ key: x.key, label: t('ip.seg.' + x.key) }))}
         />

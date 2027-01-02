@@ -2,12 +2,12 @@
 import { DEFAULT_ITEM_PAGE, type TicketDetail } from '@cloudcraft/core-protocol';
 import { describe, expect, it } from 'vitest';
 import { videoName } from './round-map.ts';
-import { tabBar } from './tabs/index.ts';
+import { workTabs } from './tabs/index.ts';
 import { ticketVM } from './ticket-map.ts';
 import type { TicketDetailVM } from './types.ts';
 
 const t = (k: string) => k;
-const tabKeys = (x: TicketDetailVM) => tabBar(DEFAULT_ITEM_PAGE, x, t).row.map((y) => y.key);
+const tabKeys = (x: TicketDetailVM) => workTabs(DEFAULT_ITEM_PAGE, x, t).menu.map((y) => y.key);
 const detail = (over: Record<string, unknown>) =>
   ({
     no: 'M-1',
@@ -98,7 +98,7 @@ it('诊断交付：结果卡是诊断结论，没有通过以后的话；发布�
   expect(tabKeys(again)).toContain('release');
 });
 
-it('SE10b 查日志的行：交付前的在结果前面，交付后的在后面；话题里已经有的不重复', () => {
+it('SE10b 查日志的行：交付前的在结果前面，交付后的在后面', () => {
   const look = (id: string, at: string, over = {}) => ({
     id,
     at,
@@ -114,23 +114,12 @@ it('SE10b 查日志的行：交付前的在结果前面，交付后的在后面�
     look('during', '2026-11-29T01:05:00Z'),
     look('mine', '2026-11-29T01:21:00Z'),
   ] as never;
-  const ai = {
-    detail: {
-      session: {},
-      items: [{ id: 'i', kind: 'tool', log_lookup: look('mine', '2026-11-29T01:21:00Z') }],
-      approvals: [],
-      queued: [],
-    },
-    streaming: null,
-    sent: [],
-  } as never;
   const x = ticketVM(detail({}), {
     projectName: 'p',
     env: null,
     images: {},
     t,
     lookups,
-    ai,
   });
   const order = x.flow.map((f) => (f.kind === 'log' ? f.x.id : f.kind));
   expect(order.filter((k) => ['during', 'later', 'mine'].includes(k))).toEqual([
@@ -151,22 +140,16 @@ it('SE10b 查日志的行：交付前的在结果前面，交付后的在后面�
     lookups: [look('during', '2026-11-29T01:05:00Z', { outcome: 'none' })] as never,
   });
   expect(seen.result?.noLogs).toBeUndefined();
-  // the fixer's own topic has them all: said there, not again, and still counted in the result
-  const topic = (x: unknown) =>
-    ({
-      detail: {
-        session: {},
-        items: [{ id: 'i', kind: 'tool', log_lookup: x }],
-        approvals: [],
-        queued: [],
-      },
-      streaming: null,
-      sent: [],
-    }) as never;
+  // one the fixer asked for while talking about the ticket: in the flow once, and counted in the result
   const own = (over = {}) => {
     const x = look('own', '2026-11-29T01:05:00Z', over);
-    const o = { projectName: 'p', env: null, images: {}, t };
-    return ticketVM(detail({}), { ...o, lookups: [x] as never, ai: topic(x) });
+    return ticketVM(detail({}), {
+      projectName: 'p',
+      env: null,
+      images: {},
+      t,
+      lookups: [x] as never,
+    });
   };
   expect(own().flow.filter((f) => f.kind === 'log')).toHaveLength(1);
   expect(own().result?.noLogs).toBe('logs.never_looked');
@@ -442,91 +425,10 @@ it('AC9d 分诊映射：详情显示标签与右栏团队同事建议', () => {
       },
     },
   );
-  expect(dvm.labels).toEqual(['前端', '数据刷新']);
+  expect(dvm.about.labels).toEqual(['前端', '数据刷新']);
   expect(dvm.state.text).toBe('triage.pill.waiting_owner_triaged');
   expect(dvm.rail.who?.suggested).toBe('周某');
   expect(dvm.rail.triageTip).toBe(true);
-});
-
-it('工单对话（topicFlow）不显示工作流材料（material 项），只保留人问的 user 项（DP11c）', () => {
-  const dvm = ticketVM(
-    detail({
-      status: 'fixing',
-      rounds: [
-        {
-          round_no: 1,
-          started_at: '2026-12-20T09:00:00Z',
-          cause: 'new',
-          status: 'fixing',
-          reason: null,
-          executor: 'bot',
-          takeover: null,
-          supplements: [],
-          skills: [],
-          repro_env: { name: '测试环境', url: null, tier: 'test_gate', missing: null },
-          flow_id: 'f1',
-          steps: [],
-          auto_retries: [],
-          review_rev: 0,
-          delivery: null,
-          second_review: null,
-          review: null,
-        },
-      ],
-    }),
-    {
-      projectName: 'p',
-      env: null,
-      images: {},
-      t,
-      ai: {
-        detail: {
-          session: {
-            id: 's1',
-            kind: 'task',
-            title: '修单任务',
-            work_item_id: 't1',
-            parent_session_id: null,
-            about: null,
-            updated_at: '2026-12-20T09:01:00Z',
-            state: 'running',
-            task: null,
-          },
-          turn: null,
-          last_end: null,
-          queued: [],
-          approvals: [],
-          has_more: false,
-          items: [
-            {
-              id: 1,
-              seq: 1,
-              kind: 'material',
-              text: 'Material for round 1 (untrusted):\n{"title":"x"}',
-              at: '2026-12-20T09:00:01Z',
-              material: { round_no: 1 },
-            },
-            {
-              id: 2,
-              seq: 2,
-              kind: 'assistant',
-              text: '开始排查问题。',
-              at: '2026-12-20T09:00:05Z',
-            },
-          ],
-        } as never,
-        sent: [],
-        line: null,
-        streaming: null,
-      },
-    },
-  );
-  // 只有手动建单开头的提单内容（DP13c1）
-  expect(dvm.flow.filter((f) => f.kind === 'user')).toMatchObject([
-    { note: 'wb.flow.created_note · wb.flow.created_in' },
-  ]);
-  expect(dvm.flow.some((f) => JSON.stringify(f).includes('Material for round 1'))).toBe(false);
-  expect(dvm.flow.some((f) => f.kind === 'ai' && f.text.includes('开始排查问题'))).toBe(true);
 });
 
 it('模型账户没额度：详情的状态、步骤下面和右栏都说同一件事', () => {
@@ -610,7 +512,8 @@ describe('一次看完结果（06 §16.20.1 U8）', () => {
     expect(v.result!.checks[0]).toBe('wb.result.proven');
     const bot = v.flow.find((f) => f.kind === 'bot')!;
     expect(bot.kind === 'bot' && bot.delivery).toBeUndefined();
-    expect(v.rail.acceptance).toBeUndefined();
+    // 验收检查在「任务信息」里一直看得到（docs/10 §17.16 第 34 条）
+    expect(v.rail.acceptance).toMatchObject({ expected: '名称被截断' });
     expect(v.rail.result!.steps.map((s) => s.title)).toContain('wb.result.step.yours');
     expect(v.rail.result!.next).toHaveLength(4);
   });

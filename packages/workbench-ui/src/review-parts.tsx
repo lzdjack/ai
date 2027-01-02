@@ -1,15 +1,7 @@
 // What the code, evidence and log tabs share (designs PC-代码改动, PC-证据, PC-执行日志报错): reading
 // the round's uploaded files, the round to look at, the review row, and a drawn line of code.
 import type { ReviewRequest, RoundRecord, SetReviewMark } from '@cloudcraft/core-protocol';
-import {
-  Button,
-  CheckBoldIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  UndoIcon,
-  WarnIcon,
-  useT,
-} from '@cloudcraft/ui-kit';
+import { CheckIcon, ChevronDownIcon, useT } from '@cloudcraft/ui-kit';
 import { useEffect, useState, type ReactNode } from 'react';
 import { codeTokens, type DiffLine } from './diff-map.ts';
 import type { FailedCheckVM } from './types.ts';
@@ -140,68 +132,6 @@ export function RoundPick(p: { rounds: number[]; value: number; onChange: (no: n
         </>
       ) : null}
     </span>
-  );
-}
-
-/** The review row under the code and evidence tabs, for who reviews this round. */
-export function ReviewBar(p: {
-  sha: string;
-  round: number;
-  attached: CodeLocation | null;
-  onDetach: () => void;
-  busy?: boolean;
-  reviewError?: string | null;
-  /** passing it merges into the main branch at once: the button says so */
-  toMain: boolean;
-  onApprove: () => void;
-  onReject: () => void;
-  /** 独立复核's doubts nobody has handled yet: said, never in the way */
-  openDoubts?: number;
-}) {
-  const t = useT();
-  return (
-    <div className="col g6 rv-bar-wrap">
-      <div className="row g10 rv-bar">
-        <span className="f12 t3">
-          {t('wb.review.target')}{' '}
-          <span className="mono" style={{ color: 'var(--text)' }}>
-            {p.sha}
-          </span>{' '}
-          · {t('rv.round', { n: p.round })}
-          {p.openDoubts ? t('wb.second.open_note', { n: p.openDoubts }) : null}
-        </span>
-        {p.attached ? (
-          <span className="cc-pill rv-attached" title={p.attached.path}>
-            {t('rv.attached', { at: positionOf(p.attached) })}
-            <button type="button" className="wb-link rv-plain" onClick={p.onDetach}>
-              {t('rv.detach')}
-            </button>
-          </span>
-        ) : null}
-        <span className="grow" />
-        <Button variant="red" size="lg" onClick={p.onReject} disabled={p.busy}>
-          <UndoIcon />
-          {t('wb.review.reject')}
-        </Button>
-        <Button variant="pri" size="lg" onClick={p.onApprove} disabled={p.busy}>
-          <CheckBoldIcon />
-          {t(p.toMain ? 'wb.review.approve_main' : 'wb.review.approve', { sha: p.sha })}
-        </Button>
-      </div>
-      {p.reviewError ? <ReviewToast text={p.reviewError} /> : null}
-    </div>
-  );
-}
-
-/** 审核没成功 (design PC-真实走查修复 tile 2): the server's words in a pill under the review bar */
-export function ReviewToast({ text }: { text: string }) {
-  return (
-    <div className="wb-review-toast-row">
-      <div className="cc-toast wb-review-toast" role="alert">
-        <WarnIcon width={15} height={15} />
-        <span>{text}</span>
-      </div>
-    </div>
   );
 }
 

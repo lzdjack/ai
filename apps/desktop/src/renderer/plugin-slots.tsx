@@ -33,7 +33,6 @@ import {
   viewKey,
   type PagePlugin,
   type PagePlugins,
-  type TicketTab,
 } from '@cloudcraft/workbench-ui';
 import { useCallback, useMemo, useState } from 'react';
 import { pluginCalls } from './api.ts';
@@ -44,8 +43,8 @@ export function usePluginSlots(o: {
   me: Me;
   live: Live;
   detail: TicketDetail | null;
-  tab: TicketTab;
-  setTab: (t: TicketTab) => void;
+  tab: string;
+  setTab: (t: string) => void;
   projects: { id: string; name: string }[];
   onAccounts: () => void;
   onRunners: () => void;
